@@ -833,20 +833,21 @@ type Job struct {
 }
 
 type Lab struct {
-	ID               uuid.UUID
-	OrgID            uuid.UUID
-	ClassID          uuid.UUID
-	Kind             string
-	Title            string
-	BodyMd           string
-	SessionID        *uuid.UUID
-	OpensAt          *time.Time
-	ClosesAt         *time.Time
-	State            string
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
-	ClosedAt         *time.Time
-	OpenedNotifiedAt *time.Time
+	ID                 uuid.UUID
+	OrgID              uuid.UUID
+	ClassID            uuid.UUID
+	Kind               string
+	Title              string
+	BodyMd             string
+	SessionID          *uuid.UUID
+	OpensAt            *time.Time
+	ClosesAt           *time.Time
+	State              string
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+	ClosedAt           *time.Time
+	OpenedNotifiedAt   *time.Time
+	AutoReleasePercent *int16
 }
 
 type LabExercise struct {
@@ -892,6 +893,22 @@ type LabFile struct {
 	OrgID     uuid.UUID
 	ClassID   uuid.UUID
 	CreatedAt time.Time
+}
+
+type LabHelpRequest struct {
+	ID           uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	LabID        uuid.UUID
+	MemberID     uuid.UUID
+	ExerciseID   *uuid.UUID
+	Note         string
+	State        string
+	TakenBy      *uuid.UUID
+	TakenAt      *time.Time
+	ClosedAt     *time.Time
+	ClosedReason *string
+	CreatedAt    time.Time
 }
 
 type LabRevision struct {

@@ -352,6 +352,14 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"DELETE /app/classes/{id}/labs/{lid}/files/{fid}":                                    authz.Professor,
 		"PUT /app/classes/{id}/labs/{lid}/exercises/{eid}/file":                              authz.Professor,
 		"POST /app/classes/{id}/labs/{lid}/exercises/{eid}/release":                          authz.Professor,
+		"PUT /app/classes/{id}/labs/{lid}/auto-release":                                       authz.Professor, // UX10-T02s
+		"GET /app/classes/{id}/labs/{lid}/room":                                               authz.Professor, // UX10-T02s
+		"GET /app/classes/{id}/labs/{lid}/projection":                                         authz.Professor, // UX10-T02s
+		"POST /app/classes/{id}/labs/{lid}/message":                                           authz.Professor, // UX10-T02s
+		"POST /app/classes/{id}/labs/{lid}/help/{hid}/take":                                   authz.Professor, // UX10-T02s
+		"POST /app/classes/{id}/labs/{lid}/help/{hid}/close":                                  authz.Professor, // UX10-T02s
+		"POST /app/me/classes/{id}/labs/{lid}/help":                                           authz.Student, // UX10-T02s
+		"DELETE /app/me/classes/{id}/labs/{lid}/help":                                         authz.Student, // UX10-T02s
 		"PUT /app/classes/{id}/labs/{lid}/extensions/{memberId}":                             authz.Professor,
 		"DELETE /app/classes/{id}/labs/{lid}/extensions/{memberId}":                          authz.Professor,
 		"PUT /app/classes/{id}/labs/{lid}/grade":                                             authz.Professor,

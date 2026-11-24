@@ -71,6 +71,8 @@ type Export struct {
 	Grades   []Grade   `json:"grades"`
 	// Labs (M4-T09a).
 	LabAnswers []LabAnswer `json:"lab_answers"`
+	// Help requests in live labs (UX10-T02s).
+	LabHelp []LabHelp `json:"lab_help_requests"`
 	LabReopens []LabReopen `json:"lab_reopens"`
 	// Essay and code grades, assignments (M5-T07a).
 	AnswerGrades         []AnswerGrade         `json:"answer_grades"`
@@ -194,6 +196,21 @@ type Grade struct {
 	Excused     bool       `json:"excused"`
 	UpdatedAt   time.Time  `json:"updated_at"`
 	PublishedAt *time.Time `json:"published_at"`
+}
+
+// LabHelp is a help request the student made in a live lab (UX10-T02s):
+// the exercise by its place in the lab (0: none named), the note, the
+// state and when it was asked, taken and closed.
+type LabHelp struct {
+	Class        string     `json:"class"`
+	Lab          string     `json:"lab"`
+	Exercise     int32      `json:"exercise"`
+	Note         string     `json:"note"`
+	State        string     `json:"state"`
+	ClosedReason *string    `json:"closed_reason"`
+	AskedAt      time.Time  `json:"asked_at"`
+	TakenAt      *time.Time `json:"taken_at"`
+	ClosedAt     *time.Time `json:"closed_at"`
 }
 
 // LabAnswer is one revision of the student's answer to a lab exercise:
@@ -403,7 +420,7 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 		}
 		return audit.Org(r.Context(), dbq.New(tx), a, a.ActiveOrgID, "student.data_exported", "account", a.AccountID, map[string]any{
 			"classes": len(out.Classes), "attendance": len(out.Attendance), "justifications": len(out.Justifications),
-			"attempts": len(out.Attempts), "grades": len(out.Grades), "lab_answers": len(out.LabAnswers),
+			"attempts": len(out.Attempts), "grades": len(out.Grades), "lab_answers": len(out.LabAnswers), "lab_help_requests": len(out.LabHelp),
 			"answer_grades": len(out.AnswerGrades), "assignment_revisions": len(out.AssignmentRevisions), "assignment_feedback": len(out.AssignmentFeedback),
 			"assignment_files": len(out.AssignmentFiles), "assignment_extensions": len(out.AssignmentExtensions), "assignment_annotations": len(out.AssignmentAnnotations),
 			"notifications": len(out.Notifications), "notification_prefs": len(out.NotificationPrefs), "absence_alerts": len(out.AbsenceAlerts),
@@ -543,6 +560,18 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 	out.LabAnswers = make([]LabAnswer, 0, len(las))
 	for _, x := range las {
 		out.LabAnswers = append(out.LabAnswers, LabAnswer{x.ClassTitle, x.LabTitle, x.Exercise, x.ExerciseTitle, x.Rev, x.TextMd, x.Files, x.CreatedAt, x.FeedbackStatus, x.FeedbackComment})
+	}
+
+	lhs, err := q.ExportLabHelp(ctx, dbq.ExportLabHelpParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	if err != nil {
+		return out, err
+	}
+	if cut("lab_help_requests", len(lhs)) {
+		lhs = lhs[:rowLimit]
+	}
+	out.LabHelp = make([]LabHelp, 0, len(lhs))
+	for _, x := range lhs {
+		out.LabHelp = append(out.LabHelp, LabHelp{x.ClassTitle, x.LabTitle, x.Exercise, x.Note, x.State, x.ClosedReason, x.CreatedAt, x.TakenAt, x.ClosedAt})
 	}
 
 	lrs, err := q.ExportLabReopens(ctx, dbq.ExportLabReopensParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
@@ -906,6 +935,14 @@ func writeZip(w http.ResponseWriter, e Export) error {
 			cell(x.Text), cell(x.Files), at(&x.SavedAt), str(x.FeedbackStatus), str(x.FeedbackComment)})
 	}
 	if err := table("lab_answers.csv", []string{"class", "lab", "exercise", "exercise_title", "revision", "text", "files", "saved_at", "feedback", "feedback_comment"}, rows); err != nil {
+		return err
+	}
+	rows = make([][]string, 0, len(e.LabHelp))
+	for _, x := range e.LabHelp {
+		rows = append(rows, []string{cell(x.Class), cell(x.Lab), strconv.Itoa(int(x.Exercise)), cell(x.Note), x.State, str(x.ClosedReason),
+			at(&x.AskedAt), at(x.TakenAt), at(x.ClosedAt)})
+	}
+	if err := table("lab_help_requests.csv", []string{"class", "lab", "exercise", "note", "state", "closed_reason", "asked_at", "taken_at", "closed_at"}, rows); err != nil {
 		return err
 	}
 	rows = make([][]string, 0, len(e.LabReopens))

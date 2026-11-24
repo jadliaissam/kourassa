@@ -656,6 +656,12 @@ func closeSession(ctx context.Context, tx pgx.Tx, id, org uuid.UUID, by *uuid.UU
 			return x, false, err
 		}
 	}
+	// Their pending help requests close with them (UX10-T02s).
+	if len(labs) > 0 {
+		if _, err := q.CloseLabsHelp(ctx, dbq.CloseLabsHelpParams{LabIds: labs, OrgID: x.OrgID}); err != nil {
+			return x, false, err
+		}
+	}
 	// The absence alerts (M7-T07a) of the students with a record here (the
 	// only counts the close changes).
 	var told absence.Told

@@ -244,6 +244,10 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request) error {
 		// A saved answer is no longer being written (UX10-T01s).
 		s.drafts.clear(lid, eid, pushed.MemberID)
 		s.publish(lid, SubmissionUpdated, *pushed)
+		// A first answer may reach a live lab's threshold (UX10-T02s).
+		if pushed.Rev == 1 {
+			s.autoRelease(ctx, a.ActiveOrgID, cid, lid)
+		}
 	}
 	// The stored answer, as the lab view gives it.
 	err = db.InTx(ctx, s.pool, db.Scope{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Role: a.Kind, ReadOnly: true}, func(tx pgx.Tx) error {

@@ -58,6 +58,7 @@ Code: `datarights/export.go`, queries `ExportLabAnswers`, `ExportLabReopens` (no
 
 **Export:** two more lists in `data.json` and as CSV, each bounded like the others (`truncated`).
 - `lab_answers.csv`: every revision of the student's lab answers, in order (class, lab, exercise numbered by its place in the lab, exercise title, revision, the text as typed, the names of its files joined by `; `, saved at), with the professor's quick feedback on the revision it was given on (`ok` or `redo`, and its comment: the student sees both in the app). The files' bytes are not in it (the student downloads them through the app while the lab shows them).
+- `lab_help_requests.csv` (UX10-T02s): the student's help requests in live labs (class, lab, exercise numbered by its place in the lab, 0 when none was named, the note as typed, state, closed reason, asked at, taken at, closed at); never who took it.
 - `lab_reopens.csv`: the labs reopened for the student (class, lab, until, last change).
 - A lab's grade is a manual column of the gradebook (M4-T07): it is in `grades.csv` once published, like any.
 - The audit row counts the lab answers too.

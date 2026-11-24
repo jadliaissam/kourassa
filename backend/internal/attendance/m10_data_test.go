@@ -317,6 +317,7 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 		"absence_alerts.member_id": kept, "assessment_extensions.member_id": kept, "assignment_extensions.member_id": kept,
 		"assignment_submissions.member_id": kept, "grades.member_id": kept, "item_progress.member_id": kept,
 		"lab_extensions.member_id": kept, "lab_submissions.member_id": kept, "member_groups.member_id": kept,
+		"lab_help_requests.member_id": kept, // UX10-T02s: the student's own writing, as the answers
 		"absence_justifications.member_id": deleted,
 		// Badges (M11-T02a) and the professor's risk snoozes with their notes
 		// (M11-T03a): deleted from the "former" member (M11-T04a, 00119).
@@ -339,7 +340,7 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 		"ai_question_drafts.owner_id": notStudent, "ai_requests.owner_id": notStudent, "ai_suggestions.owner_id": notStudent,
 		"announcements.author_id": notStudent, "answer_grades.graded_by": notStudent,
 		"assessment_extensions.updated_by": notStudent, "assignment_extensions.granted_by": notStudent,
-		"assignment_feedback.updated_by": notStudent, "attendance_records.corrected_by": notStudent, "assignment_annotations.author_id": notStudent,
+		"assignment_feedback.updated_by": notStudent, "attendance_records.corrected_by": notStudent, "assignment_annotations.author_id": notStudent, "lab_help_requests.taken_by": notStudent,
 		"attendance_sessions.closed_by": notStudent, "attendance_sessions.created_by": notStudent,
 		"chat_reports.handled_by": notStudent, "chat_pins.pinned_by": notStudent, "chat_answers.marked_by": notStudent, "class_section_release.updated_by": notStudent, "class_engagement.updated_by": notStudent,
 		"class_risk.updated_by": notStudent, "member_flag_snoozes.snoozed_by": notStudent,

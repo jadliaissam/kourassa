@@ -60,17 +60,35 @@ type drafts struct {
 	labs  map[uuid.UUID]map[cell]time.Time
 	n     int
 	swept time.Time
+	// seen is each student's last signal by lab (UX10-T02s: their last
+	// activity, for inactivity), kept for InactiveAfter; at most
+	// maxDrafting students.
+	seen  map[uuid.UUID]map[uuid.UUID]time.Time
+	nSeen int
 }
 
-func newDrafts() *drafts { return &drafts{labs: map[uuid.UUID]map[cell]time.Time{}} }
+func newDrafts() *drafts {
+	return &drafts{labs: map[uuid.UUID]map[cell]time.Time{}, seen: map[uuid.UUID]map[uuid.UUID]time.Time{}}
+}
 
 // sweep drops the lapsed cells of every lab, at most once per DraftingFor
 // (mu held).
 func (d *drafts) sweep(now time.Time) {
-	if now.Sub(d.swept) < DraftingFor && d.n < maxDrafting {
+	if now.Sub(d.swept) < DraftingFor && d.n < maxDrafting && d.nSeen < maxDrafting {
 		return
 	}
 	d.swept = now
+	for lab, ms := range d.seen {
+		for m, at := range ms {
+			if now.Sub(at) > InactiveAfter {
+				delete(ms, m)
+				d.nSeen--
+			}
+		}
+		if len(ms) == 0 {
+			delete(d.seen, lab)
+		}
+	}
 	for lab, cs := range d.labs {
 		for c, until := range cs {
 			if !until.After(now) {
@@ -94,6 +112,17 @@ func (d *drafts) note(lab, exercise, member uuid.UUID, until, now time.Time) boo
 		cs = map[cell]time.Time{}
 		d.labs[lab] = cs
 	}
+	ms := d.seen[lab]
+	if ms == nil {
+		ms = map[uuid.UUID]time.Time{}
+		d.seen[lab] = ms
+	}
+	if _, ok := ms[member]; ok || d.nSeen < maxDrafting {
+		if !ok {
+			d.nSeen++
+		}
+		ms[member] = now
+	}
 	c := cell{exercise, member}
 	if _, ok := cs[c]; !ok {
 		if d.n >= maxDrafting {
@@ -115,6 +144,17 @@ func (d *drafts) clear(lab, exercise, member uuid.UUID) {
 			d.n--
 		}
 	}
+}
+
+// seenIn is the last signal of each student of the lab (a copy).
+func (d *drafts) seenIn(lab uuid.UUID) map[uuid.UUID]time.Time {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := make(map[uuid.UUID]time.Time, len(d.seen[lab]))
+	for m, at := range d.seen[lab] {
+		out[m] = at
+	}
+	return out
 }
 
 // of lists the lab's running cells.

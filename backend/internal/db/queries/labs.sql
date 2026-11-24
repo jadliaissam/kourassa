@@ -71,7 +71,7 @@ SELECT count(*)::integer FROM labs WHERE class_id = @class_id AND org_id = @org_
 SELECT l.id, l.class_id, l.org_id, l.kind, l.title, l.body_md, l.state, l.session_id, l.opens_at, l.closes_at, l.created_at, l.updated_at,
        s.status AS session_status, coalesce(s.opened_at, s.planned_for) AS session_at,
        a.id AS grade_column_id, a.category_id AS grade_category_id, a.grades_published_at AS grade_published_at,
-       l.opened_notified_at
+       l.opened_notified_at, l.auto_release_percent
 FROM labs l
 LEFT JOIN attendance_sessions s ON s.id = l.session_id AND s.org_id = l.org_id
 LEFT JOIN assessments a ON a.lab_id = l.id AND a.org_id = l.org_id
@@ -379,7 +379,7 @@ WHERE l.id = @id AND l.org_id = @org_id AND c.owner_id = @owner_id;
 -- for a live lab whose session has one (who may answer).
 -- With each one's reopen (M4-T06; null: none), even past its date.
 -- name: LabStudents :many
-SELECT m.id AS member_id, acc.display_name AS name, x.until AS extension_until
+SELECT m.id AS member_id, acc.display_name AS name, x.until AS extension_until, m.account_id
 FROM labs l
 JOIN class_members m ON m.class_id = l.class_id AND m.org_id = l.org_id AND m.status = 'active'
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
@@ -600,3 +600,102 @@ FROM app_due_lab_openings(@now::timestamptz, @lim::integer) AS d (id, org_id, cl
 SELECT id FROM labs
 WHERE session_id = @session_id AND org_id = @org_id AND state = 'open' AND opened_notified_at IS NULL
 ORDER BY id;
+
+-- Live lab tools (UX10-T02s).
+
+-- The threshold (null: off).
+-- name: SetAutoRelease :exec
+UPDATE labs SET auto_release_percent = sqlc.narg(percent)::smallint, updated_at = now()
+WHERE id = @id AND class_id = @class_id AND org_id = @org_id;
+
+-- The room (the grid's rows present or late in the live lab's session) and
+-- those of it with an answer to the exercise: the auto-release's count.
+-- name: AutoReleaseCount :one
+SELECT count(*)::integer AS room,
+       (count(*) FILTER (WHERE EXISTS (
+         SELECT 1 FROM lab_submissions s WHERE s.exercise_id = @exercise_id::uuid AND s.member_id = m.id AND s.org_id = m.org_id)))::integer AS answered
+FROM labs l
+JOIN attendance_sessions x ON x.id = l.session_id AND x.org_id = l.org_id
+JOIN attendance_records r ON r.session_id = x.id AND r.org_id = x.org_id AND r.status IN ('present', 'late')
+JOIN class_members m ON m.id = r.member_id AND m.org_id = r.org_id AND m.class_id = l.class_id AND m.status = 'active'
+WHERE l.id = @lab_id AND l.class_id = @class_id AND l.org_id = @org_id
+  AND (x.group_id IS NULL OR EXISTS (
+    SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = x.group_id));
+
+-- The room's students with what inactivity rests on: their start (check-in,
+-- or the record's creation for a manual mark), their last save and last
+-- help request in the lab ('epoch': none) and their answers to released
+-- exercises.
+-- name: LabRoomStudents :many
+SELECT m.id AS member_id, coalesce(r.checked_in_at, r.created_at)::timestamptz AS started_at,
+       coalesce((SELECT max(s.updated_at) FROM lab_submissions s WHERE s.lab_id = l.id AND s.member_id = m.id AND s.org_id = l.org_id), 'epoch')::timestamptz AS last_save,
+       coalesce((SELECT max(h.created_at) FROM lab_help_requests h WHERE h.lab_id = l.id AND h.member_id = m.id AND h.org_id = l.org_id), 'epoch')::timestamptz AS last_help,
+       (SELECT count(*) FROM lab_submissions s JOIN lab_exercises e ON e.id = s.exercise_id AND e.org_id = s.org_id
+        WHERE s.lab_id = l.id AND s.member_id = m.id AND s.org_id = l.org_id AND e.released_at IS NOT NULL)::integer AS answered
+FROM labs l
+JOIN attendance_sessions x ON x.id = l.session_id AND x.org_id = l.org_id
+JOIN attendance_records r ON r.session_id = x.id AND r.org_id = x.org_id AND r.status IN ('present', 'late')
+JOIN class_members m ON m.id = r.member_id AND m.org_id = r.org_id AND m.class_id = l.class_id AND m.status = 'active'
+WHERE l.id = @lab_id AND l.class_id = @class_id AND l.org_id = @org_id
+  AND (x.group_id IS NULL OR EXISTS (
+    SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = x.group_id))
+ORDER BY m.id
+LIMIT 2000;
+
+-- A first help request; 0 rows: the student has a pending one (the
+-- partial unique index decides between two at once).
+-- name: CreateHelp :execrows
+INSERT INTO lab_help_requests (id, org_id, class_id, lab_id, member_id, exercise_id, note)
+VALUES (@id, @org_id, @class_id, @lab_id, @member_id, sqlc.narg(exercise_id), @note)
+ON CONFLICT (lab_id, member_id) WHERE state IN ('open', 'taken') DO NOTHING;
+
+-- The student's requests in the lab: how many, the last one's instant
+-- ('epoch': none) and whether one is pending.
+-- name: MyHelpHistory :one
+SELECT count(*)::integer AS n, coalesce(max(created_at), 'epoch')::timestamptz AS last_at,
+       (count(*) FILTER (WHERE state IN ('open', 'taken')))::integer AS pending
+FROM lab_help_requests
+WHERE lab_id = @lab_id AND member_id = @member_id AND org_id = @org_id;
+
+-- name: MyPendingHelp :one
+SELECT id, exercise_id, note, state, taken_at, created_at FROM lab_help_requests
+WHERE lab_id = @lab_id AND member_id = @member_id AND org_id = @org_id AND state IN ('open', 'taken');
+
+-- name: LockMyPendingHelp :one
+SELECT id, exercise_id, note, state, taken_at, created_at FROM lab_help_requests
+WHERE lab_id = @lab_id AND member_id = @member_id AND org_id = @org_id AND state IN ('open', 'taken')
+FOR UPDATE;
+
+-- A request of the lab under its row lock (a take and a close are ordered),
+-- with its student's account.
+-- name: LockHelp :one
+SELECT h.id, h.member_id, h.exercise_id, h.note, h.state, h.taken_by, h.taken_at, h.created_at, m.account_id, acc.display_name AS name
+FROM lab_help_requests h
+JOIN class_members m ON m.id = h.member_id AND m.org_id = h.org_id
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+WHERE h.id = @id AND h.lab_id = @lab_id AND h.org_id = @org_id
+FOR UPDATE OF h;
+
+-- name: TakeHelp :exec
+UPDATE lab_help_requests SET state = 'taken', taken_by = @taken_by::uuid, taken_at = now()
+WHERE id = @id AND org_id = @org_id AND state = 'open';
+
+-- name: CloseHelp :exec
+UPDATE lab_help_requests SET state = 'closed', closed_at = now(), closed_reason = @reason::text
+WHERE id = @id AND org_id = @org_id AND state <> 'closed';
+
+-- A lab's close closes its pending requests, in its transaction.
+-- name: CloseLabsHelp :many
+UPDATE lab_help_requests SET state = 'closed', closed_at = now(), closed_reason = 'lab_closed'
+WHERE lab_id = ANY (@lab_ids::uuid[]) AND org_id = @org_id AND state IN ('open', 'taken')
+RETURNING id, lab_id, member_id, exercise_id;
+
+-- The professor's queue: the pending requests, oldest first.
+-- name: LabHelpQueue :many
+SELECT h.id, h.member_id, acc.display_name AS name, h.exercise_id, h.note, h.state, h.taken_by, h.taken_at, h.created_at
+FROM lab_help_requests h
+JOIN class_members m ON m.id = h.member_id AND m.org_id = h.org_id
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+WHERE h.lab_id = @lab_id AND h.org_id = @org_id AND h.state IN ('open', 'taken')
+ORDER BY h.created_at, h.id
+LIMIT 500;

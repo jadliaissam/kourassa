@@ -35,6 +35,9 @@ const closeBatch = 500
 func (s *Service) StudentRoutes(reg *authz.Registry) {
 	reg.Handle("GET /app/me/classes/{id}/labs", authz.Student, s.run(authz.Read, s.myLabs))
 	reg.Handle("GET /app/me/classes/{id}/labs/{lid}", authz.Student, s.run(authz.Read, s.myLab))
+	// Help requests (UX10-T02s).
+	reg.Handle("POST /app/me/classes/{id}/labs/{lid}/help", authz.Student, s.run(authz.Create, s.askHelp))
+	reg.Handle("DELETE /app/me/classes/{id}/labs/{lid}/help", authz.Student, s.run(authz.Update, s.withdrawHelp))
 }
 
 // MyLabSummary is a lab in a student's class list.
@@ -81,6 +84,12 @@ type MyLab struct {
 	// answer until then, closed or past due, present or not (null: none).
 	ExtensionUntil *time.Time `json:"extension_until"`
 	ServerTime     time.Time  `json:"server_time"`
+	// Help is the student's pending help request in a live lab (UX10-T02s;
+	// null: none, always for a normal lab).
+	Help *MyHelp `json:"help"`
+	// RoomMessage is the live lab's latest message to the room while it
+	// holds (UX10-T02s; null: none).
+	RoomMessage *RoomMessage `json:"room_message"`
 }
 
 // myLabs answers GET /app/me/classes/{id}/labs: {labs}, the class's normal
@@ -131,13 +140,21 @@ func (s *Service) myLab(w http.ResponseWriter, r *http.Request, a auth.Actor, q 
 	if err != nil {
 		return err
 	}
-	var present *bool
+	var (
+		present *bool
+		help    *MyHelp
+		message *RoomMessage
+	)
 	if x.Kind == Live && x.SessionID != nil {
 		p, err := isPresent(ctx, q, a.ActiveOrgID, *x.SessionID, x.MemberID)
 		if err != nil {
 			return err
 		}
 		present = &p
+		if help, err = myPendingHelp(ctx, q, a.ActiveOrgID, x.ID, x.MemberID); err != nil {
+			return err
+		}
+		message = s.rooms.get(x.ID, now)
 	}
 	exercises := make([]MyExercise, 0, len(ex))
 	for _, e := range ex {
@@ -161,7 +178,7 @@ func (s *Service) myLab(w http.ResponseWriter, r *http.Request, a auth.Actor, q 
 		materials = append(materials, fileView(f.ID, f.Name, f.Mime, f.Size))
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	return httpx.JSON(w, http.StatusOK, map[string]MyLab{"lab": {x.ID, x.Kind, x.Title, present, x.BodyMd, x.State, x.OpensAt, x.ClosesAt, materials, exercises, x.ExtensionUntil, now}})
+	return httpx.JSON(w, http.StatusOK, map[string]MyLab{"lab": {x.ID, x.Kind, x.Title, present, x.BodyMd, x.State, x.OpensAt, x.ClosesAt, materials, exercises, x.ExtensionUntil, now, help, message}})
 }
 
 // CloseDue is the sweeper task: the open normal labs past their due date
