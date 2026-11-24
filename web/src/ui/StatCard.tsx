@@ -19,6 +19,7 @@ const NOTE_TONES: Record<Exclude<StatTone, 'default'>, { text: string; dot: stri
   success: { text: 'text-success-fg', dot: 'bg-success' },
   warning: { text: 'text-warning-fg', dot: 'bg-warning' },
   accent: { text: 'text-accent', dot: 'bg-accent' },
+  todo: { text: 'text-todo-fg', dot: 'bg-todo-fg' },
 }
 
 interface StatCardProps {

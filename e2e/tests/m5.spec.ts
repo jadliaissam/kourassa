@@ -192,7 +192,7 @@ test('an assignment graded with a rubric, and a quiz essay reviewed with its key
 
   // The quiz in the `key` review mode, set on the quiz's page.
   await prof.goto(`/workspace/${orgId}/classes/${cls.id}/quizzes/${quiz}`)
-  await prof.getByTestId('quiz-review-settings-mode').selectOption('key')
+  await prof.getByTestId('quiz-review-settings-mode-key-option').click()
   await expect.poll(async () => ((await (await prof.request.get(`${quizzes}/${quiz}`)).json()) as { quiz: { review_mode: string } }).quiz.review_mode).toBe('key')
 
   // The student answers the essay and the true/false on the phone, and submits.

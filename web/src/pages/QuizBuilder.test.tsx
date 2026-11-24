@@ -2,12 +2,15 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { Account } from '../auth/session'
 import { PROFESSOR, apiError, fakeApi, inZone, json, wallToInstant } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
+import { stubDesktopViewport } from '../test/viewport'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import type { Quiz, QuizSettings } from '../workspace/quizzes-api'
 
 // The quiz builder (M3-T05): a quiz created from the Quizzes tab, its
 // questions picked from the course's bank, its settings and states, and
 // extensions.
+
+stubDesktopViewport()
 
 const PROF: Account = { ...PROFESSOR, active_org_id: 'org-a' }
 const CLASS = {
@@ -102,13 +105,16 @@ test('a quiz is created from the tab, gets questions from the bank, cannot be pu
   expect(await screen.findByTestId('quiz-state')).toHaveTextContent('Brouillon')
   expect(screen.getByTestId('quiz-questions-empty')).toBeInTheDocument()
   fireEvent.click(screen.getByTestId('quiz-publish'))
+  expect(await screen.findByTestId('quiz-publish-checklist-questions')).toHaveTextContent('Aucune question')
+  fireEvent.click(screen.getByTestId('quiz-publish-confirm'))
   expect(await screen.findByTestId('quiz-action-error')).toHaveTextContent('au moins une question')
+  await waitFor(() => expect(screen.queryByTestId('quiz-publish-confirm')).not.toBeInTheDocument())
 
   // The bank: filtered by tag, a question added with its default points, then another.
   expect(await screen.findByTestId('quiz-bank-q-qa-text')).toHaveTextContent('Complexité du tri fusion ?')
   // An essay joins quizzes like any question (M5-T01b).
   expect(screen.getByTestId('quiz-bank-q-qd-add')).toBeEnabled()
-  fireEvent.change(screen.getByTestId('quiz-bank-tag'), { target: { value: 'Tris' } })
+  fireEvent.click(screen.getByTestId('quiz-bank-tag-1'))
   await waitFor(() => expect(screen.queryByTestId('quiz-bank-q-qb')).not.toBeInTheDocument())
   fireEvent.click(screen.getByTestId('quiz-bank-q-qa-add'))
   // Unsaved questions: publishing waits for them.
@@ -136,7 +142,7 @@ test('a quiz is created from the tab, gets questions from the bank, cannot be pu
   })
 
   // An essay of the stored quiz links to its answers' speed grader (M5-T04c); not before it is saved, never another kind.
-  fireEvent.change(screen.getByTestId('quiz-bank-tag'), { target: { value: '' } })
+  fireEvent.click(screen.getByTestId('quiz-bank-tag-all'))
   fireEvent.click(await screen.findByTestId('quiz-bank-q-qd-add'))
   expect(screen.getByTestId('quiz-item-2-kind')).toHaveTextContent('Rédaction')
   expect(screen.queryByTestId('quiz-item-2-grade')).toBeNull()
@@ -149,10 +155,13 @@ test('a quiz is created from the tab, gets questions from the bank, cannot be pu
   fireEvent.click(screen.getByTestId('quiz-questions-save'))
   await waitFor(() => expect(calls('PUT /app/classes/k/quizzes/z1/items')).toHaveLength(3))
   await waitFor(() => expect(screen.getByTestId('quiz-questions-save')).toBeDisabled())
-  fireEvent.change(screen.getByTestId('quiz-bank-tag'), { target: { value: 'Tris' } })
+  fireEvent.click(screen.getByTestId('quiz-bank-tag-1'))
 
-  // Settings: the window in the org's wall clock, a time limit, attempts, a category.
-  fireEvent.change(screen.getByTestId('quiz-opens'), { target: { value: '2026-04-06T10:00' } })
+  // Settings, from the summary's "Modifier": the window in the org's wall clock, a time limit, attempts, a category.
+  expect(screen.getByTestId('quiz-summary-opens-value')).toHaveTextContent('à définir')
+  expect(screen.getByTestId('quiz-checklist-window')).toHaveTextContent('Ouverture et fermeture non définies')
+  fireEvent.click(screen.getByTestId('quiz-settings-edit'))
+  fireEvent.change(await screen.findByTestId('quiz-opens'), { target: { value: '2026-04-06T10:00' } })
   fireEvent.change(screen.getByTestId('quiz-closes'), { target: { value: '2026-04-06T09:00' } })
   expect(screen.getByTestId('quiz-closes-error')).toHaveTextContent('après l’ouverture')
   expect(screen.getByTestId('quiz-settings-save')).toBeDisabled()
@@ -172,11 +181,20 @@ test('a quiz is created from the tab, gets questions from the bank, cannot be pu
     title: 'Quiz 1 : tris', category_id: 'g1', opens_at: '2026-04-06T10:00', closes_at: '2026-04-06T12:00', time_limit_minutes: 20, max_attempts: 2,
     scoring_policy: 'best', navigation: 'sequential', shuffle_questions: true, shuffle_choices: true, score_rounding: 0.5,
   })
-  // Saved: the form shows the stored window in the org's zone, nothing left to save.
-  await waitFor(() => expect(screen.getByTestId('quiz-settings-save')).toBeDisabled())
-  expect(screen.getByTestId('quiz-opens')).toHaveValue('2026-04-06T10:00')
+  // Saved: the dialog closes, the summary and the checklist follow, and the form shows the stored window in the org's zone.
+  await waitFor(() => expect(screen.queryByTestId('quiz-settings')).not.toBeInTheDocument())
+  expect(screen.getByTestId('quiz-summary-attempts-value')).toHaveTextContent('2 · note retenue : la meilleure')
+  expect(screen.getByTestId('quiz-summary-navigation-value')).toHaveTextContent('Séquentielle, sans retour')
+  expect(screen.getByTestId('quiz-checklist-window')).toHaveTextContent('Ouverture et fermeture définies')
+  expect(screen.getByTestId('quiz-checklist-category')).toHaveTextContent('Catégorie de notes : Quiz')
+  fireEvent.click(screen.getByTestId('quiz-settings-edit'))
+  expect(await screen.findByTestId('quiz-opens')).toHaveValue('2026-04-06T10:00')
+  expect(screen.getByTestId('quiz-settings-save')).toBeDisabled()
+  fireEvent.click(screen.getByTestId('quiz-settings-reset'))
+  await waitFor(() => expect(screen.queryByTestId('quiz-settings')).not.toBeInTheDocument())
 
   fireEvent.click(screen.getByTestId('quiz-publish'))
+  fireEvent.click(await screen.findByTestId('quiz-publish-confirm'))
   expect(await screen.findByTestId('quiz-unpublish')).toBeInTheDocument()
   expect(screen.getByTestId('quiz-state')).toHaveTextContent('Programmé')
   fireEvent.click(screen.getByTestId('quiz-unpublish'))
@@ -203,7 +221,8 @@ test('extensions: one student gets extra minutes, then loses them; a quiz is del
   await waitFor(() => expect(screen.queryByTestId('quiz-extension-m1')).not.toBeInTheDocument())
   expect(body(calls('PUT /app/classes/k/quizzes/z1/extensions/m1')[1])).toEqual({ minutes: 0 })
 
-  fireEvent.click(screen.getByTestId('quiz-delete'))
+  fireEvent.click(screen.getByTestId('quiz-more'))
+  fireEvent.click(await screen.findByTestId('quiz-delete'))
   fireEvent.click(await screen.findByTestId('quiz-delete-confirm-submit'))
   expect(await screen.findByTestId('quizzes-empty')).toBeInTheDocument()
 })
@@ -238,21 +257,22 @@ test('what students see after the publication (M5-T06): changed in a closed quiz
   })
   const { container } = renderApp('/workspace/org-a/classes/k/quizzes/z1')
   const mode = await screen.findByTestId('quiz-review-settings-mode')
-  expect(screen.getByTestId('quiz-review-settings-mode-label')).toHaveTextContent('Après la publication des notes, les étudiants voient')
-  expect(mode).toHaveValue('score')
-  expect(mode).toBeEnabled()
-  expect(within(mode).getAllByRole('option').map((o) => o.textContent)).toEqual(['Note seulement', 'Leurs réponses', 'Leurs réponses et le corrigé'])
+  expect(screen.getByTestId('quiz-review-settings-hint')).toHaveTextContent('Visible une fois le quiz fermé pour tous et les notes publiées.')
+  expect(screen.getByTestId('quiz-review-settings-mode-score')).toBeChecked()
+  expect(screen.getByTestId('quiz-review-settings-mode-score')).toBeEnabled()
+  expect(['score', 'answers', 'key'].map((m) => screen.getByTestId('quiz-review-settings-mode-' + m + '-title').textContent)).toEqual(['Note seulement', 'Note et réponses de l’étudiant', 'Correction complète'])
+  expect(within(mode).getAllByRole('radio')).toHaveLength(3)
   // No rubric on its essay: no "Montrer la grille".
   expect(screen.queryByTestId('quiz-review-settings-rubric')).not.toBeInTheDocument()
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
-  fireEvent.change(mode, { target: { value: 'key' } })
+  fireEvent.click(screen.getByTestId('quiz-review-settings-mode-key'))
   await waitFor(() => expect(calls('PUT /app/classes/k/quizzes/z1/review')).toHaveLength(1))
   expect(body(calls('PUT /app/classes/k/quizzes/z1/review')[0])).toEqual({ review_mode: 'key' })
-  await waitFor(() => expect(screen.getByTestId('quiz-review-settings-mode')).toHaveValue('key'))
+  await waitFor(() => expect(screen.getByTestId('quiz-review-settings-mode-key')).toBeChecked())
   // Its essay gets a rubric: the checkbox appears and saves on its own.
   quiz = { ...quiz, items: quiz.items.map((i) => (i.kind === 'essay' ? { ...i, has_rubric: true } : i)) }
-  fireEvent.change(screen.getByTestId('quiz-review-settings-mode'), { target: { value: 'answers' } })
+  fireEvent.click(screen.getByTestId('quiz-review-settings-mode-answers'))
   const box = await screen.findByTestId('quiz-review-settings-rubric')
   expect(box).not.toBeChecked()
   fireEvent.click(box)
@@ -261,7 +281,7 @@ test('what students see after the publication (M5-T06): changed in a closed quiz
   await waitFor(() => expect(screen.getByTestId('quiz-review-settings-rubric')).toBeChecked())
   // A refusal is said.
   refuse = true
-  fireEvent.change(screen.getByTestId('quiz-review-settings-mode'), { target: { value: 'score' } })
+  fireEvent.click(screen.getByTestId('quiz-review-settings-mode-score'))
   expect(await screen.findByTestId('quiz-review-settings-error')).toHaveTextContent('lecture seule')
 })
 
@@ -273,6 +293,7 @@ test('a quiz window in a Pacific/Honolulu org: 09:00 stored as 09:00 Honolulu, s
   fireEvent.click(await screen.findByTestId('quizzes-new-open'))
   fireEvent.change(await screen.findByTestId('quizzes-new-title'), { target: { value: 'Quiz HNL' } })
   fireEvent.click(screen.getByTestId('quizzes-new-submit'))
+  fireEvent.click(await screen.findByTestId('quiz-settings-edit'))
   expect(await screen.findByTestId('quiz-opens-label')).toHaveTextContent('Ouverture (Pacific/Honolulu)')
   expect(screen.getByTestId('quiz-closes-label')).toHaveTextContent('Fermeture (Pacific/Honolulu)')
   fireEvent.change(screen.getByTestId('quiz-opens'), { target: { value: '2026-12-01T09:00' } })
@@ -280,7 +301,9 @@ test('a quiz window in a Pacific/Honolulu org: 09:00 stored as 09:00 Honolulu, s
   fireEvent.click(screen.getByTestId('quiz-settings-save'))
   await waitFor(() => expect(api.calls('PUT /app/classes/k/quizzes/z1')).toHaveLength(1))
   expect(body(api.calls('PUT /app/classes/k/quizzes/z1')[0])).toMatchObject({ opens_at: '2026-12-01T09:00', closes_at: '2026-12-01T11:00' })
-  // Stored as 19:00 UTC: the form reads 09:00 again, nothing left to save.
+  // Stored as 19:00 UTC: the dialog closes; the form reads 09:00 again, nothing left to save.
+  await waitFor(() => expect(screen.queryByTestId('quiz-settings')).not.toBeInTheDocument())
+  fireEvent.click(screen.getByTestId('quiz-settings-edit'))
   await waitFor(() => expect(screen.getByTestId('quiz-settings-save')).toBeDisabled())
   expect(screen.getByTestId('quiz-opens')).toHaveValue('2026-12-01T09:00')
   expect(screen.getByTestId('quiz-closes')).toHaveValue('2026-12-01T11:00')

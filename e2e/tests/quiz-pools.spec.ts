@@ -119,6 +119,7 @@ test('a professor builds a draw, two students get different draws of the right s
   await expect(prof.getByTestId('quiz-pool-0-title')).toHaveValue('Tirage de tris')
   await expect(prof.getByTestId('quiz-header')).toContainText('5 questions')
   await prof.getByTestId('quiz-publish').click()
+  await prof.getByTestId('quiz-publish-confirm').click()
   await expect(prof.getByTestId('quiz-state')).toHaveText('Ouvert')
   // Open: the draw is locked like the questions.
   await expect(prof.getByTestId('quiz-pool-0-pick')).toBeDisabled()

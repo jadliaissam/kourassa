@@ -193,7 +193,7 @@ test('matching and ordering: written in the bank, answered on a phone in French 
   })
   await post(`${quizzes}/${quiz}/publish`, {})
   await prof.goto(`/workspace/${orgId}/classes/${cls.id}/quizzes/${quiz}`)
-  await prof.getByTestId('quiz-review-settings-mode').selectOption('key')
+  await prof.getByTestId('quiz-review-settings-mode-key-option').click()
   await expect.poll(async () => ((await (await prof.request.get(`${quizzes}/${quiz}`)).json()) as { quiz: { review_mode: string } }).quiz.review_mode).toBe('key')
 
   const done: { email: string; lang: 'fr' | 'ar' }[] = []
