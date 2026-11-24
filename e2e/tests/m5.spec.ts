@@ -117,6 +117,7 @@ test('an assignment graded with a rubric, and a quiz essay reviewed with its key
 
   // The professor attaches the rubric from the assignment's page.
   await prof.goto(`/workspace/${orgId}/classes/${cls.id}/assignments/${report}`)
+  await prof.getByTestId('assignment-tabs-tab-rubric').click()
   await prof.getByTestId('assignment-rubric-picker').selectOption(rubric.id)
   await prof.getByTestId('assignment-rubric-submit').click()
   await expect(prof.getByTestId('assignment-rubric-name')).toHaveText('Rapport écrit')
