@@ -5,11 +5,15 @@ import type { Account } from '../auth/session'
 import type { MyAssignment } from '../auth/student-assignments-api'
 import { PROFESSOR, fakeApi, inZone, json, wallToInstant } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
+import { stubDesktopViewport } from '../test/viewport'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import type { Assignment } from '../workspace/assignments-api'
 
 // File-submission assignments (M5-T02a): the professor's tab, editor and
 // the submissions; the student's card and submission form.
+
+// The quick-create box is the desktop's: a phone opens it from a floating button.
+stubDesktopViewport()
 
 const PROF: Account = { ...PROFESSOR, active_org_id: 'org-a' }
 const STUDENT: Account = { ...PROFESSOR, id: 's1', kind: 'student', email: 'amina@etu.test', display_name: 'Amina', active_org_id: 'org-a', email_verified: true }
@@ -41,7 +45,7 @@ function profBackend(init: Partial<Assignment> = {}, archived = false, ext0: str
       'GET /app/classes/k': () => json(200, { class: { ...CLASS, archived_at: archived ? '2026-04-06T08:00:00Z' : null } }),
       'GET /app/classes/k/groups': () => json(200, { groups: [] }),
       'GET /app/classes/k/grading': () => json(200, { rules: {}, categories: [{ id: 'cat', name: 'Devoirs maison', weight: 1, position: 0 }] }),
-      'GET /app/classes/k/assignments': () => json(200, { assignments: a.id ? [a] : [] }),
+      'GET /app/classes/k/assignments': () => json(200, { assignments: a.id ? [a] : [], counts: { all: 1, to_grade: 0, open: 0, past_due: 0, published: 0, drafts: 1 }, late_penalty: null }),
       'POST /app/classes/k/assignments': (init) => {
         // With a zone (M7-T09): the due date read in it.
         if (zone) a = { ...a, closes_at: wallToInstant((JSON.parse(String(init!.body)) as { closes_at: string }).closes_at, zone) }

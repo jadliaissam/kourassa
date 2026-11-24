@@ -10,6 +10,46 @@ import type { AttachedRubric, RubricScores } from './rubrics-api'
 
 export type AssignmentState = 'draft' | 'open'
 
+/** The list's figures for one assignment over the class's active students (UX9-T01s; docs/specs/assignments.md). */
+export interface AssignmentStats {
+  students: number
+  submitted: number
+  /** Of the submitted, saved last past the student's deadline. */
+  late: number
+  graded: number
+  to_grade: number
+  not_submitted: number
+  not_submitted_expired: number
+  extensions: number
+  /** The provisional average of the graded submissions in the assignment's points; null: none. */
+  average: number | null
+  averaged: number
+}
+
+/** The list's filters (UX9-T01s). */
+export interface AssignmentCounts {
+  all: number
+  to_grade: number
+  open: number
+  past_due: number
+  published: number
+  drafts: number
+}
+
+/** The class's late-penalty rule; null: none. */
+export interface LatePenalty {
+  unit: 'points' | 'percent'
+  amount: number
+  period: 'hour' | 'day'
+  cap: number
+}
+
+export interface AssignmentList {
+  assignments: AssignmentSummary[]
+  counts: AssignmentCounts
+  late_penalty: LatePenalty | null
+}
+
 export interface AssignmentSummary {
   id: string
   title: string
@@ -21,6 +61,7 @@ export interface AssignmentSummary {
   published_at: string | null
   submissions: number
   updated_at: string
+  stats?: AssignmentStats
 }
 
 export interface Assignment extends AssignmentSummary {
@@ -109,7 +150,7 @@ export const assignmentKey = (classId: string, id: string) => ['classes', 'assig
 export const assignmentsQuery = (classId: string) =>
   queryOptions({
     queryKey: assignmentsKey(classId),
-    queryFn: async ({ signal }) => (await api.get<{ assignments: AssignmentSummary[] }>(root(classId), { signal })).assignments,
+    queryFn: ({ signal }) => api.get<AssignmentList>(root(classId), { signal }),
   })
 
 export const assignmentQuery = (classId: string, id: string) =>

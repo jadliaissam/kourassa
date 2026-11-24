@@ -4702,5 +4702,48 @@
   "qres.excuseTitle": "Dispenser {name} ?",
   "qres.excuseDesc": "Ce quiz ne compte plus dans la moyenne de cet étudiant.",
   "qres.excused": "{name} : dispense enregistrée.",
-  "qres.unexcused": "{name} : dispense annulée."
+  "qres.unexcused": "{name} : dispense annulée.",
+  "alist.summary": {
+    "one": "{count} devoir",
+    "other": "{count} devoirs"
+  },
+  "alist.submissionsTotal": {
+    "one": "{count} rendu",
+    "other": "{count} rendus"
+  },
+  "alist.toGradeTotal": "{count} à noter",
+  "alist.rubrics": "Mes grilles",
+  "alist.quickTitle": "Création rapide",
+  "alist.filter.label": "Filtrer les devoirs",
+  "alist.filter.all": "Tous",
+  "alist.filter.toGrade": "À noter",
+  "alist.filter.open": "Ouverts",
+  "alist.filter.pastDue": "Date passée",
+  "alist.filter.published": "Notes publiées",
+  "alist.state.pastDue": "Date passée",
+  "alist.published": "Notes publiées",
+  "alist.pointsLine": "{points} pts",
+  "alist.pointsCategory": "{points} pts · {category}",
+  "alist.visibleSince": "Visible depuis le {date}",
+  "alist.progressLabel": "Rendus et notes",
+  "alist.progressValue": "{submitted} sur {total} rendus, {graded} notés",
+  "alist.submittedOf": "/ {total} rendus",
+  "alist.toGrade": {
+    "one": "{count} à noter",
+    "other": "{count} à noter"
+  },
+  "alist.noGrade": "Aucune note",
+  "alist.average": "Moyenne",
+  "alist.averageShort": "moy. {value}",
+  "alist.late": {
+    "one": "{count} en retard",
+    "other": "{count} en retard"
+  },
+  "alist.noMatch": "Aucun devoir dans ce filtre.",
+  "alist.clear": "Voir tous les devoirs",
+  "alist.retry": "Réessayer",
+  "alist.readOnly": "Lecture seule : les devoirs ne peuvent pas être créés.",
+  "alist.listLabel": "Devoirs de la classe",
+  "alist.phone.submitted": "{submitted} / {total} rendus",
+  "alist.newFloating": "Nouveau devoir"
 }
