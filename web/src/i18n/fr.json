@@ -4464,5 +4464,65 @@
   "aiDrafts.check.guidance.warn": "Notes pour la correction absentes",
   "aiDrafts.check.blank_numbers.ok": "Réponses des trous cohérentes",
   "aiDrafts.check.blank_numbers.warn": "Une réponse de trou est un simple numéro : à corriger",
-  "aiDrafts.acceptReadyCap": "{max} à la fois : les autres restent à revoir."
+  "aiDrafts.acceptReadyCap": "{max} à la fois : les autres restent à revoir.",
+  "qlist.actionsOf": "Actions du quiz « {title} »",
+  "qlist.average": "Moyenne",
+  "qlist.clear": "Effacer les filtres",
+  "qlist.continue": "Continuer",
+  "qlist.count": {
+    "one": "{count} quiz",
+    "other": "{count} quiz"
+  },
+  "qlist.drafts": {
+    "one": "{count} brouillon",
+    "other": "{count} brouillons"
+  },
+  "qlist.filter.all": "Tous",
+  "qlist.filter.closed": "Fermés",
+  "qlist.filter.draft": "Brouillons",
+  "qlist.filter.label": "Filtrer les quiz par état",
+  "qlist.filter.open": "Ouverts",
+  "qlist.filter.scheduled": "Programmés",
+  "qlist.kpi.average": "Moyenne de la classe",
+  "qlist.kpi.averageNote": "tous quiz confondus",
+  "qlist.kpi.label": "Indicateurs des quiz",
+  "qlist.kpi.next": "Prochain quiz",
+  "qlist.kpi.nextNone": "aucun quiz programmé",
+  "qlist.kpi.participation": "Participation moyenne",
+  "qlist.kpi.participationNone": "aucun quiz fermé",
+  "qlist.kpi.participationNote": {
+    "one": "sur le quiz fermé",
+    "other": "sur les {count} quiz fermés"
+  },
+  "qlist.kpi.toGrade": "À corriger",
+  "qlist.kpi.toGradeNote": "réponses de rédaction",
+  "qlist.listLabel": "Quiz de la classe",
+  "qlist.minutes": "{count} min",
+  "qlist.noLimit": "sans limite",
+  "qlist.noMatch": "Aucun quiz ne correspond",
+  "qlist.noMatchHint": "Essayez un autre état ou une autre recherche.",
+  "qlist.noOpening": "ouverture non définie",
+  "qlist.notPublished": "Pas encore publié",
+  "qlist.published": "Notes publiées",
+  "qlist.readOnly.archived": "Classe archivée : les quiz sont en lecture seule.",
+  "qlist.readOnly.impersonation": "Session en lecture seule : les quiz ne peuvent pas être modifiés.",
+  "qlist.results": "Résultats",
+  "qlist.retry": "Réessayer",
+  "qlist.search": "Rechercher un quiz",
+  "qlist.searchClear": "Effacer la recherche",
+  "qlist.submittedLabel": "Rendus",
+  "qlist.submittedOf": "/ {total} rendus",
+  "qlist.submittedValue": "{submitted} sur {total} rendus",
+  "qlist.toGradeCount": {
+    "one": "{count} réponse à corriger",
+    "other": "{count} réponses à corriger"
+  },
+  "qlist.unpublished": "Notes non publiées",
+  "qlist.noOpeningPhone": "Ouverture non définie",
+  "qlist.phone.average": "moy. {value}",
+  "qlist.phone.submitted": "{submitted} / {total} rendus",
+  "qlist.phone.toGrade": {
+    "one": "{count} à corriger",
+    "other": "{count} à corriger"
+  }
 }

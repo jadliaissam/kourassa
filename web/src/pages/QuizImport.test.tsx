@@ -2,10 +2,14 @@ import { fireEvent, screen, waitFor } from '@testing-library/react'
 import type { Account } from '../auth/session'
 import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
+import { stubDesktopViewport } from '../test/viewport'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import type { QuizSummary } from '../workspace/quizzes-api'
 
 // Quiz import between classes (M3-T12): the Quizzes tab's dialog.
+
+// The import button is for the desktop layout.
+stubDesktopViewport()
 
 const PROF: Account = { ...PROFESSOR, active_org_id: 'org-a' }
 const cls = (id: string, title: string, course: string, archived: string | null = null) => ({

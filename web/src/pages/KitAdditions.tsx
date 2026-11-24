@@ -261,6 +261,7 @@ function Stats({ p }: { p: string }) {
       <StatCard testId={`${p}-to-grade`} label="Copies à corriger" value="12" note="Devoir 3 · Tri par tas" />
       <StatCard testId={`${p}-quiz`} label="Moyenne dernier quiz" value="13,4" unit="/20" note="Quiz 4 · 41 / 48 rendus" />
       <StatCard testId={`${p}-under`} label="Sous 10" value="12" tone="danger" note="étudiants" />
+      <StatCard testId={`${p}-todo`} label="À corriger" value="6" tone="todo" note="réponses de rédaction" />
     </StatGrid>
   )
 }

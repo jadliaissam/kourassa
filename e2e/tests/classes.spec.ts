@@ -86,6 +86,7 @@ test('a professor creates a class, edits it, regenerates its join code and runs 
   // empty; with its questions, a window and a category it is published.
   await prof.getByTestId('class-tabs-tab-quizzes').click()
   await expect(prof.getByTestId('quizzes-empty')).toBeVisible()
+  await prof.getByTestId('quizzes-new-open').click()
   await prof.getByTestId('quizzes-new-title').fill('Quiz 1 : tris')
   await prof.getByTestId('quizzes-new-submit').click()
   await expect(prof.getByTestId('quiz-state')).toHaveText('Brouillon')
