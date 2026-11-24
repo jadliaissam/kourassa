@@ -63,11 +63,13 @@ type Service struct {
 	pub Publisher
 	// drafts holds the running drafting signals (UX10-T01s).
 	drafts *drafts
+	// rooms holds each live lab's latest room message (UX10-T02s).
+	rooms *rooms
 }
 
 // New returns a Service.
 func New(pool *pgxpool.Pool) *Service {
-	return &Service{pool: pool, now: time.Now, drafts: newDrafts()}
+	return &Service{pool: pool, now: time.Now, drafts: newDrafts(), rooms: newRooms()}
 }
 
 // WithFiles sets the files service the lab files are checked with (M4-T01b).
@@ -93,6 +95,13 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("PUT "+base+"/{lid}/exercises/{eid}", authz.Professor, s.run(authz.Update, s.updateExercise))
 	reg.Handle("DELETE "+base+"/{lid}/exercises/{eid}", authz.Professor, s.run(authz.Delete, s.deleteExercise))
 	reg.Handle("POST "+base+"/{lid}/exercises/{eid}/release", authz.Professor, s.run(authz.Update, s.releaseExercise))
+	// Live lab tools (UX10-T02s).
+	reg.Handle("PUT "+base+"/{lid}/auto-release", authz.Professor, s.run(authz.Update, s.setAutoRelease))
+	reg.Handle("GET "+base+"/{lid}/room", authz.Professor, s.run(authz.Read, s.room))
+	reg.Handle("GET "+base+"/{lid}/projection", authz.Professor, s.run(authz.Read, s.projection))
+	reg.Handle("POST "+base+"/{lid}/message", authz.Professor, s.run(authz.Update, s.sendMessage))
+	reg.Handle("POST "+base+"/{lid}/help/{hid}/take", authz.Professor, s.run(authz.Update, s.helpAction(true)))
+	reg.Handle("POST "+base+"/{lid}/help/{hid}/close", authz.Professor, s.run(authz.Update, s.helpAction(false)))
 	// A student's reopen (M4-T06).
 	reg.Handle("PUT "+base+"/{lid}/extensions/{memberId}", authz.Professor, s.run(authz.Update, s.setExtension))
 	reg.Handle("DELETE "+base+"/{lid}/extensions/{memberId}", authz.Professor, s.run(authz.Update, s.setExtension))
@@ -176,6 +185,8 @@ type Lab struct {
 	Items     []Exercise `json:"exercises_list"`
 	// Grade: the lab's gradebook column (M4-T07); null: not graded.
 	Grade *Grade `json:"grade"`
+	// AutoReleasePercent is a live lab's threshold (UX10-T02s); null: off.
+	AutoReleasePercent *int16 `json:"auto_release_percent"`
 }
 
 func pathID(r *http.Request, name string) (uuid.UUID, error) {
@@ -289,6 +300,8 @@ func (s *Service) load(ctx context.Context, q *dbq.Queries, c dbq.Class, id uuid
 		CreatedAt: x.CreatedAt,
 		Files:     materials,
 		Items:     items,
+
+		AutoReleasePercent: x.AutoReleasePercent,
 	}
 	if x.GradeColumnID != nil {
 		lab.Grade = &Grade{ColumnID: *x.GradeColumnID, CategoryID: x.GradeCategoryID, PublishedAt: x.GradePublishedAt}
@@ -584,6 +597,12 @@ func (s *Service) transition(to string) handler {
 			}
 			if err := audit.Org(ctx, q, a, c.OrgID, action, "lab", x.ID, nil); err != nil {
 				return err
+			}
+			// Its pending help requests close with it (UX10-T02s).
+			if to == Closed {
+				if err := CloseLabsHelp(ctx, q, c.OrgID, []uuid.UUID{x.ID}); err != nil {
+					return err
+				}
 			}
 			// Opened: its students are told when they see it now (a normal
 			// lab past its opening date or with none, a live lab whose

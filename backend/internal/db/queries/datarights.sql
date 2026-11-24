@@ -363,3 +363,17 @@ JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
 WHERE m.org_id = @org_id AND m.account_id = @account_id
 ORDER BY c.title, c.id, a.closes_at, a.id, r.rev, f.name, n.page, n.y, n.x, n.id
 LIMIT @lim;
+
+-- The student's help requests in live labs (UX10-T02s): the exercise
+-- numbered by its place in the lab (0: none named).
+-- name: ExportLabHelp :many
+SELECT c.title AS class_title, l.title AS lab_title, coalesce(e.position + 1, 0)::integer AS exercise, h.note, h.state, h.closed_reason,
+       h.created_at, h.taken_at, h.closed_at
+FROM class_members m
+JOIN lab_help_requests h ON h.member_id = m.id AND h.org_id = m.org_id
+JOIN labs l ON l.id = h.lab_id AND l.org_id = h.org_id
+JOIN classes c ON c.id = h.class_id AND c.org_id = h.org_id
+LEFT JOIN lab_exercises e ON e.id = h.exercise_id AND e.org_id = h.org_id
+WHERE m.org_id = @org_id AND m.account_id = @account_id
+ORDER BY c.title, c.id, l.created_at, l.id, h.created_at, h.id
+LIMIT @lim;

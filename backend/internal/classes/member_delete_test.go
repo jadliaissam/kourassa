@@ -88,6 +88,9 @@ func TestMemberDeleteCoversEveryReference(t *testing.T) {
 
 		// PDF annotations (UX9-T04s): with their revision's file.
 		"assignment_revision_files>assignment_annotations.file_id+revision_id": cascade, // UX9-T04s
+
+		// Help requests (UX10-T02s): with the membership.
+		"class_members>lab_help_requests.member_id": cascade,
 	}
 	type fk struct{ child, cols, del string }
 	refs := func(parent string) []fk {

@@ -226,6 +226,7 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		"grade_overrides.member_id": followsMembership, "grades.member_id": followsMembership,
 		"item_progress.member_id": followsMembership, "lab_extensions.member_id": followsMembership,
 		"lab_submissions.member_id": followsMembership, "member_groups.member_id": followsMembership,
+		"lab_help_requests.member_id": followsMembership, // UX10-T02s
 		"member_notes.member_id": followsMembership, "participation_marks.member_id": followsMembership,
 		"member_badges.member_id":       followsMembership, // M11-T02a; the opt-in is a column of the membership
 		"member_flag_snoozes.member_id": followsMembership, // M11-T03a
@@ -246,7 +247,7 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		"ai_question_drafts.owner_id": notStudent, "ai_requests.owner_id": notStudent, "ai_suggestions.owner_id": notStudent,
 		"announcements.author_id": notStudent, "answer_grades.graded_by": notStudent,
 		"assessment_extensions.updated_by": notStudent, "assignment_extensions.granted_by": notStudent,
-		"assignment_feedback.updated_by": notStudent, "attendance_records.corrected_by": notStudent, "assignment_annotations.author_id": notStudent,
+		"assignment_feedback.updated_by": notStudent, "attendance_records.corrected_by": notStudent, "assignment_annotations.author_id": notStudent, "lab_help_requests.taken_by": notStudent,
 		"attendance_sessions.closed_by": notStudent, "attendance_sessions.created_by": notStudent,
 		"chat_reports.handled_by": notStudent, "chat_pins.pinned_by": notStudent, "chat_answers.marked_by": notStudent, "class_section_release.updated_by": notStudent, "class_engagement.updated_by": notStudent,
 		"class_risk.updated_by": notStudent, "member_flag_snoozes.snoozed_by": notStudent,

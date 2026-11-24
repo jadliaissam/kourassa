@@ -1211,6 +1211,69 @@ func (q *Queries) ExportLabAnswers(ctx context.Context, arg ExportLabAnswersPara
 	return items, nil
 }
 
+const exportLabHelp = `-- name: ExportLabHelp :many
+SELECT c.title AS class_title, l.title AS lab_title, coalesce(e.position + 1, 0)::integer AS exercise, h.note, h.state, h.closed_reason,
+       h.created_at, h.taken_at, h.closed_at
+FROM class_members m
+JOIN lab_help_requests h ON h.member_id = m.id AND h.org_id = m.org_id
+JOIN labs l ON l.id = h.lab_id AND l.org_id = h.org_id
+JOIN classes c ON c.id = h.class_id AND c.org_id = h.org_id
+LEFT JOIN lab_exercises e ON e.id = h.exercise_id AND e.org_id = h.org_id
+WHERE m.org_id = $1 AND m.account_id = $2
+ORDER BY c.title, c.id, l.created_at, l.id, h.created_at, h.id
+LIMIT $3
+`
+
+type ExportLabHelpParams struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	Lim       int32
+}
+
+type ExportLabHelpRow struct {
+	ClassTitle   string
+	LabTitle     string
+	Exercise     int32
+	Note         string
+	State        string
+	ClosedReason *string
+	CreatedAt    time.Time
+	TakenAt      *time.Time
+	ClosedAt     *time.Time
+}
+
+// The student's help requests in live labs (UX10-T02s): the exercise
+// numbered by its place in the lab (0: none named).
+func (q *Queries) ExportLabHelp(ctx context.Context, arg ExportLabHelpParams) ([]ExportLabHelpRow, error) {
+	rows, err := q.db.Query(ctx, exportLabHelp, arg.OrgID, arg.AccountID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExportLabHelpRow
+	for rows.Next() {
+		var i ExportLabHelpRow
+		if err := rows.Scan(
+			&i.ClassTitle,
+			&i.LabTitle,
+			&i.Exercise,
+			&i.Note,
+			&i.State,
+			&i.ClosedReason,
+			&i.CreatedAt,
+			&i.TakenAt,
+			&i.ClosedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const exportLabReopens = `-- name: ExportLabReopens :many
 SELECT c.title AS class_title, l.title AS lab_title, x.until, x.updated_at
 FROM lab_extensions x

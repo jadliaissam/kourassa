@@ -66,7 +66,8 @@ func TestStudentExport(t *testing.T) {
 		member  any
 		text    string
 		comment string
-	}{{aminaID, "=SELECT 1", "Revoir la jointure"}, {badrID, "BADR-LAB", "BADR-FEEDBACK"}} {
+		help    string
+	}{{aminaID, "=SELECT 1", "Revoir la jointure", "=Aide"}, {badrID, "BADR-LAB", "BADR-FEEDBACK", "BADR-HELP"}} {
 		if _, err := f.owner.Exec(ctx, `WITH l AS (INSERT INTO labs (id, org_id, class_id, kind, title, state) VALUES (gen_random_uuid(), $1, $2, 'normal', 'TP Jointures', 'open') RETURNING id),
 		      e AS (INSERT INTO lab_exercises (id, org_id, class_id, lab_id, position, title) SELECT gen_random_uuid(), $1, $2, l.id, 1, 'Jointure' FROM l RETURNING id, lab_id),
 		      s AS (INSERT INTO lab_submissions (id, org_id, class_id, lab_id, exercise_id, member_id, rev, text_md) SELECT gen_random_uuid(), $1, $2, e.lab_id, e.id, $3, 2, $4 FROM e RETURNING id, lab_id),
@@ -75,9 +76,11 @@ func TestStudentExport(t *testing.T) {
 		      fl AS (INSERT INTO files (id, owner_kind, org_id, owner_id, purpose, object_key, name, mime, size, uploaded_at)
 		             SELECT gen_random_uuid(), 'org', $1, m.account_id, 'lab_submission', 'orgs/x/' || gen_random_uuid()::text, 'capture.png', 'image/png', 10, now() FROM class_members m WHERE m.id = $3 RETURNING id),
 		      rf AS (INSERT INTO lab_revision_files (revision_id, file_id, org_id, class_id, position) SELECT r2.id, fl.id, $1, $2, 0 FROM r2, fl),
+		      h AS (INSERT INTO lab_help_requests (id, org_id, class_id, lab_id, member_id, exercise_id, note, state, taken_by, taken_at, closed_at, closed_reason)
+		            SELECT gen_random_uuid(), $1, $2, e.lab_id, $3, e.id, $6, 'closed', '00000000-0000-0000-0000-0000000000aa', '2030-01-02T09:55:00Z', '2030-01-02T10:00:00Z', 'resolved' FROM e),
 		      x AS (INSERT INTO lab_extensions (lab_id, member_id, org_id, class_id, until, granted_by) SELECT s.lab_id, $3, $1, $2, '2030-01-01T10:00:00Z', gen_random_uuid() FROM s)
 		  INSERT INTO lab_feedback (submission_id, org_id, class_id, status, comment, rev, given_by) SELECT s.id, $1, $2, 'redo', $5, 2, gen_random_uuid() FROM s`,
-			w.A.Org.ID, class, x.member, x.text, x.comment); err != nil {
+			w.A.Org.ID, class, x.member, x.text, x.comment, x.help); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -109,7 +112,7 @@ func TestStudentExport(t *testing.T) {
 		files[zf.Name] = string(b)
 		all.Write(b)
 	}
-	for _, name := range []string{"README.txt", "data.json", "account.csv", "classes.csv", "attendance.csv", "justifications.csv", "attempts.csv", "answers.csv", "grades.csv", "lab_answers.csv", "lab_reopens.csv"} {
+	for _, name := range []string{"README.txt", "data.json", "account.csv", "classes.csv", "attendance.csv", "justifications.csv", "attempts.csv", "answers.csv", "grades.csv", "lab_answers.csv", "lab_reopens.csv", "lab_help_requests.csv"} {
 		if _, ok := files[name]; !ok {
 			t.Errorf("missing %s (have %v)", name, len(files))
 		}
@@ -162,6 +165,14 @@ func TestStudentExport(t *testing.T) {
 	if len(e.LabReopens) != 1 || e.LabReopens[0].Lab != "TP Jointures" || e.LabReopens[0].Until.Year() != 2030 {
 		t.Errorf("lab reopens: %+v", e.LabReopens)
 	}
+	// Her help request (UX10-T02s): the exercise by its place, the note
+	// neutralized in the CSV.
+	if len(e.LabHelp) != 1 || e.LabHelp[0].Exercise != 2 || e.LabHelp[0].Note != "=Aide" || e.LabHelp[0].State != "closed" ||
+		e.LabHelp[0].TakenAt == nil || e.LabHelp[0].ClosedReason == nil || *e.LabHelp[0].ClosedReason != "resolved" || e.LabHelp[0].ClosedAt == nil ||
+		!strings.Contains(files["lab_help_requests.csv"], "TP Jointures,2,'=Aide,closed,resolved,") ||
+		strings.Contains(all.String(), "00000000-0000-0000-0000-0000000000aa") {
+		t.Errorf("lab help: %+v %q", e.LabHelp, files["lab_help_requests.csv"])
+	}
 	if !strings.Contains(files["lab_answers.csv"], ",2,Jointure,2,'=SELECT 1,capture.png,") || !strings.Contains(files["lab_answers.csv"], ",redo,Revoir la jointure") ||
 		!strings.Contains(files["lab_reopens.csv"], "TP Jointures,2030-01-01T10:00:00Z") {
 		t.Errorf("lab csv: %q %q", files["lab_answers.csv"], files["lab_reopens.csv"])
@@ -203,7 +214,7 @@ func TestStudentExport(t *testing.T) {
 		t.Error("participation.csv is in the export")
 	}
 	for _, leak := range []string{"PRIVATE-NOTE", "LEGACY-NOTE", "Bonne réponse", "Badr-Secret", "BADR-MARK", "BADR-ANSWER", "BADR-REASON",
-		"OVERRIDE-REASON", "Oral brouillon", "DEVICE-ONE", "BADR-LAB", "BADR-FEEDBACK"} {
+		"OVERRIDE-REASON", "Oral brouillon", "DEVICE-ONE", "BADR-LAB", "BADR-FEEDBACK", "BADR-HELP"} {
 		if strings.Contains(all.String(), leak) {
 			t.Errorf("the export holds %q", leak)
 		}

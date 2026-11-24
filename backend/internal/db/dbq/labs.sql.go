@@ -90,6 +90,45 @@ func (q *Queries) AddRevisionFile(ctx context.Context, arg AddRevisionFileParams
 	return err
 }
 
+const autoReleaseCount = `-- name: AutoReleaseCount :one
+SELECT count(*)::integer AS room,
+       (count(*) FILTER (WHERE EXISTS (
+         SELECT 1 FROM lab_submissions s WHERE s.exercise_id = $1::uuid AND s.member_id = m.id AND s.org_id = m.org_id)))::integer AS answered
+FROM labs l
+JOIN attendance_sessions x ON x.id = l.session_id AND x.org_id = l.org_id
+JOIN attendance_records r ON r.session_id = x.id AND r.org_id = x.org_id AND r.status IN ('present', 'late')
+JOIN class_members m ON m.id = r.member_id AND m.org_id = r.org_id AND m.class_id = l.class_id AND m.status = 'active'
+WHERE l.id = $2 AND l.class_id = $3 AND l.org_id = $4
+  AND (x.group_id IS NULL OR EXISTS (
+    SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = x.group_id))
+`
+
+type AutoReleaseCountParams struct {
+	ExerciseID uuid.UUID
+	LabID      uuid.UUID
+	ClassID    uuid.UUID
+	OrgID      uuid.UUID
+}
+
+type AutoReleaseCountRow struct {
+	Room     int32
+	Answered int32
+}
+
+// The room (the grid's rows present or late in the live lab's session) and
+// those of it with an answer to the exercise: the auto-release's count.
+func (q *Queries) AutoReleaseCount(ctx context.Context, arg AutoReleaseCountParams) (AutoReleaseCountRow, error) {
+	row := q.db.QueryRow(ctx, autoReleaseCount,
+		arg.ExerciseID,
+		arg.LabID,
+		arg.ClassID,
+		arg.OrgID,
+	)
+	var i AutoReleaseCountRow
+	err := row.Scan(&i.Room, &i.Answered)
+	return i, err
+}
+
 const claimLabOpening = `-- name: ClaimLabOpening :execrows
 UPDATE labs l SET opened_notified_at = $1::timestamptz
 WHERE l.id = $2 AND l.org_id = $3 AND l.state = 'open' AND l.opened_notified_at IS NULL
@@ -136,6 +175,22 @@ func (q *Queries) CloseDueLab(ctx context.Context, arg CloseDueLabParams) (int64
 	return result.RowsAffected(), nil
 }
 
+const closeHelp = `-- name: CloseHelp :exec
+UPDATE lab_help_requests SET state = 'closed', closed_at = now(), closed_reason = $1::text
+WHERE id = $2 AND org_id = $3 AND state <> 'closed'
+`
+
+type CloseHelpParams struct {
+	Reason string
+	ID     uuid.UUID
+	OrgID  uuid.UUID
+}
+
+func (q *Queries) CloseHelp(ctx context.Context, arg CloseHelpParams) error {
+	_, err := q.db.Exec(ctx, closeHelp, arg.Reason, arg.ID, arg.OrgID)
+	return err
+}
+
 const closeLabExerciseGap = `-- name: CloseLabExerciseGap :exec
 UPDATE lab_exercises e SET position = x.n
 FROM (SELECT i.id, (row_number() OVER (ORDER BY i.position, i.id) - 1)::integer AS n FROM lab_exercises i WHERE i.lab_id = $1 AND i.org_id = $2) x
@@ -151,6 +206,50 @@ type CloseLabExerciseGapParams struct {
 func (q *Queries) CloseLabExerciseGap(ctx context.Context, arg CloseLabExerciseGapParams) error {
 	_, err := q.db.Exec(ctx, closeLabExerciseGap, arg.LabID, arg.OrgID)
 	return err
+}
+
+const closeLabsHelp = `-- name: CloseLabsHelp :many
+UPDATE lab_help_requests SET state = 'closed', closed_at = now(), closed_reason = 'lab_closed'
+WHERE lab_id = ANY ($1::uuid[]) AND org_id = $2 AND state IN ('open', 'taken')
+RETURNING id, lab_id, member_id, exercise_id
+`
+
+type CloseLabsHelpParams struct {
+	LabIds []uuid.UUID
+	OrgID  uuid.UUID
+}
+
+type CloseLabsHelpRow struct {
+	ID         uuid.UUID
+	LabID      uuid.UUID
+	MemberID   uuid.UUID
+	ExerciseID *uuid.UUID
+}
+
+// A lab's close closes its pending requests, in its transaction.
+func (q *Queries) CloseLabsHelp(ctx context.Context, arg CloseLabsHelpParams) ([]CloseLabsHelpRow, error) {
+	rows, err := q.db.Query(ctx, closeLabsHelp, arg.LabIds, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CloseLabsHelpRow
+	for rows.Next() {
+		var i CloseLabsHelpRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.LabID,
+			&i.MemberID,
+			&i.ExerciseID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const closeSessionLabs = `-- name: CloseSessionLabs :many
@@ -231,6 +330,40 @@ func (q *Queries) CountLabs(ctx context.Context, arg CountLabsParams) (int32, er
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const createHelp = `-- name: CreateHelp :execrows
+INSERT INTO lab_help_requests (id, org_id, class_id, lab_id, member_id, exercise_id, note)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (lab_id, member_id) WHERE state IN ('open', 'taken') DO NOTHING
+`
+
+type CreateHelpParams struct {
+	ID         uuid.UUID
+	OrgID      uuid.UUID
+	ClassID    uuid.UUID
+	LabID      uuid.UUID
+	MemberID   uuid.UUID
+	ExerciseID *uuid.UUID
+	Note       string
+}
+
+// A first help request; 0 rows: the student has a pending one (the
+// partial unique index decides between two at once).
+func (q *Queries) CreateHelp(ctx context.Context, arg CreateHelpParams) (int64, error) {
+	result, err := q.db.Exec(ctx, createHelp,
+		arg.ID,
+		arg.OrgID,
+		arg.ClassID,
+		arg.LabID,
+		arg.MemberID,
+		arg.ExerciseID,
+		arg.Note,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const createLab = `-- name: CreateLab :exec
@@ -539,7 +672,7 @@ const getLab = `-- name: GetLab :one
 SELECT l.id, l.class_id, l.org_id, l.kind, l.title, l.body_md, l.state, l.session_id, l.opens_at, l.closes_at, l.created_at, l.updated_at,
        s.status AS session_status, coalesce(s.opened_at, s.planned_for) AS session_at,
        a.id AS grade_column_id, a.category_id AS grade_category_id, a.grades_published_at AS grade_published_at,
-       l.opened_notified_at
+       l.opened_notified_at, l.auto_release_percent
 FROM labs l
 LEFT JOIN attendance_sessions s ON s.id = l.session_id AND s.org_id = l.org_id
 LEFT JOIN assessments a ON a.lab_id = l.id AND a.org_id = l.org_id
@@ -553,24 +686,25 @@ type GetLabParams struct {
 }
 
 type GetLabRow struct {
-	ID               uuid.UUID
-	ClassID          uuid.UUID
-	OrgID            uuid.UUID
-	Kind             string
-	Title            string
-	BodyMd           string
-	State            string
-	SessionID        *uuid.UUID
-	OpensAt          *time.Time
-	ClosesAt         *time.Time
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
-	SessionStatus    *string
-	SessionAt        *time.Time
-	GradeColumnID    *uuid.UUID
-	GradeCategoryID  *uuid.UUID
-	GradePublishedAt *time.Time
-	OpenedNotifiedAt *time.Time
+	ID                 uuid.UUID
+	ClassID            uuid.UUID
+	OrgID              uuid.UUID
+	Kind               string
+	Title              string
+	BodyMd             string
+	State              string
+	SessionID          *uuid.UUID
+	OpensAt            *time.Time
+	ClosesAt           *time.Time
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+	SessionStatus      *string
+	SessionAt          *time.Time
+	GradeColumnID      *uuid.UUID
+	GradeCategoryID    *uuid.UUID
+	GradePublishedAt   *time.Time
+	OpenedNotifiedAt   *time.Time
+	AutoReleasePercent *int16
 }
 
 // With its gradebook column (M4-T07), if it is graded.
@@ -596,6 +730,7 @@ func (q *Queries) GetLab(ctx context.Context, arg GetLabParams) (GetLabRow, erro
 		&i.GradeCategoryID,
 		&i.GradePublishedAt,
 		&i.OpenedNotifiedAt,
+		&i.AutoReleasePercent,
 	)
 	return i, err
 }
@@ -1043,6 +1178,64 @@ func (q *Queries) LabHeldFiles(ctx context.Context, arg LabHeldFilesParams) ([]u
 	return items, nil
 }
 
+const labHelpQueue = `-- name: LabHelpQueue :many
+SELECT h.id, h.member_id, acc.display_name AS name, h.exercise_id, h.note, h.state, h.taken_by, h.taken_at, h.created_at
+FROM lab_help_requests h
+JOIN class_members m ON m.id = h.member_id AND m.org_id = h.org_id
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+WHERE h.lab_id = $1 AND h.org_id = $2 AND h.state IN ('open', 'taken')
+ORDER BY h.created_at, h.id
+LIMIT 500
+`
+
+type LabHelpQueueParams struct {
+	LabID uuid.UUID
+	OrgID uuid.UUID
+}
+
+type LabHelpQueueRow struct {
+	ID         uuid.UUID
+	MemberID   uuid.UUID
+	Name       string
+	ExerciseID *uuid.UUID
+	Note       string
+	State      string
+	TakenBy    *uuid.UUID
+	TakenAt    *time.Time
+	CreatedAt  time.Time
+}
+
+// The professor's queue: the pending requests, oldest first.
+func (q *Queries) LabHelpQueue(ctx context.Context, arg LabHelpQueueParams) ([]LabHelpQueueRow, error) {
+	rows, err := q.db.Query(ctx, labHelpQueue, arg.LabID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LabHelpQueueRow
+	for rows.Next() {
+		var i LabHelpQueueRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.MemberID,
+			&i.Name,
+			&i.ExerciseID,
+			&i.Note,
+			&i.State,
+			&i.TakenBy,
+			&i.TakenAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const labListProgress = `-- name: LabListProgress :many
 WITH ls AS (
   SELECT l.id, l.kind, s.group_id
@@ -1167,6 +1360,67 @@ func (q *Queries) LabNotice(ctx context.Context, arg LabNoticeParams) (LabNotice
 	return i, err
 }
 
+const labRoomStudents = `-- name: LabRoomStudents :many
+SELECT m.id AS member_id, coalesce(r.checked_in_at, r.created_at)::timestamptz AS started_at,
+       coalesce((SELECT max(s.updated_at) FROM lab_submissions s WHERE s.lab_id = l.id AND s.member_id = m.id AND s.org_id = l.org_id), 'epoch')::timestamptz AS last_save,
+       coalesce((SELECT max(h.created_at) FROM lab_help_requests h WHERE h.lab_id = l.id AND h.member_id = m.id AND h.org_id = l.org_id), 'epoch')::timestamptz AS last_help,
+       (SELECT count(*) FROM lab_submissions s JOIN lab_exercises e ON e.id = s.exercise_id AND e.org_id = s.org_id
+        WHERE s.lab_id = l.id AND s.member_id = m.id AND s.org_id = l.org_id AND e.released_at IS NOT NULL)::integer AS answered
+FROM labs l
+JOIN attendance_sessions x ON x.id = l.session_id AND x.org_id = l.org_id
+JOIN attendance_records r ON r.session_id = x.id AND r.org_id = x.org_id AND r.status IN ('present', 'late')
+JOIN class_members m ON m.id = r.member_id AND m.org_id = r.org_id AND m.class_id = l.class_id AND m.status = 'active'
+WHERE l.id = $1 AND l.class_id = $2 AND l.org_id = $3
+  AND (x.group_id IS NULL OR EXISTS (
+    SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = x.group_id))
+ORDER BY m.id
+LIMIT 2000
+`
+
+type LabRoomStudentsParams struct {
+	LabID   uuid.UUID
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type LabRoomStudentsRow struct {
+	MemberID  uuid.UUID
+	StartedAt time.Time
+	LastSave  time.Time
+	LastHelp  time.Time
+	Answered  int32
+}
+
+// The room's students with what inactivity rests on: their start (check-in,
+// or the record's creation for a manual mark), their last save and last
+// help request in the lab ('epoch': none) and their answers to released
+// exercises.
+func (q *Queries) LabRoomStudents(ctx context.Context, arg LabRoomStudentsParams) ([]LabRoomStudentsRow, error) {
+	rows, err := q.db.Query(ctx, labRoomStudents, arg.LabID, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LabRoomStudentsRow
+	for rows.Next() {
+		var i LabRoomStudentsRow
+		if err := rows.Scan(
+			&i.MemberID,
+			&i.StartedAt,
+			&i.LastSave,
+			&i.LastHelp,
+			&i.Answered,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const labSession = `-- name: LabSession :one
 SELECT status FROM attendance_sessions WHERE id = $1 AND class_id = $2 AND org_id = $3
 `
@@ -1186,7 +1440,7 @@ func (q *Queries) LabSession(ctx context.Context, arg LabSessionParams) (string,
 }
 
 const labStudents = `-- name: LabStudents :many
-SELECT m.id AS member_id, acc.display_name AS name, x.until AS extension_until
+SELECT m.id AS member_id, acc.display_name AS name, x.until AS extension_until, m.account_id
 FROM labs l
 JOIN class_members m ON m.class_id = l.class_id AND m.org_id = l.org_id AND m.status = 'active'
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
@@ -1208,6 +1462,7 @@ type LabStudentsRow struct {
 	MemberID       uuid.UUID
 	Name           string
 	ExtensionUntil *time.Time
+	AccountID      uuid.UUID
 }
 
 // The grid's rows: the class's active students, only the session's group
@@ -1222,7 +1477,12 @@ func (q *Queries) LabStudents(ctx context.Context, arg LabStudentsParams) ([]Lab
 	var items []LabStudentsRow
 	for rows.Next() {
 		var i LabStudentsRow
-		if err := rows.Scan(&i.MemberID, &i.Name, &i.ExtensionUntil); err != nil {
+		if err := rows.Scan(
+			&i.MemberID,
+			&i.Name,
+			&i.ExtensionUntil,
+			&i.AccountID,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1503,6 +1763,54 @@ func (q *Queries) ListLabs(ctx context.Context, arg ListLabsParams) ([]ListLabsR
 	return items, nil
 }
 
+const lockHelp = `-- name: LockHelp :one
+SELECT h.id, h.member_id, h.exercise_id, h.note, h.state, h.taken_by, h.taken_at, h.created_at, m.account_id, acc.display_name AS name
+FROM lab_help_requests h
+JOIN class_members m ON m.id = h.member_id AND m.org_id = h.org_id
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+WHERE h.id = $1 AND h.lab_id = $2 AND h.org_id = $3
+FOR UPDATE OF h
+`
+
+type LockHelpParams struct {
+	ID    uuid.UUID
+	LabID uuid.UUID
+	OrgID uuid.UUID
+}
+
+type LockHelpRow struct {
+	ID         uuid.UUID
+	MemberID   uuid.UUID
+	ExerciseID *uuid.UUID
+	Note       string
+	State      string
+	TakenBy    *uuid.UUID
+	TakenAt    *time.Time
+	CreatedAt  time.Time
+	AccountID  uuid.UUID
+	Name       string
+}
+
+// A request of the lab under its row lock (a take and a close are ordered),
+// with its student's account.
+func (q *Queries) LockHelp(ctx context.Context, arg LockHelpParams) (LockHelpRow, error) {
+	row := q.db.QueryRow(ctx, lockHelp, arg.ID, arg.LabID, arg.OrgID)
+	var i LockHelpRow
+	err := row.Scan(
+		&i.ID,
+		&i.MemberID,
+		&i.ExerciseID,
+		&i.Note,
+		&i.State,
+		&i.TakenBy,
+		&i.TakenAt,
+		&i.CreatedAt,
+		&i.AccountID,
+		&i.Name,
+	)
+	return i, err
+}
+
 const lockImportLabFiles = `-- name: LockImportLabFiles :many
 SELECT id FROM files
 WHERE id = ANY($1::uuid[]) AND org_id = $2
@@ -1677,6 +1985,41 @@ func (q *Queries) LockLabSubmission(ctx context.Context, arg LockLabSubmissionPa
 	return i, err
 }
 
+const lockMyPendingHelp = `-- name: LockMyPendingHelp :one
+SELECT id, exercise_id, note, state, taken_at, created_at FROM lab_help_requests
+WHERE lab_id = $1 AND member_id = $2 AND org_id = $3 AND state IN ('open', 'taken')
+FOR UPDATE
+`
+
+type LockMyPendingHelpParams struct {
+	LabID    uuid.UUID
+	MemberID uuid.UUID
+	OrgID    uuid.UUID
+}
+
+type LockMyPendingHelpRow struct {
+	ID         uuid.UUID
+	ExerciseID *uuid.UUID
+	Note       string
+	State      string
+	TakenAt    *time.Time
+	CreatedAt  time.Time
+}
+
+func (q *Queries) LockMyPendingHelp(ctx context.Context, arg LockMyPendingHelpParams) (LockMyPendingHelpRow, error) {
+	row := q.db.QueryRow(ctx, lockMyPendingHelp, arg.LabID, arg.MemberID, arg.OrgID)
+	var i LockMyPendingHelpRow
+	err := row.Scan(
+		&i.ID,
+		&i.ExerciseID,
+		&i.Note,
+		&i.State,
+		&i.TakenAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const lockSubmission = `-- name: LockSubmission :one
 SELECT id, rev, text_md FROM lab_submissions WHERE exercise_id = $1 AND member_id = $2 AND org_id = $3 FOR UPDATE
 `
@@ -1718,6 +2061,34 @@ func (q *Queries) MyActiveMember(ctx context.Context, arg MyActiveMemberParams) 
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const myHelpHistory = `-- name: MyHelpHistory :one
+SELECT count(*)::integer AS n, coalesce(max(created_at), 'epoch')::timestamptz AS last_at,
+       (count(*) FILTER (WHERE state IN ('open', 'taken')))::integer AS pending
+FROM lab_help_requests
+WHERE lab_id = $1 AND member_id = $2 AND org_id = $3
+`
+
+type MyHelpHistoryParams struct {
+	LabID    uuid.UUID
+	MemberID uuid.UUID
+	OrgID    uuid.UUID
+}
+
+type MyHelpHistoryRow struct {
+	N       int32
+	LastAt  time.Time
+	Pending int32
+}
+
+// The student's requests in the lab: how many, the last one's instant
+// ('epoch': none) and whether one is pending.
+func (q *Queries) MyHelpHistory(ctx context.Context, arg MyHelpHistoryParams) (MyHelpHistoryRow, error) {
+	row := q.db.QueryRow(ctx, myHelpHistory, arg.LabID, arg.MemberID, arg.OrgID)
+	var i MyHelpHistoryRow
+	err := row.Scan(&i.N, &i.LastAt, &i.Pending)
+	return i, err
 }
 
 const myLab = `-- name: MyLab :one
@@ -1874,6 +2245,40 @@ func (q *Queries) MyLabs(ctx context.Context, arg MyLabsParams) ([]MyLabsRow, er
 		return nil, err
 	}
 	return items, nil
+}
+
+const myPendingHelp = `-- name: MyPendingHelp :one
+SELECT id, exercise_id, note, state, taken_at, created_at FROM lab_help_requests
+WHERE lab_id = $1 AND member_id = $2 AND org_id = $3 AND state IN ('open', 'taken')
+`
+
+type MyPendingHelpParams struct {
+	LabID    uuid.UUID
+	MemberID uuid.UUID
+	OrgID    uuid.UUID
+}
+
+type MyPendingHelpRow struct {
+	ID         uuid.UUID
+	ExerciseID *uuid.UUID
+	Note       string
+	State      string
+	TakenAt    *time.Time
+	CreatedAt  time.Time
+}
+
+func (q *Queries) MyPendingHelp(ctx context.Context, arg MyPendingHelpParams) (MyPendingHelpRow, error) {
+	row := q.db.QueryRow(ctx, myPendingHelp, arg.LabID, arg.MemberID, arg.OrgID)
+	var i MyPendingHelpRow
+	err := row.Scan(
+		&i.ID,
+		&i.ExerciseID,
+		&i.Note,
+		&i.State,
+		&i.TakenAt,
+		&i.CreatedAt,
+	)
+	return i, err
 }
 
 const myPresence = `-- name: MyPresence :one
@@ -2144,6 +2549,31 @@ func (q *Queries) SessionLabsToTell(ctx context.Context, arg SessionLabsToTellPa
 		return nil, err
 	}
 	return items, nil
+}
+
+const setAutoRelease = `-- name: SetAutoRelease :exec
+
+UPDATE labs SET auto_release_percent = $1::smallint, updated_at = now()
+WHERE id = $2 AND class_id = $3 AND org_id = $4
+`
+
+type SetAutoReleaseParams struct {
+	Percent *int16
+	ID      uuid.UUID
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+// Live lab tools (UX10-T02s).
+// The threshold (null: off).
+func (q *Queries) SetAutoRelease(ctx context.Context, arg SetAutoReleaseParams) error {
+	_, err := q.db.Exec(ctx, setAutoRelease,
+		arg.Percent,
+		arg.ID,
+		arg.ClassID,
+		arg.OrgID,
+	)
+	return err
 }
 
 const setLabColumnCategory = `-- name: SetLabColumnCategory :execrows
@@ -2427,6 +2857,22 @@ func (q *Queries) SubmissionRevisions(ctx context.Context, arg SubmissionRevisio
 		return nil, err
 	}
 	return items, nil
+}
+
+const takeHelp = `-- name: TakeHelp :exec
+UPDATE lab_help_requests SET state = 'taken', taken_by = $1::uuid, taken_at = now()
+WHERE id = $2 AND org_id = $3 AND state = 'open'
+`
+
+type TakeHelpParams struct {
+	TakenBy uuid.UUID
+	ID      uuid.UUID
+	OrgID   uuid.UUID
+}
+
+func (q *Queries) TakeHelp(ctx context.Context, arg TakeHelpParams) error {
+	_, err := q.db.Exec(ctx, takeHelp, arg.TakenBy, arg.ID, arg.OrgID)
+	return err
 }
 
 const updateLab = `-- name: UpdateLab :exec
