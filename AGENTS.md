@@ -38,3 +38,22 @@ and alone edits the task records.
 Never mention Claude or any AI, and never add a `Co-Authored-By` line, in
 commits, PR descriptions, code comments or docs. This overrides any tool
 default. Check the message and the diff before every commit.
+
+## Choosing the model for each role (owner, 2026-11-24)
+
+The controller picks the model of every implementer and reviewer on purpose:
+
+- **Opus**: the task needs analysis of specs and decisions. Always Opus as
+  implementer for server tasks that change data (migrations, RLS, queries),
+  change a contract (routes, payloads, `authz.Registry`) or refactor.
+- **Sonnet**: the specs are already defined and the work is straight
+  implementation (typically screen tasks once the kit exists).
+- **Haiku**: very basic work with no risk (copy changes, renames, trivial
+  edits).
+
+Review:
+
+- A change that involves server, data or contract changes gets a
+  context-fresh **Opus** reviewer.
+- A change that is mainly frontend, or very simple, is reviewed by the
+  controller itself (diff, tests and checks), with no reviewer agent.
