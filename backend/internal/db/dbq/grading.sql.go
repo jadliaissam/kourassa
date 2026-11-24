@@ -29,7 +29,7 @@ func (q *Queries) AssignmentHasSubmissions(ctx context.Context, arg AssignmentHa
 }
 
 const autoReleaseClass = `-- name: AutoReleaseClass :one
-SELECT id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, ai_notice_enabled, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release FROM classes WHERE id = $1 AND org_id = $2 AND grade_release = 'auto' AND archived_at IS NULL FOR UPDATE
+SELECT id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, ai_notice_enabled, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release, late_penalty_unit, late_penalty_amount, late_penalty_period, late_penalty_cap FROM classes WHERE id = $1 AND org_id = $2 AND grade_release = 'auto' AND archived_at IS NULL FOR UPDATE
 `
 
 type AutoReleaseClassParams struct {
@@ -78,6 +78,10 @@ func (q *Queries) AutoReleaseClass(ctx context.Context, arg AutoReleaseClassPara
 		&i.JoinCodeUses,
 		&i.AttendanceAutoOpen,
 		&i.NotifyOnRelease,
+		&i.LatePenaltyUnit,
+		&i.LatePenaltyAmount,
+		&i.LatePenaltyPeriod,
+		&i.LatePenaltyCap,
 	)
 	return i, err
 }
@@ -1121,7 +1125,11 @@ SELECT greatest(
             WHERE g.assessment_id = $1 AND g.org_id = $2), 0),
   coalesce((SELECT max(o.value) FROM grade_overrides o
             JOIN class_members m ON m.id = o.member_id AND m.org_id = o.org_id AND m.status = 'active'
-            WHERE o.assessment_id = $1 AND o.org_id = $2), 0))::float8 AS value
+            WHERE o.assessment_id = $1 AND o.org_id = $2), 0),
+  -- An assignment's grade before its late penalty (UX9-T01s); a rubric's is computed again.
+  coalesce((SELECT max(fb.points_before) FROM assignment_feedback fb
+            JOIN class_members m ON m.id = fb.member_id AND m.org_id = fb.org_id AND m.status = 'active'
+            WHERE fb.assessment_id = $1 AND fb.org_id = $2 AND fb.rubric_scores IS NULL), 0))::float8 AS value
 `
 
 type MaxColumnEntryParams struct {
@@ -1206,6 +1214,8 @@ func (q *Queries) MemberQuizAttempts(ctx context.Context, arg MemberQuizAttempts
 
 const myAssignmentFeedback = `-- name: MyAssignmentFeedback :many
 SELECT f.assessment_id, f.comment, a.show_rubric,
+       -- The late penalty applied to the grade (UX9-T01s; 0: none).
+       coalesce(f.late_penalty, 0)::float8 AS late_penalty,
        (CASE WHEN a.show_rubric THEN f.rubric_scores END)::jsonb AS rubric_scores,
        (CASE WHEN a.show_rubric THEN s.rubric END)::jsonb AS rubric
 FROM assignment_feedback f
@@ -1225,6 +1235,7 @@ type MyAssignmentFeedbackRow struct {
 	AssessmentID uuid.UUID
 	Comment      string
 	ShowRubric   bool
+	LatePenalty  float64
 	RubricScores []byte
 	Rubric       []byte
 }
@@ -1246,6 +1257,7 @@ func (q *Queries) MyAssignmentFeedback(ctx context.Context, arg MyAssignmentFeed
 			&i.AssessmentID,
 			&i.Comment,
 			&i.ShowRubric,
+			&i.LatePenalty,
 			&i.RubricScores,
 			&i.Rubric,
 		); err != nil {
@@ -1260,7 +1272,7 @@ func (q *Queries) MyAssignmentFeedback(ctx context.Context, arg MyAssignmentFeed
 }
 
 const myGradesClass = `-- name: MyGradesClass :one
-SELECT c.id, c.org_id, c.course_id, c.semester_id, c.owner_id, c.title, c.join_code, c.join_enabled, c.join_auto_approve, c.projector_show_names, c.default_session_minutes, c.default_late_after_minutes, c.qr_step_seconds, c.grade_release, c.grading_config, c.archived_at, c.purge_at, c.created_at, c.updated_at, c.purge_notice_at, c.email_announcements, c.email_grades, c.email_absence, c.email_activity, c.email_join_decisions, c.absence_limit, c.chat_class_enabled, c.chat_dm_enabled, c.ai_org_key_enabled, c.ai_language, c.ai_notice_enabled, c.join_code_created_at, c.join_code_uses, c.attendance_auto_open, c.notify_on_release, m.id AS member_id
+SELECT c.id, c.org_id, c.course_id, c.semester_id, c.owner_id, c.title, c.join_code, c.join_enabled, c.join_auto_approve, c.projector_show_names, c.default_session_minutes, c.default_late_after_minutes, c.qr_step_seconds, c.grade_release, c.grading_config, c.archived_at, c.purge_at, c.created_at, c.updated_at, c.purge_notice_at, c.email_announcements, c.email_grades, c.email_absence, c.email_activity, c.email_join_decisions, c.absence_limit, c.chat_class_enabled, c.chat_dm_enabled, c.ai_org_key_enabled, c.ai_language, c.ai_notice_enabled, c.join_code_created_at, c.join_code_uses, c.attendance_auto_open, c.notify_on_release, c.late_penalty_unit, c.late_penalty_amount, c.late_penalty_period, c.late_penalty_cap, m.id AS member_id
 FROM class_members m
 JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id
 WHERE m.class_id = $1 AND m.org_id = $2 AND m.account_id = $3 AND m.status = 'active'
@@ -1318,6 +1330,10 @@ func (q *Queries) MyGradesClass(ctx context.Context, arg MyGradesClassParams) (M
 		&i.Class.JoinCodeUses,
 		&i.Class.AttendanceAutoOpen,
 		&i.Class.NotifyOnRelease,
+		&i.Class.LatePenaltyUnit,
+		&i.Class.LatePenaltyAmount,
+		&i.Class.LatePenaltyPeriod,
+		&i.Class.LatePenaltyCap,
 		&i.MemberID,
 	)
 	return i, err
@@ -1466,7 +1482,7 @@ func (q *Queries) ReorderGradeCategories(ctx context.Context, arg ReorderGradeCa
 const setClassGrading = `-- name: SetClassGrading :one
 UPDATE classes SET grade_release = $1, grading_config = $2, updated_at = now()
 WHERE id = $3 AND org_id = $4 AND owner_id = $5
-RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, ai_notice_enabled, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release
+RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, ai_notice_enabled, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release, late_penalty_unit, late_penalty_amount, late_penalty_period, late_penalty_cap
 `
 
 type SetClassGradingParams struct {
@@ -1523,6 +1539,10 @@ func (q *Queries) SetClassGrading(ctx context.Context, arg SetClassGradingParams
 		&i.JoinCodeUses,
 		&i.AttendanceAutoOpen,
 		&i.NotifyOnRelease,
+		&i.LatePenaltyUnit,
+		&i.LatePenaltyAmount,
+		&i.LatePenaltyPeriod,
+		&i.LatePenaltyCap,
 	)
 	return i, err
 }

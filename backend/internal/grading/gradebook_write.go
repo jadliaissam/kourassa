@@ -272,6 +272,14 @@ func rescoreRubricGrades(ctx context.Context, q *dbq.Queries, a auth.Actor, c db
 		if !ok {
 			continue
 		}
+		// A late penalty applied (UX9-T01s) stays: the cell is the new total
+		// minus it (at least 0), the total its grade before the penalty.
+		if x.LatePenalty > 0 {
+			if err := q.SetAssignmentPointsBefore(ctx, dbq.SetAssignmentPointsBeforeParams{PointsBefore: v, AssessmentID: col, MemberID: x.MemberID, OrgID: c.OrgID}); err != nil {
+				return err
+			}
+			v = math.Max(0, math.Round((v-x.LatePenalty)*1000)/1000)
+		}
 		if _, err := q.SetRubricGradeValue(ctx, dbq.SetRubricGradeValueParams{Value: v, UpdatedBy: a.AccountID, AssessmentID: col, MemberID: x.MemberID, OrgID: c.OrgID}); err != nil {
 			return err
 		}

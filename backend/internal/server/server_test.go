@@ -320,7 +320,9 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"PUT /app/classes/{id}/assignments/{aid}/show-rubric":                                authz.Professor,
 		"GET /app/classes/{id}/assignments/{aid}/grading":                                    authz.Professor,
 		"PUT /app/classes/{id}/assignments/{aid}/grades/{memberId}":                          authz.Professor,
-		"GET /app/me/classes/{id}/assignments":                                               authz.Student,
+		"POST /app/classes/{id}/assignments/{aid}/reminders/{memberId}":                      authz.Professor, // UX9-T01s
+		"PUT /app/classes/{id}/late-penalty":                                                 authz.Professor, // UX9-T01s
+		"GET /app/me/classes/{id}/assignments":                                              authz.Student,
 		"PUT /app/me/classes/{id}/assignments/{aid}/submission":                              authz.Student,
 		"GET /app/classes/{id}/labs":                                                         authz.Professor,
 		"POST /app/classes/{id}/labs/import":                                                 authz.Professor,
