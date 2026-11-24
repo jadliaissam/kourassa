@@ -5,6 +5,7 @@
 -- name: ListQuizzes :many
 SELECT a.id, a.title, a.category_id, a.max_points::float8 AS max_points, a.opens_at, a.closes_at, a.time_limit_s, a.max_attempts,
        a.state, a.updated_at,
+       a.scoring_policy, a.score_rounding::float8 AS score_rounding, a.grades_published_at,
        -- What an attempt holds: the items plus what each draw picks (M10-T01a).
        ((SELECT count(*) FROM assessment_items i WHERE i.assessment_id = a.id AND i.org_id = a.org_id)
         + (SELECT coalesce(sum(p.pick_count), 0) FROM assessment_pools p WHERE p.assessment_id = a.id AND p.org_id = a.org_id))::integer AS questions
@@ -292,3 +293,80 @@ SELECT m.account_id
 FROM class_members m
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id AND acc.status = 'active'
 WHERE m.id = @member_id AND m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active';
+
+-- The class's quizzes' attempts, per student and published quiz: how many
+-- are submitted (submitted, grading or scored) and the scored ones in order
+-- (points earned and each attempt's own total), for the list's stats (UX8-T01s).
+-- name: QuizListAttempts :many
+SELECT t.assessment_id, t.member_id,
+       count(*) FILTER (WHERE t.state IN ('submitted', 'grading', 'scored'))::integer AS submitted,
+       coalesce(array_agg(coalesce(t.score, 0)::float8 ORDER BY t.attempt_no) FILTER (WHERE t.state = 'scored'), '{}')::float8[] AS scores,
+       coalesce(array_agg(p.total ORDER BY t.attempt_no) FILTER (WHERE t.state = 'scored'), '{}')::float8[] AS totals
+FROM assessments a
+JOIN attempts t ON t.assessment_id = a.id AND t.org_id = a.org_id
+JOIN class_members m ON m.id = t.member_id AND m.org_id = t.org_id AND m.status = 'active'
+LEFT JOIN LATERAL (
+  SELECT coalesce(sum(q.points), 0)::float8 AS total FROM attempt_questions q
+  WHERE q.attempt_id = t.id AND q.org_id = t.org_id AND t.state = 'scored') p ON true
+WHERE a.class_id = @class_id AND a.org_id = @org_id AND a.kind = 'quiz' AND a.state <> 'draft' AND a.id = ANY(@ids::uuid[])
+GROUP BY t.assessment_id, t.member_id
+LIMIT 100000;
+
+-- The essay and code answers waiting for the professor's grade, per quiz:
+-- those of the active students' attempts in grading with no grade yet.
+-- name: QuizListGrading :many
+SELECT t.assessment_id, count(*)::integer AS to_grade
+FROM assessments a
+JOIN attempts t ON t.assessment_id = a.id AND t.org_id = a.org_id AND t.state = 'grading'
+JOIN class_members m ON m.id = t.member_id AND m.org_id = t.org_id AND m.status = 'active'
+JOIN attempt_questions aq ON aq.attempt_id = t.id AND aq.org_id = t.org_id AND aq.snapshot ->> 'kind' IN ('essay', 'code')
+LEFT JOIN answer_grades g ON g.attempt_id = t.id AND g.question_id = aq.question_id AND g.org_id = t.org_id
+WHERE a.class_id = @class_id AND a.org_id = @org_id AND a.kind = 'quiz' AND a.state <> 'draft' AND a.id = ANY(@ids::uuid[]) AND g.attempt_id IS NULL
+GROUP BY t.assessment_id
+LIMIT 200;
+
+-- The class's active students.
+-- name: QuizListStudents :one
+SELECT count(*)::integer FROM class_members WHERE class_id = @class_id AND org_id = @org_id AND status = 'active';
+
+-- The class's active students, each with their submitted attempts of one
+-- quiz in order (none: one row with no attempt), for its results.
+-- name: QuizResultsRows :many
+SELECT m.id AS member_id, acc.display_name, t.id AS attempt_id,
+       coalesce(t.attempt_no, 0)::integer AS attempt_no,
+       coalesce(t.state, '')::text AS state,
+       t.started_at, t.deadline_at, t.submitted_at,
+       coalesce(t.score, 0)::float8 AS score,
+       coalesce(p.total, 0)::float8 AS total
+FROM class_members m
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+LEFT JOIN attempts t ON t.member_id = m.id AND t.org_id = m.org_id AND t.assessment_id = @quiz_id AND t.state <> 'in_progress'
+LEFT JOIN LATERAL (
+  SELECT sum(q.points)::float8 AS total FROM attempt_questions q
+  WHERE q.attempt_id = t.id AND q.org_id = t.org_id) p ON true
+WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active'
+ORDER BY lower(acc.display_name), m.id, t.attempt_no
+LIMIT 20000;
+
+-- The grading's part of the questions of attempts (kind, data and key; the
+-- prompt and the notes of an essay or a code question stay) with the saved
+-- answer (none: null; an essay's or a code answer's text is not sent), to
+-- grade each question's success.
+-- name: QuizResultsAnswers :many
+SELECT aq.attempt_id, aq.question_id, aq.position, aq.points::float8 AS points,
+       jsonb_build_object('kind', aq.snapshot -> 'kind',
+                          'data', CASE WHEN aq.snapshot ->> 'kind' IN ('essay', 'code') THEN '{}'::jsonb ELSE aq.snapshot -> 'data' END,
+                          'key', CASE WHEN aq.snapshot ->> 'kind' IN ('essay', 'code') THEN '{}'::jsonb ELSE aq.snapshot -> 'key' END)::jsonb AS snapshot,
+       CASE WHEN aq.snapshot ->> 'kind' IN ('essay', 'code') AND ans.answer IS NOT NULL THEN '1'::jsonb ELSE ans.answer END::jsonb AS answer
+FROM attempt_questions aq
+LEFT JOIN attempt_answers ans ON ans.attempt_id = aq.attempt_id AND ans.question_id = aq.question_id AND ans.org_id = aq.org_id
+WHERE aq.attempt_id = ANY(@ids::uuid[]) AND aq.org_id = @org_id
+ORDER BY aq.attempt_id, aq.position
+LIMIT 200000;
+
+-- The quiz's overrides of the gradebook (a grade on 20 in place of the
+-- result, or an excusal), for its results.
+-- name: QuizResultsOverrides :many
+SELECT member_id, coalesce(value, 0)::float8 AS value, excused
+FROM grade_overrides
+WHERE assessment_id = @quiz_id AND class_id = @class_id AND org_id = @org_id;
