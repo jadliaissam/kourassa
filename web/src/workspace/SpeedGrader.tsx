@@ -19,6 +19,7 @@ import { PageHeader } from '../layouts/PageHeader'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Checkbox } from '../ui/Checkbox'
+import { SegmentedControl } from '../ui/SegmentedControl'
 import { cn } from '../ui/cn'
 import { EmptyState } from '../ui/EmptyState'
 import { Textarea } from '../ui/Textarea'
@@ -91,6 +92,16 @@ export interface SpeedGraderProps<S> {
   lockedNote?: (row: GraderRow<S>) => ReactNode
   /** An extra shown above the grade (the AI suggestion, M9-T05b); `apply` fills the row's form as an edit (never on a locked row): the grader's usual save follows. */
   assist?: (row: GraderRow<S>, apply: (fn: (d: GradeDraft) => GradeDraft) => void) => ReactNode
+  /** The grading screen's layout (UX9-T05): the copy beside the grade (the grade in an aside from wide screens; on a phone the segments Copie, Grille and Commentaire), the copy's count in the header, the save buttons. Unset: the single column of the question grader. */
+  review?: {
+    /** "Copie 1 sur 11 à noter". */
+    copy: (n: number, total: number, filtering: boolean) => string
+    /** Under the grade, in the aside (the annotations' list). */
+    side?: (row: GraderRow<S>) => ReactNode
+    /** In the grade, under the total (the late penalty). */
+    gradeNote?: (row: GraderRow<S>) => ReactNode
+    texts: { tabs: string; copy: string; grid: string; comment: string; save: string; saveNext: string; inline: string }
+  }
 }
 
 type SaveState = { status: 'saving' | 'saved' } | { status: 'error'; error: unknown }
@@ -124,6 +135,8 @@ export function SpeedGrader<S>(props: SpeedGraderProps<S>) {
   const [notice, setNotice] = useState<'rubricChanged' | null>(null)
   const [blocked, setBlocked] = useState(false)
   const [help, setHelp] = useState(false)
+  // A phone shows one part of the screen at a time: the copy, the grid or the comment.
+  const [tab, setTab] = useState<'copy' | 'grid' | 'comment'>('copy')
   const root = useRef<HTMLDivElement>(null)
 
   // "À noter uniquement": the students to grade when it was turned on stay listed (so previous reaches the one just graded).
@@ -392,7 +405,7 @@ export function SpeedGrader<S>(props: SpeedGraderProps<S>) {
       {rows.length === 0 ? (
         <EmptyState testId="grader-empty" icon="inbox" title={props.texts.empty} />
       ) : (
-        <div data-testid="grader-layout" className="grid gap-4 lg:grid-cols-[16rem_minmax(0,1fr)]">
+        <div data-testid="grader-layout" className={cn('grid gap-4', props.review ? 'lg:grid-cols-[14rem_minmax(0,1fr)]' : 'lg:grid-cols-[16rem_minmax(0,1fr)]')}>
           <StudentList
             title={props.texts.list}
             rows={visible}
@@ -414,7 +427,12 @@ export function SpeedGrader<S>(props: SpeedGraderProps<S>) {
               <Button testId="grader-prev" variant="secondary" size="sm" aria-keyshortcuts="k" disabled={index <= 0} onClick={prev}>
                 {t('grader.prev')}
               </Button>
-              <span data-testid="grader-position" className="text-sm tabular-nums text-fg-muted">
+              {props.review && current && (
+                <span data-testid="grader-copy" className="text-sm font-medium">
+                  {props.review.copy(index + 1, visible.length, filtering)}
+                </span>
+              )}
+              <span data-testid="grader-position" className={cn('text-sm tabular-nums text-fg-muted', props.review && 'sr-only')}>
                 {current ? t('grader.position', { n: index + 1, total: visible.length }) : '—'}
               </span>
               <Button testId="grader-next" variant="secondary" size="sm" aria-keyshortcuts="j" disabled={index < 0 || index >= visible.length - 1} onClick={next}>
@@ -438,7 +456,26 @@ export function SpeedGrader<S>(props: SpeedGraderProps<S>) {
             </p>
             {current ? (
               <>
-                {props.work(current)}
+                {props.review && (
+                  <SegmentedControl
+                    testId="grader-tabs"
+                    label={props.review.texts.tabs}
+                    fill
+                    className="md:hidden"
+                    value={tab}
+                    onChange={(v) => setTab(v as typeof tab)}
+                    options={[
+                      { value: 'copy', label: props.review.texts.copy },
+                      { value: 'grid', label: props.review.texts.grid },
+                      { value: 'comment', label: props.review.texts.comment },
+                    ]}
+                  />
+                )}
+                <div data-testid="grader-split" className={cn(props.review ? 'grid gap-4 xl:grid-cols-[minmax(0,1fr)_26rem] xl:items-start' : 'contents')}>
+                  <div data-testid="grader-copy-panel" className={cn(props.review ? 'flex min-w-0 flex-col gap-4' : 'contents', props.review && tab !== 'copy' && 'max-md:hidden')}>
+                    {props.work(current)}
+                  </div>
+                  <div data-testid="grader-aside" className={cn(props.review ? 'flex min-w-0 flex-col gap-4 xl:sticky xl:top-4' : 'contents', props.review && tab === 'copy' && 'max-md:hidden')}>
                 {props.assist?.(current, (fn) => {
                   if (locked(current)) return
                   update(current, fn)
@@ -469,7 +506,16 @@ export function SpeedGrader<S>(props: SpeedGraderProps<S>) {
                   }}
                   onFocusCriterion={(ci) => setActiveFor({ id: current.id, index: ci })}
                   onRubricKey={onRubricKey}
+                  review={props.review ? { tab, note: props.review.gradeNote?.(current), texts: props.review.texts, canNext: index >= 0 && index < visible.length - 1, onNext: next } : undefined}
                 />
+                {props.review && (
+                  <p data-testid="grader-shortcuts-inline" className="text-xs text-fg-muted max-md:hidden">
+                    {props.review.texts.inline}
+                  </p>
+                )}
+                {props.review?.side?.(current)}
+                  </div>
+                </div>
               </>
             ) : (
               <p data-testid="grader-filter-empty" className="text-sm text-fg-muted">
@@ -616,6 +662,8 @@ interface GradePanelProps {
   onPick: (ci: number, levelId: string) => void
   onFocusCriterion: (ci: number) => void
   onRubricKey: (e: ReactKeyboardEvent, ci: number, j: number) => void
+  /** The grading screen's extras: the phone's segment, the late penalty, the save buttons. */
+  review?: { tab: 'copy' | 'grid' | 'comment'; note: ReactNode; texts: { save: string; saveNext: string }; canNext: boolean; onNext: () => void }
 }
 
 function GradePanel(p: GradePanelProps) {
@@ -637,6 +685,7 @@ function GradePanel(p: GradePanelProps) {
         <SaveStatus row={row} e={e} draft={draft} save={p.save} locked={locked} errors={p.errors} onRetry={p.onFlush} />
       </div>
       {row.locked && p.lockedNote ? p.lockedNote : <Stored row={row} max={max} />}
+      <div data-testid="grader-grid-panel" className={cn('flex flex-col gap-4', p.review && p.review.tab === 'comment' && 'max-md:hidden')}>
       {rubric && (
         <div data-testid="grader-mode" role="group" aria-label={t('grader.mode.label')} className="flex flex-wrap gap-2">
           {(['rubric', 'points'] as const).map((m) => (
@@ -688,20 +737,41 @@ function GradePanel(p: GradePanelProps) {
           )}
         </div>
       )}
-      <Textarea
-        testId="grader-comment"
-        label={t('grader.comment')}
-        dir="auto"
-        rows={3}
-        maxLength={GRADE_COMMENT_MAX}
-        value={draft.comment}
-        disabled={locked}
-        onChange={(ev) => {
-          p.onDraft((d) => ({ ...d, comment: ev.target.value }))
-          p.onLater()
-        }}
-        onBlur={p.onFlush}
-      />
+      {p.review?.note}
+      </div>
+      <div data-testid="grader-comment-panel" className={cn('flex flex-col gap-4', p.review && p.review.tab === 'grid' && 'max-md:hidden')}>
+        <Textarea
+          testId="grader-comment"
+          label={t('grader.comment')}
+          dir="auto"
+          rows={3}
+          maxLength={GRADE_COMMENT_MAX}
+          value={draft.comment}
+          disabled={locked}
+          onChange={(ev) => {
+            p.onDraft((d) => ({ ...d, comment: ev.target.value }))
+            p.onLater()
+          }}
+          onBlur={p.onFlush}
+        />
+        {p.review && (
+          <div data-testid="grader-actions" className="flex flex-wrap gap-2">
+            <Button testId="grader-save" variant="secondary" disabled={locked} onClick={leave}>
+              {p.review.texts.save}
+            </Button>
+            <Button
+              testId="grader-save-next"
+              disabled={locked || !p.review.canNext}
+              onClick={() => {
+                p.onCheck()
+                p.review?.onNext()
+              }}
+            >
+              {p.review.texts.saveNext}
+            </Button>
+          </div>
+        )}
+      </div>
     </section>
   )
 }

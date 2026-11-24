@@ -141,6 +141,24 @@ if (mdInShell.length > 0 || mdChunks.length === 0) {
   console.log(`ok   Markdown editor is lazy (${mdChunks.join(', ')})`)
 }
 
+// The PDF viewer of the grading screen (pdf.js, UX9-T05) is a lazy chunk too,
+// worker included (a bundled asset, never a CDN): no script of the app shell
+// may hold it. Its size is reported, not budgeted.
+const PDFJS = ['GlobalWorkerOptions', 'getDocument']
+const pdfInShell = []
+for (const f of initial) {
+  const text = readFileSync(join(assets, f), 'utf8')
+  for (const needle of PDFJS) if (text.includes(needle)) pdfInShell.push(`${f}: ${needle}`)
+}
+const pdfChunks = files.filter((f) => f.endsWith('.js') && !initial.has(f) && readFileSync(join(assets, f), 'utf8').includes('GlobalWorkerOptions'))
+const pdfWorkers = files.filter((f) => /^pdf\.worker.*\.(js|mjs)$/.test(f))
+if (pdfInShell.length > 0 || pdfChunks.length === 0 || pdfWorkers.length === 0) {
+  console.log(`FAIL the PDF viewer must be a lazy chunk with its bundled worker: ${pdfInShell.join(', ') || (pdfChunks.length === 0 ? 'no lazy chunk holds it' : 'no bundled worker')}`)
+  failed = true
+} else {
+  console.log(`ok   PDF viewer is lazy (${pdfChunks.map((f) => `${f}: ${kb(gz(join(assets, f)))} gzip`).join(', ')}; worker ${pdfWorkers.map((f) => `${f}: ${kb(gz(join(assets, f)))} gzip`).join(', ')})`)
+}
+
 // The hand-rolled charts (src/ui/charts, UX0-T07) may sit in the app shell
 // while they stay within 5 KB gzip; above that they must be a lazy chunk.
 // They are measured alone (bundled by Vite in library mode, React and the
