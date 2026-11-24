@@ -5,6 +5,8 @@
 // the extra time per student (QuizAside). What attempts rest on is locked once
 // the quiz opens; what students see after the publication (M5-T06) changes in
 // any state. A phone shows the same sections as tabs under an app header.
+// Once the quiz is open or closed the page is its results screen (UX8-T04,
+// QuizResults.tsx).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { useCallback, useState, type ReactNode } from 'react'
@@ -12,7 +14,7 @@ import { BackLink, ConfirmModal, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
-import { useFormat, useTimeZone } from '../i18n/time-zone'
+import { useFormat } from '../i18n/time-zone'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { EmptyState } from '../ui/EmptyState'
@@ -25,17 +27,16 @@ import { Modal } from '../ui/Modal'
 import { SkeletonText } from '../ui/Skeleton'
 import { StickyActionBar } from '../ui/StickyActionBar'
 import { Tabs } from '../ui/Tabs'
-import { useToast } from '../ui/toast-context'
 import { useIsPhone } from '../ui/useIsPhone'
 import { classQuery } from '../workspace/classes-api'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import { layoutOf } from '../workspace/quiz-layout'
-import { settingsOf } from '../workspace/quiz-settings'
-import { deleteQuiz, QUIZ_ERRORS, quizQuery, saveSettings, STATE_TONE, transition, type Quiz } from '../workspace/quizzes-api'
+import { deleteQuiz, QUIZ_ERRORS, quizQuery, STATE_TONE, transition, type Quiz } from '../workspace/quizzes-api'
+import { useQuizTitle } from './useQuizTitle'
 import { QuizChecklist, QuizExtensions, QuizReview, QuizSettingsSummary } from './QuizAside'
 import { QuizPreviewDialog, type PreviewEntry } from './QuizPreviewDialog'
-import { QuizProgress } from './QuizProgress'
 import { QuizQuestions } from './QuizQuestions'
+import { QuizResultsScreen } from './QuizResults'
 import { QuizSettingsForm } from './QuizSettingsForm'
 
 const route = getRouteApi('/workspace/$orgId/classes/$classId/quizzes/$quizId')
@@ -75,37 +76,22 @@ export function QuizPage() {
           )}
         </>
       ) : (
-        <Builder key={quiz.data.id} classId={classId} courseId={cls.data.course_id} backLink={back} quiz={quiz.data} readOnly={cls.data.archived_at !== null} phone={phone} />
+        <QuizBody key={quiz.data.id} classId={classId} courseId={cls.data.course_id} backLink={back} quiz={quiz.data} readOnly={cls.data.archived_at !== null} phone={phone} />
       )}
     </ProfessorShell>
   )
 }
 
-/** The title edited in place: saved when the field loses the focus or on Enter, with the stored settings as they are. */
-function useTitle(classId: string, quiz: Quiz) {
-  const { t } = useI18n()
-  const qc = useQueryClient()
-  const toast = useToast()
-  const tz = useTimeZone()
-  const [text, setText] = useState<string | null>(null)
-  const save = useMutation({
-    mutationFn: (title: string) => saveSettings(qc, classId, quiz.id, settingsOf(quiz, tz!, title)),
-    onSuccess: () => {
-      setText(null)
-      toast.push({ kind: 'success', message: t('qbuild.titleSaved') })
-    },
-  })
-  const commit = () => {
-    if (text === null || save.isPending) return
-    const next = text.trim()
-    if (!next || next === quiz.title || !tz) setText(null)
-    else save.mutate(next)
-  }
-  return { value: text ?? quiz.title, setText, cancel: () => setText(null), commit, save, ready: tz !== null }
-}
-
 const previewOf = (quiz: Quiz): PreviewEntry[] =>
   layoutOf(quiz).map((e) => (e.type === 'item' ? { question_id: e.question_id, kind: e.kind, points: e.points } : { question_id: null, kind: null, points: e.points }))
+
+/** The builder of a draft or a scheduled quiz; the results screen once it is open or closed. */
+function QuizBody(props: { classId: string; courseId: string; backLink: ReactNode; quiz: Quiz; readOnly: boolean; phone: boolean }) {
+  const { orgId } = route.useParams()
+  const { quiz } = props
+  if (quiz.state === 'open' || quiz.state === 'closed') return <QuizResultsScreen {...props} orgId={orgId} />
+  return <Builder {...props} />
+}
 
 function Builder({ classId, courseId, backLink, quiz, readOnly, phone }: { classId: string; courseId: string; backLink: ReactNode; quiz: Quiz; readOnly: boolean; phone: boolean }) {
   const { t } = useI18n()
@@ -123,14 +109,13 @@ function Builder({ classId, courseId, backLink, quiz, readOnly, phone }: { class
   const pending = unsaved.settings || unsaved.questions
   const setSettingsDirty = useCallback((d: boolean) => setUnsaved((u) => (u.settings === d ? u : { ...u, settings: d })), [])
   const setQuestionsDirty = useCallback((d: boolean) => setUnsaved((u) => (u.questions === d ? u : { ...u, questions: d })), [])
-  const title = useTitle(classId, quiz)
+  const title = useQuizTitle(classId, quiz)
   const act = useMutation({ mutationFn: (action: 'publish' | 'unpublish' | 'close') => transition(qc, classId, quiz.id, action) })
   const remove = useMutation({
     mutationFn: () => deleteQuiz(qc, classId, quiz.id),
     onSuccess: () => void navigate({ to: '/workspace/$orgId/classes/$classId', params: { orgId, classId }, search: { tab: 'quizzes' } }),
   })
   const editable = !readOnly && (quiz.state === 'draft' || quiz.state === 'scheduled')
-  const locked = quiz.state === 'open' || quiz.state === 'closed'
   const preview = previewOf(quiz)
   const editSettings = () => (phone ? setTab('settings') : setSettingsOpen(true))
   const meta = [
@@ -179,17 +164,11 @@ function Builder({ classId, courseId, backLink, quiz, readOnly, phone }: { class
           {t('quizzes.saveFirst')}
         </p>
       )}
-      {locked && (
-        <p data-testid="quiz-locked" className="text-body-sm text-fg-muted">
-          {t(quiz.state === 'open' ? 'quizzes.lockedOpen' : 'quizzes.lockedClosed')}
-        </p>
-      )}
     </>
   )
   const questions = (
     <QuizQuestions classId={classId} courseId={courseId} orgId={orgId} quiz={quiz} editable={editable} phone={phone} onDirty={setQuestionsDirty} />
   )
-  const progress = locked && <QuizProgress classId={classId} quiz={quiz} readOnly={readOnly} />
   const checklist = quiz.state === 'draft' && !readOnly && <QuizChecklist classId={classId} quiz={quiz} pending={pending} readOnly={readOnly} compact={phone} onEditSettings={editSettings} />
   const extensions = quiz.state !== 'closed' && !readOnly
   const dialogs = (
@@ -268,7 +247,6 @@ function Builder({ classId, courseId, backLink, quiz, readOnly, phone }: { class
                 content: (
                   <div data-testid="quiz-tab-questions" className="flex flex-col gap-3 px-1 pb-6">
                     {notices}
-                    {progress}
                     {checklist}
                     {questions}
                   </div>
@@ -392,7 +370,6 @@ function Builder({ classId, courseId, backLink, quiz, readOnly, phone }: { class
       </div>
       <div data-testid="quiz-sections" className="flex flex-wrap items-start gap-4">
         <div data-testid="quiz-main" className="flex min-w-0 flex-[999_1_40rem] flex-col gap-4">
-          {progress}
           {questions}
         </div>
         <aside data-testid="quiz-aside" aria-label={t('quizzes.settings')} className="flex min-w-0 max-w-[26.25rem] flex-[1_1_21rem] flex-col gap-4">

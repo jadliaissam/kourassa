@@ -193,6 +193,8 @@ test('matching and ordering: written in the bank, answered on a phone in French 
   })
   await post(`${quizzes}/${quiz}/publish`, {})
   await prof.goto(`/workspace/${orgId}/classes/${cls.id}/quizzes/${quiz}`)
+  // An open quiz is its results screen (UX8-T04): the correction is in its "Réglages" tab.
+  await prof.getByTestId('qres-tabs-tab-settings').click()
   await prof.getByTestId('quiz-review-settings-mode-key-option').click()
   await expect.poll(async () => ((await (await prof.request.get(`${quizzes}/${quiz}`)).json()) as { quiz: { review_mode: string } }).quiz.review_mode).toBe('key')
 
