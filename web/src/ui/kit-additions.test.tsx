@@ -224,6 +224,7 @@ describe('StatCard and StatGrid', () => {
         <StatCard testId="kpi" label="Moyenne dernier quiz" value="13,4" unit="/20" note="Quiz 4" />
         <StatCard testId="req" label="Étudiants inscrits" value="48" noteTone="warning" note="3 demandes en attente" />
         <StatCard testId="low" label="Sous 10" value="12" tone="danger" aside={<span data-testid="spark">~</span>} />
+        <StatCard testId="todo" label="À corriger" value="6" tone="todo" />
       </StatGrid>,
     )
     expect(screen.getByRole('region', { name: 'Indicateurs' })).toHaveClass('grid-cols-2', 'md:grid-cols-[repeat(auto-fit,minmax(10.625rem,1fr))]')
@@ -235,6 +236,7 @@ describe('StatCard and StatGrid', () => {
     expect(screen.getByTestId('req-note-dot')).toHaveClass('bg-warning')
     expect(screen.queryByTestId('kpi-note-dot')).not.toBeInTheDocument()
     expect(screen.getByTestId('low-value')).toHaveClass('text-danger-fg')
+    expect(screen.getByTestId('todo-value')).toHaveClass('text-todo-fg')
     expect(screen.getByTestId('low-aside')).toContainElement(screen.getByTestId('spark'))
     expectEveryElementHasTestId(container)
   })

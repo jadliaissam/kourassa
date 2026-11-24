@@ -44,7 +44,7 @@ export function ImportQuizzesDialog({ classId, open, onClose }: { classId: strin
   }, [open, hasNextPage, isFetchingNextPage, classesFailed, fetchNextPage])
   const others = (classes.data?.pages.flatMap((p) => p.classes) ?? []).filter((c) => c.id !== classId)
   const quizzes = useQuery({ ...quizzesQuery(source), enabled: open && source !== '' })
-  const list = quizzes.data ?? []
+  const list = quizzes.data?.quizzes ?? []
   // The ticked quizzes still in the list: one that went meanwhile is not sent (nor counted).
   const chosen = list.filter((q) => picked.has(q.id)).map((q) => q.id)
   const run = useMutation({

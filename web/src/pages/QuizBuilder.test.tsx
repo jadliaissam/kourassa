@@ -94,7 +94,8 @@ test('a quiz is created from the tab, gets questions from the bank, cannot be pu
   expect(await screen.findByTestId('quizzes-empty')).toBeInTheDocument()
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
-  fireEvent.change(screen.getByTestId('quizzes-new-title'), { target: { value: 'Quiz 1 : tris' } })
+  fireEvent.click(screen.getByTestId('quizzes-new-open'))
+  fireEvent.change(await screen.findByTestId('quizzes-new-title'), { target: { value: 'Quiz 1 : tris' } })
   fireEvent.click(screen.getByTestId('quizzes-new-submit'))
 
   // The builder: a draft, no questions; publishing it says why not.
@@ -185,6 +186,7 @@ test('a quiz is created from the tab, gets questions from the bank, cannot be pu
 test('extensions: one student gets extra minutes, then loses them; a quiz is deleted', async () => {
   const { calls } = backend()
   renderApp('/workspace/org-a/classes/k?tab=quizzes')
+  fireEvent.click(await screen.findByTestId('quizzes-new-open'))
   fireEvent.change(await screen.findByTestId('quizzes-new-title'), { target: { value: 'Q' } })
   fireEvent.click(screen.getByTestId('quizzes-new-submit'))
   const member = await screen.findByTestId('quiz-extension-member')
@@ -268,6 +270,7 @@ test('what students see after the publication (M5-T06): changed in a closed quiz
 test('a quiz window in a Pacific/Honolulu org: 09:00 stored as 09:00 Honolulu, shown again, sent back unchanged', async () => {
   const api = inZone(backend('Pacific/Honolulu'), 'Pacific/Honolulu')
   renderApp('/workspace/org-a/classes/k?tab=quizzes')
+  fireEvent.click(await screen.findByTestId('quizzes-new-open'))
   fireEvent.change(await screen.findByTestId('quizzes-new-title'), { target: { value: 'Quiz HNL' } })
   fireEvent.click(screen.getByTestId('quizzes-new-submit'))
   expect(await screen.findByTestId('quiz-opens-label')).toHaveTextContent('Ouverture (Pacific/Honolulu)')
