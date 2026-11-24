@@ -176,7 +176,11 @@ SELECT greatest(
             WHERE g.assessment_id = @assessment_id AND g.org_id = @org_id), 0),
   coalesce((SELECT max(o.value) FROM grade_overrides o
             JOIN class_members m ON m.id = o.member_id AND m.org_id = o.org_id AND m.status = 'active'
-            WHERE o.assessment_id = @assessment_id AND o.org_id = @org_id), 0))::float8 AS value;
+            WHERE o.assessment_id = @assessment_id AND o.org_id = @org_id), 0),
+  -- An assignment's grade before its late penalty (UX9-T01s); a rubric's is computed again.
+  coalesce((SELECT max(fb.points_before) FROM assignment_feedback fb
+            JOIN class_members m ON m.id = fb.member_id AND m.org_id = fb.org_id AND m.status = 'active'
+            WHERE fb.assessment_id = @assessment_id AND fb.org_id = @org_id AND fb.rubric_scores IS NULL), 0))::float8 AS value;
 
 -- Writes a manual cell; no row when the value is the one stored.
 -- name: UpsertGrade :execrows
@@ -347,6 +351,8 @@ WHERE class_id = @class_id AND org_id = @org_id;
 -- rubric (show_rubric). A draft column gives nothing.
 -- name: MyAssignmentFeedback :many
 SELECT f.assessment_id, f.comment, a.show_rubric,
+       -- The late penalty applied to the grade (UX9-T01s; 0: none).
+       coalesce(f.late_penalty, 0)::float8 AS late_penalty,
        (CASE WHEN a.show_rubric THEN f.rubric_scores END)::jsonb AS rubric_scores,
        (CASE WHEN a.show_rubric THEN s.rubric END)::jsonb AS rubric
 FROM assignment_feedback f

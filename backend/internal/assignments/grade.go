@@ -53,6 +53,15 @@ type GradingRow struct {
 	RubricScores   *rubrics.Scores `json:"rubric_scores"`
 	FeedbackAt     *time.Time      `json:"feedback_at"`
 	Ungraded       bool            `json:"ungraded"`
+	// The late penalty (UX9-T01s). LateMinutes: how late the latest save is
+	// (rounded up; 0 on time or none). RulePenalty: the points the class's
+	// rule takes off for it now, what a grade written now gets (null: none).
+	// LatePenalty and PointsBefore: the penalty applied to the cell's value
+	// and the grade before it (null: none).
+	LateMinutes  int      `json:"late_minutes"`
+	RulePenalty  *float64 `json:"rule_penalty"`
+	LatePenalty  *float64 `json:"late_penalty"`
+	PointsBefore *float64 `json:"points_before"`
 }
 
 // GradingAssignment is the assignment of the queue.
@@ -64,18 +73,29 @@ type GradingAssignment struct {
 	ClosesAt  *time.Time `json:"closes_at"`
 }
 
-// GradingQueue is the answer of GET …/{aid}/grading.
+// GradingQueue is the answer of GET …/{aid}/grading, with the class's
+// late-penalty rule (UX9-T01s; null: none).
 type GradingQueue struct {
-	Assignment GradingAssignment `json:"assignment"`
-	Rubric     *rubrics.Attached `json:"rubric"`
-	Students   []GradingRow      `json:"students"`
-	Ungraded   int               `json:"ungraded"`
+	Assignment  GradingAssignment `json:"assignment"`
+	Rubric      *rubrics.Attached `json:"rubric"`
+	Students    []GradingRow      `json:"students"`
+	Ungraded    int               `json:"ungraded"`
+	LatePenalty *LatePenalty      `json:"late_penalty"`
+}
+
+// lateOf is what a row's late penalty is read against: the class's rule and
+// the assignment's due date and points.
+type lateOf struct {
+	rule      *LatePenalty
+	due       *time.Time
+	maxPoints float64
 }
 
 // queue reads the grading queue of assignment x of class c.
 func queue(ctx context.Context, q *dbq.Queries, c dbq.Class, x dbq.GetAssignmentRow) (GradingQueue, error) {
 	out := GradingQueue{Assignment: GradingAssignment{ID: x.ID, Title: x.Title, State: x.State, MaxPoints: x.MaxPoints, ClosesAt: x.ClosesAt},
-		Students: []GradingRow{}}
+		Students: []GradingRow{}, LatePenalty: RuleOf(c)}
+	lo := lateOf{rule: out.LatePenalty, due: x.ClosesAt, maxPoints: x.MaxPoints}
 	var err error
 	if out.Rubric, err = rubrics.Describe(ctx, q, c.OwnerID, x.Rubric); err != nil {
 		return out, err
@@ -93,7 +113,7 @@ func queue(ctx context.Context, q *dbq.Queries, c dbq.Class, x dbq.GetAssignment
 		return out, err
 	}
 	for _, y := range rows {
-		v, err := gradingRow(y, files[y.MemberID])
+		v, err := gradingRow(y, files[y.MemberID], lo)
 		if err != nil {
 			return out, err
 		}
@@ -106,7 +126,7 @@ func queue(ctx context.Context, q *dbq.Queries, c dbq.Class, x dbq.GetAssignment
 }
 
 // gradingRow builds a student's row of the queue.
-func gradingRow(y dbq.AssignmentGradingQueueRow, files []File) (GradingRow, error) {
+func gradingRow(y dbq.AssignmentGradingQueueRow, files []File, lo lateOf) (GradingRow, error) {
 	v := GradingRow{MemberID: y.MemberID, Name: y.DisplayName, ExtensionUntil: y.ExtensionUntil, GradedAt: y.GradedAt, FeedbackAt: y.FeedbackAt}
 	if y.SubmissionID != nil {
 		sub := Submitted{ID: *y.SubmissionID, Files: files}
@@ -144,6 +164,15 @@ func gradingRow(y dbq.AssignmentGradingQueueRow, files []File) (GradingRow, erro
 		return v, err
 	}
 	v.Ungraded = v.Submission != nil && !y.Graded && !y.Overridden
+	late := Lateness(y.SubmittedAt, lo.due, y.ExtensionUntil)
+	v.LateMinutes = lateMinutes(late)
+	if d := lo.rule.Deduction(late, lo.maxPoints); d > 0 {
+		v.RulePenalty = &d
+	}
+	if y.LatePenalty > 0 {
+		p, b := y.LatePenalty, y.PointsBefore
+		v.LatePenalty, v.PointsBefore = &p, &b
+	}
 	return v, nil
 }
 
@@ -182,6 +211,12 @@ func (s *Service) gradingQueue(w http.ResponseWriter, r *http.Request, a auth.Ac
 // active student of the class (404 otherwise); a cell under an override
 // 409 grade_overridden (the override wins: remove it in the gradebook
 // first). Nothing changed writes nothing.
+//
+// The late penalty (UX9-T01s): a grade of a submission saved past the
+// student's deadline, in a class with a late-penalty rule, is the body's
+// points (or the rubric's total) minus the rule's deduction (at least 0);
+// the grade before and the deduction are kept in the feedback (the row's
+// points_before and late_penalty). Written again, it is computed again.
 func (s *Service) setGrade(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
 	var in struct {
 		Points       *float64        `json:"points"`
@@ -243,6 +278,14 @@ func (s *Service) setGrade(w http.ResponseWriter, r *http.Request, a auth.Actor,
 	if cell.Overridden {
 		return httpx.Conflict("grade_overridden", "this grade is overridden in the gradebook: remove the override first")
 	}
+	var before, penalty *float64
+	if value != nil {
+		// At most the points the grade has: the stored penalty is what was lost.
+		if d := math.Min(RuleOf(c).Deduction(Lateness(cell.SubmittedAt, col.ClosesAt, cell.ExtensionUntil), col.MaxPoints), *value); d > 0 {
+			b, after := *value, apply(*value, d)
+			before, penalty, value = &b, &d, &after
+		}
+	}
 	var n int64
 	if value == nil {
 		n, err = q.DeleteGrade(ctx, dbq.DeleteGradeParams{AssessmentID: col.ID, MemberID: mid, OrgID: c.OrgID})
@@ -253,11 +296,11 @@ func (s *Service) setGrade(w http.ResponseWriter, r *http.Request, a auth.Actor,
 		return err
 	}
 	var m int64
-	if comment == "" && scores == nil {
+	if comment == "" && scores == nil && penalty == nil {
 		m, err = q.DeleteAssignmentFeedback(ctx, dbq.DeleteAssignmentFeedbackParams{AssessmentID: col.ID, MemberID: mid, OrgID: c.OrgID})
 	} else {
 		m, err = q.SetAssignmentFeedback(ctx, dbq.SetAssignmentFeedbackParams{AssessmentID: col.ID, MemberID: mid, OrgID: c.OrgID, ClassID: c.ID,
-			Comment: comment, RubricScores: scores, UpdatedBy: a.AccountID})
+			Comment: comment, RubricScores: scores, UpdatedBy: a.AccountID, PointsBefore: before, LatePenalty: penalty})
 	}
 	if err != nil {
 		return err
@@ -281,7 +324,7 @@ func (s *Service) setGrade(w http.ResponseWriter, r *http.Request, a auth.Actor,
 	for _, f := range fs {
 		files = append(files, fileView(f.ID, f.Name, f.Mime, f.Size))
 	}
-	v, err := gradingRow(dbq.AssignmentGradingQueueRow(y), files)
+	v, err := gradingRow(dbq.AssignmentGradingQueueRow(y), files, lateOf{rule: RuleOf(c), due: col.ClosesAt, maxPoints: col.MaxPoints})
 	if err != nil {
 		return err
 	}

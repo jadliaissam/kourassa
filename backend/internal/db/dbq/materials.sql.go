@@ -1351,7 +1351,7 @@ func (q *Queries) SectionVisibleTo(ctx context.Context, arg SectionVisibleToPara
 const setClassNotifyOnRelease = `-- name: SetClassNotifyOnRelease :one
 UPDATE classes SET notify_on_release = $1, updated_at = now()
 WHERE id = $2 AND org_id = $3 AND owner_id = $4
-RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, ai_notice_enabled, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release
+RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, ai_notice_enabled, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release, late_penalty_unit, late_penalty_amount, late_penalty_period, late_penalty_cap
 `
 
 type SetClassNotifyOnReleaseParams struct {
@@ -1405,6 +1405,10 @@ func (q *Queries) SetClassNotifyOnRelease(ctx context.Context, arg SetClassNotif
 		&i.JoinCodeUses,
 		&i.AttendanceAutoOpen,
 		&i.NotifyOnRelease,
+		&i.LatePenaltyUnit,
+		&i.LatePenaltyAmount,
+		&i.LatePenaltyPeriod,
+		&i.LatePenaltyCap,
 	)
 	return i, err
 }

@@ -89,6 +89,8 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("PUT "+base+"/{aid}/show-rubric", authz.Professor, s.run(authz.Update, s.setShowRubric))
 	reg.Handle("GET "+base+"/{aid}/grading", authz.Professor, s.run(authz.Read, s.gradingQueue))
 	reg.Handle("PUT "+base+"/{aid}/grades/{memberId}", authz.Professor, s.run(authz.Update, s.setGrade))
+	reg.Handle("POST "+base+"/{aid}/reminders/{memberId}", authz.Professor, s.run(authz.Update, s.remind))
+	reg.Handle("PUT /app/classes/{id}/late-penalty", authz.Professor, s.run(authz.Update, s.setLatePenalty))
 	reg.Handle("GET /app/me/classes/{id}/assignments", authz.Student, s.run(authz.Read, s.mine))
 	reg.Handle("PUT /app/me/classes/{id}/assignments/{aid}/submission", authz.Student, s.save)
 }
@@ -147,6 +149,9 @@ type Summary struct {
 	PublishedAt *time.Time `json:"published_at"`
 	Submissions int32      `json:"submissions"`
 	UpdatedAt   time.Time  `json:"updated_at"`
+	// Stats (UX9-T01s): the assignment's numbers over the class's active
+	// students.
+	Stats *Stats `json:"stats"`
 }
 
 // Assignment is an assignment with its instructions, as its professor reads
@@ -189,7 +194,8 @@ func load(ctx context.Context, q *dbq.Queries, c dbq.Class, id uuid.UUID) (Assig
 	}, nil
 }
 
-func answer(w http.ResponseWriter, r *http.Request, q *dbq.Queries, c dbq.Class, id uuid.UUID, status int) error {
+func (s *Service) answer(w http.ResponseWriter, r *http.Request, q *dbq.Queries, c dbq.Class, id uuid.UUID, status int) error {
+	now := s.now()
 	ctx := r.Context()
 	v, err := load(ctx, q, c, id)
 	if err != nil {
@@ -201,27 +207,44 @@ func answer(w http.ResponseWriter, r *http.Request, q *dbq.Queries, c dbq.Class,
 	if v.Graded, err = q.AssignmentGraded(ctx, dbq.AssignmentGradedParams{ID: id, OrgID: c.OrgID}); err != nil {
 		return err
 	}
+	st, err := stats(ctx, q, c, due{id: v.ClosesAt}, now)
+	if err != nil {
+		return err
+	}
+	v.Stats = st[id]
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, status, map[string]Assignment{"assignment": v})
 }
 
-// list answers GET /app/classes/{id}/assignments: {assignments}, by due date.
+// list answers GET /app/classes/{id}/assignments: {assignments, counts,
+// late_penalty}, by due date: each assignment with its stats (UX9-T01s), the
+// list's filter counts and the class's late-penalty rule (null: none).
 func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
 	c, err := class(r, a, q, false)
 	if err != nil {
 		return err
 	}
-	rows, err := q.ListAssignments(r.Context(), dbq.ListAssignmentsParams{ClassID: c.ID, OrgID: c.OrgID})
+	ctx := r.Context()
+	rows, err := q.ListAssignments(ctx, dbq.ListAssignmentsParams{ClassID: c.ID, OrgID: c.OrgID})
+	if err != nil {
+		return err
+	}
+	now := s.now()
+	ds := make(due, len(rows))
+	for _, x := range rows {
+		ds[x.ID] = x.ClosesAt
+	}
+	st, err := stats(ctx, q, c, ds, now)
 	if err != nil {
 		return err
 	}
 	out := make([]Summary, 0, len(rows))
 	for _, x := range rows {
 		out = append(out, Summary{ID: x.ID, Title: x.Title, State: x.State, CategoryID: x.CategoryID, MaxPoints: x.MaxPoints, OpensAt: x.OpensAt,
-			ClosesAt: x.ClosesAt, PublishedAt: x.GradesPublishedAt, Submissions: x.Submissions, UpdatedAt: x.UpdatedAt})
+			ClosesAt: x.ClosesAt, PublishedAt: x.GradesPublishedAt, Submissions: x.Submissions, UpdatedAt: x.UpdatedAt, Stats: st[x.ID]})
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	return httpx.JSON(w, http.StatusOK, map[string]any{"assignments": out})
+	return httpx.JSON(w, http.StatusOK, map[string]any{"assignments": out, "counts": countsOf(out, now), "late_penalty": RuleOf(c)})
 }
 
 // input is a create's or an update's body: the column's fields, the dates
@@ -307,7 +330,7 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	if err := audit.Org(ctx, q, a, c.OrgID, "assignment.created", "assessment", id, map[string]any{"class": c.ID}); err != nil {
 		return err
 	}
-	return answer(w, r, q, c, id, http.StatusCreated)
+	return s.answer(w, r, q, c, id, http.StatusCreated)
 }
 
 // get answers GET /app/classes/{id}/assignments/{aid}: {assignment}.
@@ -320,7 +343,7 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, a auth.Actor, q *d
 	if err != nil {
 		return err
 	}
-	return answer(w, r, q, c, id, http.StatusOK)
+	return s.answer(w, r, q, c, id, http.StatusOK)
 }
 
 // locked loads the assignment of the path for a write: the class's lock,
@@ -377,7 +400,7 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 			return err
 		}
 	}
-	return answer(w, r, q, c, col.ID, http.StatusOK)
+	return s.answer(w, r, q, c, col.ID, http.StatusOK)
 }
 
 // open answers POST …/{aid}/open: {assignment}, a draft opened (students
@@ -397,7 +420,7 @@ func (s *Service) open(w http.ResponseWriter, r *http.Request, a auth.Actor, q *
 			return err
 		}
 	}
-	return answer(w, r, q, c, col.ID, http.StatusOK)
+	return s.answer(w, r, q, c, col.ID, http.StatusOK)
 }
 
 // delete answers DELETE …/{aid}: 204, the assignment and its column, while
@@ -467,8 +490,10 @@ type Mine struct {
 }
 
 // mine answers GET /app/me/classes/{id}/assignments: {assignments,
-// server_time}, the open assignments of the class past their opening, with
-// the student's submission; empty for anyone not an active member.
+// server_time, late_penalty}, the open assignments of the class past their
+// opening, with the student's submission; empty for anyone not an active
+// member. late_penalty is the class's rule (UX9-T01s; null: none, or no
+// assignment listed): with one, late work is taken.
 func (s *Service) mine(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
 	cid, err := pathID(r, "id")
 	if err != nil {
@@ -481,7 +506,9 @@ func (s *Service) mine(w http.ResponseWriter, r *http.Request, a auth.Actor, q *
 		return err
 	}
 	out := make([]Mine, 0, len(rows))
+	var late *LatePenalty
 	for _, x := range rows {
+		late = rule(x.LatePenaltyUnit, x.LatePenaltyAmount, x.LatePenaltyPeriod, x.LatePenaltyCap)
 		m := Mine{ID: x.ID, Title: x.Title, MaxPoints: x.MaxPoints, OpensAt: x.OpensAt, ClosesAt: x.ClosesAt, BodyMD: x.BodyMd, ExtensionUntil: x.ExtensionUntil}
 		if x.SubmissionID != nil {
 			sub, err := q.AssignmentSubmissionOf(ctx, dbq.AssignmentSubmissionOfParams{ID: *x.SubmissionID, AssessmentID: x.ID, OrgID: a.ActiveOrgID})
@@ -497,7 +524,7 @@ func (s *Service) mine(w http.ResponseWriter, r *http.Request, a auth.Actor, q *
 		out = append(out, m)
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	return httpx.JSON(w, http.StatusOK, map[string]any{"assignments": out, "server_time": now})
+	return httpx.JSON(w, http.StatusOK, map[string]any{"assignments": out, "server_time": now, "late_penalty": late})
 }
 
 // save answers PUT /app/me/classes/{id}/assignments/{aid}/submission {rev,
@@ -507,8 +534,9 @@ func (s *Service) mine(w http.ResponseWriter, r *http.Request, a auth.Actor, q *
 // uploaded, in the bucket (400 invalid_file_id; 409 upload_missing).
 // Nothing changed: no revision. 404 for an assignment the student does not
 // see; 409 assignment_closed at or past its due date (the server's clock),
-// or the student's extension when it ends later (M5-T02c); a read-only
-// class 409.
+// or the student's extension when it ends later (M5-T02c), unless the class
+// has a late-penalty rule (UX9-T01s: late work is taken, its grade
+// penalised); a read-only class 409.
 func (s *Service) save(w http.ResponseWriter, r *http.Request) error {
 	a, _ := auth.ActorFrom(r.Context())
 	if err := authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: a.ActiveOrgID}, authz.Update); err != nil {
@@ -593,7 +621,7 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request) error {
 		if reason := classes.ReadOnlyReason(dbq.Class{ArchivedAt: x.ClassArchivedAt}, dbq.Org{ArchivedAt: x.OrgArchivedAt}, x.OwnerStatus); reason != "" {
 			return classes.ErrReadOnly(reason)
 		}
-		if x.ClosesAt == nil || !x.ClosesAt.After(now) {
+		if (x.ClosesAt == nil || !x.ClosesAt.After(now)) && !x.LateAccepted {
 			// Past the due date: taken only while the student's own
 			// extension runs (the assignment is held shared: a grant or a
 			// removal lands before or after this save).
@@ -616,6 +644,17 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request) error {
 		}
 		if in.Rev != base {
 			return httpx.Conflict("submission_changed", "the submission changed since you opened it (another device?)")
+		}
+		if exists && (x.ClosesAt == nil || !x.ClosesAt.After(now)) {
+			// Past the due date, a graded cell is final: an edit would leave the
+			// stored lateness and penalty out of step with the grade.
+			graded, err := q.AssignmentCellGraded(ctx, dbq.AssignmentCellGradedParams{AssessmentID: aid, MemberID: member, OrgID: a.ActiveOrgID})
+			if err != nil {
+				return err
+			}
+			if graded {
+				return httpx.Conflict("assignment_closed", "the submission is graded")
+			}
 		}
 		subID := cur.ID
 		if exists {
@@ -737,6 +776,9 @@ type Row struct {
 	SubmittedAt  *time.Time `json:"submitted_at"`
 	// ExtensionUntil: the student's extension (M5-T02c), past or not.
 	ExtensionUntil *time.Time `json:"extension_until"`
+	// RemindedAt: the student's last reminder about the assignment
+	// (UX9-T01s; null: none).
+	RemindedAt *time.Time `json:"reminded_at"`
 }
 
 // submissions answers GET …/{aid}/submissions: {students}, the class's
@@ -760,7 +802,8 @@ func (s *Service) submissions(w http.ResponseWriter, r *http.Request, a auth.Act
 	}
 	out := make([]Row, 0, len(rows))
 	for _, x := range rows {
-		out = append(out, Row{MemberID: x.MemberID, Name: x.DisplayName, SubmissionID: x.SubmissionID, Rev: x.Rev, SubmittedAt: x.UpdatedAt, ExtensionUntil: x.ExtensionUntil})
+		out = append(out, Row{MemberID: x.MemberID, Name: x.DisplayName, SubmissionID: x.SubmissionID, Rev: x.Rev, SubmittedAt: x.UpdatedAt, ExtensionUntil: x.ExtensionUntil,
+			RemindedAt: timeOf(x.RemindedAt)})
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, map[string]any{"students": out})

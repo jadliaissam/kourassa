@@ -299,7 +299,7 @@ func (q *Queries) StudentReminderInsert(ctx context.Context, arg StudentReminder
 
 const studentReminderLast = `-- name: StudentReminderLast :one
 SELECT max(sent_at) AS at FROM student_reminders
-WHERE member_id = $1 AND class_id = $2 AND org_id = $3
+WHERE member_id = $1 AND class_id = $2 AND org_id = $3 AND assessment_id IS NULL
 `
 
 type StudentReminderLastParams struct {
@@ -308,8 +308,9 @@ type StudentReminderLastParams struct {
 	OrgID    uuid.UUID
 }
 
-// The student's last reminder (student_reminders_member_idx); the member is
-// the class's, checked by the caller.
+// The student's last reminder from their profile (student_reminders_member_idx;
+// an assignment's reminder, UX9-T01s, has its own rule); the member is the
+// class's, checked by the caller.
 func (q *Queries) StudentReminderLast(ctx context.Context, arg StudentReminderLastParams) (interface{}, error) {
 	row := q.db.QueryRow(ctx, studentReminderLast, arg.MemberID, arg.ClassID, arg.OrgID)
 	var at interface{}

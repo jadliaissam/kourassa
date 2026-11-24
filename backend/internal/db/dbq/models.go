@@ -284,6 +284,8 @@ type AssignmentFeedback struct {
 	UpdatedBy    uuid.UUID
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
+	PointsBefore pgtype.Numeric
+	LatePenalty  pgtype.Numeric
 }
 
 type AssignmentRevision struct {
@@ -526,6 +528,10 @@ type Class struct {
 	JoinCodeUses            int32
 	AttendanceAutoOpen      bool
 	NotifyOnRelease         bool
+	LatePenaltyUnit         *string
+	LatePenaltyAmount       pgtype.Numeric
+	LatePenaltyPeriod       *string
+	LatePenaltyCap          pgtype.Numeric
 }
 
 type ClassEngagement struct {
@@ -1146,12 +1152,13 @@ type StudentProfile struct {
 }
 
 type StudentReminder struct {
-	ID       uuid.UUID
-	OrgID    uuid.UUID
-	ClassID  uuid.UUID
-	MemberID uuid.UUID
-	SentBy   uuid.UUID
-	SentAt   time.Time
+	ID           uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	MemberID     uuid.UUID
+	SentBy       uuid.UUID
+	SentAt       time.Time
+	AssessmentID *uuid.UUID
 }
 
 type TimetableSkip struct {
