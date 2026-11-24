@@ -184,6 +184,8 @@ test('M10 journey: draws, new question kinds, drop-lowest, prerequisite release,
 
   // 1. The builder shows the draw; the totals read what an attempt holds.
   await owner.page.goto(`/workspace/${orgId}/classes/${cls.id}/quizzes/${poolQuiz}`)
+  // The quiz is open: its page is the results screen, the questions in its "Questions" tab (UX8-T04).
+  await owner.page.getByTestId('qres-tabs-tab-questions').click()
   await expect(owner.page.getByTestId('quiz-pool-0-pick')).toHaveValue('3')
   await expect(owner.page.getByTestId('quiz-pool-0-title')).toHaveValue('Tirage de tris')
   await expect(owner.page.getByTestId('quiz-total')).toHaveText('Total : 5 pts, 5 questions par tentative')

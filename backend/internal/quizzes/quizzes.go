@@ -108,6 +108,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET /app/classes/{id}/quizzes/{qid}", authz.Professor, s.run(authz.Read, s.get))
 	reg.Handle("PUT /app/classes/{id}/quizzes/{qid}", authz.Professor, s.run(authz.Update, s.update))
 	reg.Handle("DELETE /app/classes/{id}/quizzes/{qid}", authz.Professor, s.run(authz.Delete, s.delete))
+	reg.Handle("GET /app/classes/{id}/quizzes/{qid}/results", authz.Professor, s.run(authz.Read, s.results))
 	reg.Handle("PUT /app/classes/{id}/quizzes/{qid}/items", authz.Professor, s.run(authz.Update, s.setItems))
 	reg.Handle("DELETE /app/classes/{id}/quizzes/{qid}/items/{questionId}", authz.Professor, s.run(authz.Update, s.removeItem))
 	reg.Handle("POST /app/classes/{id}/quizzes/{qid}/publish", authz.Professor, s.run(authz.Update, s.transition("publish")))
@@ -253,15 +254,12 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, q *
 	if err != nil {
 		return err
 	}
-	now := s.now()
-	out := make([]Summary, 0, len(rows))
-	for _, x := range rows {
-		out = append(out, Summary{ID: x.ID, Title: x.Title, State: Effective(x.State, x.OpensAt, x.ClosesAt, now), CategoryID: x.CategoryID,
-			OpensAt: x.OpensAt, ClosesAt: x.ClosesAt, TimeLimit: minutes(x.TimeLimitS), MaxAttempts: x.MaxAttempts, Questions: x.Questions,
-			MaxPoints: x.MaxPoints, UpdatedAt: x.UpdatedAt})
+	out, counts, kpis, err := s.listStats(r, q, c, rows)
+	if err != nil {
+		return err
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	return httpx.JSON(w, http.StatusOK, map[string][]Summary{"quizzes": out})
+	return httpx.JSON(w, http.StatusOK, map[string]any{"quizzes": out, "counts": counts, "kpis": kpis})
 }
 
 // load reads a quiz of the class with its items and extensions.

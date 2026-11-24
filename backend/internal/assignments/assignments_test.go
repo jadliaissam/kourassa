@@ -34,6 +34,7 @@ func TestMain(m *testing.M) { testdb.Main(m) }
 type fixture struct {
 	h     http.Handler
 	owner *pgxpool.Pool
+	api   *pgxpool.Pool // the application role (the plan test)
 	w     *authztest.World
 	now   *time.Time
 }
@@ -71,7 +72,7 @@ func newFixture(t *testing.T) fixture {
 	fs := files.New(api, store, files.Limits{MaxBytes: 25 << 20, Types: config.DefaultUploadTypes})
 	fs.Routes(reg)
 	now := time.Date(2026, 4, 6, 8, 0, 0, 0, time.UTC)
-	f := fixture{h: mux, owner: owner, w: authztest.NewWorld(t, authn, owner), now: &now}
+	f := fixture{h: mux, owner: owner, api: api, w: authztest.NewWorld(t, authn, owner), now: &now}
 	assignments.New(api).WithFiles(fs).WithClock(func() time.Time { return *f.now }).Routes(reg)
 	grading.New(api).Routes(reg)
 	rubrics.New(api).Routes(reg)

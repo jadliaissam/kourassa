@@ -45,9 +45,12 @@ WHERE a.id = @id AND a.class_id = @class_id AND a.org_id = @org_id AND s.assessm
 -- member of, once their opening has passed, with their own submission.
 -- name: MyAssignments :many
 SELECT a.id, a.title, a.max_points::float8 AS max_points, a.closes_at, s.opens_at, s.body_md,
-       x.id AS submission_id, x.rev, x.updated_at AS submitted_at, e.until AS extension_until
+       x.id AS submission_id, x.rev, x.updated_at AS submitted_at, e.until AS extension_until,
+       -- The class's late-penalty rule (UX9-T01s; all NULL: none).
+       c.late_penalty_unit, coalesce(c.late_penalty_amount, 0)::float8 AS late_penalty_amount, c.late_penalty_period, coalesce(c.late_penalty_cap, 0)::float8 AS late_penalty_cap
 FROM assignments s
 JOIN assessments a ON a.id = s.assessment_id AND a.org_id = s.org_id
+JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
 JOIN class_members m ON m.class_id = s.class_id AND m.org_id = s.org_id AND m.account_id = @account_id AND m.status = 'active'
 LEFT JOIN assignment_submissions x ON x.assessment_id = s.assessment_id AND x.member_id = m.id AND x.org_id = s.org_id
 -- The student's extension (M5-T02c) while it runs past the due date.
@@ -62,7 +65,9 @@ LIMIT 200;
 -- name: AssignmentSaveContext :one
 SELECT s.state, s.opens_at, a.closes_at,
        c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
-       (CASE WHEN acc.status <> 'active' THEN acc.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status
+       (CASE WHEN acc.status <> 'active' THEN acc.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
+       -- The class's late-penalty rule (UX9-T01s): with one, late work is taken.
+       (c.late_penalty_unit IS NOT NULL)::boolean AS late_accepted
 FROM assignments s
 JOIN assessments a ON a.id = s.assessment_id AND a.org_id = s.org_id
 JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
@@ -75,6 +80,9 @@ FOR SHARE OF s;
 
 -- name: LockAssignmentSubmission :one
 SELECT id, rev, text_md FROM assignment_submissions WHERE assessment_id = @assessment_id AND member_id = @member_id AND org_id = @org_id FOR UPDATE;
+
+-- name: AssignmentCellGraded :one
+SELECT EXISTS (SELECT 1 FROM grades WHERE assessment_id = @assessment_id AND member_id = @member_id AND org_id = @org_id);
 
 -- name: CreateAssignmentSubmission :execrows
 INSERT INTO assignment_submissions (id, org_id, class_id, assessment_id, member_id, rev, text_md)
@@ -102,11 +110,15 @@ ORDER BY rf.position;
 -- The professor's list: each active student of the class with their
 -- submission (none: null), by name.
 -- name: AssignmentSubmissions :many
-SELECT m.id AS member_id, acc.display_name, x.id AS submission_id, x.rev, x.updated_at, e.until AS extension_until
+SELECT m.id AS member_id, acc.display_name, x.id AS submission_id, x.rev, x.updated_at, e.until AS extension_until,
+       rm.at AS reminded_at
 FROM class_members m
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
 LEFT JOIN assignment_submissions x ON x.assessment_id = @assessment_id AND x.member_id = m.id AND x.org_id = m.org_id
 LEFT JOIN assignment_extensions e ON e.assessment_id = @assessment_id AND e.member_id = m.id AND e.org_id = m.org_id
+-- The student's last reminder about the assignment (UX9-T01s; student_reminders_assignment_idx).
+LEFT JOIN LATERAL (SELECT max(r.sent_at) AS at FROM student_reminders r
+                   WHERE r.assessment_id = @assessment_id AND r.member_id = m.id AND r.org_id = m.org_id) rm ON true
 WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active'
 ORDER BY lower(acc.display_name), m.id
 LIMIT 2000;
@@ -195,10 +207,14 @@ SELECT (EXISTS (SELECT 1 FROM grades g WHERE g.assessment_id = @id AND g.org_id 
 -- An active student's cell of the assignment's column: its value and
 -- whether an override covers it.
 -- name: AssignmentCell :one
-SELECT (g.member_id IS NOT NULL)::boolean AS graded, coalesce(g.value, 0)::float8 AS value, (o.member_id IS NOT NULL)::boolean AS overridden
+SELECT (g.member_id IS NOT NULL)::boolean AS graded, coalesce(g.value, 0)::float8 AS value, (o.member_id IS NOT NULL)::boolean AS overridden,
+       -- The late penalty's facts (UX9-T01s): the latest save and the extension.
+       x.updated_at AS submitted_at, e.until AS extension_until
 FROM class_members m
 LEFT JOIN grades g ON g.assessment_id = @assessment_id AND g.member_id = m.id AND g.org_id = m.org_id
 LEFT JOIN grade_overrides o ON o.assessment_id = @assessment_id AND o.member_id = m.id AND o.org_id = m.org_id
+LEFT JOIN assignment_submissions x ON x.assessment_id = @assessment_id AND x.member_id = m.id AND x.org_id = m.org_id
+LEFT JOIN assignment_extensions e ON e.assessment_id = @assessment_id AND e.member_id = m.id AND e.org_id = m.org_id
 WHERE m.id = @member_id AND m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active';
 
 -- name: GetAssignmentFeedback :one
@@ -207,33 +223,45 @@ WHERE assessment_id = @assessment_id AND member_id = @member_id AND org_id = @or
 
 -- Writes a student's feedback; no row when nothing of it changes.
 -- name: SetAssignmentFeedback :execrows
-INSERT INTO assignment_feedback (assessment_id, member_id, org_id, class_id, comment, rubric_scores, updated_by)
-VALUES (@assessment_id, @member_id, @org_id, @class_id, @comment, sqlc.narg(rubric_scores), @updated_by)
+-- The late penalty (UX9-T01s): points_before and late_penalty both set or both NULL.
+INSERT INTO assignment_feedback (assessment_id, member_id, org_id, class_id, comment, rubric_scores, updated_by, points_before, late_penalty)
+VALUES (@assessment_id, @member_id, @org_id, @class_id, @comment, sqlc.narg(rubric_scores), @updated_by,
+        (sqlc.narg(points_before)::float8)::numeric(7,3), (sqlc.narg(late_penalty)::float8)::numeric(7,3))
 ON CONFLICT (assessment_id, member_id) DO UPDATE SET comment = excluded.comment, rubric_scores = excluded.rubric_scores,
+  points_before = excluded.points_before, late_penalty = excluded.late_penalty,
   updated_by = excluded.updated_by, updated_at = now()
-WHERE (assignment_feedback.comment, assignment_feedback.rubric_scores) IS DISTINCT FROM (excluded.comment, excluded.rubric_scores);
+WHERE (assignment_feedback.comment, assignment_feedback.rubric_scores, assignment_feedback.points_before, assignment_feedback.late_penalty)
+  IS DISTINCT FROM (excluded.comment, excluded.rubric_scores, excluded.points_before, excluded.late_penalty);
 
 -- name: DeleteAssignmentFeedback :execrows
 DELETE FROM assignment_feedback WHERE assessment_id = @assessment_id AND member_id = @member_id AND org_id = @org_id;
 
 -- A grade typed in the gradebook over an assignment's cell: the rubric's
--- scores no longer make it (the comment stays; a row left with nothing
--- goes, DeleteBlankAssignmentFeedback).
+-- scores no longer make it, nor a late penalty (UX9-T01s: the typed value is
+-- the grade); the comment stays; a row left with nothing goes,
+-- DeleteBlankAssignmentFeedback.
 -- name: DropAssignmentRubricScores :exec
-UPDATE assignment_feedback SET rubric_scores = NULL, updated_by = @updated_by, updated_at = now()
-WHERE assessment_id = @assessment_id AND member_id = @member_id AND org_id = @org_id AND rubric_scores IS NOT NULL;
+UPDATE assignment_feedback SET rubric_scores = NULL, points_before = NULL, late_penalty = NULL, updated_by = @updated_by, updated_at = now()
+WHERE assessment_id = @assessment_id AND member_id = @member_id AND org_id = @org_id AND (rubric_scores IS NOT NULL OR late_penalty IS NOT NULL);
 
 -- name: DeleteBlankAssignmentFeedback :exec
 DELETE FROM assignment_feedback
-WHERE assessment_id = @assessment_id AND member_id = @member_id AND org_id = @org_id AND comment = '' AND rubric_scores IS NULL;
+WHERE assessment_id = @assessment_id AND member_id = @member_id AND org_id = @org_id AND comment = '' AND rubric_scores IS NULL AND late_penalty IS NULL;
 
 -- The column's points changed: its rubric-graded cells, with the
 -- assignment's snapshot, to compute them again (capped at the new points).
 -- name: AssignmentRubricGrades :many
-SELECT fb.member_id, fb.rubric_scores, s.rubric
+SELECT fb.member_id, fb.rubric_scores, s.rubric,
+       -- The late penalty applied (UX9-T01s; 0: none), kept on the new total.
+       coalesce(fb.late_penalty, 0)::float8 AS late_penalty
 FROM assignment_feedback fb
 JOIN assignments s ON s.assessment_id = fb.assessment_id AND s.org_id = fb.org_id
 WHERE fb.assessment_id = @assessment_id AND fb.org_id = @org_id AND fb.rubric_scores IS NOT NULL;
+
+-- The grade before a late penalty, once the rubric's total moved (UX9-T01s).
+-- name: SetAssignmentPointsBefore :exec
+UPDATE assignment_feedback SET points_before = (@points_before::float8)::numeric(7,3)
+WHERE assessment_id = @assessment_id AND member_id = @member_id AND org_id = @org_id AND late_penalty IS NOT NULL;
 
 -- name: SetRubricGradeValue :execrows
 UPDATE grades SET value = (@value::float8)::numeric(7,3), updated_by = @updated_by, updated_at = now()
@@ -248,7 +276,9 @@ SELECT m.id AS member_id, acc.display_name,
        (g.member_id IS NOT NULL)::boolean AS graded, coalesce(g.value, 0)::float8 AS value, g.updated_at AS graded_at,
        (o.member_id IS NOT NULL)::boolean AS overridden, (o.value IS NOT NULL)::boolean AS has_override_value,
        coalesce(o.value, 0)::float8 AS override_value, coalesce(o.excused, false)::boolean AS override_excused,
-       fb.comment, fb.rubric_scores, fb.updated_at AS feedback_at
+       fb.comment, fb.rubric_scores, fb.updated_at AS feedback_at,
+       -- The late penalty applied (UX9-T01s; 0: none) and the grade before it.
+       coalesce(fb.late_penalty, 0)::float8 AS late_penalty, coalesce(fb.points_before, 0)::float8 AS points_before
 FROM class_members m
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
 LEFT JOIN assignment_submissions x ON x.assessment_id = @assessment_id AND x.member_id = m.id AND x.org_id = m.org_id
@@ -269,7 +299,9 @@ SELECT m.id AS member_id, acc.display_name,
        (g.member_id IS NOT NULL)::boolean AS graded, coalesce(g.value, 0)::float8 AS value, g.updated_at AS graded_at,
        (o.member_id IS NOT NULL)::boolean AS overridden, (o.value IS NOT NULL)::boolean AS has_override_value,
        coalesce(o.value, 0)::float8 AS override_value, coalesce(o.excused, false)::boolean AS override_excused,
-       fb.comment, fb.rubric_scores, fb.updated_at AS feedback_at
+       fb.comment, fb.rubric_scores, fb.updated_at AS feedback_at,
+       -- The late penalty applied (UX9-T01s; 0: none) and the grade before it.
+       coalesce(fb.late_penalty, 0)::float8 AS late_penalty, coalesce(fb.points_before, 0)::float8 AS points_before
 FROM class_members m
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
 LEFT JOIN assignment_submissions x ON x.assessment_id = @assessment_id AND x.member_id = m.id AND x.org_id = m.org_id
@@ -305,3 +337,55 @@ LIMIT 10000;
 -- name: SetAssignmentShowRubric :execrows
 UPDATE assessments SET show_rubric = @show_rubric
 WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND show_rubric IS DISTINCT FROM @show_rubric;
+
+-- Stats (UX9-T01s). The class's active students who submitted to, or were
+-- extended on, the given assignments of the class: the latest save, the
+-- extension, the cell and the override (the stats are computed in Go).
+-- Through each table's (assessment_id, member_id) key.
+-- name: AssignmentStatsRows :many
+SELECT k.assessment_id, k.member_id, x.updated_at AS submitted_at, e.until AS extension_until,
+       (g.member_id IS NOT NULL)::boolean AS graded, coalesce(g.value, 0)::float8 AS value,
+       (o.member_id IS NOT NULL)::boolean AS overridden, (o.value IS NOT NULL)::boolean AS has_override_value,
+       coalesce(o.value, 0)::float8 AS override_value, coalesce(o.excused, false)::boolean AS override_excused
+FROM (SELECT sx.assessment_id, sx.member_id FROM assignment_submissions sx WHERE sx.assessment_id = ANY(@ids::uuid[]) AND sx.org_id = @org_id
+      UNION
+      SELECT se.assessment_id, se.member_id FROM assignment_extensions se WHERE se.assessment_id = ANY(@ids::uuid[]) AND se.org_id = @org_id) k
+JOIN class_members m ON m.id = k.member_id AND m.org_id = @org_id AND m.class_id = @class_id AND m.status = 'active'
+LEFT JOIN assignment_submissions x ON x.assessment_id = k.assessment_id AND x.member_id = k.member_id AND x.org_id = @org_id
+LEFT JOIN assignment_extensions e ON e.assessment_id = k.assessment_id AND e.member_id = k.member_id AND e.org_id = @org_id
+LEFT JOIN grades g ON g.assessment_id = k.assessment_id AND g.member_id = k.member_id AND g.org_id = @org_id
+LEFT JOIN grade_overrides o ON o.assessment_id = k.assessment_id AND o.member_id = k.member_id AND o.org_id = @org_id
+LIMIT 200000;
+
+-- The class's active students.
+-- name: AssignmentStudents :one
+SELECT count(*)::integer FROM class_members WHERE class_id = @class_id AND org_id = @org_id AND status = 'active';
+
+-- Reminders (UX9-T01s). The student to remind about the assignment (the
+-- class, the column and the assignment are locked by the caller): an active
+-- member, their account, whether they submitted and their last reminder
+-- about it (student_reminders_assignment_idx).
+-- name: AssignmentReminderTarget :one
+SELECT m.account_id, acc.status AS account_status,
+       EXISTS (SELECT 1 FROM assignment_submissions x WHERE x.assessment_id = @assessment_id AND x.member_id = m.id AND x.org_id = m.org_id)::boolean AS submitted,
+       (SELECT max(r.sent_at) FROM student_reminders r WHERE r.assessment_id = @assessment_id AND r.member_id = m.id AND r.org_id = m.org_id) AS last_at
+FROM class_members m
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+WHERE m.id = @member_id AND m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active';
+
+-- name: AssignmentReminderInsert :exec
+INSERT INTO student_reminders (id, org_id, class_id, member_id, sent_by, sent_at, assessment_id)
+VALUES (@id, @org_id, @class_id, @member_id, @sent_by, @sent_at::timestamptz, @assessment_id);
+
+-- The class's late-penalty rule (UX9-T01s): all four set, or all NULL.
+-- name: SetClassLatePenalty :one
+UPDATE classes SET late_penalty_unit = sqlc.narg(unit), late_penalty_amount = (sqlc.narg(amount)::float8)::numeric(6,2),
+  late_penalty_period = sqlc.narg(period), late_penalty_cap = (sqlc.narg(cap)::float8)::numeric(6,2), updated_at = now()
+WHERE id = @id AND org_id = @org_id AND owner_id = @owner_id
+RETURNING *;
+
+-- The professor's reminder allowance is read under this lock, the one the
+-- student profile's reminder takes (internal/students).
+-- name: LockProfessorReminders :exec
+-- scope-exempt: an advisory lock keyed on the professor's id, reads no table
+SELECT pg_advisory_xact_lock(hashtextextended('student_reminders:' || @account_id::text, 0));

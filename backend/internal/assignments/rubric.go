@@ -107,5 +107,5 @@ func (s *Service) setShowRubric(w http.ResponseWriter, r *http.Request, a auth.A
 			return err
 		}
 	}
-	return answer(w, r, q, c, col.ID, http.StatusOK)
+	return s.answer(w, r, q, c, col.ID, http.StatusOK)
 }

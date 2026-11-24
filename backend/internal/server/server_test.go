@@ -320,6 +320,8 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"PUT /app/classes/{id}/assignments/{aid}/show-rubric":                                authz.Professor,
 		"GET /app/classes/{id}/assignments/{aid}/grading":                                    authz.Professor,
 		"PUT /app/classes/{id}/assignments/{aid}/grades/{memberId}":                          authz.Professor,
+		"POST /app/classes/{id}/assignments/{aid}/reminders/{memberId}":                      authz.Professor, // UX9-T01s
+		"PUT /app/classes/{id}/late-penalty":                                                 authz.Professor, // UX9-T01s
 		"GET /app/me/classes/{id}/assignments":                                               authz.Student,
 		"PUT /app/me/classes/{id}/assignments/{aid}/submission":                              authz.Student,
 		"GET /app/classes/{id}/labs":                                                         authz.Professor,
@@ -374,6 +376,7 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"POST /app/classes/{id}/quizzes/{qid}/close":                                         authz.Professor,
 		"PUT /app/classes/{id}/quizzes/{qid}/extensions/{memberId}":                          authz.Professor,
 		"PUT /app/classes/{id}/quizzes/{qid}/review":                                         authz.Professor,
+		"GET /app/classes/{id}/quizzes/{qid}/results":                                        authz.Professor,
 		"POST /app/me/classes/{id}/quizzes/{qid}/attempts":                                   authz.Student,
 		"GET /app/me/classes/{id}/quizzes/{qid}/review":                                      authz.Student,
 		"GET /app/attempts/{id}":                                                             authz.Student,

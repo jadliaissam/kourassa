@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { cn } from './cn'
 
-export type StatTone = 'default' | 'danger' | 'success' | 'warning' | 'accent'
+export type StatTone = 'default' | 'danger' | 'success' | 'warning' | 'accent' | 'todo'
 
 const VALUE_TONES: Record<StatTone, string> = {
   default: 'text-fg',
@@ -9,6 +9,8 @@ const VALUE_TONES: Record<StatTone, string> = {
   success: 'text-success-fg',
   warning: 'text-warning-fg',
   accent: 'text-accent',
+  // The "À corriger" figure (Quizzes: 7C2D12), the to-do orange of the badges.
+  todo: 'text-todo-fg',
 }
 
 // The footnote link's text and its 6px dot (Main: "● 3 demandes en attente", 8A4B05 with a D97706 dot).
@@ -17,6 +19,7 @@ const NOTE_TONES: Record<Exclude<StatTone, 'default'>, { text: string; dot: stri
   success: { text: 'text-success-fg', dot: 'bg-success' },
   warning: { text: 'text-warning-fg', dot: 'bg-warning' },
   accent: { text: 'text-accent', dot: 'bg-accent' },
+  todo: { text: 'text-todo-fg', dot: 'bg-todo-fg' },
 }
 
 interface StatCardProps {

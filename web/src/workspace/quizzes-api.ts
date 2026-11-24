@@ -28,6 +28,42 @@ export interface QuizSummary {
   questions: number
   max_points: number
   updated_at: string
+  /** UX8-T01s: the list's per-quiz figures (absent from an older server). */
+  stats?: QuizStats
+}
+
+/** One quiz's figures in the list: submissions, answers to grade, the average on 20 (null: none) and whether its grades are published. */
+export interface QuizStats {
+  submitted: number
+  /** The class's active students. */
+  total: number
+  to_grade: number
+  average: number | null
+  published: boolean
+}
+
+export interface QuizCounts {
+  total: number
+  draft: number
+  scheduled: number
+  open: number
+  closed: number
+  to_grade: number
+}
+
+export interface QuizKpis {
+  /** A ratio from 0 to 1 over the closed quizzes; null without one. */
+  participation_avg: number | null
+  class_average: number | null
+  to_grade: number
+  next_quiz: { id: string; title: string; opens_at: string } | null
+}
+
+/** The list's read: the quizzes newest first with the class's counts and KPIs. */
+export interface QuizList {
+  quizzes: QuizSummary[]
+  counts?: QuizCounts
+  kpis?: QuizKpis
 }
 
 export interface QuizItem {
@@ -111,7 +147,7 @@ export const quizKey = (classId: string, quizId: string) => ['classes', 'quiz', 
 export const quizzesQuery = (classId: string) =>
   queryOptions({
     queryKey: quizzesKey(classId),
-    queryFn: async ({ signal }) => (await api.get<{ quizzes: QuizSummary[] }>(root(classId), { signal })).quizzes,
+    queryFn: ({ signal }) => api.get<QuizList>(root(classId), { signal }),
   })
 
 export const quizQuery = (classId: string, quizId: string) =>

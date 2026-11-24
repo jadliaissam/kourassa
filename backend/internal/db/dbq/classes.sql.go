@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const classesDuePurge = `-- name: ClassesDuePurge :many
@@ -79,7 +80,7 @@ INSERT INTO classes (id, org_id, course_id, semester_id, owner_id, title, join_c
                      projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
         $10, $11, $12, $13, $14)
-RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, ai_notice_enabled, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release
+RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, ai_notice_enabled, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release, late_penalty_unit, late_penalty_amount, late_penalty_period, late_penalty_cap
 `
 
 type CreateClassParams struct {
@@ -154,12 +155,16 @@ func (q *Queries) CreateClass(ctx context.Context, arg CreateClassParams) (Class
 		&i.JoinCodeUses,
 		&i.AttendanceAutoOpen,
 		&i.NotifyOnRelease,
+		&i.LatePenaltyUnit,
+		&i.LatePenaltyAmount,
+		&i.LatePenaltyPeriod,
+		&i.LatePenaltyCap,
 	)
 	return i, err
 }
 
 const getClass = `-- name: GetClass :one
-SELECT id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, ai_notice_enabled, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release FROM classes WHERE id = $1 AND org_id = $2 AND owner_id = $3
+SELECT id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, ai_notice_enabled, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release, late_penalty_unit, late_penalty_amount, late_penalty_period, late_penalty_cap FROM classes WHERE id = $1 AND org_id = $2 AND owner_id = $3
 `
 
 type GetClassParams struct {
@@ -207,12 +212,16 @@ func (q *Queries) GetClass(ctx context.Context, arg GetClassParams) (Class, erro
 		&i.JoinCodeUses,
 		&i.AttendanceAutoOpen,
 		&i.NotifyOnRelease,
+		&i.LatePenaltyUnit,
+		&i.LatePenaltyAmount,
+		&i.LatePenaltyPeriod,
+		&i.LatePenaltyCap,
 	)
 	return i, err
 }
 
 const getClassForUpdate = `-- name: GetClassForUpdate :one
-SELECT id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, ai_notice_enabled, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release FROM classes WHERE id = $1 AND org_id = $2 AND owner_id = $3 FOR NO KEY UPDATE
+SELECT id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, ai_notice_enabled, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release, late_penalty_unit, late_penalty_amount, late_penalty_period, late_penalty_cap FROM classes WHERE id = $1 AND org_id = $2 AND owner_id = $3 FOR NO KEY UPDATE
 `
 
 type GetClassForUpdateParams struct {
@@ -260,6 +269,10 @@ func (q *Queries) GetClassForUpdate(ctx context.Context, arg GetClassForUpdatePa
 		&i.JoinCodeUses,
 		&i.AttendanceAutoOpen,
 		&i.NotifyOnRelease,
+		&i.LatePenaltyUnit,
+		&i.LatePenaltyAmount,
+		&i.LatePenaltyPeriod,
+		&i.LatePenaltyCap,
 	)
 	return i, err
 }
@@ -307,7 +320,7 @@ func (q *Queries) GroupHasTimetableSlots(ctx context.Context, arg GroupHasTimeta
 }
 
 const listClasses = `-- name: ListClasses :many
-SELECT c.id, c.org_id, c.course_id, c.semester_id, c.owner_id, c.title, c.join_code, c.join_enabled, c.join_auto_approve, c.projector_show_names, c.default_session_minutes, c.default_late_after_minutes, c.qr_step_seconds, c.grade_release, c.grading_config, c.archived_at, c.purge_at, c.created_at, c.updated_at, c.purge_notice_at, c.email_announcements, c.email_grades, c.email_absence, c.email_activity, c.email_join_decisions, c.absence_limit, c.chat_class_enabled, c.chat_dm_enabled, c.ai_org_key_enabled, c.ai_language, c.ai_notice_enabled, c.join_code_created_at, c.join_code_uses, c.attendance_auto_open, c.notify_on_release, co.title AS course_title, s.label AS semester_label
+SELECT c.id, c.org_id, c.course_id, c.semester_id, c.owner_id, c.title, c.join_code, c.join_enabled, c.join_auto_approve, c.projector_show_names, c.default_session_minutes, c.default_late_after_minutes, c.qr_step_seconds, c.grade_release, c.grading_config, c.archived_at, c.purge_at, c.created_at, c.updated_at, c.purge_notice_at, c.email_announcements, c.email_grades, c.email_absence, c.email_activity, c.email_join_decisions, c.absence_limit, c.chat_class_enabled, c.chat_dm_enabled, c.ai_org_key_enabled, c.ai_language, c.ai_notice_enabled, c.join_code_created_at, c.join_code_uses, c.attendance_auto_open, c.notify_on_release, c.late_penalty_unit, c.late_penalty_amount, c.late_penalty_period, c.late_penalty_cap, co.title AS course_title, s.label AS semester_label
 FROM classes c
 JOIN courses co ON co.id = c.course_id
 JOIN semesters s ON s.id = c.semester_id AND s.org_id = c.org_id
@@ -361,6 +374,10 @@ type ListClassesRow struct {
 	JoinCodeUses            int32
 	AttendanceAutoOpen      bool
 	NotifyOnRelease         bool
+	LatePenaltyUnit         *string
+	LatePenaltyAmount       pgtype.Numeric
+	LatePenaltyPeriod       *string
+	LatePenaltyCap          pgtype.Numeric
 	CourseTitle             string
 	SemesterLabel           string
 }
@@ -418,6 +435,10 @@ func (q *Queries) ListClasses(ctx context.Context, arg ListClassesParams) ([]Lis
 			&i.JoinCodeUses,
 			&i.AttendanceAutoOpen,
 			&i.NotifyOnRelease,
+			&i.LatePenaltyUnit,
+			&i.LatePenaltyAmount,
+			&i.LatePenaltyPeriod,
+			&i.LatePenaltyCap,
 			&i.CourseTitle,
 			&i.SemesterLabel,
 		); err != nil {
@@ -514,7 +535,7 @@ func (q *Queries) PurgeClass(ctx context.Context, arg PurgeClassParams) ([]Purge
 const setClassAI = `-- name: SetClassAI :one
 UPDATE classes SET ai_language = $1, ai_notice_enabled = $2, updated_at = now()
 WHERE id = $3 AND org_id = $4 AND owner_id = $5
-RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, ai_notice_enabled, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release
+RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, ai_notice_enabled, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release, late_penalty_unit, late_penalty_amount, late_penalty_period, late_penalty_cap
 `
 
 type SetClassAIParams struct {
@@ -571,6 +592,10 @@ func (q *Queries) SetClassAI(ctx context.Context, arg SetClassAIParams) (Class, 
 		&i.JoinCodeUses,
 		&i.AttendanceAutoOpen,
 		&i.NotifyOnRelease,
+		&i.LatePenaltyUnit,
+		&i.LatePenaltyAmount,
+		&i.LatePenaltyPeriod,
+		&i.LatePenaltyCap,
 	)
 	return i, err
 }
@@ -579,7 +604,7 @@ const setClassArchived = `-- name: SetClassArchived :one
 UPDATE classes SET archived_at = CASE WHEN $1::boolean THEN now() END,
   purge_at = CASE WHEN $1::boolean THEN now() + interval '1 year' END, purge_notice_at = NULL, updated_at = now()
 WHERE id = $2 AND org_id = $3 AND owner_id = $4
-RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, ai_notice_enabled, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release
+RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, ai_notice_enabled, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release, late_penalty_unit, late_penalty_amount, late_penalty_period, late_penalty_cap
 `
 
 type SetClassArchivedParams struct {
@@ -634,6 +659,10 @@ func (q *Queries) SetClassArchived(ctx context.Context, arg SetClassArchivedPara
 		&i.JoinCodeUses,
 		&i.AttendanceAutoOpen,
 		&i.NotifyOnRelease,
+		&i.LatePenaltyUnit,
+		&i.LatePenaltyAmount,
+		&i.LatePenaltyPeriod,
+		&i.LatePenaltyCap,
 	)
 	return i, err
 }
@@ -641,7 +670,7 @@ func (q *Queries) SetClassArchived(ctx context.Context, arg SetClassArchivedPara
 const setClassAttendanceAutoOpen = `-- name: SetClassAttendanceAutoOpen :one
 UPDATE classes SET attendance_auto_open = $1, updated_at = now()
 WHERE id = $2 AND org_id = $3 AND owner_id = $4
-RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, ai_notice_enabled, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release
+RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, ai_notice_enabled, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release, late_penalty_unit, late_penalty_amount, late_penalty_period, late_penalty_cap
 `
 
 type SetClassAttendanceAutoOpenParams struct {
@@ -696,6 +725,10 @@ func (q *Queries) SetClassAttendanceAutoOpen(ctx context.Context, arg SetClassAt
 		&i.JoinCodeUses,
 		&i.AttendanceAutoOpen,
 		&i.NotifyOnRelease,
+		&i.LatePenaltyUnit,
+		&i.LatePenaltyAmount,
+		&i.LatePenaltyPeriod,
+		&i.LatePenaltyCap,
 	)
 	return i, err
 }
@@ -704,7 +737,7 @@ const setClassEmail = `-- name: SetClassEmail :one
 UPDATE classes SET email_announcements = $1, email_grades = $2, email_absence = $3,
   email_activity = $4, email_join_decisions = $5, updated_at = now()
 WHERE id = $6 AND org_id = $7 AND owner_id = $8
-RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, ai_notice_enabled, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release
+RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, ai_notice_enabled, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release, late_penalty_unit, late_penalty_amount, late_penalty_period, late_penalty_cap
 `
 
 type SetClassEmailParams struct {
@@ -768,6 +801,10 @@ func (q *Queries) SetClassEmail(ctx context.Context, arg SetClassEmailParams) (C
 		&i.JoinCodeUses,
 		&i.AttendanceAutoOpen,
 		&i.NotifyOnRelease,
+		&i.LatePenaltyUnit,
+		&i.LatePenaltyAmount,
+		&i.LatePenaltyPeriod,
+		&i.LatePenaltyCap,
 	)
 	return i, err
 }
@@ -775,7 +812,7 @@ func (q *Queries) SetClassEmail(ctx context.Context, arg SetClassEmailParams) (C
 const setClassJoinCode = `-- name: SetClassJoinCode :one
 UPDATE classes SET join_code = $1, join_code_created_at = now(), join_code_uses = 0, updated_at = now()
 WHERE id = $2 AND org_id = $3 AND owner_id = $4
-RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, ai_notice_enabled, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release
+RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, ai_notice_enabled, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release, late_penalty_unit, late_penalty_amount, late_penalty_period, late_penalty_cap
 `
 
 type SetClassJoinCodeParams struct {
@@ -830,6 +867,10 @@ func (q *Queries) SetClassJoinCode(ctx context.Context, arg SetClassJoinCodePara
 		&i.JoinCodeUses,
 		&i.AttendanceAutoOpen,
 		&i.NotifyOnRelease,
+		&i.LatePenaltyUnit,
+		&i.LatePenaltyAmount,
+		&i.LatePenaltyPeriod,
+		&i.LatePenaltyCap,
 	)
 	return i, err
 }
@@ -840,7 +881,7 @@ UPDATE classes SET course_id = $1, semester_id = $2, title = $3, join_enabled = 
   default_session_minutes = $7, default_late_after_minutes = $8,
   qr_step_seconds = $9, grade_release = $10, updated_at = now()
 WHERE id = $11 AND org_id = $12 AND owner_id = $13
-RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, ai_notice_enabled, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release
+RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, ai_notice_enabled, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release, late_penalty_unit, late_penalty_amount, late_penalty_period, late_penalty_cap
 `
 
 type UpdateClassParams struct {
@@ -912,6 +953,10 @@ func (q *Queries) UpdateClass(ctx context.Context, arg UpdateClassParams) (Class
 		&i.JoinCodeUses,
 		&i.AttendanceAutoOpen,
 		&i.NotifyOnRelease,
+		&i.LatePenaltyUnit,
+		&i.LatePenaltyAmount,
+		&i.LatePenaltyPeriod,
+		&i.LatePenaltyCap,
 	)
 	return i, err
 }

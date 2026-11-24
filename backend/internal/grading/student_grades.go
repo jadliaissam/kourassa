@@ -128,6 +128,9 @@ type StudentColumn struct {
 type ColumnFeedback struct {
 	Comment string                  `json:"comment"`
 	Rubric  *rubrics.RubricFeedback `json:"rubric"`
+	// LatePenalty: the points the class's late-penalty rule took off the
+	// grade shown (UX9-T01s; null: none, or the cell is overridden).
+	LatePenalty *float64 `json:"late_penalty"`
 }
 
 // StudentCategory is a category that has a published column. Average is
@@ -483,7 +486,11 @@ func addFeedback(ctx context.Context, q *dbq.Queries, v *StudentGradesView, c db
 			}
 			fb.Rubric = rubrics.Feedback(snap, sc, col.MaxPoints)
 		}
-		if fb.Comment != "" || fb.Rubric != nil {
+		if x.LatePenalty > 0 && !col.Cell.Overridden {
+			p := x.LatePenalty
+			fb.LatePenalty = &p
+		}
+		if fb.Comment != "" || fb.Rubric != nil || fb.LatePenalty != nil {
 			col.Feedback = &fb
 		}
 	}

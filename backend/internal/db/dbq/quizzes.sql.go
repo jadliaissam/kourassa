@@ -739,6 +739,7 @@ const listQuizzes = `-- name: ListQuizzes :many
 
 SELECT a.id, a.title, a.category_id, a.max_points::float8 AS max_points, a.opens_at, a.closes_at, a.time_limit_s, a.max_attempts,
        a.state, a.updated_at,
+       a.scoring_policy, a.score_rounding::float8 AS score_rounding, a.grades_published_at,
        -- What an attempt holds: the items plus what each draw picks (M10-T01a).
        ((SELECT count(*) FROM assessment_items i WHERE i.assessment_id = a.id AND i.org_id = a.org_id)
         + (SELECT coalesce(sum(p.pick_count), 0) FROM assessment_pools p WHERE p.assessment_id = a.id AND p.org_id = a.org_id))::integer AS questions
@@ -754,17 +755,20 @@ type ListQuizzesParams struct {
 }
 
 type ListQuizzesRow struct {
-	ID          uuid.UUID
-	Title       string
-	CategoryID  *uuid.UUID
-	MaxPoints   float64
-	OpensAt     *time.Time
-	ClosesAt    *time.Time
-	TimeLimitS  *int32
-	MaxAttempts int32
-	State       string
-	UpdatedAt   time.Time
-	Questions   int32
+	ID                uuid.UUID
+	Title             string
+	CategoryID        *uuid.UUID
+	MaxPoints         float64
+	OpensAt           *time.Time
+	ClosesAt          *time.Time
+	TimeLimitS        *int32
+	MaxAttempts       int32
+	State             string
+	UpdatedAt         time.Time
+	ScoringPolicy     string
+	ScoreRounding     float64
+	GradesPublishedAt *time.Time
+	Questions         int32
 }
 
 // Quizzes (M3-T05). Every query names org_id; the class is checked as the
@@ -790,6 +794,9 @@ func (q *Queries) ListQuizzes(ctx context.Context, arg ListQuizzesParams) ([]Lis
 			&i.MaxAttempts,
 			&i.State,
 			&i.UpdatedAt,
+			&i.ScoringPolicy,
+			&i.ScoreRounding,
+			&i.GradesPublishedAt,
 			&i.Questions,
 		); err != nil {
 			return nil, err
@@ -923,6 +930,127 @@ func (q *Queries) QuizItemIDs(ctx context.Context, arg QuizItemIDsParams) ([]uui
 	return items, nil
 }
 
+const quizListAttempts = `-- name: QuizListAttempts :many
+SELECT t.assessment_id, t.member_id,
+       count(*) FILTER (WHERE t.state IN ('submitted', 'grading', 'scored'))::integer AS submitted,
+       coalesce(array_agg(coalesce(t.score, 0)::float8 ORDER BY t.attempt_no) FILTER (WHERE t.state = 'scored'), '{}')::float8[] AS scores,
+       coalesce(array_agg(p.total ORDER BY t.attempt_no) FILTER (WHERE t.state = 'scored'), '{}')::float8[] AS totals
+FROM assessments a
+JOIN attempts t ON t.assessment_id = a.id AND t.org_id = a.org_id
+JOIN class_members m ON m.id = t.member_id AND m.org_id = t.org_id AND m.status = 'active'
+LEFT JOIN LATERAL (
+  SELECT coalesce(sum(q.points), 0)::float8 AS total FROM attempt_questions q
+  WHERE q.attempt_id = t.id AND q.org_id = t.org_id AND t.state = 'scored') p ON true
+WHERE a.class_id = $1 AND a.org_id = $2 AND a.kind = 'quiz' AND a.state <> 'draft' AND a.id = ANY($3::uuid[])
+GROUP BY t.assessment_id, t.member_id
+LIMIT 100000
+`
+
+type QuizListAttemptsParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+	Ids     []uuid.UUID
+}
+
+type QuizListAttemptsRow struct {
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	Submitted    int32
+	Scores       []float64
+	Totals       []float64
+}
+
+// The class's quizzes' attempts, per student and published quiz: how many
+// are submitted (submitted, grading or scored) and the scored ones in order
+// (points earned and each attempt's own total), for the list's stats (UX8-T01s).
+func (q *Queries) QuizListAttempts(ctx context.Context, arg QuizListAttemptsParams) ([]QuizListAttemptsRow, error) {
+	rows, err := q.db.Query(ctx, quizListAttempts, arg.ClassID, arg.OrgID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []QuizListAttemptsRow
+	for rows.Next() {
+		var i QuizListAttemptsRow
+		if err := rows.Scan(
+			&i.AssessmentID,
+			&i.MemberID,
+			&i.Submitted,
+			&i.Scores,
+			&i.Totals,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const quizListGrading = `-- name: QuizListGrading :many
+SELECT t.assessment_id, count(*)::integer AS to_grade
+FROM assessments a
+JOIN attempts t ON t.assessment_id = a.id AND t.org_id = a.org_id AND t.state = 'grading'
+JOIN class_members m ON m.id = t.member_id AND m.org_id = t.org_id AND m.status = 'active'
+JOIN attempt_questions aq ON aq.attempt_id = t.id AND aq.org_id = t.org_id AND aq.snapshot ->> 'kind' IN ('essay', 'code')
+LEFT JOIN answer_grades g ON g.attempt_id = t.id AND g.question_id = aq.question_id AND g.org_id = t.org_id
+WHERE a.class_id = $1 AND a.org_id = $2 AND a.kind = 'quiz' AND a.state <> 'draft' AND a.id = ANY($3::uuid[]) AND g.attempt_id IS NULL
+GROUP BY t.assessment_id
+LIMIT 200
+`
+
+type QuizListGradingParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+	Ids     []uuid.UUID
+}
+
+type QuizListGradingRow struct {
+	AssessmentID uuid.UUID
+	ToGrade      int32
+}
+
+// The essay and code answers waiting for the professor's grade, per quiz:
+// those of the active students' attempts in grading with no grade yet.
+func (q *Queries) QuizListGrading(ctx context.Context, arg QuizListGradingParams) ([]QuizListGradingRow, error) {
+	rows, err := q.db.Query(ctx, quizListGrading, arg.ClassID, arg.OrgID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []QuizListGradingRow
+	for rows.Next() {
+		var i QuizListGradingRow
+		if err := rows.Scan(&i.AssessmentID, &i.ToGrade); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const quizListStudents = `-- name: QuizListStudents :one
+SELECT count(*)::integer FROM class_members WHERE class_id = $1 AND org_id = $2 AND status = 'active'
+`
+
+type QuizListStudentsParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+// The class's active students.
+func (q *Queries) QuizListStudents(ctx context.Context, arg QuizListStudentsParams) (int32, error) {
+	row := q.db.QueryRow(ctx, quizListStudents, arg.ClassID, arg.OrgID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const quizNotice = `-- name: QuizNotice :one
 SELECT a.title, c.title AS class_title
 FROM assessments a
@@ -947,6 +1075,174 @@ func (q *Queries) QuizNotice(ctx context.Context, arg QuizNoticeParams) (QuizNot
 	var i QuizNoticeRow
 	err := row.Scan(&i.Title, &i.ClassTitle)
 	return i, err
+}
+
+const quizResultsAnswers = `-- name: QuizResultsAnswers :many
+SELECT aq.attempt_id, aq.question_id, aq.position, aq.points::float8 AS points,
+       jsonb_build_object('kind', aq.snapshot -> 'kind',
+                          'data', CASE WHEN aq.snapshot ->> 'kind' IN ('essay', 'code') THEN '{}'::jsonb ELSE aq.snapshot -> 'data' END,
+                          'key', CASE WHEN aq.snapshot ->> 'kind' IN ('essay', 'code') THEN '{}'::jsonb ELSE aq.snapshot -> 'key' END)::jsonb AS snapshot,
+       CASE WHEN aq.snapshot ->> 'kind' IN ('essay', 'code') AND ans.answer IS NOT NULL THEN '1'::jsonb ELSE ans.answer END::jsonb AS answer
+FROM attempt_questions aq
+LEFT JOIN attempt_answers ans ON ans.attempt_id = aq.attempt_id AND ans.question_id = aq.question_id AND ans.org_id = aq.org_id
+WHERE aq.attempt_id = ANY($1::uuid[]) AND aq.org_id = $2
+ORDER BY aq.attempt_id, aq.position
+LIMIT 200000
+`
+
+type QuizResultsAnswersParams struct {
+	Ids   []uuid.UUID
+	OrgID uuid.UUID
+}
+
+type QuizResultsAnswersRow struct {
+	AttemptID  uuid.UUID
+	QuestionID uuid.UUID
+	Position   int32
+	Points     float64
+	Snapshot   []byte
+	Answer     []byte
+}
+
+// The grading's part of the questions of attempts (kind, data and key; the
+// prompt and the notes of an essay or a code question stay) with the saved
+// answer (none: null; an essay's or a code answer's text is not sent), to
+// grade each question's success.
+func (q *Queries) QuizResultsAnswers(ctx context.Context, arg QuizResultsAnswersParams) ([]QuizResultsAnswersRow, error) {
+	rows, err := q.db.Query(ctx, quizResultsAnswers, arg.Ids, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []QuizResultsAnswersRow
+	for rows.Next() {
+		var i QuizResultsAnswersRow
+		if err := rows.Scan(
+			&i.AttemptID,
+			&i.QuestionID,
+			&i.Position,
+			&i.Points,
+			&i.Snapshot,
+			&i.Answer,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const quizResultsOverrides = `-- name: QuizResultsOverrides :many
+SELECT member_id, coalesce(value, 0)::float8 AS value, excused
+FROM grade_overrides
+WHERE assessment_id = $1 AND class_id = $2 AND org_id = $3
+`
+
+type QuizResultsOverridesParams struct {
+	QuizID  uuid.UUID
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type QuizResultsOverridesRow struct {
+	MemberID uuid.UUID
+	Value    float64
+	Excused  bool
+}
+
+// The quiz's overrides of the gradebook (a grade on 20 in place of the
+// result, or an excusal), for its results.
+func (q *Queries) QuizResultsOverrides(ctx context.Context, arg QuizResultsOverridesParams) ([]QuizResultsOverridesRow, error) {
+	rows, err := q.db.Query(ctx, quizResultsOverrides, arg.QuizID, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []QuizResultsOverridesRow
+	for rows.Next() {
+		var i QuizResultsOverridesRow
+		if err := rows.Scan(&i.MemberID, &i.Value, &i.Excused); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const quizResultsRows = `-- name: QuizResultsRows :many
+SELECT m.id AS member_id, acc.display_name, t.id AS attempt_id,
+       coalesce(t.attempt_no, 0)::integer AS attempt_no,
+       coalesce(t.state, '')::text AS state,
+       t.started_at, t.deadline_at, t.submitted_at,
+       coalesce(t.score, 0)::float8 AS score,
+       coalesce(p.total, 0)::float8 AS total
+FROM class_members m
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+LEFT JOIN attempts t ON t.member_id = m.id AND t.org_id = m.org_id AND t.assessment_id = $1 AND t.state <> 'in_progress'
+LEFT JOIN LATERAL (
+  SELECT sum(q.points)::float8 AS total FROM attempt_questions q
+  WHERE q.attempt_id = t.id AND q.org_id = t.org_id) p ON true
+WHERE m.class_id = $2 AND m.org_id = $3 AND m.status = 'active'
+ORDER BY lower(acc.display_name), m.id, t.attempt_no
+LIMIT 20000
+`
+
+type QuizResultsRowsParams struct {
+	QuizID  uuid.UUID
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type QuizResultsRowsRow struct {
+	MemberID    uuid.UUID
+	DisplayName string
+	AttemptID   *uuid.UUID
+	AttemptNo   int32
+	State       string
+	StartedAt   *time.Time
+	DeadlineAt  *time.Time
+	SubmittedAt *time.Time
+	Score       float64
+	Total       float64
+}
+
+// The class's active students, each with their submitted attempts of one
+// quiz in order (none: one row with no attempt), for its results.
+func (q *Queries) QuizResultsRows(ctx context.Context, arg QuizResultsRowsParams) ([]QuizResultsRowsRow, error) {
+	rows, err := q.db.Query(ctx, quizResultsRows, arg.QuizID, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []QuizResultsRowsRow
+	for rows.Next() {
+		var i QuizResultsRowsRow
+		if err := rows.Scan(
+			&i.MemberID,
+			&i.DisplayName,
+			&i.AttemptID,
+			&i.AttemptNo,
+			&i.State,
+			&i.StartedAt,
+			&i.DeadlineAt,
+			&i.SubmittedAt,
+			&i.Score,
+			&i.Total,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const quizzesOfInactiveOwners = `-- name: QuizzesOfInactiveOwners :many

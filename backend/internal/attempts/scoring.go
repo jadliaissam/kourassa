@@ -86,10 +86,15 @@ func Points(sn []byte, points float64, answer []byte) (float64, error) {
 	if err := json.Unmarshal(sn, &s); err != nil {
 		return 0, err
 	}
+	return PointsOf(s.Kind, s.Data, s.Key, points, answer), nil
+}
+
+// PointsOf is Points for a question already decoded: kind, data and key.
+func PointsOf(kind string, data questions.Data, key questions.Key, points float64, answer []byte) float64 {
 	if len(answer) == 0 || string(answer) == "null" {
-		return 0, nil
+		return 0
 	}
-	return points * questions.Grade(s.Kind, s.Data, s.Key, asAnswer(s.Kind, answer)), nil
+	return points * questions.Grade(kind, data, key, asAnswer(kind, answer))
 }
 
 // scoreAttempts submits (when due) and scores the attempts of ids in org,

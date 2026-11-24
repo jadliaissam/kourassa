@@ -86,11 +86,12 @@ SELECT ch.id FROM chat_channels ch WHERE ch.class_id = @class_id AND ch.org_id =
 SELECT max(m.created_at) AS at FROM chat_messages m
 WHERE m.sender_id = @account_id AND m.channel_id = @channel_id AND m.org_id = @org_id AND m.deleted_at IS NULL;
 
--- The student's last reminder (student_reminders_member_idx); the member is
--- the class's, checked by the caller.
+-- The student's last reminder from their profile (student_reminders_member_idx;
+-- an assignment's reminder, UX9-T01s, has its own rule); the member is the
+-- class's, checked by the caller.
 -- name: StudentReminderLast :one
 SELECT max(sent_at) AS at FROM student_reminders
-WHERE member_id = @member_id AND class_id = @class_id AND org_id = @org_id;
+WHERE member_id = @member_id AND class_id = @class_id AND org_id = @org_id AND assessment_id IS NULL;
 
 -- name: StudentReminderInsert :exec
 INSERT INTO student_reminders (id, org_id, class_id, member_id, sent_by, sent_at) VALUES (@id, @org_id, @class_id, @member_id, @sent_by, @sent_at::timestamptz);

@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react'
 import type { Account } from '../auth/session'
 import { PROFESSOR, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
+import { stubDesktopViewport } from '../test/viewport'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import { layoutOf, layoutProblem, perAttempt, pickOf, poolAdvice, requestOf, totalPoints, type PoolEntry } from '../workspace/quiz-layout'
 import type { LayoutEntry, Quiz, QuizItem } from '../workspace/quizzes-api'
@@ -9,6 +10,8 @@ import type { LayoutEntry, Quiz, QuizItem } from '../workspace/quizzes-api'
 // Draws in the quiz builder (M10-T01c): a draw added to the layout, its
 // candidates picked from the bank, the advice, the checks before the
 // request, the layout saved whole and in order, and the locked state.
+
+stubDesktopViewport()
 
 const PROF: Account = { ...PROFESSOR, active_org_id: 'org-a' }
 const CLASS = {
@@ -135,7 +138,7 @@ test('a draw is added, filled with a tag, checked before the request and saved a
   })
   // The stored layout is shown again, in the same order; the header counts what an attempt holds.
   await waitFor(() => expect(screen.getByTestId('quiz-pool-0-title')).toHaveValue('Tris'))
-  expect(screen.getByTestId('quiz-header-description')).toHaveTextContent('3 questions · 4 pts')
+  expect(screen.getByTestId('quiz-header-meta-0')).toHaveTextContent('3 questions · 4 pts')
   expect(screen.getByTestId('quiz-questions-save')).toBeDisabled()
   // The bank is read without the retired ones.
   expect(calls('GET /app/courses/c1/questions').every((c) => !String(c[0]).includes('retired'))).toBe(true)
@@ -197,6 +200,8 @@ test('once the quiz is open its draws are locked like its questions', async () =
     }),
   )
   const { container } = renderApp('/workspace/org-a/classes/k/quizzes/z1')
+  // An open quiz is its results screen (UX8-T04): its questions are in the "Questions" tab, read only.
+  fireEvent.click(await screen.findByTestId('qres-tabs-tab-questions'))
   expect(await screen.findByTestId('quiz-pool-0')).toBeInTheDocument()
   for (const f of ['title', 'pick', 'points']) expect(screen.getByTestId(`quiz-pool-0-${f}`)).toBeDisabled()
   for (const gone of ['quiz-pool-add', 'quiz-pool-0-up', 'quiz-pool-0-down', 'quiz-pool-0-remove', 'quiz-pool-0-c-0-remove', 'quiz-pool-0-picker-toggle', 'quiz-questions-save']) {

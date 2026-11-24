@@ -37,10 +37,14 @@ func (q *Queries) AddAssignmentRevisionFile(ctx context.Context, arg AddAssignme
 
 const assignmentCell = `-- name: AssignmentCell :one
 
-SELECT (g.member_id IS NOT NULL)::boolean AS graded, coalesce(g.value, 0)::float8 AS value, (o.member_id IS NOT NULL)::boolean AS overridden
+SELECT (g.member_id IS NOT NULL)::boolean AS graded, coalesce(g.value, 0)::float8 AS value, (o.member_id IS NOT NULL)::boolean AS overridden,
+       -- The late penalty's facts (UX9-T01s): the latest save and the extension.
+       x.updated_at AS submitted_at, e.until AS extension_until
 FROM class_members m
 LEFT JOIN grades g ON g.assessment_id = $1 AND g.member_id = m.id AND g.org_id = m.org_id
 LEFT JOIN grade_overrides o ON o.assessment_id = $1 AND o.member_id = m.id AND o.org_id = m.org_id
+LEFT JOIN assignment_submissions x ON x.assessment_id = $1 AND x.member_id = m.id AND x.org_id = m.org_id
+LEFT JOIN assignment_extensions e ON e.assessment_id = $1 AND e.member_id = m.id AND e.org_id = m.org_id
 WHERE m.id = $2 AND m.class_id = $3 AND m.org_id = $4 AND m.status = 'active'
 `
 
@@ -52,9 +56,11 @@ type AssignmentCellParams struct {
 }
 
 type AssignmentCellRow struct {
-	Graded     bool
-	Value      float64
-	Overridden bool
+	Graded         bool
+	Value          float64
+	Overridden     bool
+	SubmittedAt    *time.Time
+	ExtensionUntil *time.Time
 }
 
 // Rubric grades and feedback (M5-T04a). The class, the column and the
@@ -70,8 +76,31 @@ func (q *Queries) AssignmentCell(ctx context.Context, arg AssignmentCellParams) 
 		arg.OrgID,
 	)
 	var i AssignmentCellRow
-	err := row.Scan(&i.Graded, &i.Value, &i.Overridden)
+	err := row.Scan(
+		&i.Graded,
+		&i.Value,
+		&i.Overridden,
+		&i.SubmittedAt,
+		&i.ExtensionUntil,
+	)
 	return i, err
+}
+
+const assignmentCellGraded = `-- name: AssignmentCellGraded :one
+SELECT EXISTS (SELECT 1 FROM grades WHERE assessment_id = $1 AND member_id = $2 AND org_id = $3)
+`
+
+type AssignmentCellGradedParams struct {
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	OrgID        uuid.UUID
+}
+
+func (q *Queries) AssignmentCellGraded(ctx context.Context, arg AssignmentCellGradedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, assignmentCellGraded, arg.AssessmentID, arg.MemberID, arg.OrgID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const assignmentExtensionMember = `-- name: AssignmentExtensionMember :one
@@ -165,7 +194,9 @@ SELECT m.id AS member_id, acc.display_name,
        (g.member_id IS NOT NULL)::boolean AS graded, coalesce(g.value, 0)::float8 AS value, g.updated_at AS graded_at,
        (o.member_id IS NOT NULL)::boolean AS overridden, (o.value IS NOT NULL)::boolean AS has_override_value,
        coalesce(o.value, 0)::float8 AS override_value, coalesce(o.excused, false)::boolean AS override_excused,
-       fb.comment, fb.rubric_scores, fb.updated_at AS feedback_at
+       fb.comment, fb.rubric_scores, fb.updated_at AS feedback_at,
+       -- The late penalty applied (UX9-T01s; 0: none) and the grade before it.
+       coalesce(fb.late_penalty, 0)::float8 AS late_penalty, coalesce(fb.points_before, 0)::float8 AS points_before
 FROM class_members m
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
 LEFT JOIN assignment_submissions x ON x.assessment_id = $1 AND x.member_id = m.id AND x.org_id = m.org_id
@@ -202,6 +233,8 @@ type AssignmentGradingQueueRow struct {
 	Comment          *string
 	RubricScores     []byte
 	FeedbackAt       *time.Time
+	LatePenalty      float64
+	PointsBefore     float64
 }
 
 // The grading queue: each active student of the class by name, with their
@@ -233,6 +266,8 @@ func (q *Queries) AssignmentGradingQueue(ctx context.Context, arg AssignmentGrad
 			&i.Comment,
 			&i.RubricScores,
 			&i.FeedbackAt,
+			&i.LatePenalty,
+			&i.PointsBefore,
 		); err != nil {
 			return nil, err
 		}
@@ -251,7 +286,9 @@ SELECT m.id AS member_id, acc.display_name,
        (g.member_id IS NOT NULL)::boolean AS graded, coalesce(g.value, 0)::float8 AS value, g.updated_at AS graded_at,
        (o.member_id IS NOT NULL)::boolean AS overridden, (o.value IS NOT NULL)::boolean AS has_override_value,
        coalesce(o.value, 0)::float8 AS override_value, coalesce(o.excused, false)::boolean AS override_excused,
-       fb.comment, fb.rubric_scores, fb.updated_at AS feedback_at
+       fb.comment, fb.rubric_scores, fb.updated_at AS feedback_at,
+       -- The late penalty applied (UX9-T01s; 0: none) and the grade before it.
+       coalesce(fb.late_penalty, 0)::float8 AS late_penalty, coalesce(fb.points_before, 0)::float8 AS points_before
 FROM class_members m
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
 LEFT JOIN assignment_submissions x ON x.assessment_id = $1 AND x.member_id = m.id AND x.org_id = m.org_id
@@ -287,6 +324,8 @@ type AssignmentGradingRowRow struct {
 	Comment          *string
 	RubricScores     []byte
 	FeedbackAt       *time.Time
+	LatePenalty      float64
+	PointsBefore     float64
 }
 
 // One student's row of the queue (the answer of a grade's write): the same
@@ -317,6 +356,8 @@ func (q *Queries) AssignmentGradingRow(ctx context.Context, arg AssignmentGradin
 		&i.Comment,
 		&i.RubricScores,
 		&i.FeedbackAt,
+		&i.LatePenalty,
+		&i.PointsBefore,
 	)
 	return i, err
 }
@@ -381,6 +422,78 @@ func (q *Queries) AssignmentLatestFiles(ctx context.Context, arg AssignmentLates
 	return items, nil
 }
 
+const assignmentReminderInsert = `-- name: AssignmentReminderInsert :exec
+INSERT INTO student_reminders (id, org_id, class_id, member_id, sent_by, sent_at, assessment_id)
+VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $7)
+`
+
+type AssignmentReminderInsertParams struct {
+	ID           uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	MemberID     uuid.UUID
+	SentBy       uuid.UUID
+	SentAt       time.Time
+	AssessmentID *uuid.UUID
+}
+
+func (q *Queries) AssignmentReminderInsert(ctx context.Context, arg AssignmentReminderInsertParams) error {
+	_, err := q.db.Exec(ctx, assignmentReminderInsert,
+		arg.ID,
+		arg.OrgID,
+		arg.ClassID,
+		arg.MemberID,
+		arg.SentBy,
+		arg.SentAt,
+		arg.AssessmentID,
+	)
+	return err
+}
+
+const assignmentReminderTarget = `-- name: AssignmentReminderTarget :one
+SELECT m.account_id, acc.status AS account_status,
+       EXISTS (SELECT 1 FROM assignment_submissions x WHERE x.assessment_id = $1 AND x.member_id = m.id AND x.org_id = m.org_id)::boolean AS submitted,
+       (SELECT max(r.sent_at) FROM student_reminders r WHERE r.assessment_id = $1 AND r.member_id = m.id AND r.org_id = m.org_id) AS last_at
+FROM class_members m
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+WHERE m.id = $2 AND m.class_id = $3 AND m.org_id = $4 AND m.status = 'active'
+`
+
+type AssignmentReminderTargetParams struct {
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	ClassID      uuid.UUID
+	OrgID        uuid.UUID
+}
+
+type AssignmentReminderTargetRow struct {
+	AccountID     uuid.UUID
+	AccountStatus string
+	Submitted     bool
+	LastAt        interface{}
+}
+
+// Reminders (UX9-T01s). The student to remind about the assignment (the
+// class, the column and the assignment are locked by the caller): an active
+// member, their account, whether they submitted and their last reminder
+// about it (student_reminders_assignment_idx).
+func (q *Queries) AssignmentReminderTarget(ctx context.Context, arg AssignmentReminderTargetParams) (AssignmentReminderTargetRow, error) {
+	row := q.db.QueryRow(ctx, assignmentReminderTarget,
+		arg.AssessmentID,
+		arg.MemberID,
+		arg.ClassID,
+		arg.OrgID,
+	)
+	var i AssignmentReminderTargetRow
+	err := row.Scan(
+		&i.AccountID,
+		&i.AccountStatus,
+		&i.Submitted,
+		&i.LastAt,
+	)
+	return i, err
+}
+
 const assignmentRevisions = `-- name: AssignmentRevisions :many
 SELECT r.id, r.rev, r.text_md, r.created_at,
        coalesce((SELECT jsonb_agg(jsonb_build_object('id', f.id, 'name', f.name, 'mime', f.mime, 'size', f.size) ORDER BY rf.position)
@@ -432,7 +545,9 @@ func (q *Queries) AssignmentRevisions(ctx context.Context, arg AssignmentRevisio
 }
 
 const assignmentRubricGrades = `-- name: AssignmentRubricGrades :many
-SELECT fb.member_id, fb.rubric_scores, s.rubric
+SELECT fb.member_id, fb.rubric_scores, s.rubric,
+       -- The late penalty applied (UX9-T01s; 0: none), kept on the new total.
+       coalesce(fb.late_penalty, 0)::float8 AS late_penalty
 FROM assignment_feedback fb
 JOIN assignments s ON s.assessment_id = fb.assessment_id AND s.org_id = fb.org_id
 WHERE fb.assessment_id = $1 AND fb.org_id = $2 AND fb.rubric_scores IS NOT NULL
@@ -447,6 +562,7 @@ type AssignmentRubricGradesRow struct {
 	MemberID     uuid.UUID
 	RubricScores []byte
 	Rubric       []byte
+	LatePenalty  float64
 }
 
 // The column's points changed: its rubric-graded cells, with the
@@ -460,7 +576,12 @@ func (q *Queries) AssignmentRubricGrades(ctx context.Context, arg AssignmentRubr
 	var items []AssignmentRubricGradesRow
 	for rows.Next() {
 		var i AssignmentRubricGradesRow
-		if err := rows.Scan(&i.MemberID, &i.RubricScores, &i.Rubric); err != nil {
+		if err := rows.Scan(
+			&i.MemberID,
+			&i.RubricScores,
+			&i.Rubric,
+			&i.LatePenalty,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -474,7 +595,9 @@ func (q *Queries) AssignmentRubricGrades(ctx context.Context, arg AssignmentRubr
 const assignmentSaveContext = `-- name: AssignmentSaveContext :one
 SELECT s.state, s.opens_at, a.closes_at,
        c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
-       (CASE WHEN acc.status <> 'active' THEN acc.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status
+       (CASE WHEN acc.status <> 'active' THEN acc.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
+       -- The class's late-penalty rule (UX9-T01s): with one, late work is taken.
+       (c.late_penalty_unit IS NOT NULL)::boolean AS late_accepted
 FROM assignments s
 JOIN assessments a ON a.id = s.assessment_id AND a.org_id = s.org_id
 JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
@@ -498,6 +621,7 @@ type AssignmentSaveContextRow struct {
 	ClassArchivedAt *time.Time
 	OrgArchivedAt   *time.Time
 	OwnerStatus     string
+	LateAccepted    bool
 }
 
 // A student's save: the assignment under a shared lock (saves run side by
@@ -513,8 +637,96 @@ func (q *Queries) AssignmentSaveContext(ctx context.Context, arg AssignmentSaveC
 		&i.ClassArchivedAt,
 		&i.OrgArchivedAt,
 		&i.OwnerStatus,
+		&i.LateAccepted,
 	)
 	return i, err
+}
+
+const assignmentStatsRows = `-- name: AssignmentStatsRows :many
+SELECT k.assessment_id, k.member_id, x.updated_at AS submitted_at, e.until AS extension_until,
+       (g.member_id IS NOT NULL)::boolean AS graded, coalesce(g.value, 0)::float8 AS value,
+       (o.member_id IS NOT NULL)::boolean AS overridden, (o.value IS NOT NULL)::boolean AS has_override_value,
+       coalesce(o.value, 0)::float8 AS override_value, coalesce(o.excused, false)::boolean AS override_excused
+FROM (SELECT sx.assessment_id, sx.member_id FROM assignment_submissions sx WHERE sx.assessment_id = ANY($1::uuid[]) AND sx.org_id = $2
+      UNION
+      SELECT se.assessment_id, se.member_id FROM assignment_extensions se WHERE se.assessment_id = ANY($1::uuid[]) AND se.org_id = $2) k
+JOIN class_members m ON m.id = k.member_id AND m.org_id = $2 AND m.class_id = $3 AND m.status = 'active'
+LEFT JOIN assignment_submissions x ON x.assessment_id = k.assessment_id AND x.member_id = k.member_id AND x.org_id = $2
+LEFT JOIN assignment_extensions e ON e.assessment_id = k.assessment_id AND e.member_id = k.member_id AND e.org_id = $2
+LEFT JOIN grades g ON g.assessment_id = k.assessment_id AND g.member_id = k.member_id AND g.org_id = $2
+LEFT JOIN grade_overrides o ON o.assessment_id = k.assessment_id AND o.member_id = k.member_id AND o.org_id = $2
+LIMIT 200000
+`
+
+type AssignmentStatsRowsParams struct {
+	Ids     []uuid.UUID
+	OrgID   uuid.UUID
+	ClassID uuid.UUID
+}
+
+type AssignmentStatsRowsRow struct {
+	AssessmentID     uuid.UUID
+	MemberID         uuid.UUID
+	SubmittedAt      *time.Time
+	ExtensionUntil   *time.Time
+	Graded           bool
+	Value            float64
+	Overridden       bool
+	HasOverrideValue bool
+	OverrideValue    float64
+	OverrideExcused  bool
+}
+
+// Stats (UX9-T01s). The class's active students who submitted to, or were
+// extended on, the given assignments of the class: the latest save, the
+// extension, the cell and the override (the stats are computed in Go).
+// Through each table's (assessment_id, member_id) key.
+func (q *Queries) AssignmentStatsRows(ctx context.Context, arg AssignmentStatsRowsParams) ([]AssignmentStatsRowsRow, error) {
+	rows, err := q.db.Query(ctx, assignmentStatsRows, arg.Ids, arg.OrgID, arg.ClassID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AssignmentStatsRowsRow
+	for rows.Next() {
+		var i AssignmentStatsRowsRow
+		if err := rows.Scan(
+			&i.AssessmentID,
+			&i.MemberID,
+			&i.SubmittedAt,
+			&i.ExtensionUntil,
+			&i.Graded,
+			&i.Value,
+			&i.Overridden,
+			&i.HasOverrideValue,
+			&i.OverrideValue,
+			&i.OverrideExcused,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const assignmentStudents = `-- name: AssignmentStudents :one
+SELECT count(*)::integer FROM class_members WHERE class_id = $1 AND org_id = $2 AND status = 'active'
+`
+
+type AssignmentStudentsParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+// The class's active students.
+func (q *Queries) AssignmentStudents(ctx context.Context, arg AssignmentStudentsParams) (int32, error) {
+	row := q.db.QueryRow(ctx, assignmentStudents, arg.ClassID, arg.OrgID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const assignmentSubmissionFiles = `-- name: AssignmentSubmissionFiles :many
@@ -602,11 +814,14 @@ func (q *Queries) AssignmentSubmissionOf(ctx context.Context, arg AssignmentSubm
 }
 
 const assignmentSubmissions = `-- name: AssignmentSubmissions :many
-SELECT m.id AS member_id, acc.display_name, x.id AS submission_id, x.rev, x.updated_at, e.until AS extension_until
+SELECT m.id AS member_id, acc.display_name, x.id AS submission_id, x.rev, x.updated_at, e.until AS extension_until,
+       rm.at AS reminded_at
 FROM class_members m
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
 LEFT JOIN assignment_submissions x ON x.assessment_id = $1 AND x.member_id = m.id AND x.org_id = m.org_id
 LEFT JOIN assignment_extensions e ON e.assessment_id = $1 AND e.member_id = m.id AND e.org_id = m.org_id
+LEFT JOIN LATERAL (SELECT max(r.sent_at) AS at FROM student_reminders r
+                   WHERE r.assessment_id = $1 AND r.member_id = m.id AND r.org_id = m.org_id) rm ON true
 WHERE m.class_id = $2 AND m.org_id = $3 AND m.status = 'active'
 ORDER BY lower(acc.display_name), m.id
 LIMIT 2000
@@ -625,10 +840,12 @@ type AssignmentSubmissionsRow struct {
 	Rev            *int32
 	UpdatedAt      *time.Time
 	ExtensionUntil *time.Time
+	RemindedAt     interface{}
 }
 
 // The professor's list: each active student of the class with their
 // submission (none: null), by name.
+// The student's last reminder about the assignment (UX9-T01s; student_reminders_assignment_idx).
 func (q *Queries) AssignmentSubmissions(ctx context.Context, arg AssignmentSubmissionsParams) ([]AssignmentSubmissionsRow, error) {
 	rows, err := q.db.Query(ctx, assignmentSubmissions, arg.AssessmentID, arg.ClassID, arg.OrgID)
 	if err != nil {
@@ -645,6 +862,7 @@ func (q *Queries) AssignmentSubmissions(ctx context.Context, arg AssignmentSubmi
 			&i.Rev,
 			&i.UpdatedAt,
 			&i.ExtensionUntil,
+			&i.RemindedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -821,7 +1039,7 @@ func (q *Queries) DeleteAssignmentFeedback(ctx context.Context, arg DeleteAssign
 
 const deleteBlankAssignmentFeedback = `-- name: DeleteBlankAssignmentFeedback :exec
 DELETE FROM assignment_feedback
-WHERE assessment_id = $1 AND member_id = $2 AND org_id = $3 AND comment = '' AND rubric_scores IS NULL
+WHERE assessment_id = $1 AND member_id = $2 AND org_id = $3 AND comment = '' AND rubric_scores IS NULL AND late_penalty IS NULL
 `
 
 type DeleteBlankAssignmentFeedbackParams struct {
@@ -836,8 +1054,8 @@ func (q *Queries) DeleteBlankAssignmentFeedback(ctx context.Context, arg DeleteB
 }
 
 const dropAssignmentRubricScores = `-- name: DropAssignmentRubricScores :exec
-UPDATE assignment_feedback SET rubric_scores = NULL, updated_by = $1, updated_at = now()
-WHERE assessment_id = $2 AND member_id = $3 AND org_id = $4 AND rubric_scores IS NOT NULL
+UPDATE assignment_feedback SET rubric_scores = NULL, points_before = NULL, late_penalty = NULL, updated_by = $1, updated_at = now()
+WHERE assessment_id = $2 AND member_id = $3 AND org_id = $4 AND (rubric_scores IS NOT NULL OR late_penalty IS NOT NULL)
 `
 
 type DropAssignmentRubricScoresParams struct {
@@ -848,8 +1066,9 @@ type DropAssignmentRubricScoresParams struct {
 }
 
 // A grade typed in the gradebook over an assignment's cell: the rubric's
-// scores no longer make it (the comment stays; a row left with nothing
-// goes, DeleteBlankAssignmentFeedback).
+// scores no longer make it, nor a late penalty (UX9-T01s: the typed value is
+// the grade); the comment stays; a row left with nothing goes,
+// DeleteBlankAssignmentFeedback.
 func (q *Queries) DropAssignmentRubricScores(ctx context.Context, arg DropAssignmentRubricScoresParams) error {
 	_, err := q.db.Exec(ctx, dropAssignmentRubricScores,
 		arg.UpdatedBy,
@@ -1078,6 +1297,18 @@ func (q *Queries) LockAssignmentSubmission(ctx context.Context, arg LockAssignme
 	return i, err
 }
 
+const lockProfessorReminders = `-- name: LockProfessorReminders :exec
+SELECT pg_advisory_xact_lock(hashtextextended('student_reminders:' || $1::text, 0))
+`
+
+// The professor's reminder allowance is read under this lock, the one the
+// student profile's reminder takes (internal/students).
+// scope-exempt: an advisory lock keyed on the professor's id, reads no table
+func (q *Queries) LockProfessorReminders(ctx context.Context, accountID string) error {
+	_, err := q.db.Exec(ctx, lockProfessorReminders, accountID)
+	return err
+}
+
 const myAssignmentExtension = `-- name: MyAssignmentExtension :one
 SELECT until FROM assignment_extensions WHERE assessment_id = $1 AND member_id = $2 AND org_id = $3
 `
@@ -1115,9 +1346,12 @@ func (q *Queries) MyAssignmentSubmissionID(ctx context.Context, arg MyAssignment
 
 const myAssignments = `-- name: MyAssignments :many
 SELECT a.id, a.title, a.max_points::float8 AS max_points, a.closes_at, s.opens_at, s.body_md,
-       x.id AS submission_id, x.rev, x.updated_at AS submitted_at, e.until AS extension_until
+       x.id AS submission_id, x.rev, x.updated_at AS submitted_at, e.until AS extension_until,
+       -- The class's late-penalty rule (UX9-T01s; all NULL: none).
+       c.late_penalty_unit, coalesce(c.late_penalty_amount, 0)::float8 AS late_penalty_amount, c.late_penalty_period, coalesce(c.late_penalty_cap, 0)::float8 AS late_penalty_cap
 FROM assignments s
 JOIN assessments a ON a.id = s.assessment_id AND a.org_id = s.org_id
+JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
 JOIN class_members m ON m.class_id = s.class_id AND m.org_id = s.org_id AND m.account_id = $1 AND m.status = 'active'
 LEFT JOIN assignment_submissions x ON x.assessment_id = s.assessment_id AND x.member_id = m.id AND x.org_id = s.org_id
 LEFT JOIN assignment_extensions e ON e.assessment_id = s.assessment_id AND e.member_id = m.id AND e.org_id = s.org_id
@@ -1135,16 +1369,20 @@ type MyAssignmentsParams struct {
 }
 
 type MyAssignmentsRow struct {
-	ID             uuid.UUID
-	Title          string
-	MaxPoints      float64
-	ClosesAt       *time.Time
-	OpensAt        *time.Time
-	BodyMd         string
-	SubmissionID   *uuid.UUID
-	Rev            *int32
-	SubmittedAt    *time.Time
-	ExtensionUntil *time.Time
+	ID                uuid.UUID
+	Title             string
+	MaxPoints         float64
+	ClosesAt          *time.Time
+	OpensAt           *time.Time
+	BodyMd            string
+	SubmissionID      *uuid.UUID
+	Rev               *int32
+	SubmittedAt       *time.Time
+	ExtensionUntil    *time.Time
+	LatePenaltyUnit   *string
+	LatePenaltyAmount float64
+	LatePenaltyPeriod *string
+	LatePenaltyCap    float64
 }
 
 // What a student sees: the open assignments of a class they are an active
@@ -1175,6 +1413,10 @@ func (q *Queries) MyAssignments(ctx context.Context, arg MyAssignmentsParams) ([
 			&i.Rev,
 			&i.SubmittedAt,
 			&i.ExtensionUntil,
+			&i.LatePenaltyUnit,
+			&i.LatePenaltyAmount,
+			&i.LatePenaltyPeriod,
+			&i.LatePenaltyCap,
 		); err != nil {
 			return nil, err
 		}
@@ -1233,11 +1475,14 @@ func (q *Queries) SetAssignmentExtension(ctx context.Context, arg SetAssignmentE
 }
 
 const setAssignmentFeedback = `-- name: SetAssignmentFeedback :execrows
-INSERT INTO assignment_feedback (assessment_id, member_id, org_id, class_id, comment, rubric_scores, updated_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO assignment_feedback (assessment_id, member_id, org_id, class_id, comment, rubric_scores, updated_by, points_before, late_penalty)
+VALUES ($1, $2, $3, $4, $5, $6, $7,
+        ($8::float8)::numeric(7,3), ($9::float8)::numeric(7,3))
 ON CONFLICT (assessment_id, member_id) DO UPDATE SET comment = excluded.comment, rubric_scores = excluded.rubric_scores,
+  points_before = excluded.points_before, late_penalty = excluded.late_penalty,
   updated_by = excluded.updated_by, updated_at = now()
-WHERE (assignment_feedback.comment, assignment_feedback.rubric_scores) IS DISTINCT FROM (excluded.comment, excluded.rubric_scores)
+WHERE (assignment_feedback.comment, assignment_feedback.rubric_scores, assignment_feedback.points_before, assignment_feedback.late_penalty)
+  IS DISTINCT FROM (excluded.comment, excluded.rubric_scores, excluded.points_before, excluded.late_penalty)
 `
 
 type SetAssignmentFeedbackParams struct {
@@ -1248,9 +1493,12 @@ type SetAssignmentFeedbackParams struct {
 	Comment      string
 	RubricScores []byte
 	UpdatedBy    uuid.UUID
+	PointsBefore *float64
+	LatePenalty  *float64
 }
 
 // Writes a student's feedback; no row when nothing of it changes.
+// The late penalty (UX9-T01s): points_before and late_penalty both set or both NULL.
 func (q *Queries) SetAssignmentFeedback(ctx context.Context, arg SetAssignmentFeedbackParams) (int64, error) {
 	result, err := q.db.Exec(ctx, setAssignmentFeedback,
 		arg.AssessmentID,
@@ -1260,11 +1508,36 @@ func (q *Queries) SetAssignmentFeedback(ctx context.Context, arg SetAssignmentFe
 		arg.Comment,
 		arg.RubricScores,
 		arg.UpdatedBy,
+		arg.PointsBefore,
+		arg.LatePenalty,
 	)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const setAssignmentPointsBefore = `-- name: SetAssignmentPointsBefore :exec
+UPDATE assignment_feedback SET points_before = ($1::float8)::numeric(7,3)
+WHERE assessment_id = $2 AND member_id = $3 AND org_id = $4 AND late_penalty IS NOT NULL
+`
+
+type SetAssignmentPointsBeforeParams struct {
+	PointsBefore float64
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	OrgID        uuid.UUID
+}
+
+// The grade before a late penalty, once the rubric's total moved (UX9-T01s).
+func (q *Queries) SetAssignmentPointsBefore(ctx context.Context, arg SetAssignmentPointsBeforeParams) error {
+	_, err := q.db.Exec(ctx, setAssignmentPointsBefore,
+		arg.PointsBefore,
+		arg.AssessmentID,
+		arg.MemberID,
+		arg.OrgID,
+	)
+	return err
 }
 
 const setAssignmentRubric = `-- name: SetAssignmentRubric :exec
@@ -1315,6 +1588,79 @@ func (q *Queries) SetAssignmentShowRubric(ctx context.Context, arg SetAssignment
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const setClassLatePenalty = `-- name: SetClassLatePenalty :one
+UPDATE classes SET late_penalty_unit = $1, late_penalty_amount = ($2::float8)::numeric(6,2),
+  late_penalty_period = $3, late_penalty_cap = ($4::float8)::numeric(6,2), updated_at = now()
+WHERE id = $5 AND org_id = $6 AND owner_id = $7
+RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, ai_notice_enabled, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release, late_penalty_unit, late_penalty_amount, late_penalty_period, late_penalty_cap
+`
+
+type SetClassLatePenaltyParams struct {
+	Unit    *string
+	Amount  *float64
+	Period  *string
+	Cap     *float64
+	ID      uuid.UUID
+	OrgID   uuid.UUID
+	OwnerID uuid.UUID
+}
+
+// The class's late-penalty rule (UX9-T01s): all four set, or all NULL.
+func (q *Queries) SetClassLatePenalty(ctx context.Context, arg SetClassLatePenaltyParams) (Class, error) {
+	row := q.db.QueryRow(ctx, setClassLatePenalty,
+		arg.Unit,
+		arg.Amount,
+		arg.Period,
+		arg.Cap,
+		arg.ID,
+		arg.OrgID,
+		arg.OwnerID,
+	)
+	var i Class
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.CourseID,
+		&i.SemesterID,
+		&i.OwnerID,
+		&i.Title,
+		&i.JoinCode,
+		&i.JoinEnabled,
+		&i.JoinAutoApprove,
+		&i.ProjectorShowNames,
+		&i.DefaultSessionMinutes,
+		&i.DefaultLateAfterMinutes,
+		&i.QrStepSeconds,
+		&i.GradeRelease,
+		&i.GradingConfig,
+		&i.ArchivedAt,
+		&i.PurgeAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.PurgeNoticeAt,
+		&i.EmailAnnouncements,
+		&i.EmailGrades,
+		&i.EmailAbsence,
+		&i.EmailActivity,
+		&i.EmailJoinDecisions,
+		&i.AbsenceLimit,
+		&i.ChatClassEnabled,
+		&i.ChatDmEnabled,
+		&i.AiOrgKeyEnabled,
+		&i.AiLanguage,
+		&i.AiNoticeEnabled,
+		&i.JoinCodeCreatedAt,
+		&i.JoinCodeUses,
+		&i.AttendanceAutoOpen,
+		&i.NotifyOnRelease,
+		&i.LatePenaltyUnit,
+		&i.LatePenaltyAmount,
+		&i.LatePenaltyPeriod,
+		&i.LatePenaltyCap,
+	)
+	return i, err
 }
 
 const setRubricGradeValue = `-- name: SetRubricGradeValue :execrows

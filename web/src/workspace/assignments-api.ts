@@ -10,6 +10,46 @@ import type { AttachedRubric, RubricScores } from './rubrics-api'
 
 export type AssignmentState = 'draft' | 'open'
 
+/** The list's figures for one assignment over the class's active students (UX9-T01s; docs/specs/assignments.md). */
+export interface AssignmentStats {
+  students: number
+  submitted: number
+  /** Of the submitted, saved last past the student's deadline. */
+  late: number
+  graded: number
+  to_grade: number
+  not_submitted: number
+  not_submitted_expired: number
+  extensions: number
+  /** The provisional average of the graded submissions in the assignment's points; null: none. */
+  average: number | null
+  averaged: number
+}
+
+/** The list's filters (UX9-T01s). */
+export interface AssignmentCounts {
+  all: number
+  to_grade: number
+  open: number
+  past_due: number
+  published: number
+  drafts: number
+}
+
+/** The class's late-penalty rule; null: none. */
+export interface LatePenalty {
+  unit: 'points' | 'percent'
+  amount: number
+  period: 'hour' | 'day'
+  cap: number
+}
+
+export interface AssignmentList {
+  assignments: AssignmentSummary[]
+  counts: AssignmentCounts
+  late_penalty: LatePenalty | null
+}
+
 export interface AssignmentSummary {
   id: string
   title: string
@@ -21,6 +61,7 @@ export interface AssignmentSummary {
   published_at: string | null
   submissions: number
   updated_at: string
+  stats?: AssignmentStats
 }
 
 export interface Assignment extends AssignmentSummary {
@@ -60,6 +101,8 @@ export interface SubmissionRow {
   submitted_at: string | null
   /** The student's extension (M5-T02c), past or not; null: none. */
   extension_until: string | null
+  /** When the professor last reminded this student of the assignment (UX9-T01s); null: never. */
+  reminded_at?: string | null
 }
 
 export interface SubmissionDetail {
@@ -109,7 +152,7 @@ export const assignmentKey = (classId: string, id: string) => ['classes', 'assig
 export const assignmentsQuery = (classId: string) =>
   queryOptions({
     queryKey: assignmentsKey(classId),
-    queryFn: async ({ signal }) => (await api.get<{ assignments: AssignmentSummary[] }>(root(classId), { signal })).assignments,
+    queryFn: ({ signal }) => api.get<AssignmentList>(root(classId), { signal }),
   })
 
 export const assignmentQuery = (classId: string, id: string) =>
@@ -171,6 +214,29 @@ export async function setAssignmentExtension(qc: QueryClient, classId: string, i
   qc.setQueryData<SubmissionRow[]>(submissionsQuery(classId, id).queryKey, (rows) => rows?.map((r) => (r.member_id === memberId ? { ...r, extension_until: extension?.until ?? null } : r)))
   void qc.invalidateQueries({ queryKey: gradebookKey(classId) })
   return extension
+}
+
+/**
+ * "Relancer" (UX9-T01s): one reminder to one student who has not submitted;
+ * one per student and assignment per rolling 24 hours. The row's `reminded_at`
+ * follows. A refusal's `Retry-After` is the error's retryAfter.
+ */
+export async function remindStudent(qc: QueryClient, classId: string, id: string, memberId: string) {
+  const out = await api.post<{ sent_at: string; next_at: string }>(`${root(classId)}/${encodeURIComponent(id)}/reminders/${encodeURIComponent(memberId)}`)
+  qc.setQueryData<SubmissionRow[]>(submissionsQuery(classId, id).queryKey, (rows) => rows?.map((r) => (r.member_id === memberId ? { ...r, reminded_at: out.sent_at } : r)))
+  return out
+}
+
+/** The reminder's refusals (docs/specs/assignments.md). */
+export const REMINDER_ERRORS: Partial<Record<string, MessageKey>> = {
+  assignment_draft: 'apage.remind.error.draft',
+  assignment_not_open: 'apage.remind.error.notOpen',
+  already_submitted: 'apage.remind.error.submitted',
+  account_disabled: 'apage.remind.error.disabled',
+  reminder_too_soon: 'apage.remind.error.tooSoon',
+  rate_limited: 'apage.remind.error.rateLimited',
+  not_found: 'assignments.error.gone',
+  class_read_only: 'class.error.readOnly',
 }
 
 /** The grading queue (M5-T04a): the class's active students with their latest submission, cell, override and feedback. */
