@@ -347,3 +347,19 @@ JOIN classes c ON c.id = b.class_id AND c.org_id = b.org_id
 WHERE m.org_id = @org_id AND m.account_id = @account_id
 ORDER BY b.earned_at, c.id, b.badge
 LIMIT @lim;
+
+-- The professor's annotations on the student's submitted PDFs (UX9-T04s),
+-- as the student reads them: published assignments only.
+-- name: ExportAssignmentAnnotations :many
+SELECT c.title AS class_title, a.title AS assignment_title, r.rev, f.name AS file_name, n.page,
+       n.x::float8 AS x, n.y::float8 AS y, n.w::float8 AS w, n.h::float8 AS h, n.body, n.created_at, n.updated_at
+FROM class_members m
+JOIN assignment_submissions s ON s.member_id = m.id AND s.org_id = m.org_id
+JOIN assessments a ON a.id = s.assessment_id AND a.org_id = s.org_id AND a.grades_published_at IS NOT NULL
+JOIN assignment_revisions r ON r.submission_id = s.id AND r.org_id = s.org_id
+JOIN assignment_annotations n ON n.revision_id = r.id AND n.org_id = r.org_id
+JOIN files f ON f.id = n.file_id AND f.org_id = n.org_id
+JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
+WHERE m.org_id = @org_id AND m.account_id = @account_id
+ORDER BY c.title, c.id, a.closes_at, a.id, r.rev, f.name, n.page, n.y, n.x, n.id
+LIMIT @lim;

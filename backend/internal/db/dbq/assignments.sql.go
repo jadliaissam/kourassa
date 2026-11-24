@@ -35,6 +35,65 @@ func (q *Queries) AddAssignmentRevisionFile(ctx context.Context, arg AddAssignme
 	return err
 }
 
+const assignmentAnnotations = `-- name: AssignmentAnnotations :many
+SELECT n.id, n.file_id, n.page, n.x::float8 AS x, n.y::float8 AS y, n.w::float8 AS w, n.h::float8 AS h, n.body, n.created_at, n.updated_at
+FROM assignment_annotations n
+JOIN assignment_revision_files rf ON rf.revision_id = n.revision_id AND rf.file_id = n.file_id AND rf.org_id = n.org_id
+WHERE n.revision_id = $1 AND n.org_id = $2
+ORDER BY rf.position, n.page, n.y, n.x, n.created_at, n.id
+LIMIT 500
+`
+
+type AssignmentAnnotationsParams struct {
+	RevisionID uuid.UUID
+	OrgID      uuid.UUID
+}
+
+type AssignmentAnnotationsRow struct {
+	ID        uuid.UUID
+	FileID    uuid.UUID
+	Page      int32
+	X         float64
+	Y         float64
+	W         float64
+	H         float64
+	Body      string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// The revision's annotations, by file, page and position on the page.
+func (q *Queries) AssignmentAnnotations(ctx context.Context, arg AssignmentAnnotationsParams) ([]AssignmentAnnotationsRow, error) {
+	rows, err := q.db.Query(ctx, assignmentAnnotations, arg.RevisionID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AssignmentAnnotationsRow
+	for rows.Next() {
+		var i AssignmentAnnotationsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.FileID,
+			&i.Page,
+			&i.X,
+			&i.Y,
+			&i.W,
+			&i.H,
+			&i.Body,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const assignmentCell = `-- name: AssignmentCell :one
 
 SELECT (g.member_id IS NOT NULL)::boolean AS graded, coalesce(g.value, 0)::float8 AS value, (o.member_id IS NOT NULL)::boolean AS overridden,
@@ -494,6 +553,53 @@ func (q *Queries) AssignmentReminderTarget(ctx context.Context, arg AssignmentRe
 	return i, err
 }
 
+const assignmentRevisionFile = `-- name: AssignmentRevisionFile :one
+SELECT rf.class_id, f.mime FROM assignment_revision_files rf
+JOIN files f ON f.id = rf.file_id AND f.org_id = rf.org_id
+WHERE rf.revision_id = $1 AND rf.file_id = $2 AND rf.org_id = $3
+`
+
+type AssignmentRevisionFileParams struct {
+	RevisionID uuid.UUID
+	FileID     uuid.UUID
+	OrgID      uuid.UUID
+}
+
+type AssignmentRevisionFileRow struct {
+	ClassID uuid.UUID
+	Mime    string
+}
+
+// A file of the revision, with its type.
+func (q *Queries) AssignmentRevisionFile(ctx context.Context, arg AssignmentRevisionFileParams) (AssignmentRevisionFileRow, error) {
+	row := q.db.QueryRow(ctx, assignmentRevisionFile, arg.RevisionID, arg.FileID, arg.OrgID)
+	var i AssignmentRevisionFileRow
+	err := row.Scan(&i.ClassID, &i.Mime)
+	return i, err
+}
+
+const assignmentRevisionOf = `-- name: AssignmentRevisionOf :one
+
+SELECT id FROM assignment_revisions WHERE submission_id = $1 AND rev = $2 AND org_id = $3
+`
+
+type AssignmentRevisionOfParams struct {
+	SubmissionID uuid.UUID
+	Rev          int32
+	OrgID        uuid.UUID
+}
+
+// PDF annotations (UX9-T04s, D11): page-anchored comments on a revision's
+// PDF. The anchor is numeric(5,4) fractions of the page, read as float8.
+// The class is locked by a writer, the submission checked by the caller.
+// A revision of the submission, by number.
+func (q *Queries) AssignmentRevisionOf(ctx context.Context, arg AssignmentRevisionOfParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, assignmentRevisionOf, arg.SubmissionID, arg.Rev, arg.OrgID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const assignmentRevisions = `-- name: AssignmentRevisions :many
 SELECT r.id, r.rev, r.text_md, r.created_at,
        coalesce((SELECT jsonb_agg(jsonb_build_object('id', f.id, 'name', f.name, 'mime', f.mime, 'size', f.size) ORDER BY rf.position)
@@ -896,6 +1002,22 @@ func (q *Queries) AssignmentUngraded(ctx context.Context, arg AssignmentUngraded
 	return column_1, err
 }
 
+const countAssignmentAnnotations = `-- name: CountAssignmentAnnotations :one
+SELECT count(*)::int AS n FROM assignment_annotations WHERE revision_id = $1 AND org_id = $2
+`
+
+type CountAssignmentAnnotationsParams struct {
+	RevisionID uuid.UUID
+	OrgID      uuid.UUID
+}
+
+func (q *Queries) CountAssignmentAnnotations(ctx context.Context, arg CountAssignmentAnnotationsParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countAssignmentAnnotations, arg.RevisionID, arg.OrgID)
+	var n int32
+	err := row.Scan(&n)
+	return n, err
+}
+
 const createAssignment = `-- name: CreateAssignment :exec
 INSERT INTO assignments (assessment_id, org_id, class_id, body_md, opens_at) VALUES ($1, $2, $3, $4, $5)
 `
@@ -917,6 +1039,72 @@ func (q *Queries) CreateAssignment(ctx context.Context, arg CreateAssignmentPara
 		arg.OpensAt,
 	)
 	return err
+}
+
+const createAssignmentAnnotation = `-- name: CreateAssignmentAnnotation :one
+INSERT INTO assignment_annotations (id, org_id, class_id, revision_id, file_id, page, x, y, w, h, body, author_id)
+VALUES ($1, $2, $3, $4, $5, $6,
+        ($7::float8)::numeric(5,4), ($8::float8)::numeric(5,4), ($9::float8)::numeric(5,4), ($10::float8)::numeric(5,4), $11, $12)
+RETURNING id, file_id, page, x::float8 AS x, y::float8 AS y, w::float8 AS w, h::float8 AS h, body, created_at, updated_at
+`
+
+type CreateAssignmentAnnotationParams struct {
+	ID         uuid.UUID
+	OrgID      uuid.UUID
+	ClassID    uuid.UUID
+	RevisionID uuid.UUID
+	FileID     uuid.UUID
+	Page       int32
+	X          float64
+	Y          float64
+	W          float64
+	H          float64
+	Body       string
+	AuthorID   uuid.UUID
+}
+
+type CreateAssignmentAnnotationRow struct {
+	ID        uuid.UUID
+	FileID    uuid.UUID
+	Page      int32
+	X         float64
+	Y         float64
+	W         float64
+	H         float64
+	Body      string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+func (q *Queries) CreateAssignmentAnnotation(ctx context.Context, arg CreateAssignmentAnnotationParams) (CreateAssignmentAnnotationRow, error) {
+	row := q.db.QueryRow(ctx, createAssignmentAnnotation,
+		arg.ID,
+		arg.OrgID,
+		arg.ClassID,
+		arg.RevisionID,
+		arg.FileID,
+		arg.Page,
+		arg.X,
+		arg.Y,
+		arg.W,
+		arg.H,
+		arg.Body,
+		arg.AuthorID,
+	)
+	var i CreateAssignmentAnnotationRow
+	err := row.Scan(
+		&i.ID,
+		&i.FileID,
+		&i.Page,
+		&i.X,
+		&i.Y,
+		&i.W,
+		&i.H,
+		&i.Body,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const createAssignmentRevision = `-- name: CreateAssignmentRevision :exec
@@ -968,6 +1156,23 @@ func (q *Queries) CreateAssignmentSubmission(ctx context.Context, arg CreateAssi
 		arg.MemberID,
 		arg.TextMd,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteAssignmentAnnotation = `-- name: DeleteAssignmentAnnotation :execrows
+DELETE FROM assignment_annotations WHERE id = $1 AND org_id = $2
+`
+
+type DeleteAssignmentAnnotationParams struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+func (q *Queries) DeleteAssignmentAnnotation(ctx context.Context, arg DeleteAssignmentAnnotationParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteAssignmentAnnotation, arg.ID, arg.OrgID)
 	if err != nil {
 		return 0, err
 	}
@@ -1274,6 +1479,54 @@ func (q *Queries) LockAssignment(ctx context.Context, arg LockAssignmentParams) 
 	return state, err
 }
 
+const lockAssignmentAnnotation = `-- name: LockAssignmentAnnotation :one
+SELECT n.id, n.file_id, n.page, n.x::float8 AS x, n.y::float8 AS y, n.w::float8 AS w, n.h::float8 AS h, n.body, n.created_at, n.updated_at, r.rev
+FROM assignment_annotations n
+JOIN assignment_revisions r ON r.id = n.revision_id AND r.org_id = n.org_id
+WHERE n.id = $1 AND r.submission_id = $2 AND n.org_id = $3
+FOR UPDATE OF n
+`
+
+type LockAssignmentAnnotationParams struct {
+	ID           uuid.UUID
+	SubmissionID uuid.UUID
+	OrgID        uuid.UUID
+}
+
+type LockAssignmentAnnotationRow struct {
+	ID        uuid.UUID
+	FileID    uuid.UUID
+	Page      int32
+	X         float64
+	Y         float64
+	W         float64
+	H         float64
+	Body      string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+	Rev       int32
+}
+
+// An annotation of the submission, locked, with its revision's number.
+func (q *Queries) LockAssignmentAnnotation(ctx context.Context, arg LockAssignmentAnnotationParams) (LockAssignmentAnnotationRow, error) {
+	row := q.db.QueryRow(ctx, lockAssignmentAnnotation, arg.ID, arg.SubmissionID, arg.OrgID)
+	var i LockAssignmentAnnotationRow
+	err := row.Scan(
+		&i.ID,
+		&i.FileID,
+		&i.Page,
+		&i.X,
+		&i.Y,
+		&i.W,
+		&i.H,
+		&i.Body,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Rev,
+	)
+	return i, err
+}
+
 const lockAssignmentSubmission = `-- name: LockAssignmentSubmission :one
 SELECT id, rev, text_md FROM assignment_submissions WHERE assessment_id = $1 AND member_id = $2 AND org_id = $3 FOR UPDATE
 `
@@ -1307,6 +1560,43 @@ SELECT pg_advisory_xact_lock(hashtextextended('student_reminders:' || $1::text, 
 func (q *Queries) LockProfessorReminders(ctx context.Context, accountID string) error {
 	_, err := q.db.Exec(ctx, lockProfessorReminders, accountID)
 	return err
+}
+
+const myAnnotatedSubmission = `-- name: MyAnnotatedSubmission :one
+SELECT x.id, x.rev, (a.grades_published_at IS NOT NULL)::boolean AS published
+FROM assessments a
+JOIN assignments g ON g.assessment_id = a.id AND g.org_id = a.org_id AND g.state = 'open'
+JOIN class_members m ON m.class_id = a.class_id AND m.org_id = a.org_id AND m.account_id = $1 AND m.status = 'active'
+JOIN assignment_submissions x ON x.assessment_id = a.id AND x.member_id = m.id AND x.org_id = a.org_id
+WHERE a.id = $2 AND a.class_id = $3 AND a.org_id = $4
+`
+
+type MyAnnotatedSubmissionParams struct {
+	AccountID    uuid.UUID
+	AssessmentID uuid.UUID
+	ClassID      uuid.UUID
+	OrgID        uuid.UUID
+}
+
+type MyAnnotatedSubmissionRow struct {
+	ID        uuid.UUID
+	Rev       int32
+	Published bool
+}
+
+// The student's submission to an open assignment of the class, its latest
+// revision and whether the assignment's grades are published (the
+// annotations are read only then).
+func (q *Queries) MyAnnotatedSubmission(ctx context.Context, arg MyAnnotatedSubmissionParams) (MyAnnotatedSubmissionRow, error) {
+	row := q.db.QueryRow(ctx, myAnnotatedSubmission,
+		arg.AccountID,
+		arg.AssessmentID,
+		arg.ClassID,
+		arg.OrgID,
+	)
+	var i MyAnnotatedSubmissionRow
+	err := row.Scan(&i.ID, &i.Rev, &i.Published)
+	return i, err
 }
 
 const myAssignmentExtension = `-- name: MyAssignmentExtension :one
@@ -1712,6 +2002,64 @@ func (q *Queries) UpdateAssignment(ctx context.Context, arg UpdateAssignmentPara
 		arg.OrgID,
 	)
 	return err
+}
+
+const updateAssignmentAnnotation = `-- name: UpdateAssignmentAnnotation :one
+UPDATE assignment_annotations SET page = $1, x = ($2::float8)::numeric(5,4), y = ($3::float8)::numeric(5,4),
+  w = ($4::float8)::numeric(5,4), h = ($5::float8)::numeric(5,4), body = $6, updated_at = now()
+WHERE id = $7 AND org_id = $8
+RETURNING id, file_id, page, x::float8 AS x, y::float8 AS y, w::float8 AS w, h::float8 AS h, body, created_at, updated_at
+`
+
+type UpdateAssignmentAnnotationParams struct {
+	Page  int32
+	X     float64
+	Y     float64
+	W     float64
+	H     float64
+	Body  string
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+type UpdateAssignmentAnnotationRow struct {
+	ID        uuid.UUID
+	FileID    uuid.UUID
+	Page      int32
+	X         float64
+	Y         float64
+	W         float64
+	H         float64
+	Body      string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+func (q *Queries) UpdateAssignmentAnnotation(ctx context.Context, arg UpdateAssignmentAnnotationParams) (UpdateAssignmentAnnotationRow, error) {
+	row := q.db.QueryRow(ctx, updateAssignmentAnnotation,
+		arg.Page,
+		arg.X,
+		arg.Y,
+		arg.W,
+		arg.H,
+		arg.Body,
+		arg.ID,
+		arg.OrgID,
+	)
+	var i UpdateAssignmentAnnotationRow
+	err := row.Scan(
+		&i.ID,
+		&i.FileID,
+		&i.Page,
+		&i.X,
+		&i.Y,
+		&i.W,
+		&i.H,
+		&i.Body,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const updateAssignmentSubmission = `-- name: UpdateAssignmentSubmission :exec

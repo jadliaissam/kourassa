@@ -90,9 +90,15 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET "+base+"/{aid}/grading", authz.Professor, s.run(authz.Read, s.gradingQueue))
 	reg.Handle("PUT "+base+"/{aid}/grades/{memberId}", authz.Professor, s.run(authz.Update, s.setGrade))
 	reg.Handle("POST "+base+"/{aid}/reminders/{memberId}", authz.Professor, s.run(authz.Update, s.remind))
+	// PDF annotations (UX9-T04s).
+	reg.Handle("GET "+base+"/{aid}/submissions/{sid}/annotations", authz.Professor, s.run(authz.Read, s.annotations))
+	reg.Handle("POST "+base+"/{aid}/submissions/{sid}/annotations", authz.Professor, s.run(authz.Update, s.createAnnotation))
+	reg.Handle("PUT "+base+"/{aid}/submissions/{sid}/annotations/{nid}", authz.Professor, s.run(authz.Update, s.updateAnnotation))
+	reg.Handle("DELETE "+base+"/{aid}/submissions/{sid}/annotations/{nid}", authz.Professor, s.run(authz.Update, s.updateAnnotation))
 	reg.Handle("PUT /app/classes/{id}/late-penalty", authz.Professor, s.run(authz.Update, s.setLatePenalty))
 	reg.Handle("GET /app/me/classes/{id}/assignments", authz.Student, s.run(authz.Read, s.mine))
 	reg.Handle("PUT /app/me/classes/{id}/assignments/{aid}/submission", authz.Student, s.save)
+	reg.Handle("GET /app/me/classes/{id}/assignments/{aid}/annotations", authz.Student, s.run(authz.Read, s.myAnnotations))
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error

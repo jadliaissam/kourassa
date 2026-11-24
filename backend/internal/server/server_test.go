@@ -321,9 +321,14 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"GET /app/classes/{id}/assignments/{aid}/grading":                                    authz.Professor,
 		"PUT /app/classes/{id}/assignments/{aid}/grades/{memberId}":                          authz.Professor,
 		"POST /app/classes/{id}/assignments/{aid}/reminders/{memberId}":                      authz.Professor, // UX9-T01s
+		"GET /app/classes/{id}/assignments/{aid}/submissions/{sid}/annotations":              authz.Professor, // UX9-T04s
+		"POST /app/classes/{id}/assignments/{aid}/submissions/{sid}/annotations":             authz.Professor, // UX9-T04s
+		"PUT /app/classes/{id}/assignments/{aid}/submissions/{sid}/annotations/{nid}":        authz.Professor, // UX9-T04s
+		"DELETE /app/classes/{id}/assignments/{aid}/submissions/{sid}/annotations/{nid}":     authz.Professor, // UX9-T04s
 		"PUT /app/classes/{id}/late-penalty":                                                 authz.Professor, // UX9-T01s
 		"GET /app/me/classes/{id}/assignments":                                               authz.Student,
 		"PUT /app/me/classes/{id}/assignments/{aid}/submission":                              authz.Student,
+		"GET /app/me/classes/{id}/assignments/{aid}/annotations":                             authz.Student, // UX9-T04s
 		"GET /app/classes/{id}/labs":                                                         authz.Professor,
 		"POST /app/classes/{id}/labs/import":                                                 authz.Professor,
 		"GET /app/me/classes/{id}/labs":                                                      authz.Student,

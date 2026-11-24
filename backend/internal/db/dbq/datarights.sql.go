@@ -312,6 +312,77 @@ func (q *Queries) ExportAnswers(ctx context.Context, arg ExportAnswersParams) ([
 	return items, nil
 }
 
+const exportAssignmentAnnotations = `-- name: ExportAssignmentAnnotations :many
+SELECT c.title AS class_title, a.title AS assignment_title, r.rev, f.name AS file_name, n.page,
+       n.x::float8 AS x, n.y::float8 AS y, n.w::float8 AS w, n.h::float8 AS h, n.body, n.created_at, n.updated_at
+FROM class_members m
+JOIN assignment_submissions s ON s.member_id = m.id AND s.org_id = m.org_id
+JOIN assessments a ON a.id = s.assessment_id AND a.org_id = s.org_id AND a.grades_published_at IS NOT NULL
+JOIN assignment_revisions r ON r.submission_id = s.id AND r.org_id = s.org_id
+JOIN assignment_annotations n ON n.revision_id = r.id AND n.org_id = r.org_id
+JOIN files f ON f.id = n.file_id AND f.org_id = n.org_id
+JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
+WHERE m.org_id = $1 AND m.account_id = $2
+ORDER BY c.title, c.id, a.closes_at, a.id, r.rev, f.name, n.page, n.y, n.x, n.id
+LIMIT $3
+`
+
+type ExportAssignmentAnnotationsParams struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	Lim       int32
+}
+
+type ExportAssignmentAnnotationsRow struct {
+	ClassTitle      string
+	AssignmentTitle string
+	Rev             int32
+	FileName        string
+	Page            int32
+	X               float64
+	Y               float64
+	W               float64
+	H               float64
+	Body            string
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+// The professor's annotations on the student's submitted PDFs (UX9-T04s),
+// as the student reads them: published assignments only.
+func (q *Queries) ExportAssignmentAnnotations(ctx context.Context, arg ExportAssignmentAnnotationsParams) ([]ExportAssignmentAnnotationsRow, error) {
+	rows, err := q.db.Query(ctx, exportAssignmentAnnotations, arg.OrgID, arg.AccountID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExportAssignmentAnnotationsRow
+	for rows.Next() {
+		var i ExportAssignmentAnnotationsRow
+		if err := rows.Scan(
+			&i.ClassTitle,
+			&i.AssignmentTitle,
+			&i.Rev,
+			&i.FileName,
+			&i.Page,
+			&i.X,
+			&i.Y,
+			&i.W,
+			&i.H,
+			&i.Body,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const exportAssignmentExtensions = `-- name: ExportAssignmentExtensions :many
 SELECT c.title AS class_title, a.title AS assignment_title, x.until, x.updated_at
 FROM assignment_extensions x
