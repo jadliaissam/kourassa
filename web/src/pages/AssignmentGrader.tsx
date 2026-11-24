@@ -6,7 +6,7 @@
 // (Speed grader: an assignment).
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link } from '@tanstack/react-router'
-import { lazy, Suspense, useMemo, useRef } from 'react'
+import { lazy, Suspense, useMemo, useRef, useState } from 'react'
 import { BackLink, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
@@ -23,6 +23,8 @@ import { AiSuggestPanel } from '../workspace/AiSuggestPanel'
 import { PREVIEWED, rowState, type RowState } from '../workspace/grader'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import { SpeedGrader, type GraderQueue } from '../workspace/SpeedGrader'
+import { EMPTY_VIEW, lateDuration, useReview, type ReviewCtx, type ReviewView } from '../workspace/review-state'
+import { AnnotationsAside, ReviewViewer, VersionSwitch } from '../workspace/SubmissionReview'
 
 export { COMMENT_DEBOUNCE_MS } from '../workspace/SpeedGrader'
 
@@ -100,6 +102,15 @@ function Grader({ orgId, classId, assignmentId, queue, archived, readOnly }: { o
   const shown = useMemo(() => rowsOf(queue), [queue, t, fmt])
   // The cache's queue as rows, built again only when the cached object changes (read on every draft's check).
   const memo = useRef<{ src: GradingQueue; out: GraderQueue<GradingRow> } | null>(null)
+  // What each student's copy shows (version, file, page, zoom, the annotation being written), kept while moving between students.
+  const [views, setViews] = useState<Record<string, ReviewView>>({})
+  const ctxOf = (id: string): ReviewCtx => ({
+    classId,
+    assignmentId,
+    readOnly,
+    view: views[id] ?? EMPTY_VIEW,
+    patch: (p) => setViews((all) => ({ ...all, [id]: { ...(all[id] ?? EMPTY_VIEW), ...(typeof p === 'function' ? p(all[id] ?? EMPTY_VIEW) : p) } })),
+  })
   return (
     <SpeedGrader
       queue={shown}
@@ -133,7 +144,21 @@ function Grader({ orgId, classId, assignmentId, queue, archived, readOnly }: { o
         nextShortcut: t('grader.shortcuts.next'),
         prevShortcut: t('grader.shortcuts.prev'),
       }}
-      work={(row) => <Work row={row.src} closesAt={queue.assignment.closes_at} />}
+      work={(row) => <Work key={row.id} row={row.src} closesAt={queue.assignment.closes_at} ctx={ctxOf(row.id)} />}
+      review={{
+        copy: (n, total, filtering) => t(filtering ? 'grader.copyToGrade' : 'grader.copy', { n, total }),
+        side: (row) => <AnnotationsAside row={row.src} ctx={ctxOf(row.id)} />,
+        gradeNote: (row) => <PenaltyLine row={row.src} num={num} />,
+        texts: {
+          tabs: t('grader.tabs.label'),
+          copy: t('grader.tabs.copy'),
+          grid: t('grader.tabs.grid'),
+          comment: t('grader.tabs.comment'),
+          save: t('grader.save'),
+          saveNext: t('grader.saveNext'),
+          inline: t('grader.shortcuts.inline'),
+        },
+      }}
       assist={(row, apply) => (
         <AiSuggestPanel
           target={{ kind: 'assignment', classId, assignmentId }}
@@ -163,14 +188,46 @@ function Grader({ orgId, classId, assignmentId, queue, archived, readOnly }: { o
   )
 }
 
-/** The student's latest work: when, late or extended, the text (Markdown, as the app renders student text) and the files. */
-function Work({ row, closesAt }: { row: GradingRow; closesAt: string | null }) {
+/** The class's late-penalty rule on this copy: what was applied to the grade, or what the rule will take when the grade is written. */
+function PenaltyLine({ row, num }: { row: GradingRow; num: (n: number) => string }) {
+  const { t } = useI18n()
+  if (row.override) return null
+  const applied = row.late_penalty ?? null
+  const rule = row.rule_penalty ?? null
+  const late = row.late_minutes ?? 0
+  if (applied === null && (rule === null || late <= 0)) return null
+  return (
+    <p data-testid="grader-penalty" role="note" className="flex flex-col gap-0.5 rounded-lg bg-warning-subtle px-3 py-2 text-sm text-warning-fg">
+      {applied !== null ? (
+        <>
+          <span data-testid="grader-penalty-applied" className="font-medium tabular-nums">
+            {t('grader.penalty.applied', { points: num(applied) })}
+          </span>
+          {row.points_before != null && (
+            <span data-testid="grader-penalty-before" className="text-xs tabular-nums">
+              {t('grader.penalty.before', { value: num(row.points_before) })}
+            </span>
+          )}
+        </>
+      ) : (
+        <span data-testid="grader-penalty-preview" className="tabular-nums">
+          {t('grader.penalty.preview', { duration: lateDuration(t, late), points: num(rule ?? 0) })}
+        </span>
+      )}
+    </p>
+  )
+}
+
+/** The student's copy: who, when, late or extended, the version, the text (Markdown, as the app renders student text), the files (a PDF in the viewer, with its annotations). */
+function Work({ row, closesAt, ctx }: { row: GradingRow; closesAt: string | null; ctx: ReviewCtx }) {
   const { t } = useI18n()
   const fmt = useFormat()
+  const review = useReview(row, ctx)
   const sub = row.submission
-  // Late: after the due date, and after the student's own extension when one was given.
+  // Late: the server's lateness when it sent it (past the due date and the student's extension), else the same rule from the dates.
   const due = closesAt === null ? null : Math.max(Date.parse(closesAt), row.extension_until ? Date.parse(row.extension_until) : 0)
-  const late = sub !== null && due !== null && Date.parse(sub.updated_at) > due
+  const late = row.late_minutes !== undefined ? row.late_minutes > 0 : sub !== null && due !== null && Date.parse(sub.updated_at) > due
+  const text = review.content?.text_md ?? ''
   return (
     <section data-testid="grader-work" aria-labelledby="grader-name" className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
       <div data-testid="grader-work-head" className="flex flex-wrap items-center gap-2">
@@ -179,9 +236,10 @@ function Work({ row, closesAt }: { row: GradingRow; closesAt: string | null }) {
         </h2>
         {late && (
           <Badge testId="grader-late" tone="warning">
-            {t('grader.late')}
+            {row.late_minutes ? t('grader.lateBy', { duration: lateDuration(t, row.late_minutes) }) : t('grader.late')}
           </Badge>
         )}
+        <VersionSwitch review={review} ctx={ctx} />
       </div>
       {(sub || row.extension_until) && (
         <p data-testid="grader-meta" className="flex flex-wrap gap-x-3 text-sm text-fg-muted">
@@ -195,16 +253,17 @@ function Work({ row, closesAt }: { row: GradingRow; closesAt: string | null }) {
         </p>
       ) : (
         <>
-          {sub.text_md.trim() !== '' && (
+          {text.trim() !== '' && (
             <div data-testid="grader-text-box" dir="auto" className="rounded-lg bg-surface-muted p-3">
               <Suspense fallback={<SkeletonText testId="grader-text-loading" lines={4} />}>
-                <Markdown testId="grader-text" source={sub.text_md} />
+                <Markdown testId="grader-text" source={text} />
               </Suspense>
             </div>
           )}
-          {sub.files.length > 0 && (
+          <ReviewViewer review={review} ctx={ctx} />
+          {review.files.length > 0 && (
             <ul data-testid="grader-files" aria-label={t('grader.files')} className="flex flex-col gap-2">
-              {sub.files.map((f) => {
+              {review.files.map((f) => {
                 const id = `grader-file-${f.id}`
                 return (
                   <li key={f.id} data-testid={`${id}-item`} className="flex flex-col gap-1">

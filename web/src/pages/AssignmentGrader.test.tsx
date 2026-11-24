@@ -1,15 +1,37 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { vi } from 'vitest'
 import ar from '../i18n/ar.json'
 import fr from '../i18n/fr.json'
 import type { Account } from '../auth/session'
 import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
-import type { AssignmentGradeInput, GradingRow } from '../workspace/assignments-api'
+import type { Annotation, AssignmentGradeInput, GradingRow } from '../workspace/assignments-api'
+import type { PdfPaneProps } from '../workspace/PdfPane'
 import type { AttachedRubric } from '../workspace/rubrics-api'
 
 // The speed grader of an assignment (M5-T04b): the queue, the keyboard, the
 // rubric or points, the comment, saved as it goes, "to grade only".
+
+// pdf.js needs a canvas and a worker: the viewer's page is a stand-in that reports 3 pages and lets a test click, drag or open a marker.
+vi.mock('../workspace/PdfPane', async () => {
+  const { useEffect } = await import('react')
+  return {
+    default: function PdfPaneStub(p: PdfPaneProps) {
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- once per document, as the real page does
+      useEffect(() => p.onPages(3), [p.url])
+      return (
+        <div data-testid={p.testId} data-page={p.page} data-zoom={p.zoom} data-draft={p.draft ? JSON.stringify(p.draft) : ''}>
+          <button type="button" data-testid={`${p.testId}-click`} onClick={() => p.onAnchor({ x: 0.25, y: 0.5, w: 0, h: 0 })} />
+          <button type="button" data-testid={`${p.testId}-drag`} onClick={() => p.onAnchor({ x: 0.1, y: 0.2, w: 0.3, h: 0.1 })} />
+          {p.markers.map((m) => (
+            <button key={m.id} type="button" data-testid={`${p.testId}-marker-${m.id}`} aria-label={m.label} onClick={() => p.onMarker(m.id)} />
+          ))}
+        </div>
+      )
+    },
+  }
+})
 
 const PROF: Account = { ...PROFESSOR, active_org_id: 'org-a' }
 const ORGS = { orgs: [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }] }
@@ -40,6 +62,8 @@ interface Opts {
   closesAt?: string | null
   /** A refusal, or a wait, before the fake server stores the grade. */
   onPut?: (memberId: string, body: AssignmentGradeInput) => Response | Promise<void> | undefined
+  /** More routes (a submission's versions and annotations). */
+  routes?: NonNullable<Parameters<typeof fakeApi>[0]>['routes']
 }
 
 function backend(rows: GradingRow[], opts: Opts = {}) {
@@ -48,6 +72,7 @@ function backend(rows: GradingRow[], opts: Opts = {}) {
   const api = fakeApi({
     account: PROF,
     routes: {
+      ...opts.routes,
       'GET /app/me/orgs': () => json(200, ORGS),
       'GET /app/classes/k': () => json(200, { class: { ...CLASS, archived_at: opts.archived ? '2026-04-06T08:00:00Z' : null } }),
       'GET /app/classes/k/assignments/a1/grading': () =>
@@ -539,4 +564,167 @@ test('the grader keys exist in both languages', () => {
   const keys = (d: Record<string, unknown>) => Object.keys(d).filter((k) => k.startsWith('grader.'))
   expect(keys(ar)).toEqual(keys(fr))
   expect(keys(fr).length).toBeGreaterThan(80)
+})
+
+const PDF = { id: 'f1', name: 'rapport.pdf', size: 2048, mime: 'application/pdf', url: '/files/f1' }
+const NOTES = '/app/classes/k/assignments/a1/submissions/sub-m1/annotations'
+const note = (id: string, page: number, body: string, over: Partial<Annotation> = {}): Annotation => ({ id, rev: 2, file_id: 'f1', page, x: 0.2, y: 0.3, w: 0, h: 0, body, created_at: '', updated_at: '', ...over })
+
+test('the header counts the copies, the late badge says how late, the penalty of the class rule is on the grade', async () => {
+  const rows = THREE()
+  rows[0]!.late_minutes = 112
+  rows[0]!.rule_penalty = 1
+  rows[1]!.late_minutes = 30
+  rows[1]!.rule_penalty = 2
+  rows[1]!.late_penalty = 2
+  rows[1]!.points_before = 15
+  backend(rows)
+  renderApp(GRADE)
+  expect(await screen.findByTestId('grader-copy')).toHaveTextContent('Copie 1 sur 3')
+  expect(screen.getByTestId('grader-late')).toHaveTextContent('+1 h 52')
+  // Not yet graded: what the rule will take.
+  expect(screen.getByTestId('grader-penalty-preview')).toHaveTextContent('− 1 pt (règle de la classe)')
+  key('j')
+  expect(await screen.findByTestId('grader-penalty-applied')).toHaveTextContent('− 2 pt (règle de la classe)')
+  expect(screen.getByTestId('grader-penalty-before')).toHaveTextContent('15')
+  expect(screen.getByTestId('grader-late')).toHaveTextContent('+30 min')
+  key('j')
+  await waitFor(() => expect(screen.getByTestId('grader-name')).toHaveTextContent('Chama'))
+  expect(screen.queryByTestId('grader-penalty')).toBeNull()
+})
+
+test('"Enregistrer" stores the grade and "Enregistrer et copie suivante" moves on; the phone has its three segments', async () => {
+  const api = backend(THREE())
+  renderApp(GRADE)
+  fireEvent.change(await screen.findByTestId('grader-points'), { target: { value: '12' } })
+  fireEvent.click(screen.getByTestId('grader-save'))
+  await waitFor(() => expect(api.bodies('m1')).toHaveLength(1))
+  expect(api.bodies('m1')[0]).toMatchObject({ points: 12 })
+  fireEvent.change(screen.getByTestId('grader-points'), { target: { value: '14' } })
+  fireEvent.click(screen.getByTestId('grader-save-next'))
+  await waitFor(() => expect(screen.getByTestId('grader-name')).toHaveTextContent('Bilal'))
+  await waitFor(() => expect(api.bodies('m1')).toHaveLength(2))
+  // Segments: the copy shows first; Grille and Commentaire show the grade's parts (all stay in the page for the desktop).
+  expect(screen.getByTestId('grader-copy-panel').className).not.toContain('max-md:hidden')
+  expect(screen.getByTestId('grader-aside').className).toContain('max-md:hidden')
+  fireEvent.click(screen.getByTestId('grader-tabs-grid'))
+  expect(screen.getByTestId('grader-copy-panel').className).toContain('max-md:hidden')
+  expect(screen.getByTestId('grader-comment-panel').className).toContain('max-md:hidden')
+  fireEvent.click(screen.getByTestId('grader-tabs-comment'))
+  expect(screen.getByTestId('grader-grid-panel').className).toContain('max-md:hidden')
+  expect(screen.getByTestId('grader-comment-panel').className).not.toContain('max-md:hidden')
+  fireEvent.click(screen.getByTestId('grader-save-next'))
+  await waitFor(() => expect(screen.getByTestId('grader-name')).toHaveTextContent('Chama'))
+  expect(screen.getByTestId('grader-save-next')).toBeDisabled()
+})
+
+test('a PDF is read in the viewer with its pages and zoom; annotations are created, edited and deleted; those past the last page are hidden', async () => {
+  const rows = THREE()
+  rows[0]!.submission!.files = [PDF, { id: 'f2', name: 'schema.png', size: 1024, mime: 'image/png', url: '/files/f2' }]
+  let notes = [note('n1', 2, 'Bon choix.'), note('n2', 9, 'Hors du document.', { x: 0.1 })]
+  const calls: string[] = []
+  const api = backend(rows, {
+    routes: {
+      [`GET ${NOTES}`]: () => json(200, { rev: 2, latest_rev: 2, annotations: notes }),
+      [`POST ${NOTES}`]: (init) => {
+        const b = JSON.parse(String(init!.body)) as Omit<Annotation, 'id'>
+        calls.push(`POST ${JSON.stringify(b)}`)
+        const a = note('n3', b.page, b.body, { x: b.x, y: b.y, w: b.w, h: b.h })
+        notes = [...notes, a]
+        return json(201, { annotation: a })
+      },
+      [`PUT ${NOTES}/*`]: (init, url) => {
+        const id = url.pathname.split('/').pop()!
+        const b = JSON.parse(String(init!.body)) as Annotation
+        calls.push(`PUT ${id} ${b.body}`)
+        notes = notes.map((n) => (n.id === id ? { ...n, body: b.body } : n))
+        return json(200, { annotation: notes.find((n) => n.id === id) })
+      },
+      [`DELETE ${NOTES}/*`]: (_i, url) => {
+        const id = url.pathname.split('/').pop()!
+        calls.push(`DELETE ${id}`)
+        notes = notes.filter((n) => n.id !== id)
+        return json(200, { annotation: null })
+      },
+    },
+  })
+  renderApp(GRADE)
+  expect(await screen.findByTestId('grader-pane')).toHaveAttribute('data-page', '1')
+  expect(screen.getByTestId('grader-pdf-page')).toHaveTextContent('Page 1 / 3')
+  // Past the document's last page (3): hidden. The other one is listed, with its marker on page 2.
+  expect(await screen.findByTestId('grader-annotation-n1')).toHaveTextContent('Bon choix.')
+  expect(screen.queryByTestId('grader-annotation-n2')).toBeNull()
+  expect(screen.getByTestId('grader-annotations-count')).toHaveTextContent('(1)')
+  expect(screen.queryByTestId('grader-pane-marker-n1')).toBeNull()
+  // Pages and zoom.
+  fireEvent.click(screen.getByTestId('grader-pdf-next'))
+  expect(screen.getByTestId('grader-pane')).toHaveAttribute('data-page', '2')
+  fireEvent.click(screen.getByTestId('grader-pdf-zoom-in'))
+  expect(screen.getByTestId('grader-pane')).toHaveAttribute('data-zoom', '1.25')
+  expect(screen.getByTestId('grader-pdf-zoom')).toHaveTextContent('125 %')
+  expect(screen.getByTestId('grader-pane-marker-n1')).toHaveAccessibleName('Annotation 1 : Bon choix.')
+  // A click on the page: a point, a text, stored on the version read.
+  fireEvent.click(screen.getByTestId('grader-pane-click'))
+  expect(screen.getByTestId('grader-pane')).toHaveAttribute('data-draft', JSON.stringify({ x: 0.25, y: 0.5, w: 0, h: 0, page: 2 }))
+  expect(screen.getByTestId('grader-annotation-save')).toBeDisabled()
+  fireEvent.change(screen.getByTestId('grader-annotation-text'), { target: { value: '  Justifiez le coût.  ' } })
+  fireEvent.click(screen.getByTestId('grader-annotation-save'))
+  expect(await screen.findByTestId('grader-annotation-n3')).toHaveTextContent('Justifiez le coût.')
+  expect(calls[0]).toBe(`POST ${JSON.stringify({ rev: 2, file_id: 'f1', page: 2, x: 0.25, y: 0.5, w: 0, h: 0, body: 'Justifiez le coût.' })}`)
+  expect(screen.queryByTestId('grader-annotation-editor')).toBeNull()
+  // A drag: a rectangle; the keyboard's button: a point at the page's corner.
+  fireEvent.click(screen.getByTestId('grader-pane-drag'))
+  expect(screen.getByTestId('grader-pane')).toHaveAttribute('data-draft', expect.stringContaining('"w":0.3'))
+  fireEvent.click(screen.getByTestId('grader-annotation-cancel'))
+  fireEvent.click(screen.getByTestId('grader-annotation-add'))
+  expect(screen.getByTestId('grader-annotation-editor')).toHaveAccessibleName('Nouvelle annotation (page 2)')
+  fireEvent.click(screen.getByTestId('grader-annotation-cancel'))
+  // Edit one from the list, then delete it.
+  fireEvent.click(screen.getByTestId('grader-annotation-n1-open'))
+  expect(screen.getByTestId('grader-annotation-text')).toHaveValue('Bon choix.')
+  fireEvent.change(screen.getByTestId('grader-annotation-text'), { target: { value: 'Très bon choix.' } })
+  fireEvent.click(screen.getByTestId('grader-annotation-save'))
+  await waitFor(() => expect(screen.getByTestId('grader-annotation-n1-body')).toHaveTextContent('Très bon choix.'))
+  fireEvent.click(screen.getByTestId('grader-pane-marker-n1'))
+  fireEvent.click(screen.getByTestId('grader-annotation-delete'))
+  await waitFor(() => expect(screen.queryByTestId('grader-annotation-n1')).toBeNull())
+  expect(calls.slice(1)).toEqual(['PUT n1 Très bon choix.', 'DELETE n1'])
+  // The image tab: not a PDF, nothing to annotate; the downloads' list is unchanged.
+  fireEvent.click(screen.getByTestId('grader-tab-f2'))
+  expect(screen.queryByTestId('grader-pdf')).toBeNull()
+  expect(screen.queryByTestId('grader-annotations')).toBeNull()
+  expect(screen.getByTestId('grader-file-f2-preview')).toBeInTheDocument()
+  expect(api.calls(`POST ${NOTES}`)).toHaveLength(1)
+})
+
+test('another version of the copy: its files and its annotations; an archived class reads them without writing', async () => {
+  const rows = THREE()
+  rows[0]!.submission!.files = [PDF]
+  const v1 = { ...PDF, id: 'f0', name: 'brouillon.pdf', url: '/files/f0' }
+  const asked: string[] = []
+  backend(rows, {
+    archived: true,
+    routes: {
+      'GET /app/classes/k/assignments/a1/submissions/sub-m1': () =>
+        json(200, { submission: { id: 'sub-m1', member_id: 'm1', name: 'Amal', rev: 2, updated_at: '', revisions: [{ rev: 1, text_md: 'Premier jet', files: [v1], created_at: '2026-04-04T10:00:00Z' }, { rev: 2, text_md: 'Rendu de **Amal**', files: [PDF], created_at: '2026-04-05T10:00:00Z' }] } }),
+      [`GET ${NOTES}`]: (_i, url) => {
+        asked.push(url.search)
+        return json(200, { rev: url.search.includes('rev=1') ? 1 : 2, latest_rev: 2, annotations: url.search.includes('rev=1') ? [note('o1', 1, 'Ancienne remarque.', { rev: 1, file_id: 'f0' })] : [] })
+      },
+    },
+  })
+  renderApp(GRADE)
+  const switcher = await screen.findByTestId('grader-version')
+  await waitFor(() => expect(within(switcher).getAllByRole('option')).toHaveLength(2))
+  expect(screen.queryByTestId('grader-version-note')).toBeNull()
+  fireEvent.change(switcher, { target: { value: '1' } })
+  expect(await screen.findByTestId('grader-version-note')).toHaveTextContent('Version 1 sur 2')
+  expect(await screen.findByTestId('grader-annotation-o1')).toHaveTextContent('Ancienne remarque.')
+  expect(screen.getByTestId('grader-file-f0')).toHaveAttribute('href', '/files/f0')
+  expect(screen.queryByTestId('grader-file-f1')).toBeNull()
+  expect(asked).toEqual(['?rev=2', '?rev=1'])
+  // Archived: read only.
+  expect(screen.queryByTestId('grader-annotation-add')).toBeNull()
+  fireEvent.click(screen.getByTestId('grader-pane-click'))
+  expect(screen.queryByTestId('grader-annotation-editor')).toBeNull()
 })

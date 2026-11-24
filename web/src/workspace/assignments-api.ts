@@ -128,6 +128,11 @@ export interface GradingRow {
   feedback_at: string | null
   /** Submitted, without a value or an override. */
   ungraded: boolean
+  /** The late penalty (UX9-T01s): the latest save's lateness in minutes (0: on time); what the class's rule takes now (null: no rule); the deduction applied to the cell and the professor's grade before it (null: none). */
+  late_minutes?: number
+  rule_penalty?: number | null
+  late_penalty?: number | null
+  points_before?: number | null
 }
 
 /** GET …/assignments/{aid}/grading (M5-T04a). */
@@ -300,3 +305,57 @@ export const ASSIGNMENT_ERRORS: Partial<Record<string, MessageKey>> = {
   not_found: 'assignments.error.gone',
   class_read_only: 'class.error.readOnly',
 }
+
+/** A comment anchored on a page of a submitted PDF (UX9-T04s): fractions of the page, top-left origin; w and h 0: a point. */
+export interface Annotation {
+  id: string
+  rev: number
+  file_id: string
+  page: number
+  x: number
+  y: number
+  w: number
+  h: number
+  body: string
+  created_at: string
+  updated_at: string
+}
+
+export type AnnotationAnchor = Pick<Annotation, 'page' | 'x' | 'y' | 'w' | 'h'>
+
+export const ANNOTATION_MAX = 2000
+
+export const ANNOTATION_ERRORS: Partial<Record<string, MessageKey>> = {
+  invalid_annotation: 'grader.annotation.error.text',
+  invalid_anchor: 'grader.annotation.error.anchor',
+  too_many_annotations: 'grader.annotation.error.tooMany',
+  not_pdf: 'grader.annotation.error.notPdf',
+  class_read_only: 'class.error.readOnly',
+}
+
+const annotationsRoot = (classId: string, id: string, sid: string) => `${root(classId)}/${encodeURIComponent(id)}/submissions/${encodeURIComponent(sid)}/annotations`
+export const annotationsKey = (classId: string, id: string, sid: string) => [...assignmentKey(classId, id), 'annotations', sid] as const
+
+/** One revision's annotations (the latest when rev is null). */
+export const annotationsQuery = (classId: string, id: string, sid: string, rev: number | null) =>
+  queryOptions({
+    queryKey: [...annotationsKey(classId, id, sid), rev] as const,
+    queryFn: ({ signal }) => api.get<{ rev: number; latest_rev: number; annotations: Annotation[] }>(`${annotationsRoot(classId, id, sid)}${rev === null ? '' : `?rev=${rev}`}`, { signal }),
+  })
+
+async function annotated<T>(qc: QueryClient, classId: string, id: string, sid: string, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run()
+  } finally {
+    await qc.invalidateQueries({ queryKey: annotationsKey(classId, id, sid) })
+  }
+}
+
+export const createAnnotation = (qc: QueryClient, classId: string, id: string, sid: string, input: AnnotationAnchor & { rev: number; file_id: string; body: string }) =>
+  annotated(qc, classId, id, sid, async () => (await api.post<{ annotation: Annotation }>(annotationsRoot(classId, id, sid), input)).annotation)
+
+export const updateAnnotation = (qc: QueryClient, classId: string, id: string, sid: string, nid: string, input: AnnotationAnchor & { body: string }) =>
+  annotated(qc, classId, id, sid, async () => (await api.put<{ annotation: Annotation }>(`${annotationsRoot(classId, id, sid)}/${encodeURIComponent(nid)}`, input)).annotation)
+
+export const deleteAnnotation = (qc: QueryClient, classId: string, id: string, sid: string, nid: string) =>
+  annotated(qc, classId, id, sid, () => api.delete<unknown>(`${annotationsRoot(classId, id, sid)}/${encodeURIComponent(nid)}`))

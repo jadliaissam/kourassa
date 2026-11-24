@@ -32,7 +32,7 @@ async function expectEnforced(page: Page, path: string) {
   const res = await page.goto(path)
   const csp = res!.headers()['content-security-policy'] ?? ''
   expect(csp).toContain("require-trusted-types-for 'script'")
-  expect(csp).toMatch(/trusted-types sanitize-html dompurify(;|$)/)
+  expect(csp).toMatch(/trusted-types sanitize-html dompurify pdfjs-worker(;|$)/)
 }
 
 const PROMPT = [
