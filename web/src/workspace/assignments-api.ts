@@ -101,6 +101,8 @@ export interface SubmissionRow {
   submitted_at: string | null
   /** The student's extension (M5-T02c), past or not; null: none. */
   extension_until: string | null
+  /** When the professor last reminded this student of the assignment (UX9-T01s); null: never. */
+  reminded_at?: string | null
 }
 
 export interface SubmissionDetail {
@@ -212,6 +214,29 @@ export async function setAssignmentExtension(qc: QueryClient, classId: string, i
   qc.setQueryData<SubmissionRow[]>(submissionsQuery(classId, id).queryKey, (rows) => rows?.map((r) => (r.member_id === memberId ? { ...r, extension_until: extension?.until ?? null } : r)))
   void qc.invalidateQueries({ queryKey: gradebookKey(classId) })
   return extension
+}
+
+/**
+ * "Relancer" (UX9-T01s): one reminder to one student who has not submitted;
+ * one per student and assignment per rolling 24 hours. The row's `reminded_at`
+ * follows. A refusal's `Retry-After` is the error's retryAfter.
+ */
+export async function remindStudent(qc: QueryClient, classId: string, id: string, memberId: string) {
+  const out = await api.post<{ sent_at: string; next_at: string }>(`${root(classId)}/${encodeURIComponent(id)}/reminders/${encodeURIComponent(memberId)}`)
+  qc.setQueryData<SubmissionRow[]>(submissionsQuery(classId, id).queryKey, (rows) => rows?.map((r) => (r.member_id === memberId ? { ...r, reminded_at: out.sent_at } : r)))
+  return out
+}
+
+/** The reminder's refusals (docs/specs/assignments.md). */
+export const REMINDER_ERRORS: Partial<Record<string, MessageKey>> = {
+  assignment_draft: 'apage.remind.error.draft',
+  assignment_not_open: 'apage.remind.error.notOpen',
+  already_submitted: 'apage.remind.error.submitted',
+  account_disabled: 'apage.remind.error.disabled',
+  reminder_too_soon: 'apage.remind.error.tooSoon',
+  rate_limited: 'apage.remind.error.rateLimited',
+  not_found: 'assignments.error.gone',
+  class_read_only: 'class.error.readOnly',
 }
 
 /** The grading queue (M5-T04a): the class's active students with their latest submission, cell, override and feedback. */

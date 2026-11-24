@@ -6,34 +6,44 @@
 // its revisions and files.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
-import { lazy, Suspense, useMemo, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { BackLink, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
-import { formatBytes } from '../i18n/format'
+import { formatBytes, formatNumber } from '../i18n/format'
 import { useFormat } from '../i18n/time-zone'
 import { WithTimeZone } from '../i18n/WithTimeZone'
 import { PageHeader } from '../layouts/PageHeader'
+import { Avatar } from '../ui/Avatar'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
+import { buttonClasses } from '../ui/button-styles'
 import { Checkbox } from '../ui/Checkbox'
 import { EmptyState } from '../ui/EmptyState'
+import { ChipRow, FilterChip } from '../ui/FilterChip'
 import { Input } from '../ui/Input'
 import { Modal } from '../ui/Modal'
 import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
+import { StatCard, StatGrid } from '../ui/StatCard'
+import { StickyActionBar } from '../ui/StickyActionBar'
+import { Tabs } from '../ui/Tabs'
 import { useToast } from '../ui/toast-context'
+import { useIsPhone } from '../ui/useIsPhone'
 import { useNow } from '../ui/useNow'
 import { cn } from '../ui/cn'
 import {
   ASSIGNMENT_BODY_MAX,
   ASSIGNMENT_ERRORS,
   ASSIGNMENT_TITLE_MAX,
+  REMINDER_ERRORS,
   assignmentKey,
   assignmentQuery,
+  assignmentsKey,
   deleteAssignment,
   openAssignment,
+  remindStudent,
   setAssignmentExtension,
   setShowRubric,
   submissionQuery,
@@ -44,11 +54,11 @@ import {
 } from '../workspace/assignments-api'
 import { wallClock } from '../workspace/attendance-api'
 import { classQuery } from '../workspace/classes-api'
-import { entryOf, GRADEBOOK_ERRORS, gradebookQuery, setGrade, type BookCell } from '../workspace/gradebook-api'
+import { entryOf, GRADEBOOK_ERRORS, gradebookQuery, publishGrades, setGrade, type BookCell } from '../workspace/gradebook-api'
 import { gradingQuery } from '../workspace/grading-api'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import { numberOf } from '../workspace/questions-api'
-import { setAssignmentRubric } from '../workspace/rubrics-api'
+import { criterionMax, setAssignmentRubric } from '../workspace/rubrics-api'
 import { RubricAttach } from './RubricAttach'
 
 const MarkdownEditor = lazy(() => import('../markdown/MarkdownEditor'))
@@ -60,7 +70,6 @@ export function AssignmentPage() {
   const { orgId, classId, assignmentId } = route.useParams()
   const cls = useQuery(classQuery(classId))
   const a = useQuery(assignmentQuery(classId, assignmentId))
-  const qc = useQueryClient()
   const readOnly = cls.data ? cls.data.archived_at !== null : true
   return (
     <ProfessorShell orgId={orgId} active="classes">
@@ -76,35 +85,319 @@ export function AssignmentPage() {
           <FormError testId="assignment-error" message={t(errorMessageKey(a.error))} />
         )
       ) : (
-        <>
-          <PageHeader
-            testId="assignment-header"
-            title={a.data.title}
-            actions={
-              <Badge testId="assignment-state" tone={a.data.state === 'open' ? 'success' : 'neutral'}>
-                {t(`assignments.state.${a.data.state}`)}
-              </Badge>
-            }
-          />
-          {/* Keyed on the assignment: opening it or a refetch keeps unsaved edits. */}
-          <Editor key={a.data.id} orgId={orgId} classId={classId} a={a.data} readOnly={readOnly} />
-          <RubricAttach
-            testId="assignment-rubric"
-            orgId={orgId}
-            item="assignment"
-            rubric={a.data.rubric}
-            graded={a.data.graded}
-            itemPoints={a.data.max_points}
-            readOnly={readOnly}
-            onSet={(id) => setAssignmentRubric(qc, classId, assignmentId, id)}
-            onStale={() => void qc.invalidateQueries({ queryKey: assignmentKey(classId, assignmentId), exact: true })}
-          >
-            {(a.data.rubric !== null || a.data.show_rubric) && <ShowRubric classId={classId} a={a.data} readOnly={readOnly} />}
-          </RubricAttach>
-          <Submissions orgId={orgId} classId={classId} a={a.data} readOnly={readOnly} />
-        </>
+        <AssignmentView orgId={orgId} classId={classId} a={a.data} readOnly={readOnly} />
       )}
     </ProfessorShell>
+  )
+}
+
+type TabId = 'submissions' | 'body' | 'rubric'
+
+/** The page of a loaded assignment: header, tabs (Rendus, Consignes, Grille) and, on a desktop, the aside beside the students. */
+function AssignmentView({ orgId, classId, a, readOnly }: { orgId: string; classId: string; a: Assignment; readOnly: boolean }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const qc = useQueryClient()
+  const phone = useIsPhone()
+  const [tab, setTab] = useState<TabId>('submissions')
+  const grading = useQuery(gradingQuery(classId))
+  const list = useQuery(submissionsQuery(classId, a.id))
+  const now = useNow([a.closes_at])
+  const s = a.stats
+  const pastDue = a.state === 'open' && a.closes_at !== null && Date.parse(a.closes_at) <= now
+  const category = a.category_id ? (grading.data?.categories ?? []).find((c) => c.id === a.category_id)?.name : undefined
+  const points = formatNumber(fmt, a.max_points, 2)
+  const meta = [
+    category ? t('alist.pointsCategory', { points, category }) : t('alist.pointsLine', { points }),
+    a.closes_at ? t('assignments.dueOn', { date: fmt.dateTime(a.closes_at, 'short') }) : '',
+    a.state === 'open' && a.opens_at ? t('apage.meta.visible', { date: fmt.dateTime(a.opens_at, 'short') }) : '',
+  ].filter(Boolean)
+  const toGrade = s?.to_grade ?? 0
+  const hasStudents = (list.data?.length ?? 0) > 0
+  const graderLabel = toGrade > 0 ? t('apage.gradeAll', { count: toGrade }) : t('grader.open')
+  const showAside = !phone && tab === 'submissions'
+  const showRubricToggle = a.rubric !== null || a.show_rubric
+  return (
+    <>
+      <PageHeader
+        testId="assignment-header"
+        title={a.title}
+        meta={meta}
+        titleAside={
+          <>
+            <Badge testId="assignment-state" tone={a.state === 'open' ? 'success' : 'neutral'}>
+              {t(`assignments.state.${a.state}`)}
+            </Badge>
+            {pastDue && (
+              <Badge testId="assignment-past-due" tone="warning">
+                {t('apage.pastDue')}
+              </Badge>
+            )}
+            {a.published_at !== null && (
+              <Badge testId="assignment-published" tone="success">
+                {t('alist.published')}
+              </Badge>
+            )}
+          </>
+        }
+        actions={
+          <>
+            {!phone && !readOnly && a.state === 'open' && a.published_at === null && (s?.graded ?? 0) > 0 && <PublishButton classId={classId} a={a} />}
+            {!phone && hasStudents && <GraderLink orgId={orgId} classId={classId} id={a.id} size="md" label={graderLabel} />}
+          </>
+        }
+      />
+      <Tabs
+        testId="assignment-tabs"
+        label={t('apage.tabs.label')}
+        value={tab}
+        onChange={(id) => setTab(id as TabId)}
+        tabs={[
+          {
+            id: 'submissions',
+            label: t('apage.tab.submissions'),
+            badge:
+              s && s.students > 0 && a.state === 'open'
+                ? {
+                    text: `${fmt.number(s.submitted)} / ${fmt.number(s.students)}`,
+                    label: t('alist.phone.submitted', { submitted: fmt.number(s.submitted), total: fmt.number(s.students) }),
+                    tone: 'muted',
+                  }
+                : undefined,
+            content: (
+              <div data-testid="assignment-main" className={cn('grid gap-4', showAside && 'lg:grid-cols-[minmax(0,1fr)_21rem] lg:items-start')}>
+                <div data-testid="assignment-main-col" className="flex min-w-0 flex-col gap-4">
+                  <Kpis a={a} phone={phone} />
+                  <Submissions orgId={orgId} classId={classId} a={a} readOnly={readOnly} phone={phone} />
+                </div>
+                {showAside && (
+                  <aside data-testid="assignment-aside" aria-label={t('apage.aside.body')} className="flex min-w-0 flex-col gap-4">
+                    <AsideInstructions a={a} readOnly={readOnly} onEdit={() => setTab('body')} />
+                    <AsideRubric a={a} readOnly={readOnly} onManage={() => setTab('rubric')}>
+                      {showRubricToggle && <ShowRubric classId={classId} a={a} readOnly={readOnly} />}
+                    </AsideRubric>
+                  </aside>
+                )}
+              </div>
+            ),
+          },
+          {
+            id: 'body',
+            label: t('apage.tab.body'),
+            keepMounted: true,
+            // Keyed on the assignment: opening it or a refetch keeps unsaved edits.
+            content: <Editor key={a.id} orgId={orgId} classId={classId} a={a} readOnly={readOnly} />,
+          },
+          {
+            id: 'rubric',
+            label: t('apage.tab.rubric'),
+            keepMounted: true,
+            content: (
+              <RubricAttach
+                testId="assignment-rubric"
+                orgId={orgId}
+                item="assignment"
+                rubric={a.rubric}
+                graded={a.graded}
+                itemPoints={a.max_points}
+                readOnly={readOnly}
+                onSet={(id) => setAssignmentRubric(qc, classId, a.id, id)}
+                onStale={() => void qc.invalidateQueries({ queryKey: assignmentKey(classId, a.id), exact: true })}
+              >
+                {phone && showRubricToggle && <ShowRubric classId={classId} a={a} readOnly={readOnly} />}
+              </RubricAttach>
+            ),
+          },
+        ]}
+      />
+      {phone && hasStudents && (
+        <StickyActionBar testId="assignment-sticky">
+          <GraderLink orgId={orgId} classId={classId} id={a.id} size="lg" label={toGrade > 0 ? t('apage.gradeSticky', { count: toGrade }) : t('grader.open')} />
+        </StickyActionBar>
+      )}
+    </>
+  )
+}
+
+/** The speed grader's link (M5-T04b): one student at a time, the rubric or points, the comment. */
+function GraderLink({ orgId, classId, id, size, label }: { orgId: string; classId: string; id: string; size: 'md' | 'lg'; label: string }) {
+  return (
+    <Link
+      data-testid="assignment-grader"
+      to="/workspace/$orgId/classes/$classId/assignments/$assignmentId/grade"
+      params={{ orgId, classId, assignmentId: id }}
+      className={buttonClasses('primary', size, size === 'lg' ? 'flex-1' : undefined)}
+    >
+      {label}
+    </Link>
+  )
+}
+
+/** "Publier les notes": the gradebook's publication of this column; with submissions still ungraded, the server asks to confirm. */
+function PublishButton({ classId, a }: { classId: string; a: Assignment }) {
+  const { t } = useI18n()
+  const qc = useQueryClient()
+  const toast = useToast()
+  const [confirming, setConfirming] = useState(false)
+  const publish = useMutation({
+    mutationFn: (confirmUngraded: boolean) => publishGrades(qc, classId, [a.id], confirmUngraded),
+    onSuccess: () => {
+      setConfirming(false)
+      toast.push({ kind: 'success', message: t('apage.published') })
+      void qc.invalidateQueries({ queryKey: assignmentKey(classId, a.id), exact: true })
+      void qc.invalidateQueries({ queryKey: assignmentsKey(classId) })
+    },
+    onError: (err) => {
+      if (isApiError(err) && err.code === 'ungraded_work') setConfirming(true)
+      else toast.push({ kind: 'error', message: t(errorMessageKey(err, GRADEBOOK_ERRORS)) })
+    },
+  })
+  return (
+    <>
+      <Button testId="assignment-publish" variant="secondary" loading={publish.isPending && !confirming} disabled={publish.isPending} onClick={() => publish.mutate(false)}>
+        {t('apage.publish')}
+      </Button>
+      {confirming && (
+        <Modal
+          testId="assignment-publish-confirm"
+          open
+          onClose={() => setConfirming(false)}
+          busy={publish.isPending}
+          title={t('apage.publish.confirmTitle')}
+          closeLabel={t('common.close')}
+          footer={
+            <>
+              <Button testId="assignment-publish-cancel" variant="ghost" disabled={publish.isPending} onClick={() => setConfirming(false)}>
+                {t('common.cancel')}
+              </Button>
+              <Button testId="assignment-publish-submit" loading={publish.isPending} onClick={() => publish.mutate(true)}>
+                {t('apage.publish.confirm')}
+              </Button>
+            </>
+          }
+        >
+          <p data-testid="assignment-publish-confirm-body" className="text-sm text-fg-muted">
+            {t('apage.publish.confirmBody')}
+          </p>
+        </Modal>
+      )}
+    </>
+  )
+}
+
+/** The KPI cards from the read's stats (UX9-T01s); a phone keeps "Notés" and the average. */
+function Kpis({ a, phone }: { a: Assignment; phone: boolean }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const s = a.stats
+  if (!s || s.students === 0 || a.state !== 'open') return null
+  const submittedNote = [s.late > 0 ? t('apage.kpi.late', { count: s.late }) : '', s.extensions > 0 ? t('apage.kpi.extensions', { count: s.extensions }) : ''].filter(Boolean).join(' · ')
+  return (
+    <StatGrid testId="assignment-kpis" label={t('apage.kpi.label')}>
+      {!phone && <StatCard testId="assignment-kpi-submitted" label={t('apage.kpi.submitted')} value={`${fmt.number(s.submitted)} / ${fmt.number(s.students)}`} note={submittedNote || undefined} />}
+      <StatCard
+        testId="assignment-kpi-graded"
+        label={t('apage.kpi.graded')}
+        value={`${fmt.number(s.graded)} / ${fmt.number(s.submitted)}`}
+        note={s.to_grade > 0 ? t('apage.kpi.toGradeLeft', { count: s.to_grade }) : undefined}
+        noteTone={s.to_grade > 0 ? 'todo' : undefined}
+      />
+      {s.average !== null && (
+        <StatCard
+          testId="assignment-kpi-average"
+          label={t('apage.kpi.average')}
+          value={formatNumber(fmt, s.average, 1)}
+          unit={`/${formatNumber(fmt, a.max_points, 2)}`}
+          note={t('apage.kpi.onCopies', { count: s.averaged })}
+        />
+      )}
+      {!phone && (
+        <StatCard
+          testId="assignment-kpi-missing"
+          label={t('apage.kpi.missing')}
+          value={fmt.number(s.not_submitted)}
+          note={s.not_submitted_expired > 0 ? t('apage.kpi.expired', { count: s.not_submitted_expired }) : undefined}
+        />
+      )}
+    </StatGrid>
+  )
+}
+
+/** The aside's instructions: the rendered text and the way to the editor. */
+function AsideInstructions({ a, readOnly, onEdit }: { a: Assignment; readOnly: boolean; onEdit: () => void }) {
+  const { t } = useI18n()
+  return (
+    <section data-testid="assignment-aside-body" aria-labelledby="assignment-aside-body-title" className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-4 shadow-sm">
+      <div data-testid="assignment-aside-body-head" className="flex items-center justify-between gap-2">
+        <h2 id="assignment-aside-body-title" data-testid="assignment-aside-body-title" className="text-title-3 font-semibold">
+          {t('apage.aside.body')}
+        </h2>
+        {!readOnly && (
+          <Button testId="assignment-aside-edit" variant="ghost" size="sm" onClick={onEdit}>
+            {t('apage.aside.edit')}
+          </Button>
+        )}
+      </div>
+      {a.body_md === '' ? (
+        <p data-testid="assignment-aside-body-empty" className="text-sm text-fg-muted">
+          {t('apage.aside.noBody')}
+        </p>
+      ) : (
+        <Suspense fallback={<SkeletonText testId="assignment-aside-body-loading" lines={4} />}>
+          <Markdown testId="assignment-aside-body-view" source={a.body_md} />
+        </Suspense>
+      )}
+    </section>
+  )
+}
+
+/** The aside's rubric summary (criteria and points), the locked note, then the show-rubric toggle (children). */
+function AsideRubric({ a, readOnly, onManage, children }: { a: Assignment; readOnly: boolean; onManage: () => void; children?: ReactNode }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const r = a.rubric
+  return (
+    <section data-testid="assignment-aside-rubric" aria-labelledby="assignment-aside-rubric-title" className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-4 shadow-sm">
+      <div data-testid="assignment-aside-rubric-head" className="flex items-center justify-between gap-2">
+        <h2 id="assignment-aside-rubric-title" data-testid="assignment-aside-rubric-title" className="text-title-3 font-semibold">
+          {r ? t('apage.aside.rubric', { points: formatNumber(fmt, r.total_points, 2) }) : t('apage.tab.rubric')}
+        </h2>
+        {!readOnly && (
+          <Button testId="assignment-aside-rubric-manage" variant="ghost" size="sm" onClick={onManage}>
+            {t('apage.aside.rubricManage')}
+          </Button>
+        )}
+      </div>
+      {r ? (
+        <>
+          <p data-testid="assignment-aside-rubric-name" dir="auto" className="text-body-sm font-medium">
+            {r.title}
+          </p>
+          <ul data-testid="assignment-aside-rubric-criteria" className="flex flex-col divide-y divide-border text-body-sm">
+            {r.criteria.map((c) => (
+              <li key={c.id} data-testid={`assignment-aside-rubric-c-${c.id}`} className="flex items-baseline justify-between gap-3 py-1.5">
+                <span data-testid={`assignment-aside-rubric-c-${c.id}-title`} dir="auto" className="min-w-0">
+                  {c.title}
+                </span>
+                <span data-testid={`assignment-aside-rubric-c-${c.id}-points`} className="shrink-0 tabular-nums text-fg-muted">
+                  {t('alist.pointsLine', { points: formatNumber(fmt, criterionMax(c), 2) })}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {a.graded && (
+            <p data-testid="assignment-aside-rubric-locked" className="text-caption text-fg-muted">
+              {t('apage.aside.locked')}
+            </p>
+          )}
+        </>
+      ) : (
+        <p data-testid="assignment-aside-rubric-none" className="text-sm text-fg-muted">
+          {t('apage.aside.rubricNone')}
+        </p>
+      )}
+      {children}
+    </section>
   )
 }
 
@@ -210,7 +503,12 @@ function EditorForm({ orgId, classId, a, readOnly, tz }: { orgId: string; classI
   )
 }
 
-function Submissions({ orgId, classId, a, readOnly }: { orgId: string; classId: string; a: Assignment; readOnly: boolean }) {
+type Filter = 'all' | 'toGrade' | 'graded' | 'late' | 'missing'
+const FILTERS: Filter[] = ['all', 'toGrade', 'graded', 'late', 'missing']
+const DAY_MS = 24 * 3600_000
+
+/** The students of the assignment (UX9-T03): filters with counts, the grade, the submission, the status and the row's actions. */
+function Submissions({ orgId, classId, a, readOnly, phone }: { orgId: string; classId: string; a: Assignment; readOnly: boolean; phone: boolean }) {
   const { t } = useI18n()
   const fmt = useFormat()
   const list = useQuery(submissionsQuery(classId, a.id))
@@ -219,79 +517,236 @@ function Submissions({ orgId, classId, a, readOnly }: { orgId: string; classId: 
   const col = book.data ? book.data.columns.findIndex((c) => c.id === a.id) : -1
   const cellOf = (memberId: string) => (col < 0 ? undefined : book.data?.students.find((s) => s.member_id === memberId)?.cells[col])
   const [open, setOpen] = useState<string | null>(null)
+  const [filter, setFilter] = useState<Filter>('all')
   // The student whose extension (M5-T02c) is being set, in the dialog.
   const [extending, setExtending] = useState<string | null>(null)
   const extendRow = extending === null ? undefined : list.data?.find((s) => s.member_id === extending)
-  // Re-rendered when a running extension ends, so its row says so on time.
-  const now = useNow(useMemo(() => (list.data ?? []).map((s) => s.extension_until), [list.data]))
+  // Re-rendered when a running extension ends or a reminder's day is over, so a row says so on time.
+  const now = useNow(
+    useMemo(() => (list.data ?? []).flatMap((s) => [s.extension_until, s.reminded_at ? new Date(Date.parse(s.reminded_at) + DAY_MS).toISOString() : null]), [list.data]),
+  )
+  const statusOf = (s: SubmissionRow) => {
+    const cell = cellOf(s.member_id)
+    const submitted = s.submission_id !== null
+    const graded = submitted && (cell?.status === 'graded' || cell?.status === 'excused')
+    const deadline = Math.max(a.closes_at ? Date.parse(a.closes_at) : 0, s.extension_until ? Date.parse(s.extension_until) : 0)
+    const late = submitted && s.submitted_at !== null && deadline > 0 && Date.parse(s.submitted_at) > deadline
+    return { submitted, graded, late, expired: !submitted && s.extension_until !== null && !stillRunning(s.extension_until, now, a.closes_at) && !inert(s.extension_until, a.closes_at) }
+  }
+  const students = list.data ?? []
+  const counts = useMemo(() => {
+    const st = a.stats
+    const rows = students.map((s) => statusOf(s))
+    return {
+      all: st?.students ?? students.length,
+      toGrade: st?.to_grade ?? rows.filter((r) => r.submitted && !r.graded).length,
+      graded: st?.graded ?? rows.filter((r) => r.graded).length,
+      late: st?.late ?? rows.filter((r) => r.late).length,
+      missing: st?.not_submitted ?? rows.filter((r) => !r.submitted).length,
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [a.stats, students, book.data, now])
+  const shown = students.filter((s) => {
+    const st = statusOf(s)
+    switch (filter) {
+      case 'all':
+        return true
+      case 'toGrade':
+        return st.submitted && !st.graded
+      case 'graded':
+        return st.graded
+      case 'late':
+        return st.late
+      case 'missing':
+        return !st.submitted
+    }
+  })
   return (
-    <section data-testid="assignment-submissions" aria-labelledby="assignment-submissions-title" className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
-      <div data-testid="assignment-submissions-head" className="flex flex-wrap items-center justify-between gap-2">
+    <section data-testid="assignment-submissions" aria-labelledby="assignment-submissions-title" className="flex flex-col rounded-2xl border border-border bg-surface shadow-sm max-md:rounded-xl">
+      <div data-testid="assignment-submissions-head" className="flex flex-wrap items-center justify-between gap-2 px-4 pt-4 pb-2 md:px-4.5">
         <h2 id="assignment-submissions-title" data-testid="assignment-submissions-title" className="font-semibold">
           {t('assignments.submissions')}
         </h2>
-        {/* The speed grader (M5-T04b): one student at a time, the rubric or points, the comment. */}
-        {(list.data?.length ?? 0) > 0 && (
-          <Link
-            data-testid="assignment-grader"
-            to="/workspace/$orgId/classes/$classId/assignments/$assignmentId/grade"
-            params={{ orgId, classId, assignmentId: a.id }}
-            className="text-sm font-medium text-accent hover:underline"
-          >
-            {t('grader.open')}
-          </Link>
-        )}
       </div>
       {list.isPending ? (
-        <SkeletonText testId="assignment-submissions-loading" lines={3} />
+        <div data-testid="assignment-submissions-loading-slot" className="p-4">
+          <SkeletonText testId="assignment-submissions-loading" lines={3} />
+        </div>
       ) : list.isError ? (
-        <FormError testId="assignment-submissions-error" message={t(errorMessageKey(list.error))} />
-      ) : list.data.length === 0 ? (
-        <p data-testid="assignment-submissions-empty" className="text-sm text-fg-muted">
+        <div data-testid="assignment-submissions-error-slot" className="p-4">
+          <FormError testId="assignment-submissions-error" message={t(errorMessageKey(list.error))} />
+        </div>
+      ) : students.length === 0 ? (
+        <p data-testid="assignment-submissions-empty" className="p-4 text-sm text-fg-muted">
           {t('assignments.noStudents')}
         </p>
       ) : (
-        <ul data-testid="assignment-submissions-list" className="flex flex-col divide-y divide-border">
-          {list.data.map((s) => {
-            const id = `assignment-sub-${s.member_id}`
-            return (
-              <li key={s.member_id} data-testid={id} className="flex flex-col gap-2 py-2">
-                <div data-testid={`${id}-row`} className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span data-testid={`${id}-name`} dir="auto" className="min-w-0 flex-1 text-sm font-medium">
-                    {s.name}
-                  </span>
-                  <GradeField key={s.member_id} id={id} classId={classId} a={a} memberId={s.member_id} name={s.name} cell={cellOf(s.member_id)} readOnly={readOnly} />
-                  {s.submission_id ? (
-                    <Button testId={`${id}-open`} variant="ghost" size="sm" aria-expanded={open === s.submission_id} onClick={() => setOpen(open === s.submission_id ? null : s.submission_id)}>
-                      {t('assignments.submittedOn', { date: fmt.dateTime(s.submitted_at!, 'short'), rev: s.rev! })}
-                    </Button>
-                  ) : (
-                    <span data-testid={`${id}-none`} className="text-sm text-fg-muted">
-                      {t('assignments.notSubmitted')}
-                    </span>
-                  )}
-                  {s.submission_id && (
-                    <Link
-                      data-testid={`${id}-grade-open`}
-                      to="/workspace/$orgId/classes/$classId/assignments/$assignmentId/grade"
-                      params={{ orgId, classId, assignmentId: a.id }}
-                      search={{ student: s.member_id }}
-                      aria-label={t('grader.openOneLabel', { name: s.name })}
-                      className="text-sm font-medium text-accent hover:underline"
-                    >
-                      {t('grader.openOne')}
-                    </Link>
-                  )}
-                  <ExtensionControl id={id} row={s} now={now} closesAt={a.closes_at} onExtend={readOnly || a.state !== 'open' ? null : () => setExtending(s.member_id)} />
-                </div>
-                {s.submission_id && open === s.submission_id && <Revisions classId={classId} assignmentId={a.id} sid={s.submission_id} />}
-              </li>
-            )
-          })}
-        </ul>
+        <>
+          <div data-testid="assignment-submissions-bar" className="px-4 pb-3 md:px-4.5">
+            <ChipRow testId="assignment-filters" label={t('apage.filter.label')}>
+              {FILTERS.filter((f) => !phone || f !== 'late').map((f) => (
+                <FilterChip key={f} testId={`assignment-filter-${f}`} pressed={filter === f} count={fmt.number(counts[f])} onClick={() => setFilter(f)}>
+                  {t(`apage.filter.${f}`)}
+                </FilterChip>
+              ))}
+            </ChipRow>
+          </div>
+          {shown.length === 0 ? (
+            <div data-testid="assignment-nomatch-slot" className="border-t border-border p-4">
+              <EmptyState
+                testId="assignment-nomatch"
+                icon="search"
+                title={t('apage.noMatch')}
+                action={
+                  <Button testId="assignment-clear" variant="secondary" onClick={() => setFilter('all')}>
+                    {t('apage.clear')}
+                  </Button>
+                }
+              />
+            </div>
+          ) : (
+            <>
+              <div
+                data-testid="assignment-submissions-cols"
+                aria-hidden="true"
+                className="hidden gap-3 border-t border-border bg-surface-muted px-4.5 py-2 text-caption font-medium text-fg-muted md:grid md:grid-cols-[minmax(0,1.5fr)_8.5rem_minmax(0,1.3fr)_9rem_minmax(0,1.2fr)]"
+              >
+                <span data-testid="assignment-col-student">{t('apage.col.student')}</span>
+                <span data-testid="assignment-col-grade">{t('apage.col.grade')}</span>
+                <span data-testid="assignment-col-submitted">{t('apage.col.submitted')}</span>
+                <span data-testid="assignment-col-status">{t('apage.col.status')}</span>
+                <span data-testid="assignment-col-actions" className="sr-only">
+                  {t('apage.col.actions')}
+                </span>
+              </div>
+              <ul data-testid="assignment-submissions-list" aria-label={t('apage.list.label')} className="flex flex-col divide-y divide-border border-t border-border">
+                {shown.map((s) => {
+                  const id = `assignment-sub-${s.member_id}`
+                  const st = statusOf(s)
+                  const remindable = !s.submission_id && !readOnly && a.state === 'open' && (a.opens_at === null || Date.parse(a.opens_at) <= now)
+                  return (
+                    <li key={s.member_id} data-testid={id} className="flex flex-col gap-2 px-4 py-3 md:px-4.5">
+                      <div data-testid={`${id}-row`} className="flex flex-wrap items-center gap-x-3 gap-y-2 md:grid md:grid-cols-[minmax(0,1.5fr)_8.5rem_minmax(0,1.3fr)_9rem_minmax(0,1.2fr)]">
+                        <span data-testid={`${id}-who`} className="flex min-w-0 flex-1 items-center gap-2.5 max-md:basis-full md:flex-none">
+                          <Avatar testId={`${id}-avatar`} name={s.name} toneKey={s.member_id} size={30} />
+                          <span data-testid={`${id}-name`} dir="auto" className="min-w-0 break-words text-sm font-medium">
+                            {s.name}
+                          </span>
+                        </span>
+                        <span data-testid={`${id}-grade-cell`} className="flex items-center">
+                          <GradeField key={s.member_id} id={id} classId={classId} a={a} memberId={s.member_id} name={s.name} cell={cellOf(s.member_id)} readOnly={readOnly} />
+                        </span>
+                        <span data-testid={`${id}-submitted-cell`} className="min-w-0 text-body-sm">
+                          {s.submission_id ? (
+                            <Button testId={`${id}-open`} variant="ghost" size="sm" aria-expanded={open === s.submission_id} onClick={() => setOpen(open === s.submission_id ? null : s.submission_id)}>
+                              {t('assignments.submittedOn', { date: fmt.dateTime(s.submitted_at!, 'short'), rev: s.rev! })}
+                            </Button>
+                          ) : (
+                            <span data-testid={`${id}-none`} className="text-fg-muted">
+                              {t('assignments.notSubmitted')}
+                            </span>
+                          )}
+                        </span>
+                        <span data-testid={`${id}-status-cell`}>
+                          <StatusBadge id={id} st={st} />
+                        </span>
+                        <span data-testid={`${id}-actions`} className="flex flex-wrap items-center gap-x-3 gap-y-1 md:justify-end">
+                          {remindable && <RemindControl id={id} classId={classId} a={a} row={s} now={now} />}
+                          <ExtensionControl id={id} row={s} now={now} closesAt={a.closes_at} onExtend={readOnly || a.state !== 'open' ? null : () => setExtending(s.member_id)} />
+                          {s.submission_id && (
+                            <Link
+                              data-testid={`${id}-grade-open`}
+                              to="/workspace/$orgId/classes/$classId/assignments/$assignmentId/grade"
+                              params={{ orgId, classId, assignmentId: a.id }}
+                              search={{ student: s.member_id }}
+                              aria-label={t(st.graded ? 'apage.grade.reviewLabel' : 'grader.openOneLabel', { name: s.name })}
+                              className="text-sm font-medium text-accent hover:underline"
+                            >
+                              {t(st.graded ? 'apage.grade.review' : 'grader.openOne')}
+                            </Link>
+                          )}
+                        </span>
+                      </div>
+                      {s.submission_id && open === s.submission_id && <Revisions classId={classId} assignmentId={a.id} sid={s.submission_id} />}
+                    </li>
+                  )
+                })}
+              </ul>
+            </>
+          )}
+        </>
       )}
       {extendRow && <ExtensionDialog key={extendRow.member_id} classId={classId} a={a} row={extendRow} now={now} onClose={() => setExtending(null)} />}
     </section>
+  )
+}
+
+/** The student's status in the list: graded, to grade, late, not submitted, or an extension that ended. */
+function StatusBadge({ id, st }: { id: string; st: { submitted: boolean; graded: boolean; late: boolean; expired: boolean } }) {
+  const { t } = useI18n()
+  if (st.graded) {
+    return (
+      <Badge testId={`${id}-status`} tone="success" dot>
+        {t('apage.status.graded')}
+      </Badge>
+    )
+  }
+  if (st.submitted) {
+    return (
+      <Badge testId={`${id}-status`} tone={st.late ? 'warning' : 'todo'} dot>
+        {t(st.late ? 'apage.status.lateToGrade' : 'apage.status.toGrade')}
+      </Badge>
+    )
+  }
+  return (
+    <Badge testId={`${id}-status`} tone={st.expired ? 'warning' : 'danger'} dot>
+      {t(st.expired ? 'apage.status.expired' : 'apage.status.missing')}
+    </Badge>
+  )
+}
+
+/**
+ * "Relancer" (UX9-T01s): one reminder to a student who has not submitted. Once
+ * sent, or refused as too soon, the button is off for the rolling day; any
+ * other refusal is told in a toast.
+ */
+function RemindControl({ id, classId, a, row, now }: { id: string; classId: string; a: Assignment; row: SubmissionRow; now: number }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const qc = useQueryClient()
+  const toast = useToast()
+  // When the server refused as too soon (its Retry-After): off until then.
+  const [blockedUntil, setBlockedUntil] = useState(0)
+  const remind = useMutation({
+    mutationFn: () => remindStudent(qc, classId, a.id, row.member_id),
+    onSuccess: () => toast.push({ kind: 'success', message: t('apage.remind.sent', { name: row.name }) }),
+    onError: (err) => {
+      if (isApiError(err) && err.code === 'reminder_too_soon') setBlockedUntil(Date.now() + (err.retryAfter ?? 86_400) * 1000)
+      // Handed in meanwhile: the list says so.
+      if (isApiError(err) && err.code === 'already_submitted') void qc.invalidateQueries({ queryKey: submissionsQuery(classId, a.id).queryKey })
+      toast.push({ kind: 'error', message: t(errorMessageKey(err, REMINDER_ERRORS)) })
+    },
+  })
+  const remindedAt = row.reminded_at ? Date.parse(row.reminded_at) : 0
+  const recent = remindedAt > 0 && remindedAt + DAY_MS > now
+  if (recent || blockedUntil > now) {
+    return (
+      <span data-testid={`${id}-reminded`} className="text-xs text-fg-muted" aria-label={t('apage.remind.label', { name: row.name })}>
+        {remindedAt > 0 ? t('apage.remind.sentAt', { date: fmt.dateTime(row.reminded_at!, 'short') }) : t('apage.reminded')}
+      </span>
+    )
+  }
+  return (
+    <button
+      type="button"
+      data-testid={`${id}-remind`}
+      aria-label={t('apage.remind.label', { name: row.name })}
+      disabled={remind.isPending}
+      onClick={() => remind.mutate()}
+      className="text-sm font-medium text-accent hover:underline disabled:opacity-60"
+    >
+      {t('apage.remind')}
+    </button>
   )
 }
 
