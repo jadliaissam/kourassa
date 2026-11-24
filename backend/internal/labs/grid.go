@@ -98,6 +98,9 @@ func (s *Service) Socket(h *realtime.Hub) {
 	h.Register(GridLeave, realtime.Handler{Access: authz.Professor, Run: func(ctx context.Context, _ auth.Actor, _ json.RawMessage) (any, error) {
 		return nil, realtime.Detach(ctx, gridSlot)
 	}})
+	// A student's drafting signal (UX10-T01s): a write, so an impersonation
+	// is refused.
+	h.Register(DraftingMessage, realtime.Handler{Access: authz.Student, Write: true, Run: s.drafting})
 }
 
 // watch answers lab.grid_watch {lab_id} (the class's owner, a read): the

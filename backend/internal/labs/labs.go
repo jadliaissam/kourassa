@@ -61,10 +61,14 @@ type Service struct {
 	now   func() time.Time
 	// pub pushes to the labs' staff channels (Socket, M4-T04); nil without a hub.
 	pub Publisher
+	// drafts holds the running drafting signals (UX10-T01s).
+	drafts *drafts
 }
 
 // New returns a Service.
-func New(pool *pgxpool.Pool) *Service { return &Service{pool: pool, now: time.Now} }
+func New(pool *pgxpool.Pool) *Service {
+	return &Service{pool: pool, now: time.Now, drafts: newDrafts()}
+}
 
 // WithFiles sets the files service the lab files are checked with (M4-T01b).
 func (s *Service) WithFiles(fs *files.Service) *Service { s.files = fs; return s }
@@ -218,7 +222,8 @@ func class(r *http.Request, a auth.Actor, q *dbq.Queries, write bool) (dbq.Class
 	return classes.Owned(r.Context(), q, a, id)
 }
 
-// list answers GET /app/classes/{id}/labs: {labs}, newest first.
+// list answers GET /app/classes/{id}/labs: {labs}, newest first, each with
+// its grade and progress (UX10-T01s).
 func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
 	c, err := class(r, a, q, false)
 	if err != nil {
@@ -228,9 +233,25 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, q *
 	if err != nil {
 		return err
 	}
-	out := make([]Summary, 0, len(rows))
+	// The progress of every lab that is not a draft, in one read (UX10-T01s).
+	prog, err := q.LabListProgress(r.Context(), dbq.LabListProgressParams{ClassID: c.ID, OrgID: c.OrgID})
+	if err != nil {
+		return err
+	}
+	byLab := make(map[uuid.UUID]Progress, len(prog))
+	for _, p := range prog {
+		byLab[p.ID] = progress(int(p.Students), int(p.Exercises), int(p.Finished), int(p.InProgress))
+	}
+	out := make([]ListItem, 0, len(rows))
 	for _, x := range rows {
-		out = append(out, Summary{x.ID, x.Kind, x.Title, x.State, x.SessionID, x.SessionStatus, x.SessionAt, x.OpensAt, x.ClosesAt, x.Exercises, x.UpdatedAt})
+		item := ListItem{Summary: Summary{x.ID, x.Kind, x.Title, x.State, x.SessionID, x.SessionStatus, x.SessionAt, x.OpensAt, x.ClosesAt, x.Exercises, x.UpdatedAt}}
+		if x.GradeColumnID != nil {
+			item.Grade = &Grade{ColumnID: *x.GradeColumnID, CategoryID: x.GradeCategoryID, PublishedAt: x.GradePublishedAt}
+		}
+		if p, ok := byLab[x.ID]; ok && x.State != Draft {
+			item.Progress = &p
+		}
+		out = append(out, item)
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, map[string]any{"labs": out})
