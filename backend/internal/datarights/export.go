@@ -78,6 +78,9 @@ type Export struct {
 	AssignmentFiles      []AssignmentFile      `json:"assignment_files"`
 	AssignmentFeedback   []AssignmentFeedback  `json:"assignment_feedback"`
 	AssignmentExtensions []AssignmentExtension `json:"assignment_extensions"`
+
+	// PDF annotations (UX9-T04s): on published assignments only.
+	AssignmentAnnotations []AssignmentAnnotation `json:"assignment_annotations"`
 	// Notifications, email preferences, absence alerts (M7-T08a).
 	Notifications     []Notification     `json:"notifications"`
 	NotificationPrefs []NotificationPref `json:"notification_prefs"`
@@ -269,6 +272,25 @@ type AssignmentFeedback struct {
 	PublishedAt *time.Time              `json:"published_at"`
 }
 
+// AssignmentAnnotation is the professor's comment anchored on a page of a
+// PDF the student submitted (UX9-T04s), as the student reads it once the
+// assignment's grades are published: the revision, the file, the page and
+// the anchor in fractions of the page (w and h 0: a point).
+type AssignmentAnnotation struct {
+	Class      string    `json:"class"`
+	Assignment string    `json:"assignment"`
+	Revision   int32     `json:"revision"`
+	File       string    `json:"file"`
+	Page       int32     `json:"page"`
+	X          float64   `json:"x"`
+	Y          float64   `json:"y"`
+	W          float64   `json:"w"`
+	H          float64   `json:"h"`
+	Text       string    `json:"text"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
 // AssignmentExtension is an assignment extended for the student, until when.
 type AssignmentExtension struct {
 	Class      string    `json:"class"`
@@ -383,7 +405,7 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 			"classes": len(out.Classes), "attendance": len(out.Attendance), "justifications": len(out.Justifications),
 			"attempts": len(out.Attempts), "grades": len(out.Grades), "lab_answers": len(out.LabAnswers),
 			"answer_grades": len(out.AnswerGrades), "assignment_revisions": len(out.AssignmentRevisions), "assignment_feedback": len(out.AssignmentFeedback),
-			"assignment_files": len(out.AssignmentFiles), "assignment_extensions": len(out.AssignmentExtensions),
+			"assignment_files": len(out.AssignmentFiles), "assignment_extensions": len(out.AssignmentExtensions), "assignment_annotations": len(out.AssignmentAnnotations),
 			"notifications": len(out.Notifications), "notification_prefs": len(out.NotificationPrefs), "absence_alerts": len(out.AbsenceAlerts),
 			"chat_messages": len(out.ChatMessages), "chat_reactions": len(out.ChatReactions), "item_progress": len(out.ItemProgress), "badges": len(out.Badges), "truncated": len(out.Truncated) > 0,
 		})
@@ -595,6 +617,18 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 			continue
 		}
 		out.AssignmentFeedback = append(out.AssignmentFeedback, AssignmentFeedback{x.ClassTitle, x.AssignmentTitle, x.Comment, rb, x.PublishedAt})
+	}
+
+	aan, err := q.ExportAssignmentAnnotations(ctx, dbq.ExportAssignmentAnnotationsParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	if err != nil {
+		return out, err
+	}
+	if cut("assignment_annotations", len(aan)) {
+		aan = aan[:rowLimit]
+	}
+	out.AssignmentAnnotations = make([]AssignmentAnnotation, 0, len(aan))
+	for _, x := range aan {
+		out.AssignmentAnnotations = append(out.AssignmentAnnotations, AssignmentAnnotation{x.ClassTitle, x.AssignmentTitle, x.Rev, x.FileName, x.Page, x.X, x.Y, x.W, x.H, x.Body, x.CreatedAt, x.UpdatedAt})
 	}
 
 	axs, err := q.ExportAssignmentExtensions(ctx, dbq.ExportAssignmentExtensionsParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
@@ -923,6 +957,15 @@ func writeZip(w http.ResponseWriter, e Export) error {
 		addDetail("assignment", x.Class, x.Assignment, "", "", x.Rubric)
 	}
 	if err := table("assignment_feedback.csv", []string{"class", "assignment", "comment", "published_at"}, rows); err != nil {
+		return err
+	}
+	rows = make([][]string, 0, len(e.AssignmentAnnotations))
+	for _, x := range e.AssignmentAnnotations {
+		f := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
+		rows = append(rows, []string{cell(x.Class), cell(x.Assignment), strconv.Itoa(int(x.Revision)), cell(x.File), strconv.Itoa(int(x.Page)),
+			f(x.X), f(x.Y), f(x.W), f(x.H), cell(x.Text), at(&x.CreatedAt), at(&x.UpdatedAt)})
+	}
+	if err := table("assignment_annotations.csv", []string{"class", "assignment", "revision", "file", "page", "x", "y", "w", "h", "text", "created_at", "updated_at"}, rows); err != nil {
 		return err
 	}
 	if err := table("rubric_detail.csv", []string{"source", "class", "item", "attempt_no", "question", "rubric", "criterion", "level", "points", "max_points", "comment", "total", "capped"}, detail); err != nil {

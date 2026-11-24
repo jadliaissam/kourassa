@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -275,6 +276,101 @@ func TestAssignmentStatsPlans(t *testing.T) {
 					if m[1] == b {
 						t.Errorf("%s %s: a sequential scan of %s:\n%s", mode, c.name, b, p)
 					}
+				}
+			}
+			for _, i := range c.index {
+				if !strings.Contains(p, i) {
+					t.Errorf("%s %s: no %s in the plan:\n%s", mode, c.name, i, p)
+				}
+			}
+			t.Logf("%s %s: %v", mode, c.name, got)
+		}
+	}
+}
+
+// TestAssignmentAnnotationPlans (UX9-T04s): the annotations' reads use
+// their indexes, scan no big table whole and read a bounded number of rows,
+// under custom and generic plans, beside 10 other classes of the org and a
+// class of another org, every submission with a revision, a PDF and five
+// annotations.
+func TestAssignmentAnnotationPlans(t *testing.T) {
+	if testing.Short() {
+		t.Skip("volume")
+	}
+	f := newFixture(t)
+	ctx := context.Background()
+	orgA, profA := f.w.A.Org.ID, f.w.A.Professor.ID
+	class, _ := f.class(t)
+	f.volume(t, orgA, class, profA, "Cible", 300)
+	for i := range 10 {
+		f.volume(t, orgA, f.plansClass(t, orgA, profA, i), profA, fmt.Sprintf("Autre%d", i), 300)
+	}
+	orgB, profB := f.w.B.Org.ID, f.w.B.Professor.ID
+	y, s := db.NewID(), db.NewID()
+	f.exec(t, `INSERT INTO academic_years (id, org_id, label, starts_on, ends_on) VALUES ($1, $2, 'B', '2025-09-01', '2026-06-30')`, y, orgB)
+	f.exec(t, `INSERT INTO semesters (id, org_id, year_id, label, starts_on, ends_on) VALUES ($1, $2, $3, 'S1', '2025-09-01', '2026-01-31')`, s, orgB, y)
+	f.volume(t, orgB, f.plansClass(t, orgB, profB, 99), profB, "OrgB", 300)
+	// Other columns of the org's classes (a real org has thousands), and the
+	// target class's assignments published (the export reads those).
+	f.exec(t, `INSERT INTO assessments (id, org_id, class_id, kind, title, max_points) SELECT gen_random_uuid(), org_id, id, 'manual', 'Col ' || g, 20 FROM classes, generate_series(1, 400) g WHERE org_id = $1 AND id <> $2`, orgA, class)
+	f.exec(t, `UPDATE assessments SET grades_published_at = now() WHERE class_id = $1`, class)
+	f.exec(t, `INSERT INTO assignment_revisions (id, org_id, class_id, submission_id, rev) SELECT gen_random_uuid(), org_id, class_id, id, 1 FROM assignment_submissions`)
+	f.exec(t, `INSERT INTO files (id, owner_kind, org_id, owner_id, purpose, object_key, name, mime, size)
+		SELECT gen_random_uuid(), 'org', r.org_id, m.account_id, 'assignment_submission', 'plans/' || r.id, 'r.pdf', 'application/pdf', 10
+		FROM assignment_revisions r JOIN assignment_submissions x ON x.id = r.submission_id JOIN class_members m ON m.id = x.member_id`)
+	f.exec(t, `INSERT INTO assignment_revision_files (revision_id, file_id, org_id, class_id, position)
+		SELECT r.id, fl.id, r.org_id, r.class_id, 0 FROM assignment_revisions r JOIN files fl ON fl.object_key = 'plans/' || r.id`)
+	f.exec(t, `INSERT INTO assignment_annotations (id, org_id, class_id, revision_id, file_id, page, x, y, w, h, body, author_id)
+		SELECT gen_random_uuid(), rf.org_id, rf.class_id, rf.revision_id, rf.file_id, g, 0.1, 0.1, 0, 0, 'n', $1 FROM assignment_revision_files rf, generate_series(1, 5) g`, profA)
+	big := []string{"class_members", "accounts", "assignment_submissions", "assignment_revisions", "assignment_revision_files", "assignment_annotations", "files", "assessments"}
+	for _, tbl := range append(big, "assignments", "classes") {
+		f.exec(t, `ANALYZE `+tbl)
+	}
+	var sid, rid, fid, aid, account uuid.UUID
+	if err := f.owner.QueryRow(ctx, `SELECT x.id, r.id, rf.file_id, x.assessment_id, m.account_id FROM assignment_submissions x
+		JOIN assignment_revisions r ON r.submission_id = x.id JOIN assignment_revision_files rf ON rf.revision_id = r.id
+		JOIN class_members m ON m.id = x.member_id WHERE x.class_id = $1 ORDER BY x.id LIMIT 1`, class).Scan(&sid, &rid, &fid, &aid, &account); err != nil {
+		t.Fatal(err)
+	}
+	q := func(v uuid.UUID) string { return "'" + v.String() + "'::uuid" }
+	args := map[string]string{"org_id": q(orgA), "class_id": q(class), "assessment_id": q(aid), "submission_id": q(sid), "revision_id": q(rid),
+		"file_id": q(fid), "account_id": q(account), "rev": "1", "lim": "5001"}
+	cases := []struct {
+		file, name string
+		index      []string
+		max        map[string]int
+	}{
+		{"assignments.sql", "AssignmentRevisionOf", []string{"assignment_revisions_submission_id_rev_key"}, map[string]int{"assignment_revisions": 2}},
+		{"assignments.sql", "AssignmentRevisionFile", nil, map[string]int{"assignment_revision_files": 2, "files": 2}},
+		{"assignments.sql", "CountAssignmentAnnotations", []string{"assignment_annotations_revision_idx"}, map[string]int{"assignment_annotations": 10}},
+		{"assignments.sql", "AssignmentAnnotations", []string{"assignment_annotations_revision_idx"},
+			map[string]int{"assignment_annotations": 10, "assignment_revision_files": 10}},
+		{"assignments.sql", "MyAnnotatedSubmission", []string{"assignment_submissions_assessment_id_member_id_key"},
+			map[string]int{"class_members": 20, "assignment_submissions": 20, "assessments": 20}},
+		// The student's memberships (any status: the export's existing shape,
+		// class_members_account_idx is for active ones; a rare, rate-limited
+		// read), each submission's revisions and their annotations.
+		{"datarights.sql", "ExportAssignmentAnnotations", []string{"assignment_annotations_revision_idx"},
+			map[string]int{"assignment_submissions": 40, "assignment_revisions": 40, "assignment_annotations": 200, "files": 200}},
+	}
+	seq := regexp.MustCompile(`Seq Scan on (\w+)`)
+	for _, mode := range []string{"force_custom_plan", "force_generic_plan"} {
+		for _, c := range cases {
+			p := f.explain(t, mode, c.file, c.name, args)
+			var got []string
+			for tbl, max := range c.max {
+				n := rowsRead(p, tbl)
+				got = append(got, fmt.Sprintf("%s %d", tbl, n))
+				if n > max {
+					t.Errorf("%s %s: %d rows read from %s, over %d:\n%s", mode, c.name, n, tbl, max, p)
+				}
+			}
+			for _, m := range seq.FindAllStringSubmatch(p, -1) {
+				if c.name == "ExportAssignmentAnnotations" && m[1] == "class_members" {
+					continue
+				}
+				if slices.Contains(big, m[1]) {
+					t.Errorf("%s %s: a sequential scan of %s:\n%s", mode, c.name, m[1], p)
 				}
 			}
 			for _, i := range c.index {

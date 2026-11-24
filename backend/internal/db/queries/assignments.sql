@@ -389,3 +389,63 @@ RETURNING *;
 -- name: LockProfessorReminders :exec
 -- scope-exempt: an advisory lock keyed on the professor's id, reads no table
 SELECT pg_advisory_xact_lock(hashtextextended('student_reminders:' || @account_id::text, 0));
+
+-- PDF annotations (UX9-T04s, D11): page-anchored comments on a revision's
+-- PDF. The anchor is numeric(5,4) fractions of the page, read as float8.
+-- The class is locked by a writer, the submission checked by the caller.
+
+-- A revision of the submission, by number.
+-- name: AssignmentRevisionOf :one
+SELECT id FROM assignment_revisions WHERE submission_id = @submission_id AND rev = @rev AND org_id = @org_id;
+
+-- A file of the revision, with its type.
+-- name: AssignmentRevisionFile :one
+SELECT rf.class_id, f.mime FROM assignment_revision_files rf
+JOIN files f ON f.id = rf.file_id AND f.org_id = rf.org_id
+WHERE rf.revision_id = @revision_id AND rf.file_id = @file_id AND rf.org_id = @org_id;
+
+-- name: CountAssignmentAnnotations :one
+SELECT count(*)::int AS n FROM assignment_annotations WHERE revision_id = @revision_id AND org_id = @org_id;
+
+-- The revision's annotations, by file, page and position on the page.
+-- name: AssignmentAnnotations :many
+SELECT n.id, n.file_id, n.page, n.x::float8 AS x, n.y::float8 AS y, n.w::float8 AS w, n.h::float8 AS h, n.body, n.created_at, n.updated_at
+FROM assignment_annotations n
+JOIN assignment_revision_files rf ON rf.revision_id = n.revision_id AND rf.file_id = n.file_id AND rf.org_id = n.org_id
+WHERE n.revision_id = @revision_id AND n.org_id = @org_id
+ORDER BY rf.position, n.page, n.y, n.x, n.created_at, n.id
+LIMIT 500;
+
+-- name: CreateAssignmentAnnotation :one
+INSERT INTO assignment_annotations (id, org_id, class_id, revision_id, file_id, page, x, y, w, h, body, author_id)
+VALUES (@id, @org_id, @class_id, @revision_id, @file_id, @page,
+        (@x::float8)::numeric(5,4), (@y::float8)::numeric(5,4), (@w::float8)::numeric(5,4), (@h::float8)::numeric(5,4), @body, @author_id)
+RETURNING id, file_id, page, x::float8 AS x, y::float8 AS y, w::float8 AS w, h::float8 AS h, body, created_at, updated_at;
+
+-- An annotation of the submission, locked, with its revision's number.
+-- name: LockAssignmentAnnotation :one
+SELECT n.id, n.file_id, n.page, n.x::float8 AS x, n.y::float8 AS y, n.w::float8 AS w, n.h::float8 AS h, n.body, n.created_at, n.updated_at, r.rev
+FROM assignment_annotations n
+JOIN assignment_revisions r ON r.id = n.revision_id AND r.org_id = n.org_id
+WHERE n.id = @id AND r.submission_id = @submission_id AND n.org_id = @org_id
+FOR UPDATE OF n;
+
+-- name: UpdateAssignmentAnnotation :one
+UPDATE assignment_annotations SET page = @page, x = (@x::float8)::numeric(5,4), y = (@y::float8)::numeric(5,4),
+  w = (@w::float8)::numeric(5,4), h = (@h::float8)::numeric(5,4), body = @body, updated_at = now()
+WHERE id = @id AND org_id = @org_id
+RETURNING id, file_id, page, x::float8 AS x, y::float8 AS y, w::float8 AS w, h::float8 AS h, body, created_at, updated_at;
+
+-- name: DeleteAssignmentAnnotation :execrows
+DELETE FROM assignment_annotations WHERE id = @id AND org_id = @org_id;
+
+-- The student's submission to an open assignment of the class, its latest
+-- revision and whether the assignment's grades are published (the
+-- annotations are read only then).
+-- name: MyAnnotatedSubmission :one
+SELECT x.id, x.rev, (a.grades_published_at IS NOT NULL)::boolean AS published
+FROM assessments a
+JOIN assignments g ON g.assessment_id = a.id AND g.org_id = a.org_id AND g.state = 'open'
+JOIN class_members m ON m.class_id = a.class_id AND m.org_id = a.org_id AND m.account_id = @account_id AND m.status = 'active'
+JOIN assignment_submissions x ON x.assessment_id = a.id AND x.member_id = m.id AND x.org_id = a.org_id
+WHERE a.id = @assessment_id AND a.class_id = @class_id AND a.org_id = @org_id;

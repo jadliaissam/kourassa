@@ -263,6 +263,23 @@ type Assignment struct {
 	Rubric       []byte
 }
 
+type AssignmentAnnotation struct {
+	ID         uuid.UUID
+	OrgID      uuid.UUID
+	ClassID    uuid.UUID
+	RevisionID uuid.UUID
+	FileID     uuid.UUID
+	Page       int32
+	X          pgtype.Numeric
+	Y          pgtype.Numeric
+	W          pgtype.Numeric
+	H          pgtype.Numeric
+	Body       string
+	AuthorID   uuid.UUID
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
 type AssignmentExtension struct {
 	AssessmentID uuid.UUID
 	MemberID     uuid.UUID
