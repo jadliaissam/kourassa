@@ -4,12 +4,64 @@
 -- name: ListLabs :many
 SELECT l.id, l.kind, l.title, l.state, l.session_id, l.opens_at, l.closes_at, l.created_at, l.updated_at,
        (SELECT count(*) FROM lab_exercises e WHERE e.lab_id = l.id AND e.org_id = l.org_id)::integer AS exercises,
-       s.status AS session_status, coalesce(s.opened_at, s.planned_for) AS session_at
+       s.status AS session_status, coalesce(s.opened_at, s.planned_for) AS session_at,
+       a.id AS grade_column_id, a.category_id AS grade_category_id, a.grades_published_at AS grade_published_at
 FROM labs l
 LEFT JOIN attendance_sessions s ON s.id = l.session_id AND s.org_id = l.org_id
+LEFT JOIN assessments a ON a.lab_id = l.id AND a.org_id = l.org_id
 WHERE l.class_id = @class_id AND l.org_id = @org_id
 ORDER BY l.created_at DESC, l.id DESC
 LIMIT 500;
+
+-- The list's progress (UX10-T01s): per lab that is not a draft (the list's
+-- 500 newest), the students expected to answer (the class's active
+-- members; a live lab's session group only, when it has one: LabStudents'
+-- rule), the exercises open to answering (a live lab's released ones), and
+-- of the students how many answered every one (finished) or some
+-- (in_progress). One read for the whole list.
+-- name: LabListProgress :many
+WITH ls AS (
+  SELECT l.id, l.kind, s.group_id
+  FROM labs l
+  LEFT JOIN attendance_sessions s ON s.id = l.session_id AND s.org_id = l.org_id
+  WHERE l.class_id = @class_id AND l.org_id = @org_id AND l.state <> 'draft'
+  ORDER BY l.created_at DESC, l.id DESC
+  LIMIT 500
+), gm AS (
+  -- The active members of the sessions' groups.
+  SELECT mg.group_id, mg.member_id
+  FROM member_groups mg
+  JOIN class_members m ON m.id = mg.member_id AND m.org_id = mg.org_id AND m.status = 'active'
+  WHERE mg.group_id IN (SELECT ls.group_id FROM ls WHERE ls.group_id IS NOT NULL)
+    AND mg.class_id = @class_id AND mg.org_id = @org_id
+)
+SELECT ls.id,
+       (CASE WHEN ls.group_id IS NULL
+             THEN (SELECT count(*) FROM class_members m WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active')
+             ELSE (SELECT count(*) FROM gm WHERE gm.group_id = ls.group_id) END)::integer AS students,
+       coalesce(ex.n, 0)::integer AS exercises,
+       coalesce(p.finished, 0)::integer AS finished,
+       coalesce(p.in_progress, 0)::integer AS in_progress
+FROM ls
+LEFT JOIN LATERAL (
+  SELECT count(*)::integer AS n FROM lab_exercises e
+  WHERE e.lab_id = ls.id AND e.org_id = @org_id AND (ls.kind = 'normal' OR e.released_at IS NOT NULL)
+) ex ON true
+-- Per lab (its submissions by lab_submissions_lab_idx), each listed
+-- student's answers to its open exercises.
+LEFT JOIN LATERAL (
+  SELECT count(*) FILTER (WHERE a.n >= ex.n) AS finished, count(*) FILTER (WHERE a.n < ex.n) AS in_progress
+  FROM (
+    SELECT x.member_id, count(*) AS n
+    FROM lab_submissions x
+    JOIN lab_exercises e ON e.id = x.exercise_id AND e.lab_id = ls.id AND e.org_id = x.org_id
+    JOIN class_members m ON m.id = x.member_id AND m.org_id = x.org_id AND m.class_id = @class_id AND m.status = 'active'
+    WHERE x.lab_id = ls.id AND x.org_id = @org_id
+      AND (ls.kind = 'normal' OR e.released_at IS NOT NULL)
+      AND (ls.group_id IS NULL OR EXISTS (SELECT 1 FROM gm WHERE gm.member_id = x.member_id AND gm.group_id = ls.group_id))
+    GROUP BY x.member_id
+  ) a
+) p ON true;
 
 -- name: CountLabs :one
 SELECT count(*)::integer FROM labs WHERE class_id = @class_id AND org_id = @org_id;
@@ -18,7 +70,8 @@ SELECT count(*)::integer FROM labs WHERE class_id = @class_id AND org_id = @org_
 -- name: GetLab :one
 SELECT l.id, l.class_id, l.org_id, l.kind, l.title, l.body_md, l.state, l.session_id, l.opens_at, l.closes_at, l.created_at, l.updated_at,
        s.status AS session_status, coalesce(s.opened_at, s.planned_for) AS session_at,
-       a.id AS grade_column_id, a.category_id AS grade_category_id, a.grades_published_at AS grade_published_at
+       a.id AS grade_column_id, a.category_id AS grade_category_id, a.grades_published_at AS grade_published_at,
+       l.opened_notified_at
 FROM labs l
 LEFT JOIN attendance_sessions s ON s.id = l.session_id AND s.org_id = l.org_id
 LEFT JOIN assessments a ON a.lab_id = l.id AND a.org_id = l.org_id
@@ -271,7 +324,7 @@ WHERE s.lab_id = @lab_id AND s.member_id = @member_id AND s.org_id = @org_id;
 -- The professor's view (M4-T02b; the grid's cells, M4-T04): every
 -- submission of a lab, with its student.
 -- name: LabSubmissions :many
-SELECT s.id, s.exercise_id, s.member_id, acc.display_name AS name, s.rev, s.updated_at,
+SELECT s.id, s.exercise_id, s.member_id, acc.display_name AS name, s.rev, s.updated_at, s.created_at,
        (SELECT count(*) FROM lab_revisions r JOIN lab_revision_files rf ON rf.revision_id = r.id AND rf.org_id = r.org_id
         WHERE r.submission_id = s.id AND r.rev = s.rev AND r.org_id = @org_id)::integer AS files,
        fb.status AS feedback_status, fb.rev AS feedback_rev

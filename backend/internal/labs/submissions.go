@@ -22,7 +22,6 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/audit"
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
-	"github.com/jadliaissam/kourassa/backend/internal/classes"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/files"
@@ -161,55 +160,11 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request) error {
 	err = db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
 		pushed = nil
 		q := dbq.New(tx)
-		member, err := q.MyActiveMember(ctx, dbq.MyActiveMemberParams{ClassID: cid, OrgID: a.ActiveOrgID, AccountID: a.AccountID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return httpx.NotFound("not_found")
-		} else if err != nil {
+		// The save's rules (answerable): the lab as the student sees it,
+		// under its shared lock, on the same clock as the due date.
+		member, _, err := answerable(ctx, q, a, cid, lid, eid, s.now)
+		if err != nil {
 			return err
-		}
-		// The lab under a shared lock (saves run side by side; a close by
-		// the professor or the sweeper waits for them, or is seen), then as
-		// the student sees it.
-		lab, err := q.SaveContext(ctx, dbq.SaveContextParams{ID: lid, ClassID: cid, OrgID: a.ActiveOrgID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return httpx.NotFound("not_found")
-		} else if err != nil {
-			return err
-		}
-		// The lab as the student sees it, with their reopen (M4-T06) while
-		// it runs on the same clock as the due date.
-		now := s.now()
-		mine, err := q.MyLab(ctx, dbq.MyLabParams{ID: lid, ClassID: cid, OrgID: a.ActiveOrgID, AccountID: a.AccountID, Now: now})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return httpx.NotFound("not_found")
-		} else if err != nil {
-			return err
-		}
-		reopened := mine.ExtensionUntil != nil
-		// An archived class or org, or an owner no longer active: read only.
-		if reason := classes.ReadOnlyReason(dbq.Class{ArchivedAt: lab.ClassArchivedAt}, dbq.Org{ArchivedAt: lab.OrgArchivedAt}, lab.OwnerStatus); reason != "" {
-			return classes.ErrReadOnly(reason)
-		}
-		// Open and before its due date, or reopened for this student.
-		if !reopened && (lab.State != Open || (lab.ClosesAt != nil && !lab.ClosesAt.After(now))) {
-			return httpx.Conflict("lab_closed", "the lab is closed")
-		}
-		ex, err := q.LabExerciseOf(ctx, dbq.LabExerciseOfParams{ID: eid, LabID: lid, OrgID: a.ActiveOrgID})
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && lab.Kind == Live && ex.ReleasedAt == nil) {
-			// Another lab's, or a live lab's exercise not released yet.
-			return httpx.NotFound("not_found")
-		} else if err != nil {
-			return err
-		}
-		// A live lab: only a student checked in, marked present or late in
-		// its session answers (M4-T03), or one it was reopened for (an
-		// excused absence, M4-T06).
-		if lab.Kind == Live && lab.SessionID != nil && !reopened {
-			if ok, err := isPresent(ctx, q, a.ActiveOrgID, *lab.SessionID, member); err != nil {
-				return err
-			} else if !ok {
-				return httpx.Forbidden("not_present")
-			}
 		}
 		cur, err := q.LockSubmission(ctx, dbq.LockSubmissionParams{ExerciseID: eid, MemberID: member, OrgID: a.ActiveOrgID})
 		exists := err == nil
@@ -286,6 +241,8 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if pushed != nil {
+		// A saved answer is no longer being written (UX10-T01s).
+		s.drafts.clear(lid, eid, pushed.MemberID)
 		s.publish(lid, SubmissionUpdated, *pushed)
 	}
 	// The stored answer, as the lab view gives it.
@@ -366,10 +323,12 @@ type GridExtension struct {
 }
 
 // submissions answers GET /app/classes/{id}/labs/{lid}/submissions:
-// {students, submissions, extensions}: the students expected to answer (the class's
-// active members; a live lab's session group only, when it has one; M4-T04)
-// and every answer of the lab with its student, and every reopen (M4-T06)
-// with its student (the class's owner; another professor's class 404).
+// {students, submissions, extensions, stats, drafting}: the students expected
+// to answer (the class's active members; a live lab's session group only,
+// when it has one; M4-T04) and every answer of the lab with its student,
+// and every reopen (M4-T06) with its student; the lab's stats and the cells
+// being written (UX10-T01s). The class's owner; another professor's class
+// 404.
 func (s *Service) submissions(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
 	c, err := class(r, a, q, false)
 	if err != nil {
@@ -379,7 +338,8 @@ func (s *Service) submissions(w http.ResponseWriter, r *http.Request, a auth.Act
 	if err != nil {
 		return err
 	}
-	if _, err := q.GetLab(r.Context(), dbq.GetLabParams{ID: lid, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
+	l, err := q.GetLab(r.Context(), dbq.GetLabParams{ID: lid, ClassID: c.ID, OrgID: c.OrgID})
+	if err != nil {
 		return noRows(err)
 	}
 	students, err := q.LabStudents(r.Context(), dbq.LabStudentsParams{LabID: lid, OrgID: c.OrgID})
@@ -394,6 +354,12 @@ func (s *Service) submissions(w http.ResponseWriter, r *http.Request, a auth.Act
 	if err != nil {
 		return err
 	}
+	// The stats (UX10-T01s) from the grid's rows and the lab's exercises.
+	ex, err := q.ListLabExercises(r.Context(), dbq.ListLabExercisesParams{LabID: lid, OrgID: c.OrgID})
+	if err != nil {
+		return err
+	}
+	stats := gridStats(l.Kind, l.OpenedNotifiedAt, students, rows, ex)
 	reopens := make([]GridExtension, 0, len(exts))
 	for _, x := range exts {
 		reopens = append(reopens, GridExtension{x.MemberID, x.Name, x.Until})
@@ -407,7 +373,8 @@ func (s *Service) submissions(w http.ResponseWriter, r *http.Request, a auth.Act
 		out = append(out, SubmissionSummary{x.ID, x.ExerciseID, x.MemberID, x.Name, x.Rev, x.Files, x.UpdatedAt, markView(x.FeedbackStatus, x.FeedbackRev)})
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	return httpx.JSON(w, http.StatusOK, map[string]any{"students": who, "submissions": out, "extensions": reopens})
+	return httpx.JSON(w, http.StatusOK, map[string]any{"students": who, "submissions": out, "extensions": reopens,
+		"stats": stats, "drafting": s.drafts.of(lid, s.now())})
 }
 
 // Revision is one save of an answer.

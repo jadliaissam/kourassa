@@ -30,8 +30,10 @@ func TestMain(m *testing.M) { testdb.Main(m) }
 type fixture struct {
 	h     http.Handler
 	owner *pgxpool.Pool
-	w     *authztest.World
-	svc   *labs.Service
+	// api is the application role's pool (the plan test, UX10-T01s).
+	api *pgxpool.Pool
+	w   *authztest.World
+	svc *labs.Service
 	// att is the attendance service (filesFixture only): a session's close
 	// closes its live labs (M4-T03).
 	att *attendance.Service
@@ -62,7 +64,7 @@ func newFixture(t *testing.T) fixture {
 	if _, err := owner.Exec(context.Background(), `UPDATE orgs SET timezone = 'Africa/Casablanca'`); err != nil {
 		t.Fatal(err)
 	}
-	return fixture{h: mux, owner: owner, w: authztest.NewWorld(t, authn, owner), svc: svc}
+	return fixture{h: mux, owner: owner, api: api, w: authztest.NewWorld(t, authn, owner), svc: svc}
 }
 
 func (f fixture) do(method, path, body string, c *http.Cookie) *httptest.ResponseRecorder {
