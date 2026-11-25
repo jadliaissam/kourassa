@@ -262,6 +262,7 @@ function Sentence({ n, shown }: { n: Notification; shown: Shown }) {
   const name = useQuery({ ...memberNameQuery(classId, shown.member ?? ''), enabled: Boolean(classId && shown.member) }).data
   return t(shown.key, {
     class: isolate(str(n.payload.class_title)),
+    project: isolate(str(n.payload.project_title)),
     item: isolate(shown.item),
     student: name ? isolate(name) : t('notifications.someStudent'),
     ...shown.numbers,

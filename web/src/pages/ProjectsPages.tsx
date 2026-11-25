@@ -8,7 +8,7 @@ import { useState, type FormEvent } from 'react'
 import { BackLink, ConfirmModal, FormError } from '../admin/period-ui'
 import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
-import { useFormat } from '../i18n/time-zone'
+import { useFormat, useTimeZone } from '../i18n/time-zone'
 import { PageHeader } from '../layouts/PageHeader'
 import { Badge, StatusPill, type BadgeTone } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -24,25 +24,37 @@ import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
 import { Textarea } from '../ui/Textarea'
 import { useToast } from '../ui/toast-context'
+import { wallClock } from '../workspace/attendance-api'
 import { orgYearsQuery } from '../workspace/classes-api'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import {
   createProject,
+  createProjectMilestone,
   deleteProject,
+  deleteProjectMilestone,
   linkProjectStudent,
+  MAX_PROJECT_MILESTONES,
   MAX_PROJECT_STUDENTS,
+  MILESTONE_STATUSES,
+  milestoneError,
   PROJECT_KINDS,
   PROJECT_STATES,
   PROJECT_STUDENT_QUERY_MIN,
   projectError,
+  projectMilestonesQuery,
   projectQuery,
   projectsQuery,
+  reorderProjectMilestones,
   searchProjectStudentsQuery,
   unlinkProjectStudent,
   updateProject,
+  updateProjectMilestone,
+  type MilestoneField,
+  type MilestoneStatus,
   type Project,
   type ProjectField,
   type ProjectKind,
+  type ProjectMilestone,
   type ProjectState,
 } from '../workspace/projects-api'
 
@@ -466,6 +478,414 @@ function CreateProjectModal({ open, orgId, onClose }: { open: boolean; orgId: st
   )
 }
 
+const MILESTONE_TONE: Record<MilestoneStatus, BadgeTone> = {
+  todo: 'neutral',
+  in_progress: 'accent',
+  done: 'success',
+}
+
+function isMilestoneOverdue(m: ProjectMilestone): boolean {
+  return m.status !== 'done' && m.due_at !== null && new Date(m.due_at).getTime() < Date.now()
+}
+
+interface MilestoneFormValues {
+  title: string
+  description_md: string
+  due_at: string
+  status: MilestoneStatus
+}
+
+function emptyMilestoneForm(): MilestoneFormValues {
+  return { title: '', description_md: '', due_at: '', status: 'todo' }
+}
+
+function milestoneFormFromItem(m: ProjectMilestone, tz: string | null): MilestoneFormValues {
+  return {
+    title: m.title,
+    description_md: m.description_md,
+    due_at: m.due_at && tz ? wallClock(m.due_at, tz) : '',
+    status: m.status,
+  }
+}
+
+function ProjectMilestonesCard({ projectId, readOnly }: { projectId: string; readOnly: boolean }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const tz = useTimeZone()
+  const qc = useQueryClient()
+  const toast = useToast()
+
+  const list = useQuery(projectMilestonesQuery(projectId))
+  const [createOpen, setCreateOpen] = useState(false)
+  const [createForm, setCreateForm] = useState<MilestoneFormValues>(emptyMilestoneForm)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editForm, setEditForm] = useState<MilestoneFormValues>(emptyMilestoneForm)
+  const [deleting, setDeleting] = useState<ProjectMilestone | null>(null)
+
+  const create = useMutation({
+    mutationFn: (v: MilestoneFormValues) =>
+      createProjectMilestone(qc, projectId, {
+        title: v.title,
+        description_md: v.description_md,
+        due_at: v.due_at ? v.due_at : null,
+      }),
+    onSuccess: () => {
+      toast.push({ kind: 'success', message: t('projects.milestones.created') })
+      setCreateForm(emptyMilestoneForm())
+      setCreateOpen(false)
+    },
+  })
+
+  const saveEdit = useMutation({
+    mutationFn: ({ id, v }: { id: string; v: MilestoneFormValues }) =>
+      updateProjectMilestone(qc, projectId, id, {
+        title: v.title,
+        description_md: v.description_md,
+        due_at: v.due_at ? v.due_at : null,
+        status: v.status,
+      }),
+    onSuccess: () => {
+      toast.push({ kind: 'success', message: t('projects.milestones.saved') })
+      setEditingId(null)
+    },
+  })
+
+  const reorder = useMutation({
+    mutationFn: (ids: string[]) => reorderProjectMilestones(qc, projectId, ids),
+    onSuccess: () => {
+      toast.push({ kind: 'success', message: t('projects.milestones.reordered') })
+    },
+  })
+
+  const remove = useMutation({
+    mutationFn: (id: string) => deleteProjectMilestone(qc, projectId, id),
+    onSuccess: () => {
+      toast.push({ kind: 'success', message: t('projects.milestones.deleted') })
+      setDeleting(null)
+    },
+  })
+
+  const milestones = list.data ?? []
+  const atLimit = milestones.length >= MAX_PROJECT_MILESTONES
+  const statusOptions = MILESTONE_STATUSES.map((s) => ({ value: s, label: t(`projects.milestones.status.${s}`) }))
+  const createErr = create.isError ? milestoneError(create.error) : null
+  const editErr = saveEdit.isError ? milestoneError(saveEdit.error) : null
+  const zoneLabel = tz ?? 'UTC'
+
+  const move = (index: number, delta: -1 | 1) => {
+    const next = [...milestones]
+    const target = index + delta
+    if (target < 0 || target >= next.length) return
+    const item = next[index]!
+    next[index] = next[target]!
+    next[target] = item
+    reorder.mutate(next.map((m) => m.id))
+  }
+
+  const errFor = (err: { field: MilestoneField | null; key: Parameters<typeof t>[0] } | null, field: MilestoneField) =>
+    err?.field === field ? t(err.key) : undefined
+
+  return (
+    <Card testId="project-milestones-card" as="section">
+      <CardHeader
+        testId="project-milestones-header"
+        title={t('projects.milestones.title')}
+        action={
+          <div data-testid="project-milestones-header-actions" className="flex items-center gap-2">
+            <Badge testId="project-milestones-count" tone="neutral">
+              {t('projects.milestones.count', { count: milestones.length, max: MAX_PROJECT_MILESTONES })}
+            </Badge>
+            {!readOnly && !atLimit && (
+              <Button
+                testId="project-milestone-add-toggle"
+                variant="secondary"
+                size="sm"
+                icon="plus"
+                onClick={() => {
+                  create.reset()
+                  setCreateOpen((o) => !o)
+                }}
+              >
+                {t('projects.milestones.add')}
+              </Button>
+            )}
+          </div>
+        }
+        className="mb-4"
+      />
+
+      {!readOnly && atLimit && (
+        <p data-testid="project-milestones-limit" className="mb-3 text-body-sm text-fg-muted">
+          {t('projects.milestones.limitReached')}
+        </p>
+      )}
+
+      {createOpen && !readOnly && (
+        <form
+          data-testid="project-milestone-create-form"
+          onSubmit={(e) => {
+            e.preventDefault()
+            create.mutate(createForm)
+          }}
+          className="mb-4 flex flex-col gap-3 rounded-xl border border-border bg-surface-muted p-4"
+        >
+          <div data-testid="project-milestone-create-fields" className="grid gap-3 sm:grid-cols-2">
+            <Input
+              testId="project-milestone-create-title"
+              label={t('projects.milestones.field.title')}
+              required
+              maxLength={200}
+              value={createForm.title}
+              error={errFor(createErr, 'title')}
+              onChange={(e) => setCreateForm({ ...createForm, title: e.target.value })}
+            />
+            <Input
+              testId="project-milestone-create-due"
+              type="datetime-local"
+              dir="ltr"
+              label={t('projects.milestones.field.dueAt', { zone: zoneLabel })}
+              hint={t('projects.milestones.field.dueAtHint')}
+              value={createForm.due_at}
+              disabled={tz === null}
+              error={errFor(createErr, 'due_at')}
+              onChange={(e) => setCreateForm({ ...createForm, due_at: e.target.value })}
+            />
+            <div data-testid="project-milestone-create-description-wrap" className="sm:col-span-2">
+              <Textarea
+                testId="project-milestone-create-description"
+                label={t('projects.milestones.field.description')}
+                rows={3}
+                maxLength={10000}
+                value={createForm.description_md}
+                error={errFor(createErr, 'description_md')}
+                onChange={(e) => setCreateForm({ ...createForm, description_md: e.target.value })}
+              />
+            </div>
+          </div>
+          {createErr && createErr.field === null && (
+            <FormError testId="project-milestone-create-error" message={t(createErr.key)} />
+          )}
+          <div data-testid="project-milestone-create-actions" className="flex justify-end gap-2">
+            <Button
+              testId="project-milestone-create-cancel"
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                create.reset()
+                setCreateOpen(false)
+              }}
+            >
+              {t('projects.milestones.cancel')}
+            </Button>
+            <Button testId="project-milestone-create-submit" type="submit" variant="primary" size="sm" loading={create.isPending}>
+              {t('projects.milestones.create')}
+            </Button>
+          </div>
+        </form>
+      )}
+
+      {reorder.isError && (
+        <div data-testid="project-milestones-reorder-error-wrap" className="mb-3">
+          <FormError testId="project-milestones-reorder-error" message={t(milestoneError(reorder.error).key)} />
+        </div>
+      )}
+
+      {list.isPending ? (
+        <SkeletonText testId="project-milestones-loading" lines={3} />
+      ) : list.isError ? (
+        <FormError testId="project-milestones-error" message={t(milestoneError(list.error).key)} />
+      ) : milestones.length === 0 ? (
+        <div data-testid="project-milestones-empty" className="text-body-sm text-fg-muted">
+          <p data-testid="project-milestones-empty-title">{t('projects.milestones.empty')}</p>
+          <p data-testid="project-milestones-empty-hint" className="mt-1 text-caption">
+            {t('projects.milestones.emptyHint')}
+          </p>
+        </div>
+      ) : (
+        <ul data-testid="project-milestones-list" className="divide-y divide-divider">
+          {milestones.map((m, idx) => {
+            const isEditing = editingId === m.id && !readOnly
+            const overdue = isMilestoneOverdue(m)
+            return (
+              <li key={m.id} data-testid={`project-milestone-${m.id}`} className="py-3 first:pt-0 last:pb-0">
+                {isEditing ? (
+                  <form
+                    data-testid={`project-milestone-edit-form-${m.id}`}
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      saveEdit.mutate({ id: m.id, v: editForm })
+                    }}
+                    className="flex flex-col gap-3 rounded-xl border border-border bg-surface-muted p-4"
+                  >
+                    <div data-testid={`project-milestone-edit-fields-${m.id}`} className="grid gap-3 sm:grid-cols-2">
+                      <Input
+                        testId={`project-milestone-edit-title-${m.id}`}
+                        label={t('projects.milestones.field.title')}
+                        required
+                        maxLength={200}
+                        value={editForm.title}
+                        error={errFor(editErr, 'title')}
+                        onChange={(e) => setEditForm({ ...editForm, title: e.target.value })}
+                      />
+                      <Select
+                        testId={`project-milestone-edit-status-${m.id}`}
+                        label={t('projects.milestones.field.status')}
+                        value={editForm.status}
+                        options={statusOptions}
+                        error={errFor(editErr, 'status')}
+                        onChange={(e) => setEditForm({ ...editForm, status: e.target.value as MilestoneStatus })}
+                      />
+                      <div data-testid={`project-milestone-edit-due-wrap-${m.id}`} className="sm:col-span-2">
+                        <Input
+                          testId={`project-milestone-edit-due-${m.id}`}
+                          type="datetime-local"
+                          dir="ltr"
+                          label={t('projects.milestones.field.dueAt', { zone: zoneLabel })}
+                          hint={t('projects.milestones.field.dueAtHint')}
+                          value={editForm.due_at}
+                          disabled={tz === null}
+                          error={errFor(editErr, 'due_at')}
+                          onChange={(e) => setEditForm({ ...editForm, due_at: e.target.value })}
+                        />
+                      </div>
+                      <div data-testid={`project-milestone-edit-description-wrap-${m.id}`} className="sm:col-span-2">
+                        <Textarea
+                          testId={`project-milestone-edit-description-${m.id}`}
+                          label={t('projects.milestones.field.description')}
+                          rows={3}
+                          maxLength={10000}
+                          value={editForm.description_md}
+                          error={errFor(editErr, 'description_md')}
+                          onChange={(e) => setEditForm({ ...editForm, description_md: e.target.value })}
+                        />
+                      </div>
+                    </div>
+                    {editErr && editErr.field === null && (
+                      <FormError testId={`project-milestone-edit-error-${m.id}`} message={t(editErr.key)} />
+                    )}
+                    <div data-testid={`project-milestone-edit-actions-${m.id}`} className="flex justify-end gap-2">
+                      <Button
+                        testId={`project-milestone-edit-cancel-${m.id}`}
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          saveEdit.reset()
+                          setEditingId(null)
+                        }}
+                      >
+                        {t('projects.milestones.cancel')}
+                      </Button>
+                      <Button
+                        testId={`project-milestone-edit-save-${m.id}`}
+                        type="submit"
+                        variant="primary"
+                        size="sm"
+                        loading={saveEdit.isPending}
+                      >
+                        {t('projects.milestones.save')}
+                      </Button>
+                    </div>
+                  </form>
+                ) : (
+                  <div data-testid={`project-milestone-row-${m.id}`} className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                    <div data-testid={`project-milestone-info-${m.id}`} className="min-w-0 flex-1 space-y-1">
+                      <div data-testid={`project-milestone-head-${m.id}`} className="flex flex-wrap items-center gap-2">
+                        <span data-testid={`project-milestone-title-${m.id}`} dir="auto" className="font-medium text-fg">
+                          {m.title}
+                        </span>
+                        <StatusPill testId={`project-milestone-status-${m.id}`} tone={MILESTONE_TONE[m.status]}>
+                          {t(`projects.milestones.status.${m.status}`)}
+                        </StatusPill>
+                        {overdue && (
+                          <Badge testId={`project-milestone-overdue-${m.id}`} tone="danger" shape="tag">
+                            {t('projects.milestones.overdue')}
+                          </Badge>
+                        )}
+                      </div>
+                      {m.due_at && (
+                        <p data-testid={`project-milestone-due-${m.id}`} className="text-caption tabular-nums text-fg-muted">
+                          {t('projects.milestones.dueAt', { date: fmt.dateTime(m.due_at) })}
+                        </p>
+                      )}
+                      {m.description_md && (
+                        <p data-testid={`project-milestone-description-${m.id}`} dir="auto" className="whitespace-pre-wrap text-body-sm text-fg-secondary">
+                          {m.description_md}
+                        </p>
+                      )}
+                    </div>
+                    {!readOnly && (
+                      <div data-testid={`project-milestone-actions-${m.id}`} className="flex shrink-0 flex-wrap items-center gap-1.5">
+                        <Button
+                          testId={`project-milestone-up-${m.id}`}
+                          variant="secondary"
+                          size="sm"
+                          disabled={idx === 0 || reorder.isPending}
+                          aria-label={t('projects.milestones.moveUp')}
+                          onClick={() => move(idx, -1)}
+                        >
+                          {t('projects.milestones.moveUp')}
+                        </Button>
+                        <Button
+                          testId={`project-milestone-down-${m.id}`}
+                          variant="secondary"
+                          size="sm"
+                          disabled={idx === milestones.length - 1 || reorder.isPending}
+                          aria-label={t('projects.milestones.moveDown')}
+                          onClick={() => move(idx, 1)}
+                        >
+                          {t('projects.milestones.moveDown')}
+                        </Button>
+                        <Button
+                          testId={`project-milestone-edit-${m.id}`}
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => {
+                            saveEdit.reset()
+                            setEditForm(milestoneFormFromItem(m, tz))
+                            setEditingId(m.id)
+                          }}
+                        >
+                          {t('projects.milestones.edit')}
+                        </Button>
+                        <Button
+                          testId={`project-milestone-delete-${m.id}`}
+                          variant="danger"
+                          size="sm"
+                          onClick={() => {
+                            remove.reset()
+                            setDeleting(m)
+                          }}
+                        >
+                          {t('projects.milestones.delete')}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+
+      <ConfirmModal
+        testId="project-milestone-delete-modal"
+        open={deleting !== null}
+        title={t('projects.milestones.deleteConfirmTitle')}
+        body={t('projects.milestones.deleteConfirmBody')}
+        confirmLabel={t('projects.milestones.deleteConfirmSubmit')}
+        pending={remove.isPending}
+        error={remove.isError ? t(milestoneError(remove.error).key) : undefined}
+        onConfirm={() => deleting && remove.mutate(deleting.id)}
+        onClose={() => {
+          remove.reset()
+          setDeleting(null)
+        }}
+      />
+    </Card>
+  )
+}
+
 export function ProjectPage() {
   const { t } = useI18n()
   const { orgId, projectId } = detailRoute.useParams()
@@ -700,6 +1120,8 @@ export function ProjectPage() {
               </form>
             )}
           </Card>
+
+          <ProjectMilestonesCard projectId={p.id} readOnly={isReadOnly} />
 
           <Card testId="project-students-card" as="section">
             <CardHeader

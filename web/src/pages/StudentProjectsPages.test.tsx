@@ -3,7 +3,7 @@ import type { Account } from '../auth/session'
 import { PROFESSOR, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
-import type { Project } from '../workspace/projects-api'
+import type { MilestoneStatus, Project, ProjectMilestone } from '../workspace/projects-api'
 
 const STUDENT: Account = {
   ...PROFESSOR,
@@ -61,6 +61,7 @@ test('student projects list: shows linked projects, pagination, and navigates to
         return json(200, { projects: [P2], next: '' })
       },
       'GET /app/me/projects/p1': () => json(200, { project: P1 }),
+      'GET /app/me/projects/p1/milestones': () => json(200, { milestones: [] }),
     },
   })
 
@@ -92,13 +93,82 @@ test('student project detail: shows read-only notice when read_only is true', as
     account: STUDENT,
     routes: {
       'GET /app/me/projects/p2': () => json(200, { project: P2 }),
+      'GET /app/me/projects/p2/milestones': () =>
+        json(200, {
+          milestones: [
+            {
+              id: 'm1',
+              org_id: 'org-a',
+              project_id: 'p2',
+              title: 'Rapport final',
+              description_md: '',
+              due_at: '2026-06-01T12:00:00Z',
+              position: 0,
+              status: 'todo',
+              completed_at: null,
+              created_by: 'prof-1',
+              created_at: '2026-11-01T10:00:00Z',
+              updated_at: '2026-11-01T10:00:00Z',
+            },
+          ],
+        }),
     },
   })
 
   const { container } = renderApp('/home/projects/p2')
   expect(await screen.findByTestId('student-project-readonly-banner')).toHaveTextContent('Ce projet est en lecture seule.')
+  expect(await screen.findByTestId('student-project-milestone-title-m1')).toHaveTextContent('Rapport final')
+  expect(screen.queryByTestId('student-project-milestone-status-select-m1')).not.toBeInTheDocument()
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
+})
+
+test('student project detail: lists milestones in order, formats due date, and toggles status', async () => {
+  const milestones: ProjectMilestone[] = [
+    {
+      id: 'm1',
+      org_id: 'org-a',
+      project_id: 'p1',
+      title: 'État de l’art',
+      description_md: 'Synthèse biblio',
+      due_at: '2020-02-01T15:00:00Z',
+      position: 0,
+      status: 'todo',
+      completed_at: null,
+      created_by: 'prof-1',
+      created_at: '2026-11-10T10:00:00Z',
+      updated_at: '2026-11-10T10:00:00Z',
+    },
+  ]
+
+  fakeApi({
+    account: STUDENT,
+    routes: {
+      'GET /app/me/projects/p1': () => json(200, { project: P1 }),
+      'GET /app/me/projects/p1/milestones': () => json(200, { milestones }),
+      'PATCH /app/me/projects/p1/milestones/m1': (init) => {
+        const { status } = JSON.parse(String(init!.body)) as { status: MilestoneStatus }
+        milestones[0] = {
+          ...milestones[0]!,
+          status,
+          completed_at: status === 'done' ? '2026-11-21T10:00:00Z' : null,
+        }
+        return json(200, { milestone: milestones[0] })
+      },
+    },
+  })
+
+  const { container } = renderApp('/home/projects/p1')
+  expect(await screen.findByTestId('student-project-milestone-title-m1')).toHaveTextContent('État de l’art')
+  expect(screen.getByTestId('student-project-milestone-description-m1')).toHaveTextContent('Synthèse biblio')
+  expect(screen.getByTestId('student-project-milestone-due-m1')).toBeInTheDocument()
+  expect(screen.getByTestId('student-project-milestone-overdue-m1')).toHaveTextContent('En retard')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  fireEvent.change(screen.getByTestId('student-project-milestone-status-select-m1'), { target: { value: 'done' } })
+  expect(await screen.findByTestId('student-project-milestone-status-m1')).toHaveTextContent('Terminé')
+  expect(screen.queryByTestId('student-project-milestone-overdue-m1')).not.toBeInTheDocument()
 })
 
 test('student projects list: empty state when no linked projects', async () => {

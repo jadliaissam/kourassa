@@ -1,9 +1,17 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import type { Account } from '../auth/session'
-import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
+import { PROFESSOR, apiError, fakeApi, json, wallToInstant } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
-import type { Project, ProjectCreateInput, ProjectPatchInput, StudentOption } from '../workspace/projects-api'
+import type {
+  MilestoneCreateInput,
+  MilestonePatchInput,
+  Project,
+  ProjectCreateInput,
+  ProjectMilestone,
+  ProjectPatchInput,
+  StudentOption,
+} from '../workspace/projects-api'
 
 const PROF: Account = { ...PROFESSOR, active_org_id: 'org-a' }
 const ORGS = [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }]
@@ -36,10 +44,12 @@ function makeProject(over: Partial<Project> & Pick<Project, 'id' | 'title'>): Pr
   }
 }
 
-function projectsBackend(initial: Project[], opts?: { pageSize?: number }) {
+function projectsBackend(initial: Project[], opts?: { pageSize?: number; milestones?: ProjectMilestone[] }) {
   const projects = structuredClone(initial)
+  const milestones = structuredClone(opts?.milestones ?? [])
   const pageSize = opts?.pageSize ?? 50
   let seq = 0
+  let mSeq = 0
 
   const { calls } = fakeApi({
     account: PROF,
@@ -154,9 +164,81 @@ function projectsBackend(initial: Project[], opts?: { pageSize?: number }) {
         })
         return json(201, { project: p })
       },
+      'GET /app/projects/*/milestones': (_init, url) => {
+        const id = url.pathname.split('/')[3]
+        return json(200, {
+          milestones: milestones.filter((m) => m.project_id === id).sort((a, b) => a.position - b.position),
+        })
+      },
+      'POST /app/projects/*/milestones': (init, url) => {
+        const id = url.pathname.split('/')[3]!
+        const p = projects.find((x) => x.id === id)
+        if (!p) return apiError(404, 'not_found')
+        if (p.read_only) return apiError(409, 'project_archived')
+        const b = JSON.parse(String(init!.body)) as MilestoneCreateInput
+        const existing = milestones.filter((m) => m.project_id === id)
+        const item: ProjectMilestone = {
+          id: `m-${++mSeq}`,
+          org_id: 'org-a',
+          project_id: id,
+          title: b.title,
+          description_md: b.description_md ?? '',
+          due_at: b.due_at ? wallToInstant(b.due_at, 'Africa/Casablanca') : null,
+          position: existing.length,
+          status: 'todo',
+          completed_at: null,
+          created_by: PROF.id,
+          created_at: '2026-11-20T10:00:00Z',
+          updated_at: '2026-11-20T10:00:00Z',
+        }
+        milestones.push(item)
+        return json(201, { milestone: item })
+      },
+      'PUT /app/projects/*/milestones/reorder': (init, url) => {
+        const id = url.pathname.split('/')[3]!
+        const { ids } = JSON.parse(String(init!.body)) as { ids: string[] }
+        ids.forEach((mid, idx) => {
+          const item = milestones.find((m) => m.id === mid && m.project_id === id)
+          if (item) item.position = idx
+        })
+        return json(200, {
+          milestones: milestones.filter((m) => m.project_id === id).sort((a, b) => a.position - b.position),
+        })
+      },
+      'PATCH /app/projects/*/milestones/*': (init, url) => {
+        const parts = url.pathname.split('/')
+        const id = parts[3]
+        const mid = parts[5]
+        const item = milestones.find((m) => m.id === mid && m.project_id === id)
+        if (!item) return apiError(404, 'not_found')
+        const b = JSON.parse(String(init!.body)) as MilestonePatchInput
+        if (b.title !== undefined) item.title = b.title
+        if (b.description_md !== undefined) item.description_md = b.description_md
+        if (b.due_at !== undefined) item.due_at = b.due_at ? wallToInstant(b.due_at, 'Africa/Casablanca') : null
+        if (b.status !== undefined) {
+          item.status = b.status
+          item.completed_at = b.status === 'done' ? '2026-11-21T10:00:00Z' : null
+        }
+        return json(200, { milestone: item })
+      },
+      'DELETE /app/projects/*/milestones/*': (_init, url) => {
+        const parts = url.pathname.split('/')
+        const id = parts[3]
+        const mid = parts[5]
+        const idx = milestones.findIndex((m) => m.id === mid && m.project_id === id)
+        if (idx === -1) return apiError(404, 'not_found')
+        milestones.splice(idx, 1)
+        milestones
+          .filter((m) => m.project_id === id)
+          .sort((a, b) => a.position - b.position)
+          .forEach((m, i) => {
+            m.position = i
+          })
+        return new Response(null, { status: 204 })
+      },
     },
   })
-  return { projects, calls }
+  return { projects, milestones, calls }
 }
 
 test('professor projects list: filters by state and kind, paginates with Afficher plus, and has unique testids', async () => {
@@ -256,4 +338,67 @@ test('professor project detail: edit, link/unlink students, state transitions, r
   expect(await screen.findByTestId('project-delete-modal')).toBeInTheDocument()
   fireEvent.click(screen.getByTestId('project-delete-modal-submit'))
   expect(await screen.findByTestId('projects-empty')).toBeInTheDocument()
+})
+
+test('professor project detail: create, edit, reorder, delete milestones and respect read-only', async () => {
+  projectsBackend([makeProject({ id: 'p1', title: 'PFE IA', kind: 'pfe', state: 'active' })])
+  const { container } = renderApp('/workspace/org-a/projects/p1')
+
+  expect(await screen.findByTestId('project-milestones-empty')).toBeInTheDocument()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  // Create overdue milestone
+  fireEvent.click(screen.getByTestId('project-milestone-add-toggle'))
+  fireEvent.change(screen.getByTestId('project-milestone-create-title'), { target: { value: 'Cahier des charges' } })
+  fireEvent.change(screen.getByTestId('project-milestone-create-due'), { target: { value: '2020-01-10T14:00' } })
+  fireEvent.change(screen.getByTestId('project-milestone-create-description'), { target: { value: 'Valider le périmètre' } })
+  fireEvent.click(screen.getByTestId('project-milestone-create-submit'))
+
+  expect(await screen.findByTestId('project-milestone-title-m-1')).toHaveTextContent('Cahier des charges')
+  expect(screen.getByTestId('project-milestone-overdue-m-1')).toHaveTextContent('En retard')
+  expect(screen.getByTestId('project-milestone-due-m-1')).toBeInTheDocument()
+  expect(screen.getByTestId('project-milestone-description-m-1')).toHaveTextContent('Valider le périmètre')
+
+  // Create second milestone
+  fireEvent.click(screen.getByTestId('project-milestone-add-toggle'))
+  fireEvent.change(screen.getByTestId('project-milestone-create-title'), { target: { value: 'Soutenance' } })
+  fireEvent.click(screen.getByTestId('project-milestone-create-submit'))
+  expect(await screen.findByTestId('project-milestone-title-m-2')).toHaveTextContent('Soutenance')
+
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  // Reorder: move m-2 up
+  expect(screen.getByTestId('project-milestone-up-m-1')).toBeDisabled()
+  expect(screen.getByTestId('project-milestone-down-m-2')).toBeDisabled()
+  fireEvent.click(screen.getByTestId('project-milestone-up-m-2'))
+  await waitFor(() => {
+    const items = screen.getByTestId('project-milestones-list').querySelectorAll('li')
+    expect(items[0]).toHaveAttribute('data-testid', 'project-milestone-m-2')
+    expect(items[1]).toHaveAttribute('data-testid', 'project-milestone-m-1')
+  })
+
+  // Edit m-1: mark done (clears overdue badge) and update title
+  fireEvent.click(screen.getByTestId('project-milestone-edit-m-1'))
+  fireEvent.change(screen.getByTestId('project-milestone-edit-title-m-1'), { target: { value: 'Cahier validé' } })
+  fireEvent.change(screen.getByTestId('project-milestone-edit-status-m-1'), { target: { value: 'done' } })
+  fireEvent.click(screen.getByTestId('project-milestone-edit-save-m-1'))
+
+  expect(await screen.findByTestId('project-milestone-title-m-1')).toHaveTextContent('Cahier validé')
+  expect(screen.getByTestId('project-milestone-status-m-1')).toHaveTextContent('Terminé')
+  expect(screen.queryByTestId('project-milestone-overdue-m-1')).not.toBeInTheDocument()
+
+  // Delete m-2 with confirm
+  fireEvent.click(screen.getByTestId('project-milestone-delete-m-2'))
+  expect(await screen.findByTestId('project-milestone-delete-modal')).toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('project-milestone-delete-modal-submit'))
+  await waitFor(() => expect(screen.queryByTestId('project-milestone-m-2')).not.toBeInTheDocument())
+
+  // Archive -> milestone mutations hidden
+  fireEvent.click(screen.getByTestId('project-archive'))
+  expect(await screen.findByTestId('project-readonly-banner')).toBeInTheDocument()
+  expect(screen.queryByTestId('project-milestone-add-toggle')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('project-milestone-edit-m-1')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('project-milestone-delete-m-1')).not.toBeInTheDocument()
 })

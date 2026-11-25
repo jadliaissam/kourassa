@@ -2,7 +2,7 @@
 // - /home/projects: linked projects list with cursor pagination.
 // - /home/projects/$projectId: project overview, supervisor, teammates (names only, no PII), read-only notice.
 // Spec: docs/specs/projects.md.
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link } from '@tanstack/react-router'
 import { BackLink, FormError } from '../admin/period-ui'
 import { StudentShell } from '../app/StudentShell'
@@ -14,12 +14,20 @@ import { Button } from '../ui/Button'
 import { Card, CardHeader } from '../ui/Card'
 import { EmptyState } from '../ui/EmptyState'
 import { InfoBanner } from '../ui/InfoBanner'
+import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
+import { useToast } from '../ui/toast-context'
 import {
+  MILESTONE_STATUSES,
+  milestoneError,
+  myProjectMilestonesQuery,
   myProjectQuery,
   myProjectsQuery,
   projectError,
+  updateMyProjectMilestoneStatus,
+  type MilestoneStatus,
   type ProjectKind,
+  type ProjectMilestone,
   type ProjectState,
 } from '../workspace/projects-api'
 
@@ -35,6 +43,108 @@ const STATE_TONE: Record<ProjectState, BadgeTone> = {
   active: 'success',
   completed: 'neutral',
   archived: 'warning',
+}
+
+const MILESTONE_TONE: Record<MilestoneStatus, BadgeTone> = {
+  todo: 'neutral',
+  in_progress: 'accent',
+  done: 'success',
+}
+
+function isMilestoneOverdue(m: ProjectMilestone): boolean {
+  return m.status !== 'done' && m.due_at !== null && new Date(m.due_at).getTime() < Date.now()
+}
+
+function StudentMilestonesCard({ projectId, readOnly }: { projectId: string; readOnly: boolean }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const qc = useQueryClient()
+  const toast = useToast()
+
+  const list = useQuery(myProjectMilestonesQuery(projectId))
+  const setStatus = useMutation({
+    mutationFn: ({ milestoneId, status }: { milestoneId: string; status: MilestoneStatus }) =>
+      updateMyProjectMilestoneStatus(qc, projectId, milestoneId, status),
+    onSuccess: () => {
+      toast.push({ kind: 'success', message: t('projects.milestones.statusSaved') })
+    },
+  })
+
+  const milestones = list.data ?? []
+  const statusOptions = MILESTONE_STATUSES.map((s) => ({ value: s, label: t(`projects.milestones.status.${s}`) }))
+
+  return (
+    <Card testId="student-project-milestones-card" as="section">
+      <CardHeader testId="student-project-milestones-header" title={t('projects.milestones.title')} className="mb-3" />
+
+      {setStatus.isError && (
+        <div data-testid="student-project-milestones-status-error-wrap" className="mb-3">
+          <FormError testId="student-project-milestones-status-error" message={t(milestoneError(setStatus.error).key)} />
+        </div>
+      )}
+
+      {list.isPending ? (
+        <SkeletonText testId="student-project-milestones-loading" lines={3} />
+      ) : list.isError ? (
+        <FormError testId="student-project-milestones-error" message={t(milestoneError(list.error).key)} />
+      ) : milestones.length === 0 ? (
+        <p data-testid="student-project-milestones-empty" className="text-body-sm text-fg-muted">
+          {t('projects.milestones.empty')}
+        </p>
+      ) : (
+        <ul data-testid="student-project-milestones-list" className="divide-y divide-divider">
+          {milestones.map((m) => {
+            const overdue = isMilestoneOverdue(m)
+            return (
+              <li
+                key={m.id}
+                data-testid={`student-project-milestone-${m.id}`}
+                className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-start sm:justify-between"
+              >
+                <div data-testid={`student-project-milestone-info-${m.id}`} className="min-w-0 flex-1 space-y-1">
+                  <div data-testid={`student-project-milestone-head-${m.id}`} className="flex flex-wrap items-center gap-2">
+                    <span data-testid={`student-project-milestone-title-${m.id}`} dir="auto" className="font-medium text-fg">
+                      {m.title}
+                    </span>
+                    <StatusPill testId={`student-project-milestone-status-${m.id}`} tone={MILESTONE_TONE[m.status]}>
+                      {t(`projects.milestones.status.${m.status}`)}
+                    </StatusPill>
+                    {overdue && (
+                      <Badge testId={`student-project-milestone-overdue-${m.id}`} tone="danger" shape="tag">
+                        {t('projects.milestones.overdue')}
+                      </Badge>
+                    )}
+                  </div>
+                  {m.due_at && (
+                    <p data-testid={`student-project-milestone-due-${m.id}`} className="text-caption tabular-nums text-fg-muted">
+                      {t('projects.milestones.dueAt', { date: fmt.dateTime(m.due_at) })}
+                    </p>
+                  )}
+                  {m.description_md && (
+                    <p data-testid={`student-project-milestone-description-${m.id}`} dir="auto" className="whitespace-pre-wrap text-body-sm text-fg-secondary">
+                      {m.description_md}
+                    </p>
+                  )}
+                </div>
+                {!readOnly && (
+                  <div data-testid={`student-project-milestone-status-wrap-${m.id}`} className="w-full shrink-0 sm:w-44">
+                    <Select
+                      testId={`student-project-milestone-status-select-${m.id}`}
+                      label={t('projects.milestones.field.status')}
+                      value={m.status}
+                      options={statusOptions}
+                      disabled={setStatus.isPending}
+                      onChange={(e) => setStatus.mutate({ milestoneId: m.id, status: e.target.value as MilestoneStatus })}
+                    />
+                  </div>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </Card>
+  )
 }
 
 function StudentProjectDates({ testId, startsOn, endsOn }: { testId: string; startsOn: string | null; endsOn: string | null }) {
@@ -244,6 +354,8 @@ export function StudentProjectPage() {
               </p>
             </div>
           </Card>
+
+          <StudentMilestonesCard projectId={p.id} readOnly={p.read_only} />
 
           <Card testId="student-project-teammates-card" as="section">
             <CardHeader testId="student-project-teammates-header" title={t('projects.teammates.title')} className="mb-3" />

@@ -140,3 +140,37 @@ test('student.reminder: fr and ar sentence with the class, the class page for a 
   expect(shown.target).toEqual(classPage)
   expect(shownOf(x, { ...PROFESSOR, active_org_id: 'org-a' }).target).toBeNull()
 })
+
+// M12-T02b: project milestone bell notifications lead the student to the project page.
+test.each([
+  [
+    'project.milestone_created',
+    'flag',
+    { project: 'p1', project_title: 'PFE Vision', milestone: 'm1', milestone_title: 'Cahier des charges' },
+    'Nouveau jalon « Cahier des charges » dans PFE Vision',
+    'معلم جديد «Cahier des charges» في PFE Vision',
+  ],
+  [
+    'project.milestone_due',
+    'clock',
+    { project: 'p1', project_title: 'PFE Vision', milestone: 'm1', milestone_title: 'Cahier des charges', due_at: '2026-12-01T18:00:00Z' },
+    'Échéance mise à jour pour le jalon « Cahier des charges » dans PFE Vision',
+    'تم تحديث موعد المعلم «Cahier des charges» في PFE Vision',
+  ],
+])('%s: fr and ar sentence, project link for student, null for professor', (kind, icon, payload, fr, ar) => {
+  const x: Notification = {
+    id: 'n-ms',
+    kind,
+    class_id: null,
+    payload,
+    created_at: '2026-11-20T10:00:00Z',
+    read_at: null,
+  }
+  const shown = shownOf(x, STUDENT)
+  expect(shown.icon).toBe(icon)
+  expect(translate('fr', shown.key, { project: 'PFE Vision', item: shown.item })).toBe(fr)
+  expect(translate('ar', shown.key, { project: 'PFE Vision', item: shown.item })).toBe(ar)
+  expect(shown.target).toEqual({ to: '/home/projects/$projectId', params: { projectId: 'p1' } })
+  expect(shownOf(x, { ...PROFESSOR, active_org_id: 'org-a' }).target).toBeNull()
+  expect(shownOf({ ...x, payload: { ...payload, project: '' } }, STUDENT).target).toBeNull()
+})
