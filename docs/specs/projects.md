@@ -227,3 +227,33 @@ Audit (org set, IDs/codes/field names only):
 
 ### Tests
 - `internal/projects/feedback_test.go`, `internal/projects/plans_test.go`, `internal/db/rls_test.go`, `internal/attendance/m10_data_test.go`, `internal/studentmerge/studentmerge_test.go`, `internal/server/server_test.go`.
+
+## Project messaging (M12-T06a)
+
+Code: `backend/internal/projects/chat.go`, `backend/internal/chat`, migration `00144_project_chat.sql`, queries `internal/db/queries/projects.sql` and `internal/db/queries/chat.sql`.
+
+### Data
+- Extends `chat_channels` to support `kind = 'project'`:
+  - `class_id` becomes nullable on `chat_channels`, `chat_messages`, and `chat_reads`; `chat_channels` gains `UNIQUE (id, org_id)` and `chat_messages` / `chat_reads` gain composite FKs `(channel_id, org_id) REFERENCES chat_channels (id, org_id) ON DELETE CASCADE` so project channel deletion cascades cleanly.
+  - `project_id uuid` (nullable) with composite FK `(project_id, org_id) REFERENCES projects (id, org_id) ON DELETE CASCADE`, unique partial index `(project_id) WHERE kind = 'project'`, and CHECK constraint enforcing `(kind = 'dm') = (member_id IS NOT NULL)`, `(kind = 'project') = (project_id IS NOT NULL)`, and `(kind = 'project') = (class_id IS NULL)`.
+  - One channel per project, created on project creation (and backfilled for existing projects, or lazily ensured on non-read-only access).
+  - Deleting a project cascades to its `chat_channels` row, its `chat_messages` (releasing any attached files via `chat_messages_release_file_on_delete`), and its `chat_reads`.
+  - Student purge (`app_purge_student`) and student merge (`app_merge_students`) already handle `chat_messages`, `chat_reads`, and `project_students` across all channel kinds.
+
+### Access, validation, and realtime
+- **Professor routes** (`authz.Professor`): owner-only (`supervisor_id = a.AccountID`) in `a.ActiveOrgID`; colleague, switched active org, or other org gets `404`.
+- **Student routes** (`authz.Student`): linked students only (`project_students`) in `a.ActiveOrgID`; unlinked students or other orgs get `404`.
+- **Impersonation:** `GET` allowed; `POST` refused (`403 read_only_impersonation`).
+- **Read-only states:** `POST` is refused when the project is archived (`409 project_archived`), the org is archived (`409 org_archived`), or the supervisor is inactive (`409 supervisor_inactive`). `GET` continues to work and includes `read_only` and `can_send`.
+- **Reuses `internal/chat`:** message body normalization/validation (1–2,000 chars, or empty with attachment), `client_id` idempotency (`200` on resend in same channel, `409 client_id_reused` in another channel), attachments (`file_id` or single-element `attachment_ids` of `chat_attachment`), rate limiting, read-mark advancement, and `chat.message` / `chat.deleted` / `chat.typing` realtime events emitted to the supervisor's and active linked students' `user:{account_id}` topics.
+
+### API
+| Route | Access | Behaviour |
+|---|---|---|
+| `GET /app/projects/{id}/chat?before=&after=&limit=` | Professor | Ensures/returns `{channel, messages, more}` for the project's channel (bounded 1–50, default 50), including `unread` and `last_read_id`. |
+| `POST /app/projects/{id}/chat/messages` | Professor | Body `{client_id, body, file_id?, attachment_ids?, reply_to?}`. Reuses `internal/chat` send pipeline; returns `201 {message}` (or `200 {message}` on resend). |
+| `GET /app/me/projects/{id}/chat?before=&after=&limit=` | Student | Ensures/returns `{channel, messages, more}` for the linked project's channel, including `unread`, `last_read_id`, `read_only`, and `can_send`. |
+| `POST /app/me/projects/{id}/chat/messages` | Student | Body `{client_id, body, file_id?, attachment_ids?, reply_to?}`. Refuses archived/inactive/impersonation; returns `201 {message}` (or `200 {message}` on resend). |
+
+### Tests
+- `internal/projects/chat_test.go`, `internal/projects/plans_test.go`, `internal/chat/*_test.go`, `internal/server/server_test.go`.

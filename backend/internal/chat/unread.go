@@ -234,9 +234,19 @@ func (s *Service) socketTyping(ctx context.Context, a auth.Actor, data json.RawM
 func (s *Service) typingTopics(ctx context.Context, a auth.Actor, id uuid.UUID) ([]string, error) {
 	scope := a.Scope()
 	scope.ReadOnly = true
-	var ch dbq.ChatChannelRow
+	var (
+		ch           dbq.ChatChannelRow
+		projectUsers []uuid.UUID
+	)
 	err := db.InTx(ctx, s.pool, scope, func(tx pgx.Tx) (err error) {
-		ch, err = s.accessCtx(ctx, dbq.New(tx), a, id)
+		q := dbq.New(tx)
+		ch, err = s.accessCtx(ctx, q, a, id)
+		if err != nil {
+			return err
+		}
+		if ch.Kind == KindProject && ch.ProjectID != nil {
+			projectUsers, err = q.ProjectChatTopicsFor(ctx, dbq.ProjectChatTopicsForParams{ProjectID: *ch.ProjectID, OrgID: a.ActiveOrgID})
+		}
 		return err
 	})
 	if err != nil {
@@ -252,10 +262,16 @@ func (s *Service) typingTopics(ctx context.Context, a auth.Actor, id uuid.UUID) 
 		return nil, ErrMuted()
 	}
 	switch {
-	case ch.Kind == KindClass:
-		return []string{classes.ClassTopic(ch.ClassID)}, nil
+	case ch.Kind == KindClass && ch.ClassID != nil:
+		return []string{classes.ClassTopic(*ch.ClassID)}, nil
 	case ch.Kind == KindDM && ch.DmAccountID != nil:
 		return []string{realtime.UserTopic(ch.OwnerID), realtime.UserTopic(*ch.DmAccountID)}, nil
+	case ch.Kind == KindProject && ch.ProjectID != nil:
+		topics := make([]string, 0, len(projectUsers))
+		for _, uid := range projectUsers {
+			topics = append(topics, realtime.UserTopic(uid))
+		}
+		return topics, nil
 	}
 	return nil, httpx.NotFound("not_found")
 }

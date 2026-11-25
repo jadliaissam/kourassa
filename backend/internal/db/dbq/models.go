@@ -442,17 +442,18 @@ type ChatAnswer struct {
 type ChatChannel struct {
 	ID            uuid.UUID
 	OrgID         uuid.UUID
-	ClassID       uuid.UUID
+	ClassID       *uuid.UUID
 	Kind          string
 	MemberID      *uuid.UUID
 	LastMessageID *uuid.UUID
 	CreatedAt     time.Time
+	ProjectID     *uuid.UUID
 }
 
 type ChatMessage struct {
 	ID        uuid.UUID
 	OrgID     uuid.UUID
-	ClassID   uuid.UUID
+	ClassID   *uuid.UUID
 	ChannelID uuid.UUID
 	SenderID  *uuid.UUID
 	ClientID  string
@@ -487,7 +488,7 @@ type ChatRead struct {
 	ChannelID  uuid.UUID
 	AccountID  uuid.UUID
 	OrgID      uuid.UUID
-	ClassID    uuid.UUID
+	ClassID    *uuid.UUID
 	LastReadID uuid.UUID
 	UpdatedAt  time.Time
 }

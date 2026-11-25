@@ -142,7 +142,7 @@ func errMessageDeleted() error {
 // not_class_channel), the class is writable (409 class_read_only) and, when
 // the write adds (add), the switch is on (403 chat_disabled).
 func ownerWrite(ch dbq.ChatWriteTargetRow, add bool) error {
-	if !ch.IsOwner {
+	if !ch.IsOwner || ch.ClassID == nil {
 		return httpx.NotFound("not_found")
 	}
 	if ch.Kind != KindClass {
@@ -210,6 +210,9 @@ func (s *Service) react(w http.ResponseWriter, r *http.Request, a auth.Actor, q 
 	ch, m, err := s.lockMessage(ctx, q, a, id)
 	if err != nil {
 		return err
+	}
+	if ch.Kind == KindProject {
+		return httpx.Conflict("not_class_channel", "reactions are not supported on project chat")
 	}
 	reason := readOnly(ch.ClassArchivedAt, ch.OrgArchivedAt, ch.OwnerStatus)
 	if ch.Muted && ch.Enabled && reason == "" {
@@ -329,13 +332,16 @@ func (s *Service) pin(w http.ResponseWriter, r *http.Request, a auth.Actor, q *d
 	if err != nil {
 		return err
 	}
+	if ch.Kind == KindProject {
+		return httpx.Conflict("not_class_channel", "reactions are not supported on project chat")
+	}
 	if err := ownerWrite(ch, true); err != nil {
 		return err
 	}
 	if m.DeletedAt != nil {
 		return errMessageDeleted()
 	}
-	n, err := q.AddChatPin(ctx, dbq.AddChatPinParams{MessageID: m.ID, OrgID: a.ActiveOrgID, ClassID: ch.ClassID, ChannelID: ch.ID, PinnedBy: &a.AccountID})
+	n, err := q.AddChatPin(ctx, dbq.AddChatPinParams{MessageID: m.ID, OrgID: a.ActiveOrgID, ClassID: *ch.ClassID, ChannelID: ch.ID, PinnedBy: &a.AccountID})
 	if err != nil {
 		return err
 	}
@@ -371,6 +377,9 @@ func (s *Service) unpin(w http.ResponseWriter, r *http.Request, a auth.Actor, q 
 	ch, m, err := s.lockMessage(ctx, q, a, id)
 	if err != nil {
 		return err
+	}
+	if ch.Kind == KindProject {
+		return httpx.Conflict("not_class_channel", "reactions are not supported on project chat")
 	}
 	if err := ownerWrite(ch, false); err != nil {
 		return err
@@ -408,6 +417,9 @@ func (s *Service) markAnswer(w http.ResponseWriter, r *http.Request, a auth.Acto
 	if err != nil {
 		return err
 	}
+	if ch.Kind == KindProject {
+		return httpx.Conflict("not_class_channel", "reactions are not supported on project chat")
+	}
 	if err := ownerWrite(ch, true); err != nil {
 		return err
 	}
@@ -440,7 +452,7 @@ func (s *Service) markAnswer(w http.ResponseWriter, r *http.Request, a auth.Acto
 		}
 		meta["replaced"] = cur
 	}
-	if err := q.AddChatAnswer(ctx, dbq.AddChatAnswerParams{QuestionID: question, MessageID: m.ID, OrgID: a.ActiveOrgID, ClassID: ch.ClassID,
+	if err := q.AddChatAnswer(ctx, dbq.AddChatAnswerParams{QuestionID: question, MessageID: m.ID, OrgID: a.ActiveOrgID, ClassID: *ch.ClassID,
 		ChannelID: ch.ID, MarkedBy: &a.AccountID}); err != nil {
 		return err
 	}
@@ -470,6 +482,9 @@ func (s *Service) unmarkAnswer(w http.ResponseWriter, r *http.Request, a auth.Ac
 	ch, m, err := s.lockMessage(ctx, q, a, id)
 	if err != nil {
 		return err
+	}
+	if ch.Kind == KindProject {
+		return httpx.Conflict("not_class_channel", "reactions are not supported on project chat")
 	}
 	if err := ownerWrite(ch, false); err != nil {
 		return err

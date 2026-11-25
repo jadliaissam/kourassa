@@ -448,5 +448,14 @@ func TestProjectPlans(t *testing.T) {
 		if n := rowsRead(pReportFeedback, "project_report_feedback"); n > 10 {
 			t.Errorf("ListProjectReportFeedbackBatch (%s) scanned %d project_report_feedback rows:\n%s", mode, n, pReportFeedback)
 		}
+
+		pChatChannel := f.explain(t, profScope, mode, "GetProjectChatChannel", map[string]pa{
+			"account_id": u(w.A.Professor.ID),
+			"org_id":     u(w.A.Org.ID),
+			"project_id": u(targetProj),
+		})
+		if n := rowsRead(pChatChannel, "chat_channels"); n > 1 {
+			t.Errorf("GetProjectChatChannel (%s) scanned %d chat_channels rows:\n%s", mode, n, pChatChannel)
+		}
 	}
 }

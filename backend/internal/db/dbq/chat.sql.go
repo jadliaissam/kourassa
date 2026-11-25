@@ -108,7 +108,7 @@ type AdvanceChatReadParams struct {
 	ChannelID  uuid.UUID
 	AccountID  uuid.UUID
 	OrgID      uuid.UUID
-	ClassID    uuid.UUID
+	ClassID    *uuid.UUID
 	LastReadID uuid.UUID
 }
 
@@ -271,31 +271,43 @@ func (q *Queries) ChatAuthorStats(ctx context.Context, arg ChatAuthorStatsParams
 }
 
 const chatChannel = `-- name: ChatChannel :one
-SELECT ch.id, ch.kind, ch.class_id,
-       (CASE WHEN ch.kind = 'class' THEN c.chat_class_enabled ELSE c.chat_dm_enabled END)::boolean AS enabled,
-       (c.owner_id = $1)::boolean AS is_owner,
+SELECT ch.id, ch.kind, ch.class_id, ch.project_id,
+       (CASE
+          WHEN ch.kind = 'class' THEN c.chat_class_enabled
+          WHEN ch.kind = 'dm' THEN c.chat_dm_enabled
+          ELSE true
+        END)::boolean AS enabled,
+       (coalesce(c.owner_id, p.supervisor_id) = $1)::boolean AS is_owner,
        -- The channel's audience (M8-T05a typing): the owner and a DM's member's account.
-       c.owner_id, dm.account_id AS dm_account_id,
-       c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
+       coalesce(c.owner_id, p.supervisor_id)::uuid AS owner_id, dm.account_id AS dm_account_id,
+       coalesce(c.archived_at, p.archived_at) AS class_archived_at, o.archived_at AS org_archived_at,
        (CASE WHEN ow.status <> 'active' THEN ow.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
-       -- The caller muted in this class channel (M8-T04a; never in a DM).
+       -- The caller muted in this class channel (M8-T04a; never in a DM or project).
        (ch.kind = 'class' AND EXISTS (
           SELECT 1 FROM class_members mm
           WHERE mm.class_id = ch.class_id AND mm.org_id = $2 AND mm.account_id = $1 AND mm.status = 'active' AND mm.chat_muted_at IS NOT NULL
             AND (mm.chat_muted_until IS NULL OR mm.chat_muted_until > $3::timestamptz)))::boolean AS muted
 FROM chat_channels ch
-JOIN classes c ON c.id = ch.class_id AND c.org_id = ch.org_id
+LEFT JOIN classes c ON c.id = ch.class_id AND c.org_id = ch.org_id
+LEFT JOIN projects p ON p.id = ch.project_id AND p.org_id = ch.org_id
 JOIN orgs o ON o.id = ch.org_id
-JOIN accounts ow ON ow.id = c.owner_id AND ow.org_id IS NULL
-LEFT JOIN org_memberships om ON om.org_id = ch.org_id AND om.professor_id = c.owner_id
+JOIN accounts ow ON ow.id = coalesce(c.owner_id, p.supervisor_id) AND ow.org_id IS NULL
+LEFT JOIN org_memberships om ON om.org_id = ch.org_id AND om.professor_id = coalesce(c.owner_id, p.supervisor_id)
 LEFT JOIN class_members dm ON dm.id = ch.member_id AND dm.class_id = ch.class_id AND dm.org_id = ch.org_id
 LEFT JOIN accounts da ON da.id = dm.account_id AND da.org_id = ch.org_id
-WHERE ch.id = $4 AND ch.org_id = $2 AND c.org_id = $2
-  AND CASE WHEN ch.kind = 'class' THEN
-        c.owner_id = $1 OR EXISTS (
-          SELECT 1 FROM class_members m
-          WHERE m.class_id = ch.class_id AND m.org_id = $2 AND m.account_id = $1 AND m.status = 'active')
-      ELSE coalesce(dm.status = 'active' AND da.status <> 'disabled' AND (dm.account_id = $1 OR c.owner_id = $1), false) END
+WHERE ch.id = $4 AND ch.org_id = $2
+  AND CASE
+        WHEN ch.kind = 'class' THEN
+          c.id IS NOT NULL AND (c.owner_id = $1 OR EXISTS (
+            SELECT 1 FROM class_members m
+            WHERE m.class_id = ch.class_id AND m.org_id = $2 AND m.account_id = $1 AND m.status = 'active'))
+        WHEN ch.kind = 'dm' THEN
+          c.id IS NOT NULL AND coalesce(dm.status = 'active' AND da.status <> 'disabled' AND (dm.account_id = $1 OR c.owner_id = $1), false)
+        ELSE
+          p.id IS NOT NULL AND (p.supervisor_id = $1 OR EXISTS (
+            SELECT 1 FROM project_students ps
+            WHERE ps.project_id = p.id AND ps.org_id = $2 AND ps.account_id = $1))
+      END
 `
 
 type ChatChannelParams struct {
@@ -308,7 +320,8 @@ type ChatChannelParams struct {
 type ChatChannelRow struct {
 	ID              uuid.UUID
 	Kind            string
-	ClassID         uuid.UUID
+	ClassID         *uuid.UUID
+	ProjectID       *uuid.UUID
 	Enabled         bool
 	IsOwner         bool
 	OwnerID         uuid.UUID
@@ -339,6 +352,7 @@ func (q *Queries) ChatChannel(ctx context.Context, arg ChatChannelParams) (ChatC
 		&i.ID,
 		&i.Kind,
 		&i.ClassID,
+		&i.ProjectID,
 		&i.Enabled,
 		&i.IsOwner,
 		&i.OwnerID,
@@ -489,7 +503,7 @@ LIMIT $5
 type ChatDMListParams struct {
 	OrgID     uuid.UUID
 	AccountID *uuid.UUID
-	ClassID   uuid.UUID
+	ClassID   *uuid.UUID
 	Before    *uuid.UUID
 	Lim       int32
 }
@@ -1626,31 +1640,44 @@ func (q *Queries) ChatUnreadByClass(ctx context.Context, arg ChatUnreadByClassPa
 }
 
 const chatWriteTarget = `-- name: ChatWriteTarget :one
-SELECT ch.id, ch.kind, ch.class_id, ch.last_message_id,
-       (CASE WHEN ch.kind = 'class' THEN c.chat_class_enabled ELSE c.chat_dm_enabled END)::boolean AS enabled,
-       (c.owner_id = $1)::boolean AS is_owner, c.owner_id, dm.account_id AS dm_account_id,
-       c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
+SELECT ch.id, ch.org_id, ch.kind, ch.class_id, ch.project_id, ch.last_message_id,
+       (CASE
+          WHEN ch.kind = 'class' THEN c.chat_class_enabled
+          WHEN ch.kind = 'dm' THEN c.chat_dm_enabled
+          ELSE true
+        END)::boolean AS enabled,
+       (coalesce(c.owner_id, p.supervisor_id) = $1)::boolean AS is_owner,
+       coalesce(c.owner_id, p.supervisor_id)::uuid AS owner_id, dm.account_id AS dm_account_id,
+       coalesce(c.archived_at, p.archived_at) AS class_archived_at, o.archived_at AS org_archived_at,
        (CASE WHEN ow.status <> 'active' THEN ow.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
        me.display_name AS my_name, me.kind AS my_kind,
-       -- The caller muted in this class channel (M8-T04a; never in a DM).
+       -- The caller muted in this class channel (M8-T04a; never in a DM or project).
        (ch.kind = 'class' AND EXISTS (
           SELECT 1 FROM class_members mm
           WHERE mm.class_id = ch.class_id AND mm.org_id = $2 AND mm.account_id = $1 AND mm.status = 'active' AND mm.chat_muted_at IS NOT NULL
             AND (mm.chat_muted_until IS NULL OR mm.chat_muted_until > $3::timestamptz)))::boolean AS muted
 FROM chat_channels ch
-JOIN classes c ON c.id = ch.class_id AND c.org_id = ch.org_id
+LEFT JOIN classes c ON c.id = ch.class_id AND c.org_id = ch.org_id
+LEFT JOIN projects p ON p.id = ch.project_id AND p.org_id = ch.org_id
 JOIN orgs o ON o.id = ch.org_id
-JOIN accounts ow ON ow.id = c.owner_id AND ow.org_id IS NULL
-LEFT JOIN org_memberships om ON om.org_id = ch.org_id AND om.professor_id = c.owner_id
+JOIN accounts ow ON ow.id = coalesce(c.owner_id, p.supervisor_id) AND ow.org_id IS NULL
+LEFT JOIN org_memberships om ON om.org_id = ch.org_id AND om.professor_id = coalesce(c.owner_id, p.supervisor_id)
 JOIN accounts me ON me.id = $1 AND (me.org_id IS NULL OR me.org_id = ch.org_id)
 LEFT JOIN class_members dm ON dm.id = ch.member_id AND dm.class_id = ch.class_id AND dm.org_id = ch.org_id
 LEFT JOIN accounts da ON da.id = dm.account_id AND da.org_id = ch.org_id
-WHERE ch.id = $4 AND ch.org_id = $2 AND c.org_id = $2
-  AND CASE WHEN ch.kind = 'class' THEN
-        c.owner_id = $1 OR EXISTS (
-          SELECT 1 FROM class_members m
-          WHERE m.class_id = ch.class_id AND m.org_id = $2 AND m.account_id = $1 AND m.status = 'active')
-      ELSE coalesce(dm.status = 'active' AND da.status <> 'disabled' AND (dm.account_id = $1 OR c.owner_id = $1), false) END
+WHERE ch.id = $4 AND ch.org_id = $2
+  AND CASE
+        WHEN ch.kind = 'class' THEN
+          c.id IS NOT NULL AND (c.owner_id = $1 OR EXISTS (
+            SELECT 1 FROM class_members m
+            WHERE m.class_id = ch.class_id AND m.org_id = $2 AND m.account_id = $1 AND m.status = 'active'))
+        WHEN ch.kind = 'dm' THEN
+          c.id IS NOT NULL AND coalesce(dm.status = 'active' AND da.status <> 'disabled' AND (dm.account_id = $1 OR c.owner_id = $1), false)
+        ELSE
+          p.id IS NOT NULL AND (p.supervisor_id = $1 OR EXISTS (
+            SELECT 1 FROM project_students ps
+            WHERE ps.project_id = p.id AND ps.org_id = $2 AND ps.account_id = $1))
+      END
 FOR NO KEY UPDATE OF ch
 `
 
@@ -1663,8 +1690,10 @@ type ChatWriteTargetParams struct {
 
 type ChatWriteTargetRow struct {
 	ID              uuid.UUID
+	OrgID           uuid.UUID
 	Kind            string
-	ClassID         uuid.UUID
+	ClassID         *uuid.UUID
+	ProjectID       *uuid.UUID
 	LastMessageID   *uuid.UUID
 	Enabled         bool
 	IsOwner         bool
@@ -1698,8 +1727,10 @@ func (q *Queries) ChatWriteTarget(ctx context.Context, arg ChatWriteTargetParams
 	var i ChatWriteTargetRow
 	err := row.Scan(
 		&i.ID,
+		&i.OrgID,
 		&i.Kind,
 		&i.ClassID,
+		&i.ProjectID,
 		&i.LastMessageID,
 		&i.Enabled,
 		&i.IsOwner,
@@ -1790,7 +1821,7 @@ ON CONFLICT (class_id) WHERE kind = 'class' DO NOTHING
 type EnsureClassChannelParams struct {
 	ID      uuid.UUID
 	OrgID   uuid.UUID
-	ClassID uuid.UUID
+	ClassID *uuid.UUID
 }
 
 // The class channel, made when the switch is first turned on.
@@ -1926,7 +1957,7 @@ RETURNING created_at
 type InsertChatMessageParams struct {
 	ID        uuid.UUID
 	OrgID     uuid.UUID
-	ClassID   uuid.UUID
+	ClassID   *uuid.UUID
 	ChannelID uuid.UUID
 	SenderID  *uuid.UUID
 	ClientID  string
@@ -2000,7 +2031,7 @@ RETURNING id
 type InsertDMChannelParams struct {
 	ID       uuid.UUID
 	OrgID    uuid.UUID
-	ClassID  uuid.UUID
+	ClassID  *uuid.UUID
 	MemberID *uuid.UUID
 }
 
@@ -2244,7 +2275,7 @@ type LockChatMessageParams struct {
 type LockChatMessageRow struct {
 	ID             uuid.UUID
 	ChannelID      uuid.UUID
-	ClassID        uuid.UUID
+	ClassID        *uuid.UUID
 	SenderID       *uuid.UUID
 	DeletedAt      *time.Time
 	ReplyToID      *uuid.UUID
@@ -2269,6 +2300,42 @@ func (q *Queries) LockChatMessage(ctx context.Context, arg LockChatMessageParams
 		&i.SenderMemberID,
 	)
 	return i, err
+}
+
+const projectChatTopicsFor = `-- name: ProjectChatTopicsFor :many
+SELECT p.supervisor_id AS account_id
+FROM projects p
+WHERE p.id = $1 AND p.org_id = $2
+UNION
+SELECT ps.account_id
+FROM project_students ps
+JOIN accounts a ON a.id = ps.account_id AND a.org_id = ps.org_id AND a.status <> 'disabled'
+WHERE ps.project_id = $1 AND ps.org_id = $2
+`
+
+type ProjectChatTopicsForParams struct {
+	ProjectID uuid.UUID
+	OrgID     uuid.UUID
+}
+
+func (q *Queries) ProjectChatTopicsFor(ctx context.Context, arg ProjectChatTopicsForParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, projectChatTopicsFor, arg.ProjectID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var account_id uuid.UUID
+		if err := rows.Scan(&account_id); err != nil {
+			return nil, err
+		}
+		items = append(items, account_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const removeChatAnswer = `-- name: RemoveChatAnswer :one
@@ -2425,6 +2492,22 @@ type ShareChatClassParams struct {
 // always class, then channel, then message (no deadlock cycle).
 func (q *Queries) ShareChatClass(ctx context.Context, arg ShareChatClassParams) error {
 	_, err := q.db.Exec(ctx, shareChatClass, arg.ID, arg.OrgID)
+	return err
+}
+
+const shareChatProject = `-- name: ShareChatProject :exec
+SELECT 1 FROM projects p JOIN chat_channels ch ON ch.project_id = p.id AND ch.org_id = p.org_id
+WHERE ch.id = $1 AND ch.org_id = $2 AND p.org_id = $2
+FOR SHARE OF p
+`
+
+type ShareChatProjectParams struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+func (q *Queries) ShareChatProject(ctx context.Context, arg ShareChatProjectParams) error {
+	_, err := q.db.Exec(ctx, shareChatProject, arg.ID, arg.OrgID)
 	return err
 }
 

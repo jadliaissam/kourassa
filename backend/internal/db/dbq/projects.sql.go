@@ -406,6 +406,25 @@ func (q *Queries) DeleteProjectMilestone(ctx context.Context, arg DeleteProjectM
 	return position, err
 }
 
+const ensureProjectChatChannel = `-- name: EnsureProjectChatChannel :exec
+
+INSERT INTO chat_channels (id, org_id, project_id, kind)
+VALUES ($1, $2, $3, 'project')
+ON CONFLICT (project_id) WHERE kind = 'project' DO NOTHING
+`
+
+type EnsureProjectChatChannelParams struct {
+	ID        uuid.UUID
+	OrgID     uuid.UUID
+	ProjectID *uuid.UUID
+}
+
+// Project messaging (M12-T06a).
+func (q *Queries) EnsureProjectChatChannel(ctx context.Context, arg EnsureProjectChatChannelParams) error {
+	_, err := q.db.Exec(ctx, ensureProjectChatChannel, arg.ID, arg.OrgID, arg.ProjectID)
+	return err
+}
+
 const getMyProject = `-- name: GetMyProject :one
 SELECT p.id, p.org_id, p.supervisor_id, p.semester_id, p.title, p.kind, p.state, p.description_md, p.company_name, p.external_supervisor, p.starts_on, p.ends_on, p.archived_at, p.created_at, p.updated_at, s.label AS semester_label, sup.display_name AS supervisor_name, o.archived_at AS org_archived_at,
        coalesce(om.status, '')::text AS membership_status, sup.status AS supervisor_status
@@ -611,6 +630,44 @@ func (q *Queries) GetProject(ctx context.Context, arg GetProjectParams) (GetProj
 		&i.OrgArchivedAt,
 		&i.MembershipStatus,
 		&i.SupervisorStatus,
+	)
+	return i, err
+}
+
+const getProjectChatChannel = `-- name: GetProjectChatChannel :one
+SELECT ch.id, ch.last_message_id, r.last_read_id,
+       (SELECT count(*) FROM (
+          SELECT 1 FROM chat_messages um
+          WHERE um.channel_id = ch.id AND um.org_id = $1 AND um.deleted_at IS NULL AND um.sender_id <> $2
+            AND um.id > coalesce(r.last_read_id, '00000000-0000-0000-0000-000000000000'::uuid)
+          LIMIT 100
+        ) x)::int AS unread
+FROM chat_channels ch
+LEFT JOIN chat_reads r ON r.channel_id = ch.id AND r.account_id = $2 AND r.org_id = $1
+WHERE ch.project_id = $3 AND ch.org_id = $1 AND ch.kind = 'project'
+`
+
+type GetProjectChatChannelParams struct {
+	OrgID     uuid.UUID
+	AccountID *uuid.UUID
+	ProjectID *uuid.UUID
+}
+
+type GetProjectChatChannelRow struct {
+	ID            uuid.UUID
+	LastMessageID *uuid.UUID
+	LastReadID    *uuid.UUID
+	Unread        int32
+}
+
+func (q *Queries) GetProjectChatChannel(ctx context.Context, arg GetProjectChatChannelParams) (GetProjectChatChannelRow, error) {
+	row := q.db.QueryRow(ctx, getProjectChatChannel, arg.OrgID, arg.AccountID, arg.ProjectID)
+	var i GetProjectChatChannelRow
+	err := row.Scan(
+		&i.ID,
+		&i.LastMessageID,
+		&i.LastReadID,
+		&i.Unread,
 	)
 	return i, err
 }

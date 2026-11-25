@@ -49,34 +49,46 @@ WHERE c.id = @id AND c.org_id = @org_id
 -- active (a member who is not active hides the DM from both sides).
 -- enabled is the switch of the channel's kind.
 -- name: ChatChannel :one
-SELECT ch.id, ch.kind, ch.class_id,
-       (CASE WHEN ch.kind = 'class' THEN c.chat_class_enabled ELSE c.chat_dm_enabled END)::boolean AS enabled,
-       (c.owner_id = @account_id)::boolean AS is_owner,
+SELECT ch.id, ch.kind, ch.class_id, ch.project_id,
+       (CASE
+          WHEN ch.kind = 'class' THEN c.chat_class_enabled
+          WHEN ch.kind = 'dm' THEN c.chat_dm_enabled
+          ELSE true
+        END)::boolean AS enabled,
+       (coalesce(c.owner_id, p.supervisor_id) = @account_id)::boolean AS is_owner,
        -- The channel's audience (M8-T05a typing): the owner and a DM's member's account.
-       c.owner_id, dm.account_id AS dm_account_id,
-       c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
+       coalesce(c.owner_id, p.supervisor_id)::uuid AS owner_id, dm.account_id AS dm_account_id,
+       coalesce(c.archived_at, p.archived_at) AS class_archived_at, o.archived_at AS org_archived_at,
        (CASE WHEN ow.status <> 'active' THEN ow.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
-       -- The caller muted in this class channel (M8-T04a; never in a DM).
+       -- The caller muted in this class channel (M8-T04a; never in a DM or project).
        (ch.kind = 'class' AND EXISTS (
           SELECT 1 FROM class_members mm
           WHERE mm.class_id = ch.class_id AND mm.org_id = @org_id AND mm.account_id = @account_id AND mm.status = 'active' AND mm.chat_muted_at IS NOT NULL
             AND (mm.chat_muted_until IS NULL OR mm.chat_muted_until > @now::timestamptz)))::boolean AS muted
 FROM chat_channels ch
-JOIN classes c ON c.id = ch.class_id AND c.org_id = ch.org_id
+LEFT JOIN classes c ON c.id = ch.class_id AND c.org_id = ch.org_id
+LEFT JOIN projects p ON p.id = ch.project_id AND p.org_id = ch.org_id
 JOIN orgs o ON o.id = ch.org_id
 -- Not an org filter: a professor's account is global (org_id NULL), readable from any scope.
-JOIN accounts ow ON ow.id = c.owner_id AND ow.org_id IS NULL
-LEFT JOIN org_memberships om ON om.org_id = ch.org_id AND om.professor_id = c.owner_id
+JOIN accounts ow ON ow.id = coalesce(c.owner_id, p.supervisor_id) AND ow.org_id IS NULL
+LEFT JOIN org_memberships om ON om.org_id = ch.org_id AND om.professor_id = coalesce(c.owner_id, p.supervisor_id)
 LEFT JOIN class_members dm ON dm.id = ch.member_id AND dm.class_id = ch.class_id AND dm.org_id = ch.org_id
 -- The DM member's account: a disabled one (a deleted student's "former"
 -- account, app_purge_student) hides the DM like a member who left.
 LEFT JOIN accounts da ON da.id = dm.account_id AND da.org_id = ch.org_id
-WHERE ch.id = @id AND ch.org_id = @org_id AND c.org_id = @org_id
-  AND CASE WHEN ch.kind = 'class' THEN
-        c.owner_id = @account_id OR EXISTS (
-          SELECT 1 FROM class_members m
-          WHERE m.class_id = ch.class_id AND m.org_id = @org_id AND m.account_id = @account_id AND m.status = 'active')
-      ELSE coalesce(dm.status = 'active' AND da.status <> 'disabled' AND (dm.account_id = @account_id OR c.owner_id = @account_id), false) END;
+WHERE ch.id = @id AND ch.org_id = @org_id
+  AND CASE
+        WHEN ch.kind = 'class' THEN
+          c.id IS NOT NULL AND (c.owner_id = @account_id OR EXISTS (
+            SELECT 1 FROM class_members m
+            WHERE m.class_id = ch.class_id AND m.org_id = @org_id AND m.account_id = @account_id AND m.status = 'active'))
+        WHEN ch.kind = 'dm' THEN
+          c.id IS NOT NULL AND coalesce(dm.status = 'active' AND da.status <> 'disabled' AND (dm.account_id = @account_id OR c.owner_id = @account_id), false)
+        ELSE
+          p.id IS NOT NULL AND (p.supervisor_id = @account_id OR EXISTS (
+            SELECT 1 FROM project_students ps
+            WHERE ps.project_id = p.id AND ps.org_id = @org_id AND ps.account_id = @account_id))
+      END;
 
 -- The owner's switches.
 -- name: SetClassChat :exec
@@ -98,6 +110,21 @@ SELECT 1 FROM classes c JOIN chat_channels ch ON ch.class_id = c.id AND ch.org_i
 WHERE ch.id = @id AND ch.org_id = @org_id AND c.org_id = @org_id
 FOR SHARE OF c;
 
+-- name: ShareChatProject :exec
+SELECT 1 FROM projects p JOIN chat_channels ch ON ch.project_id = p.id AND ch.org_id = p.org_id
+WHERE ch.id = @id AND ch.org_id = @org_id AND p.org_id = @org_id
+FOR SHARE OF p;
+
+-- name: ProjectChatTopicsFor :many
+SELECT p.supervisor_id AS account_id
+FROM projects p
+WHERE p.id = @project_id AND p.org_id = @org_id
+UNION
+SELECT ps.account_id
+FROM project_students ps
+JOIN accounts a ON a.id = ps.account_id AND a.org_id = ps.org_id AND a.status <> 'disabled'
+WHERE ps.project_id = @project_id AND ps.org_id = @org_id;
+
 -- A write's channel (a send, a delete), after ShareChatClass: the same
 -- access as ChatChannel, the channel locked (writes to one channel run one
 -- at a time, and read its last message id), the writer's name and kind
@@ -106,34 +133,47 @@ FOR SHARE OF c;
 -- the channel's last_message_id (SetChatChannelLast): the keyset ?after=
 -- relies on ids growing in commit order per channel.
 -- name: ChatWriteTarget :one
-SELECT ch.id, ch.kind, ch.class_id, ch.last_message_id,
-       (CASE WHEN ch.kind = 'class' THEN c.chat_class_enabled ELSE c.chat_dm_enabled END)::boolean AS enabled,
-       (c.owner_id = @account_id)::boolean AS is_owner, c.owner_id, dm.account_id AS dm_account_id,
-       c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
+SELECT ch.id, ch.org_id, ch.kind, ch.class_id, ch.project_id, ch.last_message_id,
+       (CASE
+          WHEN ch.kind = 'class' THEN c.chat_class_enabled
+          WHEN ch.kind = 'dm' THEN c.chat_dm_enabled
+          ELSE true
+        END)::boolean AS enabled,
+       (coalesce(c.owner_id, p.supervisor_id) = @account_id)::boolean AS is_owner,
+       coalesce(c.owner_id, p.supervisor_id)::uuid AS owner_id, dm.account_id AS dm_account_id,
+       coalesce(c.archived_at, p.archived_at) AS class_archived_at, o.archived_at AS org_archived_at,
        (CASE WHEN ow.status <> 'active' THEN ow.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
        me.display_name AS my_name, me.kind AS my_kind,
-       -- The caller muted in this class channel (M8-T04a; never in a DM).
+       -- The caller muted in this class channel (M8-T04a; never in a DM or project).
        (ch.kind = 'class' AND EXISTS (
           SELECT 1 FROM class_members mm
           WHERE mm.class_id = ch.class_id AND mm.org_id = @org_id AND mm.account_id = @account_id AND mm.status = 'active' AND mm.chat_muted_at IS NOT NULL
             AND (mm.chat_muted_until IS NULL OR mm.chat_muted_until > @now::timestamptz)))::boolean AS muted
 FROM chat_channels ch
-JOIN classes c ON c.id = ch.class_id AND c.org_id = ch.org_id
+LEFT JOIN classes c ON c.id = ch.class_id AND c.org_id = ch.org_id
+LEFT JOIN projects p ON p.id = ch.project_id AND p.org_id = ch.org_id
 JOIN orgs o ON o.id = ch.org_id
 -- Not an org filter: a professor's account is global (org_id NULL), readable from any scope.
-JOIN accounts ow ON ow.id = c.owner_id AND ow.org_id IS NULL
-LEFT JOIN org_memberships om ON om.org_id = ch.org_id AND om.professor_id = c.owner_id
+JOIN accounts ow ON ow.id = coalesce(c.owner_id, p.supervisor_id) AND ow.org_id IS NULL
+LEFT JOIN org_memberships om ON om.org_id = ch.org_id AND om.professor_id = coalesce(c.owner_id, p.supervisor_id)
 JOIN accounts me ON me.id = @account_id AND (me.org_id IS NULL OR me.org_id = ch.org_id)
 LEFT JOIN class_members dm ON dm.id = ch.member_id AND dm.class_id = ch.class_id AND dm.org_id = ch.org_id
 -- The DM member's account: a disabled one (a deleted student's "former"
 -- account, app_purge_student) hides the DM like a member who left.
 LEFT JOIN accounts da ON da.id = dm.account_id AND da.org_id = ch.org_id
-WHERE ch.id = @id AND ch.org_id = @org_id AND c.org_id = @org_id
-  AND CASE WHEN ch.kind = 'class' THEN
-        c.owner_id = @account_id OR EXISTS (
-          SELECT 1 FROM class_members m
-          WHERE m.class_id = ch.class_id AND m.org_id = @org_id AND m.account_id = @account_id AND m.status = 'active')
-      ELSE coalesce(dm.status = 'active' AND da.status <> 'disabled' AND (dm.account_id = @account_id OR c.owner_id = @account_id), false) END
+WHERE ch.id = @id AND ch.org_id = @org_id
+  AND CASE
+        WHEN ch.kind = 'class' THEN
+          c.id IS NOT NULL AND (c.owner_id = @account_id OR EXISTS (
+            SELECT 1 FROM class_members m
+            WHERE m.class_id = ch.class_id AND m.org_id = @org_id AND m.account_id = @account_id AND m.status = 'active'))
+        WHEN ch.kind = 'dm' THEN
+          c.id IS NOT NULL AND coalesce(dm.status = 'active' AND da.status <> 'disabled' AND (dm.account_id = @account_id OR c.owner_id = @account_id), false)
+        ELSE
+          p.id IS NOT NULL AND (p.supervisor_id = @account_id OR EXISTS (
+            SELECT 1 FROM project_students ps
+            WHERE ps.project_id = p.id AND ps.org_id = @org_id AND ps.account_id = @account_id))
+      END
 FOR NO KEY UPDATE OF ch;
 
 -- name: SetChatChannelLast :exec

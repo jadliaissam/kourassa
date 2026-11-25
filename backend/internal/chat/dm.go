@@ -83,7 +83,7 @@ func ensureDM(ctx context.Context, q *dbq.Queries, t dbq.ChatDMTargetRow) (uuid.
 	if t.ChannelID != nil {
 		return *t.ChannelID, false, nil
 	}
-	made, err := q.InsertDMChannel(ctx, dbq.InsertDMChannelParams{ID: db.NewID(), OrgID: t.OrgID, ClassID: t.ClassID, MemberID: &t.MemberID})
+	made, err := q.InsertDMChannel(ctx, dbq.InsertDMChannelParams{ID: db.NewID(), OrgID: t.OrgID, ClassID: &t.ClassID, MemberID: &t.MemberID})
 	switch {
 	case err == nil:
 		return made, true, nil
@@ -157,7 +157,7 @@ func (s *Service) listDMs(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 		}
 		before = &u
 	}
-	rows, err := q.ChatDMList(ctx, dbq.ChatDMListParams{ClassID: c.ID, OrgID: c.OrgID, AccountID: &a.AccountID, Before: before, Lim: int32(lim + 1)})
+	rows, err := q.ChatDMList(ctx, dbq.ChatDMListParams{ClassID: &c.ID, OrgID: c.OrgID, AccountID: &a.AccountID, Before: before, Lim: int32(lim + 1)})
 	if err != nil {
 		return err
 	}
