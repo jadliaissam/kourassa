@@ -1128,10 +1128,20 @@ function dropStored(qc: QueryClient, channelId: string) {
   void qc.invalidateQueries({ queryKey: key, exact: true, refetchType: 'none' })
 }
 
+export type ChannelEventListener = (type: 'chat.message' | 'chat.deleted', channelId: string, messageId: string, qc: QueryClient) => void
+const channelListeners = new Set<ChannelEventListener>()
+
+/** Subscribe to `chat.message` / `chat.deleted` events without registering duplicate handlers on `events`. */
+export function onChannelEvent(fn: ChannelEventListener): () => void {
+  channelListeners.add(fn)
+  return () => channelListeners.delete(fn)
+}
+
 const off = [
   events.on('chat.message', (event, qc) => {
     const c = channelOf(event.data)
     if (!c) return
+    channelListeners.forEach((fn) => fn('chat.message', c.channel, c.id, qc))
     dmEvent(qc, event.topic, c.channel)
     if (observed(qc, c.channel)) {
       // The shared files change only when a new message carries a file.
@@ -1147,6 +1157,7 @@ const off = [
   events.on('chat.deleted', (event, qc) => {
     const c = channelOf(event.data)
     if (!c) return
+    channelListeners.forEach((fn) => fn('chat.deleted', c.channel, c.id, qc))
     clearAnswerLinks(qc, c.channel, c.id)
     void qc.invalidateQueries({ queryKey: ['chat', 'files', c.channel] })
     if (observed(qc, c.channel)) void refreshMessage(qc, c.channel, c.id).catch(() => undefined)

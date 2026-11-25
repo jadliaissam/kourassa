@@ -1,5 +1,6 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import type { Account } from '../auth/session'
+import type { ChatMessage } from '../app/chat-api'
 import { PROFESSOR, apiError, fakeApi, json, wallToInstant } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
@@ -50,16 +51,26 @@ function makeProject(over: Partial<Project> & Pick<Project, 'id' | 'title'>): Pr
 
 function projectsBackend(
   initial: Project[],
-  opts?: { pageSize?: number; milestones?: ProjectMilestone[]; meetings?: ProjectMeeting[]; reports?: ProjectReport[] },
+  opts?: {
+    pageSize?: number
+    milestones?: ProjectMilestone[]
+    meetings?: ProjectMeeting[]
+    reports?: ProjectReport[]
+    chatMessages?: ChatMessage[]
+    chatCanSend?: boolean
+    chatReadOnly?: string
+  },
 ) {
   const projects = structuredClone(initial)
   const milestones = structuredClone(opts?.milestones ?? [])
   const meetings = structuredClone(opts?.meetings ?? [])
   const reports = structuredClone(opts?.reports ?? [])
+  const chatMessages = opts?.chatMessages ?? []
   const pageSize = opts?.pageSize ?? 50
   let seq = 0
   let mSeq = 0
   let mtSeq = 0
+  let msgSeq = 0
 
   const { calls } = fakeApi({
     account: PROF,
@@ -307,6 +318,52 @@ function projectsBackend(
           reports: reports.filter((r) => r.project_id === id).sort((a, b) => b.rev - a.rev),
         })
       },
+      'GET /app/projects/*/chat': (_init, url) => {
+        const id = url.pathname.split('/')[3]!
+        const p = projects.find((x) => x.id === id)
+        const ro = opts?.chatReadOnly ?? (p?.read_only ? 'project_archived' : '')
+        const canSend = opts?.chatCanSend ?? (ro === '')
+        return json(200, {
+          channel: {
+            id: `ch-${id}`,
+            kind: 'project',
+            project_id: id,
+            enabled: true,
+            can_send: canSend,
+            read_only: ro,
+            unread: 0,
+            last_read_id: null,
+          },
+          messages: chatMessages.filter((m) => m.channel_id === `ch-${id}`),
+          more: false,
+        })
+      },
+      'POST /app/projects/*/chat/messages': (init, url) => {
+        const id = url.pathname.split('/')[3]!
+        const b = JSON.parse(String(init!.body)) as { client_id: string; body: string; file_id?: string }
+        const msg: ChatMessage = {
+          id: `msg-${++msgSeq}`,
+          channel_id: `ch-${id}`,
+          sender: { id: PROF.id, name: PROF.display_name, role: 'professor' },
+          mine: true,
+          body: b.body,
+          file: null,
+          created_at: '2026-11-22T10:05:00Z',
+          deleted: null,
+        }
+        chatMessages.push(msg)
+        return json(201, { message: msg })
+      },
+      'DELETE /app/chat/messages/*': (_init, url) => {
+        const mid = url.pathname.split('/')[4]!
+        const m = chatMessages.find((x) => x.id === mid)
+        if (!m) return apiError(404, 'not_found')
+        m.body = ''
+        m.file = null
+        m.deleted = { at: '2026-11-22T10:10:00Z', by: m.mine ? 'author' : 'professor' }
+        return new Response(null, { status: 204 })
+      },
+      'PUT /app/chat/channels/*/read': () => new Response(null, { status: 204 }),
       'POST /app/projects/*/reports/*/feedback': (init, url) => {
         const parts = url.pathname.split('/')
         const id = parts[3]
@@ -712,4 +769,76 @@ test('professor project detail: read-only project hides feedback form and limit 
     'La limite de 50 retours pour cette version est atteinte.',
   )
   expect(screen.queryByTestId('project-report-feedback-form-rep-1')).not.toBeInTheDocument()
+})
+
+test('professor project detail: renders chat messages, sends with client_id, deletes message, and updates on WS event', async () => {
+  const initialMessages: ChatMessage[] = [
+    {
+      id: 'msg-0',
+      channel_id: 'ch-p1',
+      sender: { id: 'stu-1', name: 'Amina Bennani', role: 'student' },
+      mine: false,
+      body: 'Bonjour professeure, voici le plan.',
+      file: { id: 'cf-1', name: 'plan.pdf', mime: 'application/pdf', size: 1024 },
+      created_at: '2026-11-22T09:00:00Z',
+      deleted: null,
+    },
+  ]
+  const { calls } = projectsBackend([makeProject({ id: 'p1', title: 'PFE IA', kind: 'pfe', state: 'active' })], {
+    chatMessages: initialMessages,
+  })
+
+  const { container, sockets } = renderApp('/workspace/org-a/projects/p1')
+  expect(await screen.findByTestId('project-chat-msg-body-msg-0')).toHaveTextContent('Bonjour professeure, voici le plan.')
+  expect(screen.getByTestId('project-chat-msg-sender-msg-0')).toHaveTextContent('Amina Bennani')
+  expect(screen.getByTestId('project-chat-msg-file-msg-0')).toHaveAttribute('href', '/app/files/cf-1')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  // Send a message.
+  fireEvent.change(screen.getByTestId('project-chat-input'), { target: { value: 'Bien reçu, merci.' } })
+  fireEvent.click(screen.getByTestId('project-chat-send'))
+  expect(await screen.findByTestId('project-chat-msg-body-msg-1')).toHaveTextContent('Bien reçu, merci.')
+  const postBody = JSON.parse(String(calls('POST /app/projects/p1/chat/messages')[0]![1]!.body)) as { client_id: string; body: string }
+  expect(postBody.body).toBe('Bien reçu, merci.')
+  expect(postBody.client_id).toBeTruthy()
+
+  // Realtime WS chat.message triggers refetch and shows new message.
+  initialMessages.push({
+    id: 'msg-rt',
+    channel_id: 'ch-p1',
+    sender: { id: 'stu-1', name: 'Amina Bennani', role: 'student' },
+    mine: false,
+    body: 'Nouveau message temps réel.',
+    file: null,
+    created_at: '2026-11-22T10:06:00Z',
+    deleted: null,
+  })
+  await waitFor(() => expect(sockets.sockets.length).toBeGreaterThan(0))
+  act(() => {
+    sockets.sockets[0]!.accept([`user:${PROF.id}`])
+    sockets.sockets[0]!.receive({
+      type: 'chat.message',
+      topic: `user:${PROF.id}`,
+      seq: 1,
+      data: { channel: 'ch-p1', id: 'msg-rt' },
+    })
+  })
+  expect(await screen.findByTestId('project-chat-msg-body-msg-rt')).toHaveTextContent('Nouveau message temps réel.')
+
+  // Delete student message shows tombstone.
+  fireEvent.click(screen.getByTestId('project-chat-msg-delete-msg-0'))
+  fireEvent.click(await screen.findByTestId('project-chat-delete-modal-submit'))
+  expect(await screen.findByTestId('project-chat-msg-deleted-msg-0')).toHaveTextContent('Message supprimé par l’enseignant')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+})
+
+test('professor project detail: read-only chat disables composer with archived notice', async () => {
+  projectsBackend([makeProject({ id: 'p2', title: 'PFE Archivé', kind: 'pfe', state: 'archived', read_only: true })])
+  const { container } = renderApp('/workspace/org-a/projects/p2')
+  expect(await screen.findByTestId('project-chat-readonly')).toHaveTextContent('Le projet est archivé : la discussion est en lecture seule.')
+  expect(screen.queryByTestId('project-chat-form')).not.toBeInTheDocument()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
 })
