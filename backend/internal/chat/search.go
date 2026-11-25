@@ -399,7 +399,7 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 		return httpx.BadRequest("bad_cursor", "cursor needs scope messages or files")
 	}
 
-	chans, err := q.ChatSearchChannels(ctx, dbq.ChatSearchChannelsParams{ClassID: x.ID, OrgID: a.ActiveOrgID, AccountID: a.AccountID})
+	chans, err := q.ChatSearchChannels(ctx, dbq.ChatSearchChannelsParams{ClassID: &x.ID, OrgID: a.ActiveOrgID, AccountID: a.AccountID})
 	if err != nil {
 		return err
 	}

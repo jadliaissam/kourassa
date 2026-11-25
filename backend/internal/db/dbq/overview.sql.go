@@ -430,7 +430,7 @@ WHERE ch.class_id = $3 AND ch.org_id = $2
 type OverviewUnreadParams struct {
 	AccountID uuid.UUID
 	OrgID     uuid.UUID
-	ClassID   uuid.UUID
+	ClassID   *uuid.UUID
 }
 
 // The owner's unread in the class: others' live messages above the owner's

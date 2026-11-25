@@ -443,7 +443,7 @@ func (s *Service) profile(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 		return err
 	}
 	out.Discussion.Semester = win.Label
-	ch, err := q.StudentProfileClassChannel(ctx, dbq.StudentProfileClassChannelParams{ClassID: c.ID, OrgID: c.OrgID})
+	ch, err := q.StudentProfileClassChannel(ctx, dbq.StudentProfileClassChannelParams{ClassID: &c.ID, OrgID: c.OrgID})
 	if err == nil {
 		stats, err := q.ChatAuthorStats(ctx, dbq.ChatAuthorStatsParams{AuthorID: &m.AccountID, ChannelID: ch, ClassID: c.ID, OrgID: c.OrgID, Since: win.Since, Until: win.Until})
 		if err != nil {

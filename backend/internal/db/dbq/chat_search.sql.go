@@ -149,7 +149,7 @@ ORDER BY ch.kind, ch.id
 `
 
 type ChatSearchChannelsParams struct {
-	ClassID   uuid.UUID
+	ClassID   *uuid.UUID
 	OrgID     uuid.UUID
 	AccountID uuid.UUID
 }

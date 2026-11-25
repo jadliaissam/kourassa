@@ -116,7 +116,7 @@ SELECT ch.id FROM chat_channels ch WHERE ch.class_id = $1 AND ch.org_id = $2 AND
 `
 
 type StudentProfileClassChannelParams struct {
-	ClassID uuid.UUID
+	ClassID *uuid.UUID
 	OrgID   uuid.UUID
 }
 

@@ -289,7 +289,7 @@ func (s *Service) load(ctx context.Context, q *dbq.Queries, a auth.Actor, id uui
 	if err != nil {
 		return ov, err
 	}
-	unread, err := q.OverviewUnread(ctx, dbq.OverviewUnreadParams{ClassID: cid, OrgID: oid, AccountID: a.AccountID})
+	unread, err := q.OverviewUnread(ctx, dbq.OverviewUnreadParams{ClassID: &cid, OrgID: oid, AccountID: a.AccountID})
 	if err != nil {
 		return ov, err
 	}
