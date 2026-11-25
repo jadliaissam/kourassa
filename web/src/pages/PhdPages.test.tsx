@@ -10,6 +10,9 @@ import type {
   PhdPatchInput,
   PhdProfessorOption,
   PhdRecord,
+  PhdStage,
+  PhdStageCreateInput,
+  PhdStagePatchInput,
   PhdStudentOption,
 } from '../workspace/phd-api'
 
@@ -54,13 +57,16 @@ function phdBackend(
   opts?: {
     pageSize?: number
     comments?: PhdComment[]
+    stages?: PhdStage[]
   },
 ) {
   const records = structuredClone(initial)
   const comments = structuredClone(opts?.comments ?? [])
+  const stages = structuredClone(opts?.stages ?? [])
   const pageSize = opts?.pageSize ?? 50
   let seq = 0
   let cSeq = 0
+  let sSeq = 0
 
   const { calls } = fakeApi({
     account: PROF,
@@ -113,6 +119,86 @@ function phdBackend(
             )
           : PROFESSORS_POOL
         return json(200, { professors: matched })
+      },
+      'GET /app/phd/*/stages': (_init, url) => {
+        const id = url.pathname.split('/')[3] ?? ''
+        const filtered = stages.filter((s) => s.phd_id === id).sort((a, b) => a.position - b.position)
+        return json(200, { stages: filtered })
+      },
+      'POST /app/phd/*/stages': (init, url) => {
+        const id = url.pathname.split('/')[3] ?? ''
+        const p = records.find((x) => x.id === id)
+        if (!p) return apiError(404, 'not_found')
+        if (p.role === 'cosupervisor') return apiError(403, 'forbidden')
+        if (p.read_only || p.state === 'archived') return apiError(409, 'phd_archived')
+        const b = JSON.parse(String(init!.body)) as PhdStageCreateInput
+        if (!b.title.trim()) return apiError(400, 'invalid_title')
+        const existing = stages.filter((s) => s.phd_id === id)
+        const st: PhdStage = {
+          id: `st-${++sSeq}`,
+          phd_id: id,
+          title: b.title.trim(),
+          description_md: b.description_md ?? '',
+          status: 'todo',
+          due_on: b.due_on ?? null,
+          position: existing.length,
+          completed_at: null,
+          created_by: PROF.id,
+          created_at: '2026-11-11T10:00:00Z',
+          updated_at: '2026-11-11T10:00:00Z',
+        }
+        stages.push(st)
+        return json(201, { stage: st })
+      },
+      'PUT /app/phd/*/stages/reorder': (init, url) => {
+        const id = url.pathname.split('/')[3] ?? ''
+        const p = records.find((x) => x.id === id)
+        if (!p) return apiError(404, 'not_found')
+        if (p.role === 'cosupervisor') return apiError(403, 'forbidden')
+        if (p.read_only || p.state === 'archived') return apiError(409, 'phd_archived')
+        const { ids } = JSON.parse(String(init!.body)) as { ids: string[] }
+        ids.forEach((stageId, idx) => {
+          const st = stages.find((s) => s.id === stageId && s.phd_id === id)
+          if (st) st.position = idx
+        })
+        const ordered = stages.filter((s) => s.phd_id === id).sort((a, b) => a.position - b.position)
+        return json(200, { stages: ordered })
+      },
+      'PATCH /app/phd/*/stages/*': (init, url) => {
+        const parts = url.pathname.split('/')
+        const id = parts[3] ?? ''
+        const stageId = parts[5] ?? ''
+        const p = records.find((x) => x.id === id)
+        if (!p) return apiError(404, 'not_found')
+        if (p.role === 'cosupervisor') return apiError(403, 'forbidden')
+        if (p.read_only || p.state === 'archived') return apiError(409, 'phd_archived')
+        const st = stages.find((s) => s.id === stageId && s.phd_id === id)
+        if (!st) return apiError(404, 'not_found')
+        const b = JSON.parse(String(init!.body)) as PhdStagePatchInput
+        if (b.title !== undefined) {
+          if (!b.title.trim()) return apiError(400, 'invalid_title')
+          st.title = b.title.trim()
+        }
+        if (b.description_md !== undefined) st.description_md = b.description_md
+        if (b.due_on !== undefined) st.due_on = b.due_on
+        if (b.status !== undefined) {
+          st.status = b.status
+          st.completed_at = b.status === 'done' ? '2026-11-12T10:00:00Z' : null
+        }
+        st.updated_at = '2026-11-12T10:00:00Z'
+        return json(200, { stage: st })
+      },
+      'DELETE /app/phd/*/stages/*': (_init, url) => {
+        const parts = url.pathname.split('/')
+        const id = parts[3] ?? ''
+        const stageId = parts[5] ?? ''
+        const p = records.find((x) => x.id === id)
+        if (!p) return apiError(404, 'not_found')
+        if (p.role === 'cosupervisor') return apiError(403, 'forbidden')
+        if (p.read_only || p.state === 'archived') return apiError(409, 'phd_archived')
+        const idx = stages.findIndex((s) => s.id === stageId && s.phd_id === id)
+        if (idx >= 0) stages.splice(idx, 1)
+        return new Response(null, { status: 204 })
       },
       'GET /app/phd/*/comments': (_init, url) => {
         const id = url.pathname.split('/')[3] ?? ''
@@ -303,4 +389,92 @@ test('phd detail: co-supervisor sees view+comment access only and cannot mutate 
   expect(await screen.findByTestId('phd-comment-c-1')).toHaveTextContent('Bon avancement sur le chapitre 2.')
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
+})
+
+test('phd detail: supervisor creates, edits, reorders, and deletes thesis stages; co-supervisor is read-only', async () => {
+  const { calls } = phdBackend([
+    makePhd({ id: 'phd-1', title: 'Thèse IA', state: 'active' }),
+    makePhd({
+      id: 'phd-co',
+      title: 'Thèse Co-encadrée',
+      supervisor_id: 'prof-owner',
+      supervisor_name: 'Nadia Owner',
+      role: 'cosupervisor',
+      cosupervisors: [{ professor_id: PROF.id, display_name: PROF.display_name, email: PROF.email, added_at: '2026-11-10T10:00:00Z' }],
+    }),
+  ], {
+    stages: [
+      {
+        id: 'st-0',
+        phd_id: 'phd-co',
+        title: 'État de l’art',
+        description_md: 'Synthèse initiale',
+        status: 'in_progress',
+        due_on: '2026-12-15',
+        position: 0,
+        completed_at: null,
+        created_by: 'prof-owner',
+        created_at: '2026-11-10T10:00:00Z',
+        updated_at: '2026-11-10T10:00:00Z',
+      },
+    ],
+  })
+
+  const { container, unmount } = renderApp('/workspace/org-a/phd/phd-1')
+  expect(await screen.findByTestId('phd-stages-empty')).toBeInTheDocument()
+
+  // Create overdue stage
+  fireEvent.click(screen.getByTestId('phd-stage-add-toggle'))
+  fireEvent.change(screen.getByTestId('phd-stage-create-title'), { target: { value: 'Chapitre 1' } })
+  fireEvent.change(screen.getByTestId('phd-stage-create-due'), { target: { value: '2020-01-10' } })
+  fireEvent.change(screen.getByTestId('phd-stage-create-description'), { target: { value: 'Revue bibliographique' } })
+  fireEvent.click(screen.getByTestId('phd-stage-create-submit'))
+
+  expect(await screen.findByTestId('phd-stage-title-st-1')).toHaveTextContent('Chapitre 1')
+  expect(screen.getByTestId('phd-stage-overdue-st-1')).toHaveTextContent('En retard')
+  expect(screen.getByTestId('phd-stage-due-st-1')).toBeInTheDocument()
+  expect(screen.getByTestId('phd-stage-description-st-1')).toHaveTextContent('Revue bibliographique')
+  expect(screen.getByTestId('phd-stages-count')).toHaveTextContent('1 / 100')
+
+  // Create second stage
+  fireEvent.click(screen.getByTestId('phd-stage-add-toggle'))
+  fireEvent.change(screen.getByTestId('phd-stage-create-title'), { target: { value: 'Expérimentations' } })
+  fireEvent.click(screen.getByTestId('phd-stage-create-submit'))
+  expect(await screen.findByTestId('phd-stage-title-st-2')).toHaveTextContent('Expérimentations')
+
+  // Reorder: move st-2 up
+  fireEvent.click(screen.getByTestId('phd-stage-up-st-2'))
+  await waitFor(() => expect(calls('PUT /app/phd/phd-1/stages/reorder')).toHaveLength(1))
+  const items = Array.from(screen.getByTestId('phd-stages-list').children).map((el) => el.getAttribute('data-testid'))
+  expect(items).toEqual(['phd-stage-st-2', 'phd-stage-st-1'])
+
+  // Edit st-1: mark done (clears overdue badge)
+  fireEvent.click(screen.getByTestId('phd-stage-edit-st-1'))
+  fireEvent.change(screen.getByTestId('phd-stage-edit-title-st-1'), { target: { value: 'Chapitre 1 validé' } })
+  fireEvent.change(screen.getByTestId('phd-stage-edit-status-st-1'), { target: { value: 'done' } })
+  fireEvent.click(screen.getByTestId('phd-stage-edit-save-st-1'))
+  expect(await screen.findByTestId('phd-stage-title-st-1')).toHaveTextContent('Chapitre 1 validé')
+  expect(screen.getByTestId('phd-stage-status-st-1')).toHaveTextContent('Terminée')
+  expect(screen.queryByTestId('phd-stage-overdue-st-1')).not.toBeInTheDocument()
+
+  // Delete st-2 with confirmation
+  fireEvent.click(screen.getByTestId('phd-stage-delete-st-2'))
+  expect(await screen.findByTestId('phd-stage-delete-modal')).toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('phd-stage-delete-modal-submit'))
+  await waitFor(() => expect(screen.queryByTestId('phd-stage-st-2')).not.toBeInTheDocument())
+  expect(calls('DELETE /app/phd/phd-1/stages/st-2')).toHaveLength(1)
+
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+  unmount()
+
+  // Co-supervisor view is read-only for stages
+  const co = renderApp('/workspace/org-a/phd/phd-co')
+  expect(await screen.findByTestId('phd-stage-title-st-0')).toHaveTextContent('État de l’art')
+  expect(screen.queryByTestId('phd-stage-add-toggle')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('phd-stage-edit-st-0')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('phd-stage-delete-st-0')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('phd-stage-up-st-0')).not.toBeInTheDocument()
+  expectEveryElementHasTestId(co.container)
+  expectNoDuplicateTestIds(co.container)
 })

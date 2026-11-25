@@ -9,7 +9,7 @@ import { BackLink, FormError } from '../admin/period-ui'
 import { StudentShell } from '../app/StudentShell'
 import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
-import { useFormat } from '../i18n/time-zone'
+import { useFormat, useTimeZone } from '../i18n/time-zone'
 import { PageHeader } from '../layouts/PageHeader'
 import { Badge, StatusPill, type BadgeTone } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -20,12 +20,16 @@ import { SkeletonText } from '../ui/Skeleton'
 import { Textarea } from '../ui/Textarea'
 import { useToast } from '../ui/toast-context'
 import {
+  isPhdStageOverdue,
   myPhdCommentsQuery,
   myPhdRecordQuery,
   myPhdRecordsQuery,
+  myPhdStagesQuery,
   phdCommentError,
   phdError,
+  phdStageError,
   postMyPhdComment,
+  type PhdStageStatus,
   type PhdState,
 } from '../workspace/phd-api'
 
@@ -129,6 +133,69 @@ export function StudentPhdListPage() {
         </div>
       )}
     </StudentShell>
+  )
+}
+
+const STAGE_TONE: Record<PhdStageStatus, BadgeTone> = {
+  todo: 'neutral',
+  in_progress: 'accent',
+  done: 'success',
+}
+
+function StudentPhdStagesCard({ phdId }: { phdId: string }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const tz = useTimeZone()
+  const list = useQuery(myPhdStagesQuery(phdId))
+  const stages = list.data ?? []
+
+  return (
+    <Card testId="student-phd-stages-card" as="section">
+      <CardHeader testId="student-phd-stages-header" title={t('phd.stages.title')} className="mb-3" />
+
+      {list.isPending ? (
+        <SkeletonText testId="student-phd-stages-loading" lines={3} />
+      ) : list.isError ? (
+        <FormError testId="student-phd-stages-error" message={t(phdStageError(list.error).key)} />
+      ) : stages.length === 0 ? (
+        <p data-testid="student-phd-stages-empty" className="text-body-sm text-fg-muted">
+          {t('phd.stages.empty')}
+        </p>
+      ) : (
+        <ul data-testid="student-phd-stages-list" className="divide-y divide-divider">
+          {stages.map((s) => {
+            const overdue = isPhdStageOverdue(s, tz)
+            return (
+              <li key={s.id} data-testid={`student-phd-stage-${s.id}`} className="space-y-1 py-3 first:pt-0 last:pb-0">
+                <div data-testid={`student-phd-stage-head-${s.id}`} className="flex flex-wrap items-center gap-2">
+                  <span data-testid={`student-phd-stage-title-${s.id}`} dir="auto" className="font-medium text-fg">
+                    {s.title}
+                  </span>
+                  <StatusPill testId={`student-phd-stage-status-${s.id}`} tone={STAGE_TONE[s.status]}>
+                    {t(`phd.stages.status.${s.status}`)}
+                  </StatusPill>
+                  {overdue && (
+                    <Badge testId={`student-phd-stage-overdue-${s.id}`} tone="danger" shape="tag">
+                      {t('phd.stages.overdue')}
+                    </Badge>
+                  )}
+                </div>
+                {s.due_on && (
+                  <p data-testid={`student-phd-stage-due-${s.id}`} className="text-caption tabular-nums text-fg-muted">
+                    {t('phd.stages.dueOn', { date: fmt.date(s.due_on, 'medium') })}
+                  </p>
+                )}
+                {s.description_md && (
+                  <p data-testid={`student-phd-stage-description-${s.id}`} dir="auto" className="whitespace-pre-wrap text-body-sm text-fg-secondary">
+                    {s.description_md}
+                  </p>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </Card>
   )
 }
 
@@ -365,6 +432,8 @@ export function StudentPhdDetailPage() {
               </ul>
             )}
           </Card>
+
+          <StudentPhdStagesCard phdId={p.id} />
 
           <StudentPhdCommentsCard phdId={p.id} canComment={canComment} />
         </div>

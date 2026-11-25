@@ -274,3 +274,29 @@ test('phd.comment: fr and ar sentence, student and professor links', () => {
   expect(shownOf(x, { ...PROFESSOR, active_org_id: null }).target).toBeNull()
   expect(shownOf({ ...x, payload: { phd: '', phd_title: 'Thèse IA' } }, STUDENT).target).toBeNull()
 })
+
+// M13-T02b: the phd.stage bell notification (events: created, completed).
+test.each([
+  ['phd.stage', { phd: 'phd-1', phd_title: 'Thèse IA', stage: 'st-1', stage_title: 'État de l’art', event: 'created' }, 'flag', 'Nouvelle étape « État de l’art » dans Thèse IA', 'مرحلة جديدة «État de l’art» في Thèse IA'],
+  ['phd.stage', { phd: 'phd-1', phd_title: 'Thèse IA', stage: 'st-1', stage_title: 'État de l’art', event: 'completed' }, 'check', 'Étape « État de l’art » terminée dans Thèse IA', 'اكتملت المرحلة «État de l’art» في Thèse IA'],
+])('%s: fr and ar sentence, student and professor links', (kind, payload, icon, fr, ar) => {
+  const x: Notification = {
+    id: 'n-phd-stage',
+    kind,
+    class_id: null,
+    payload,
+    created_at: '2026-11-25T10:00:00Z',
+    read_at: null,
+  }
+  const shownStudent = shownOf(x, STUDENT)
+  expect(shownStudent.icon).toBe(icon)
+  expect(shownStudent.item).toBe('État de l’art')
+  expect(translate('fr', shownStudent.key, { phd: 'Thèse IA', item: shownStudent.item })).toBe(fr)
+  expect(translate('ar', shownStudent.key, { phd: 'Thèse IA', item: shownStudent.item })).toBe(ar)
+  expect(shownStudent.target).toEqual({ to: '/home/phd/$phdId', params: { phdId: 'phd-1' } })
+
+  const prof: Account = { ...PROFESSOR, active_org_id: 'org-a' }
+  expect(shownOf(x, prof).target).toEqual({ to: '/workspace/$orgId/phd/$phdId', params: { orgId: 'org-a', phdId: 'phd-1' } })
+  expect(shownOf(x, { ...PROFESSOR, active_org_id: null }).target).toBeNull()
+  expect(shownOf({ ...x, payload: { ...payload, phd: '' } }, STUDENT).target).toBeNull()
+})
