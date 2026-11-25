@@ -128,6 +128,11 @@ const (
 	// report version (M12-T05a). {project, project_title, report, rev,
 	// status}. Bell only: no email category.
 	ProjectReportFeedback = "project.report_feedback"
+
+	// PhdComment: a supervisor, co-supervisor, or PhD student posted a comment
+	// on a PhD record (M13-T01a). {phd, phd_title, comment, target_kind}. Bell
+	// only: no email category.
+	PhdComment = "phd.comment"
 )
 
 const (

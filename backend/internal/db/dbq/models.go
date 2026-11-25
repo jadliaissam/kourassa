@@ -1066,6 +1066,41 @@ type PasswordReset struct {
 	CreatedAt   time.Time
 }
 
+type PhdComment struct {
+	ID         uuid.UUID
+	OrgID      uuid.UUID
+	PhdID      uuid.UUID
+	AuthorID   uuid.UUID
+	TargetKind string
+	TargetID   *uuid.UUID
+	BodyMd     string
+	CreatedAt  time.Time
+}
+
+type PhdCosupervisor struct {
+	PhdID       uuid.UUID
+	OrgID       uuid.UUID
+	ProfessorID uuid.UUID
+	AddedAt     time.Time
+}
+
+type PhdRecord struct {
+	ID             uuid.UUID
+	OrgID          uuid.UUID
+	SupervisorID   uuid.UUID
+	StudentID      uuid.UUID
+	Title          string
+	AbstractMd     string
+	Laboratory     string
+	Specialty      string
+	EnrollmentYear int16
+	State          string
+	StartedOn      *time.Time
+	DefendedOn     *time.Time
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
 type ProfessorAiKey struct {
 	ID              uuid.UUID
 	OwnerID         uuid.UUID

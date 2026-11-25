@@ -1553,6 +1553,123 @@ func TestCrossTenant(t *testing.T) {
 				return 0, nil
 			},
 		},
+		{
+			Name: "phd_records",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				st, err := seedStudent(ctx, q, b, "phd-"+b.Org.ID.String()+"@test")
+				if err != nil {
+					return nil, err
+				}
+				return q.CreatePhdRecord(ctx, dbq.CreatePhdRecordParams{
+					ID: db.NewID(), OrgID: b.Org.ID, SupervisorID: b.Professor.ID, StudentID: st.ID,
+					Title: "Thesis", EnrollmentYear: 2025,
+				})
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				p := h.(dbq.PhdRecord)
+				_, err := dbq.New(tx).GetPhdRecordForProfessor(ctx, dbq.GetPhdRecordForProfessorParams{
+					ID: p.ID, OrgID: p.OrgID, ProfessorID: p.SupervisorID,
+				})
+				if errors.Is(err, pgx.ErrNoRows) {
+					return false, nil
+				}
+				return err == nil, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO phd_records (id, org_id, supervisor_id, student_id, title, enrollment_year) VALUES ($1, $2, $3, $4, 'x', 2025)`,
+					db.NewID(), b.Org.ID, b.Professor.ID, b.Professor.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE phd_records SET title = 'hijack' WHERE id = $1", h.(dbq.PhdRecord).ID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM phd_records WHERE id = $1", h.(dbq.PhdRecord).ID)
+				return tag.RowsAffected(), err
+			},
+		},
+		{
+			Name: "phd_cosupervisors",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				st, err := seedStudent(ctx, q, b, "phd-co-"+b.Org.ID.String()+"@test")
+				if err != nil {
+					return nil, err
+				}
+				rec, err := q.CreatePhdRecord(ctx, dbq.CreatePhdRecordParams{
+					ID: db.NewID(), OrgID: b.Org.ID, SupervisorID: b.Professor.ID, StudentID: st.ID,
+					Title: "Thesis Co", EnrollmentYear: 2025,
+				})
+				if err != nil {
+					return nil, err
+				}
+				co, err := q.CreateAccount(ctx, dbq.CreateAccountParams{
+					ID: db.NewID(), Kind: "professor", Email: "co-" + rec.ID.String() + "@test", DisplayName: "Co",
+				})
+				if err != nil {
+					return nil, err
+				}
+				if _, err := q.AddOrgMembership(ctx, dbq.AddOrgMembershipParams{OrgID: b.Org.ID, ProfessorID: co.ID}); err != nil {
+					return nil, err
+				}
+				return q.AddPhdCosupervisor(ctx, dbq.AddPhdCosupervisorParams{
+					PhdID: rec.ID, OrgID: b.Org.ID, ProfessorID: co.ID,
+				})
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				pc := h.(dbq.PhdCosupervisor)
+				return dbq.New(tx).IsPhdCosupervisor(ctx, dbq.IsPhdCosupervisorParams{
+					PhdID: pc.PhdID, OrgID: pc.OrgID, ProfessorID: pc.ProfessorID,
+				})
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO phd_cosupervisors (phd_id, org_id, professor_id) VALUES ($1, $2, $3)`,
+					db.NewID(), b.Org.ID, b.Professor.ID)
+				return err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				pc := h.(dbq.PhdCosupervisor)
+				tag, err := tx.Exec(ctx, "DELETE FROM phd_cosupervisors WHERE phd_id = $1 AND professor_id = $2", pc.PhdID, pc.ProfessorID)
+				return tag.RowsAffected(), err
+			},
+		},
+		{
+			Name: "phd_comments",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				st, err := seedStudent(ctx, q, b, "phd-cm-"+b.Org.ID.String()+"@test")
+				if err != nil {
+					return nil, err
+				}
+				rec, err := q.CreatePhdRecord(ctx, dbq.CreatePhdRecordParams{
+					ID: db.NewID(), OrgID: b.Org.ID, SupervisorID: b.Professor.ID, StudentID: st.ID,
+					Title: "Thesis Cm", EnrollmentYear: 2025,
+				})
+				if err != nil {
+					return nil, err
+				}
+				return q.CreatePhdComment(ctx, dbq.CreatePhdCommentParams{
+					ID: db.NewID(), OrgID: b.Org.ID, PhdID: rec.ID, AuthorID: b.Professor.ID, TargetKind: "record", BodyMd: "Note",
+				})
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				c := h.(dbq.PhdComment)
+				rows, err := dbq.New(tx).ListPhdComments(ctx, dbq.ListPhdCommentsParams{
+					PhdID: c.PhdID, OrgID: c.OrgID, Lim: 50,
+				})
+				return len(rows) > 0, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO phd_comments (id, org_id, phd_id, author_id, body_md) VALUES ($1, $2, $3, $4, 'x')`,
+					db.NewID(), b.Org.ID, db.NewID(), b.Professor.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				return 0, nil
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				return 0, nil
+			},
+		},
 	})
 }
 

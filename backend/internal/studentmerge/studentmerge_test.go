@@ -235,7 +235,7 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		// Moved (decision 3).
 		"class_members.account_id": moved, "files.owner_id": moved, "chat_messages.sender_id": moved,
 		"chat_messages.deleted_by": moved, "chat_reads.account_id": moved, "chat_reactions.account_id": moved, "chat_reports.reporter_id": moved, "chat_reports.author_id": moved,
-		"notifications.account_id": moved, "absence_alerts.account_id": moved, "feedback.account_id": moved, "project_reports.submitted_by": moved, "project_students.account_id": moved,
+		"notifications.account_id": moved, "absence_alerts.account_id": moved, "feedback.account_id": moved, "phd_comments.author_id": moved, "phd_records.student_id": moved, "project_reports.submitted_by": moved, "project_students.account_id": moved,
 		// Gone with the absorbed account.
 		"sessions.account_id": goesWithAccount, "student_profiles.account_id": goesWithAccount,
 		"institutional_email_codes.account_id": goesWithAccount, "identity_reviews.account_id": goesWithAccount,
@@ -260,7 +260,7 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		"lab_feedback.given_by": notStudent, "member_notes.updated_by": notStudent, "org_ai_budgets.updated_by": notStudent,
 		"org_ai_keys.created_by": notStudent, "org_memberships.professor_id": notStudent,
 		"participation_marks.created_by": notStudent, "password_resets.requested_by": notStudent,
-		"professor_ai_keys.owner_id": notStudent, "project_meetings.created_by": notStudent, "project_milestones.created_by": notStudent, "project_report_feedback.author_id": notStudent, "projects.supervisor_id": notStudent, "questions.owner_id": notStudent, "roster_imports.created_by": notStudent, "roster_invites.sent_by": notStudent, "student_reminders.sent_by": notStudent,
+		"professor_ai_keys.owner_id": notStudent, "phd_cosupervisors.professor_id": notStudent, "phd_records.supervisor_id": notStudent, "project_meetings.created_by": notStudent, "project_milestones.created_by": notStudent, "project_report_feedback.author_id": notStudent, "projects.supervisor_id": notStudent, "questions.owner_id": notStudent, "roster_imports.created_by": notStudent, "roster_invites.sent_by": notStudent, "student_reminders.sent_by": notStudent,
 		"rubrics.owner_id": notStudent, "sessions.impersonator_id": notStudent,
 		// History.
 		"audit_log.actor_id": history, "audit_log.target_id": history,

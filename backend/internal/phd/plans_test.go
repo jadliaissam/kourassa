@@ -1,0 +1,216 @@
+package phd_test
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/testdb"
+)
+
+type pa struct {
+	typ, val string
+	null     bool
+}
+
+var paramRe = regexp.MustCompile(`sqlc\.narg\((\w+)\)|sqlc\.arg\((\w+)\)|@(\w+)`)
+
+func realQuery(t *testing.T, name string) (string, []string) {
+	t.Helper()
+	b, err := os.ReadFile("../db/queries/phd.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body []string
+	in := false
+	for _, l := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(l, "-- name: ") {
+			if in {
+				break
+			}
+			in = strings.HasPrefix(l, "-- name: "+name+" ")
+			continue
+		}
+		if in && !strings.HasPrefix(strings.TrimSpace(l), "--") {
+			body = append(body, l)
+		}
+	}
+	if len(body) == 0 {
+		t.Fatalf("no query %s", name)
+	}
+	var names []string
+	idx := map[string]int{}
+	sql := paramRe.ReplaceAllStringFunc(strings.Join(body, "\n"), func(m string) string {
+		sub := paramRe.FindStringSubmatch(m)
+		n := sub[1] + sub[2] + sub[3]
+		if _, ok := idx[n]; !ok {
+			names = append(names, n)
+			idx[n] = len(names)
+		}
+		return "$" + strconv.Itoa(idx[n])
+	})
+	return strings.TrimSuffix(strings.TrimSpace(sql), ";"), names
+}
+
+func lit(p pa) string {
+	if p.null {
+		return "NULL::" + p.typ
+	}
+	return "'" + strings.ReplaceAll(p.val, "'", "''") + "'::" + p.typ
+}
+
+func u(id uuid.UUID) pa { return pa{typ: "uuid", val: id.String()} }
+
+func (f *fixture) explain(t *testing.T, scope db.Scope, mode, name string, args map[string]pa) string {
+	t.Helper()
+	ctx := context.Background()
+	sql, names := realQuery(t, name)
+	lits := make([]string, len(names))
+	for i, n := range names {
+		p, ok := args[n]
+		if !ok {
+			t.Fatalf("%s: missing arg %s", name, n)
+		}
+		lits[i] = lit(p)
+	}
+	stmt := "phd_q_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	var out strings.Builder
+	errRollback := fmt.Errorf("rollback")
+	err := db.InTx(ctx, f.api, scope, func(tx pgx.Tx) error {
+		for _, sx := range []string{"SET LOCAL plan_cache_mode = " + mode, "PREPARE " + stmt + " AS " + sql} {
+			if _, err := tx.Exec(ctx, sx); err != nil {
+				return fmt.Errorf("%s: %w", name, err)
+			}
+		}
+		call := "EXPLAIN (ANALYZE, TIMING OFF) EXECUTE " + stmt
+		if len(lits) > 0 {
+			call += "(" + strings.Join(lits, ", ") + ")"
+		}
+		rows, err := tx.Query(ctx, call)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var l string
+			if err := rows.Scan(&l); err != nil {
+				return err
+			}
+			out.WriteString(l + "\n")
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		return errRollback
+	})
+	if err != nil && err != errRollback {
+		t.Fatal(err)
+	}
+	return out.String()
+}
+
+func TestPhdQueryPlans(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+
+	stID, _ := f.student(t, f.world.A.Org.ID, "Target Student", "active", "T1")
+	coID, _ := f.professor(t, f.world.A.Org.ID, "Target Cosup", "active", "active")
+	target := f.createPhd(t, f.world.ProfA, stID, "Target PhD")
+	assertCode(t, f.do("POST", "/app/phd/"+target.ID.String()+"/cosupervisors", fmt.Sprintf(`{"professor_id":%q}`, coID), f.world.ProfA), 201, "")
+	assertCode(t, f.do("POST", "/app/phd/"+target.ID.String()+"/comments", `{"body_md":"Target comment"}`, f.world.ProfA), 201, "")
+
+	// Noise rows across orgs so Postgres prefers index scans.
+	if _, err := f.owner.Exec(ctx, `
+		WITH st AS (
+			INSERT INTO accounts (id, kind, org_id, email, display_name, status)
+			SELECT gen_random_uuid(), 'student', $1::uuid, 'noise-st-' || g || '@phd.test', 'Noise Student ' || g, 'active'
+			FROM generate_series(1, 1000) g
+			RETURNING id
+		),
+		pr AS (
+			INSERT INTO phd_records (id, org_id, supervisor_id, student_id, title, enrollment_year, created_at)
+			SELECT gen_random_uuid(), $1::uuid, $2::uuid, id, 'Noise PhD', 2025, now() - interval '1 day'
+			FROM st
+			RETURNING id
+		),
+		co AS (
+			INSERT INTO phd_cosupervisors (phd_id, org_id, professor_id)
+			SELECT id, $1::uuid, $3::uuid FROM pr
+		)
+		INSERT INTO phd_comments (id, org_id, phd_id, author_id, body_md)
+		SELECT gen_random_uuid(), $1::uuid, id, $2::uuid, 'noise' FROM pr`,
+		f.world.B.Org.ID, f.world.B.Professor.ID, coID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.Exec(ctx, "ANALYZE phd_records, phd_cosupervisors, phd_comments"); err != nil {
+		t.Fatal(err)
+	}
+
+	profScope := f.world.A.Scope()
+	profScope.ReadOnly = true
+	studScope := db.Scope{OrgID: f.world.A.Org.ID, AccountID: stID, Role: db.RoleStudent, ReadOnly: true}
+
+	cases := []struct {
+		name  string
+		scope db.Scope
+		args  map[string]pa
+	}{
+		{
+			name:  "GetPhdRecordForProfessor",
+			scope: profScope,
+			args:  map[string]pa{"id": u(target.ID), "org_id": u(f.world.A.Org.ID), "professor_id": u(f.world.A.Professor.ID)},
+		},
+		{
+			name:  "ListProfessorPhdRecords",
+			scope: profScope,
+			args: map[string]pa{
+				"org_id": u(f.world.A.Org.ID), "professor_id": u(f.world.A.Professor.ID),
+				"state": {typ: "text", null: true}, "before_id": {typ: "uuid", null: true},
+				"before_at": {typ: "timestamptz", null: true}, "lim": {typ: "int", val: "51"},
+			},
+		},
+		{
+			name:  "ListPhdCosupervisorsBatch",
+			scope: profScope,
+			args:  map[string]pa{"org_id": u(f.world.A.Org.ID), "phd_ids": {typ: "uuid[]", val: "{" + target.ID.String() + "}"}},
+		},
+		{
+			name:  "ListMyPhdRecords",
+			scope: studScope,
+			args: map[string]pa{
+				"org_id": u(f.world.A.Org.ID), "student_id": u(stID),
+				"before_id": {typ: "uuid", null: true}, "before_at": {typ: "timestamptz", null: true},
+				"lim": {typ: "int", val: "51"},
+			},
+		},
+		{
+			name:  "ListPhdComments",
+			scope: profScope,
+			args: map[string]pa{
+				"phd_id": u(target.ID), "org_id": u(f.world.A.Org.ID),
+				"before_id": {typ: "uuid", null: true}, "before_at": {typ: "timestamptz", null: true},
+				"lim": {typ: "int", val: "51"},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		for _, mode := range []string{"force_custom_plan", "force_generic_plan"} {
+			plan := f.explain(t, tc.scope, mode, tc.name, tc.args)
+			for _, tbl := range []string{"phd_records", "phd_cosupervisors", "phd_comments"} {
+				if strings.Contains(plan, "Seq Scan on "+tbl) {
+					t.Errorf("%s (%s) seq scan on %s:\n%s", tc.name, mode, tbl, plan)
+				}
+			}
+		}
+	}
+	_ = testdb.Tenant{}
+}
