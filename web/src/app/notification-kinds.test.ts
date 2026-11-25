@@ -174,3 +174,37 @@ test.each([
   expect(shownOf(x, { ...PROFESSOR, active_org_id: 'org-a' }).target).toBeNull()
   expect(shownOf({ ...x, payload: { ...payload, project: '' } }, STUDENT).target).toBeNull()
 })
+
+// M12-T03b: project meeting bell notifications lead the student to the project page.
+test.each([
+  [
+    'project.meeting_scheduled',
+    'calendar',
+    { project: 'p1', project_title: 'PFE Vision', meeting: 'mt1', meeting_title: 'Point hebdo', scheduled_at: '2026-12-01T10:00:00Z' },
+    'Nouvelle réunion « Point hebdo » dans PFE Vision',
+    'اجتماع جديد «Point hebdo» في PFE Vision',
+  ],
+  [
+    'project.meeting_updated',
+    'calendar',
+    { project: 'p1', project_title: 'PFE Vision', meeting: 'mt1', meeting_title: 'Point hebdo', scheduled_at: '2026-12-02T10:00:00Z', state: 'scheduled' },
+    'Réunion « Point hebdo » mise à jour dans PFE Vision',
+    'تم تحديث الاجتماع «Point hebdo» في PFE Vision',
+  ],
+])('%s: fr and ar sentence, project link for student, null for professor', (kind, icon, payload, fr, ar) => {
+  const x: Notification = {
+    id: 'n-mt',
+    kind,
+    class_id: null,
+    payload,
+    created_at: '2026-11-20T10:00:00Z',
+    read_at: null,
+  }
+  const shown = shownOf(x, STUDENT)
+  expect(shown.icon).toBe(icon)
+  expect(translate('fr', shown.key, { project: 'PFE Vision', item: shown.item })).toBe(fr)
+  expect(translate('ar', shown.key, { project: 'PFE Vision', item: shown.item })).toBe(ar)
+  expect(shown.target).toEqual({ to: '/home/projects/$projectId', params: { projectId: 'p1' } })
+  expect(shownOf(x, { ...PROFESSOR, active_org_id: 'org-a' }).target).toBeNull()
+  expect(shownOf({ ...x, payload: { ...payload, project: '' } }, STUDENT).target).toBeNull()
+})

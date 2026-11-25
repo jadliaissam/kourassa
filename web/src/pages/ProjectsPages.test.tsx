@@ -4,10 +4,13 @@ import { PROFESSOR, apiError, fakeApi, json, wallToInstant } from '../test/fakeA
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import type {
+  MeetingCreateInput,
+  MeetingPatchInput,
   MilestoneCreateInput,
   MilestonePatchInput,
   Project,
   ProjectCreateInput,
+  ProjectMeeting,
   ProjectMilestone,
   ProjectPatchInput,
   StudentOption,
@@ -44,12 +47,14 @@ function makeProject(over: Partial<Project> & Pick<Project, 'id' | 'title'>): Pr
   }
 }
 
-function projectsBackend(initial: Project[], opts?: { pageSize?: number; milestones?: ProjectMilestone[] }) {
+function projectsBackend(initial: Project[], opts?: { pageSize?: number; milestones?: ProjectMilestone[]; meetings?: ProjectMeeting[] }) {
   const projects = structuredClone(initial)
   const milestones = structuredClone(opts?.milestones ?? [])
+  const meetings = structuredClone(opts?.meetings ?? [])
   const pageSize = opts?.pageSize ?? 50
   let seq = 0
   let mSeq = 0
+  let mtSeq = 0
 
   const { calls } = fakeApi({
     account: PROF,
@@ -236,9 +241,64 @@ function projectsBackend(initial: Project[], opts?: { pageSize?: number; milesto
           })
         return new Response(null, { status: 204 })
       },
+      'GET /app/projects/*/meetings': (_init, url) => {
+        const id = url.pathname.split('/')[3]
+        return json(200, {
+          meetings: meetings
+            .filter((m) => m.project_id === id)
+            .sort((a, b) => b.scheduled_at.localeCompare(a.scheduled_at) || b.id.localeCompare(a.id)),
+        })
+      },
+      'POST /app/projects/*/meetings': (init, url) => {
+        const id = url.pathname.split('/')[3]!
+        const p = projects.find((x) => x.id === id)
+        if (!p) return apiError(404, 'not_found')
+        if (p.read_only) return apiError(409, 'project_archived')
+        const b = JSON.parse(String(init!.body)) as MeetingCreateInput
+        const item: ProjectMeeting = {
+          id: `mt-${++mtSeq}`,
+          org_id: 'org-a',
+          project_id: id,
+          title: b.title,
+          scheduled_at: wallToInstant(b.scheduled_at, 'Africa/Casablanca'),
+          location: b.location ?? '',
+          agenda_md: b.agenda_md ?? '',
+          minutes_md: '',
+          state: 'scheduled',
+          created_by: PROF.id,
+          created_at: '2026-11-20T10:00:00Z',
+          updated_at: '2026-11-20T10:00:00Z',
+        }
+        meetings.push(item)
+        return json(201, { meeting: item })
+      },
+      'PATCH /app/projects/*/meetings/*': (init, url) => {
+        const parts = url.pathname.split('/')
+        const id = parts[3]
+        const mid = parts[5]
+        const item = meetings.find((m) => m.id === mid && m.project_id === id)
+        if (!item) return apiError(404, 'not_found')
+        const b = JSON.parse(String(init!.body)) as MeetingPatchInput
+        if (b.title !== undefined) item.title = b.title
+        if (b.scheduled_at !== undefined) item.scheduled_at = wallToInstant(b.scheduled_at, 'Africa/Casablanca')
+        if (b.location !== undefined) item.location = b.location
+        if (b.agenda_md !== undefined) item.agenda_md = b.agenda_md
+        if (b.minutes_md !== undefined) item.minutes_md = b.minutes_md
+        if (b.state !== undefined) item.state = b.state
+        return json(200, { meeting: item })
+      },
+      'DELETE /app/projects/*/meetings/*': (_init, url) => {
+        const parts = url.pathname.split('/')
+        const id = parts[3]
+        const mid = parts[5]
+        const idx = meetings.findIndex((m) => m.id === mid && m.project_id === id)
+        if (idx === -1) return apiError(404, 'not_found')
+        meetings.splice(idx, 1)
+        return new Response(null, { status: 204 })
+      },
     },
   })
-  return { projects, milestones, calls }
+  return { projects, milestones, meetings, calls }
 }
 
 test('professor projects list: filters by state and kind, paginates with Afficher plus, and has unique testids', async () => {
@@ -401,4 +461,67 @@ test('professor project detail: create, edit, reorder, delete milestones and res
   expect(screen.queryByTestId('project-milestone-add-toggle')).not.toBeInTheDocument()
   expect(screen.queryByTestId('project-milestone-edit-m-1')).not.toBeInTheDocument()
   expect(screen.queryByTestId('project-milestone-delete-m-1')).not.toBeInTheDocument()
+})
+
+test('professor project detail: create, edit (agenda/minutes/state), delete meetings and respect read-only', async () => {
+  projectsBackend([makeProject({ id: 'p1', title: 'PFE IA', kind: 'pfe', state: 'active' })])
+  const { container } = renderApp('/workspace/org-a/projects/p1')
+
+  expect(await screen.findByTestId('project-meetings-empty')).toBeInTheDocument()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  // Create meeting 1
+  fireEvent.click(screen.getByTestId('project-meeting-add-toggle'))
+  fireEvent.change(screen.getByTestId('project-meeting-create-title'), { target: { value: 'Lancement PFE' } })
+  fireEvent.change(screen.getByTestId('project-meeting-create-scheduled'), { target: { value: '2026-11-26T10:00' } })
+  fireEvent.change(screen.getByTestId('project-meeting-create-location'), { target: { value: 'Salle B12' } })
+  fireEvent.change(screen.getByTestId('project-meeting-create-agenda'), { target: { value: 'Revue du sujet' } })
+  fireEvent.click(screen.getByTestId('project-meeting-create-submit'))
+
+  expect(await screen.findByTestId('project-meeting-title-mt-1')).toHaveTextContent('Lancement PFE')
+  expect(screen.getByTestId('project-meeting-state-mt-1')).toHaveTextContent('Planifiée')
+  expect(screen.getByTestId('project-meeting-scheduled-mt-1')).toBeInTheDocument()
+  expect(screen.getByTestId('project-meeting-location-mt-1')).toHaveTextContent('Salle B12')
+  expect(screen.getByTestId('project-meeting-agenda-mt-1')).toHaveTextContent('Revue du sujet')
+
+  // Create meeting 2 (later date -> ordered first by scheduled_at DESC)
+  fireEvent.click(screen.getByTestId('project-meeting-add-toggle'))
+  fireEvent.change(screen.getByTestId('project-meeting-create-title'), { target: { value: 'Point hebdo' } })
+  fireEvent.change(screen.getByTestId('project-meeting-create-scheduled'), { target: { value: '2026-12-03T14:30' } })
+  fireEvent.click(screen.getByTestId('project-meeting-create-submit'))
+
+  expect(await screen.findByTestId('project-meeting-title-mt-2')).toHaveTextContent('Point hebdo')
+  await waitFor(() => {
+    const items = screen.getByTestId('project-meetings-list').querySelectorAll('li')
+    expect(items[0]).toHaveAttribute('data-testid', 'project-meeting-mt-2')
+    expect(items[1]).toHaveAttribute('data-testid', 'project-meeting-mt-1')
+  })
+
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  // Edit mt-1: mark held, add minutes, update agenda
+  fireEvent.click(screen.getByTestId('project-meeting-edit-mt-1'))
+  fireEvent.change(screen.getByTestId('project-meeting-edit-state-mt-1'), { target: { value: 'held' } })
+  fireEvent.change(screen.getByTestId('project-meeting-edit-agenda-mt-1'), { target: { value: 'Revue validée' } })
+  fireEvent.change(screen.getByTestId('project-meeting-edit-minutes-mt-1'), { target: { value: 'Périmètre approuvé.' } })
+  fireEvent.click(screen.getByTestId('project-meeting-edit-save-mt-1'))
+
+  expect(await screen.findByTestId('project-meeting-state-mt-1')).toHaveTextContent('Tenue')
+  expect(screen.getByTestId('project-meeting-agenda-mt-1')).toHaveTextContent('Revue validée')
+  expect(screen.getByTestId('project-meeting-minutes-mt-1')).toHaveTextContent('Périmètre approuvé.')
+
+  // Delete mt-2 with confirm
+  fireEvent.click(screen.getByTestId('project-meeting-delete-mt-2'))
+  expect(await screen.findByTestId('project-meeting-delete-modal')).toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('project-meeting-delete-modal-submit'))
+  await waitFor(() => expect(screen.queryByTestId('project-meeting-mt-2')).not.toBeInTheDocument())
+
+  // Archive -> meeting mutations hidden
+  fireEvent.click(screen.getByTestId('project-archive'))
+  expect(await screen.findByTestId('project-readonly-banner')).toBeInTheDocument()
+  expect(screen.queryByTestId('project-meeting-add-toggle')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('project-meeting-edit-mt-1')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('project-meeting-delete-mt-1')).not.toBeInTheDocument()
 })

@@ -151,6 +151,16 @@ export function describe(n: Notification, account: Account): Shown {
         target: student && projectId ? { to: '/home/projects/$projectId', params: { projectId } } : null,
       }
     }
+    case 'project.meeting_scheduled':
+    case 'project.meeting_updated': {
+      const projectId = str(p.project)
+      return {
+        icon: 'calendar',
+        key: n.kind === 'project.meeting_scheduled' ? 'notifications.kind.projectMeetingScheduled' : 'notifications.kind.projectMeetingUpdated',
+        item: str(p.meeting_title),
+        target: student && projectId ? { to: '/home/projects/$projectId', params: { projectId } } : null,
+      }
+    }
     case 'chat.reported':
       // A student reported a message (M8-T04b): the class's "Signalements" in the Discussion tab. No body in the payload.
       return {
