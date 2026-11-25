@@ -1670,6 +1670,45 @@ func TestCrossTenant(t *testing.T) {
 				return 0, nil
 			},
 		},
+		{
+			Name: "phd_stages",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				st, err := seedStudent(ctx, q, b, "phd-st-"+b.Org.ID.String()+"@test")
+				if err != nil {
+					return nil, err
+				}
+				rec, err := q.CreatePhdRecord(ctx, dbq.CreatePhdRecordParams{
+					ID: db.NewID(), OrgID: b.Org.ID, SupervisorID: b.Professor.ID, StudentID: st.ID,
+					Title: "Thesis St", EnrollmentYear: 2025,
+				})
+				if err != nil {
+					return nil, err
+				}
+				return q.CreatePhdStage(ctx, dbq.CreatePhdStageParams{
+					ID: db.NewID(), OrgID: b.Org.ID, PhdID: rec.ID, Title: "S1", Position: 0, CreatedBy: b.Professor.ID,
+				})
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				s := h.(dbq.PhdStage)
+				rows, err := dbq.New(tx).ListPhdStages(ctx, dbq.ListPhdStagesParams{
+					PhdID: s.PhdID, OrgID: s.OrgID, Lim: 100,
+				})
+				return len(rows) > 0, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO phd_stages (id, org_id, phd_id, title, position, created_by) VALUES ($1, $2, $3, 'x', 0, $4)`,
+					db.NewID(), b.Org.ID, db.NewID(), b.Professor.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE phd_stages SET title = 'hijack' WHERE id = $1", h.(dbq.PhdStage).ID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM phd_stages WHERE id = $1", h.(dbq.PhdStage).ID)
+				return tag.RowsAffected(), err
+			},
+		},
 	})
 }
 

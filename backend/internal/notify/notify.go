@@ -133,6 +133,10 @@ const (
 	// on a PhD record (M13-T01a). {phd, phd_title, comment, target_kind}. Bell
 	// only: no email category.
 	PhdComment = "phd.comment"
+	// PhdStage: a PhD supervisor added or completed a thesis stage
+	// (M13-T02a). {phd, phd_title, stage, stage_title, event}. Bell only: no
+	// email category.
+	PhdStage = "phd.stage"
 )
 
 const (

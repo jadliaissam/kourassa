@@ -1101,6 +1101,21 @@ type PhdRecord struct {
 	UpdatedAt      time.Time
 }
 
+type PhdStage struct {
+	ID            uuid.UUID
+	OrgID         uuid.UUID
+	PhdID         uuid.UUID
+	Title         string
+	DescriptionMd string
+	Status        string
+	DueOn         *time.Time
+	Position      int32
+	CompletedAt   *time.Time
+	CreatedBy     uuid.UUID
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
 type ProfessorAiKey struct {
 	ID              uuid.UUID
 	OwnerID         uuid.UUID

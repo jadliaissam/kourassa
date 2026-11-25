@@ -36,6 +36,22 @@ func (q *Queries) AddPhdCosupervisor(ctx context.Context, arg AddPhdCosupervisor
 	return i, err
 }
 
+const closePhdStageGap = `-- name: ClosePhdStageGap :exec
+UPDATE phd_stages SET position = position - 1
+WHERE phd_id = $1 AND org_id = $2 AND position > $3
+`
+
+type ClosePhdStageGapParams struct {
+	PhdID    uuid.UUID
+	OrgID    uuid.UUID
+	Position int32
+}
+
+func (q *Queries) ClosePhdStageGap(ctx context.Context, arg ClosePhdStageGapParams) error {
+	_, err := q.db.Exec(ctx, closePhdStageGap, arg.PhdID, arg.OrgID, arg.Position)
+	return err
+}
+
 const countPhdCosupervisors = `-- name: CountPhdCosupervisors :one
 SELECT count(*)::integer FROM phd_cosupervisors
 WHERE phd_id = $1 AND org_id = $2
@@ -48,6 +64,23 @@ type CountPhdCosupervisorsParams struct {
 
 func (q *Queries) CountPhdCosupervisors(ctx context.Context, arg CountPhdCosupervisorsParams) (int32, error) {
 	row := q.db.QueryRow(ctx, countPhdCosupervisors, arg.PhdID, arg.OrgID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countPhdStages = `-- name: CountPhdStages :one
+SELECT count(*)::integer FROM phd_stages
+WHERE phd_id = $1 AND org_id = $2
+`
+
+type CountPhdStagesParams struct {
+	PhdID uuid.UUID
+	OrgID uuid.UUID
+}
+
+func (q *Queries) CountPhdStages(ctx context.Context, arg CountPhdStagesParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countPhdStages, arg.PhdID, arg.OrgID)
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -157,6 +190,52 @@ func (q *Queries) CreatePhdRecord(ctx context.Context, arg CreatePhdRecordParams
 	return i, err
 }
 
+const createPhdStage = `-- name: CreatePhdStage :one
+INSERT INTO phd_stages (id, org_id, phd_id, title, description_md, due_on, position, status, completed_at, created_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7, 'todo', NULL, $8)
+RETURNING id, org_id, phd_id, title, description_md, status, due_on, position, completed_at, created_by, created_at, updated_at
+`
+
+type CreatePhdStageParams struct {
+	ID            uuid.UUID
+	OrgID         uuid.UUID
+	PhdID         uuid.UUID
+	Title         string
+	DescriptionMd string
+	DueOn         *time.Time
+	Position      int32
+	CreatedBy     uuid.UUID
+}
+
+func (q *Queries) CreatePhdStage(ctx context.Context, arg CreatePhdStageParams) (PhdStage, error) {
+	row := q.db.QueryRow(ctx, createPhdStage,
+		arg.ID,
+		arg.OrgID,
+		arg.PhdID,
+		arg.Title,
+		arg.DescriptionMd,
+		arg.DueOn,
+		arg.Position,
+		arg.CreatedBy,
+	)
+	var i PhdStage
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.PhdID,
+		&i.Title,
+		&i.DescriptionMd,
+		&i.Status,
+		&i.DueOn,
+		&i.Position,
+		&i.CompletedAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const deletePhdRecord = `-- name: DeletePhdRecord :execrows
 DELETE FROM phd_records
 WHERE id = $1 AND org_id = $2 AND supervisor_id = $3
@@ -174,6 +253,25 @@ func (q *Queries) DeletePhdRecord(ctx context.Context, arg DeletePhdRecordParams
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const deletePhdStage = `-- name: DeletePhdStage :one
+DELETE FROM phd_stages
+WHERE id = $1 AND phd_id = $2 AND org_id = $3
+RETURNING position
+`
+
+type DeletePhdStageParams struct {
+	ID    uuid.UUID
+	PhdID uuid.UUID
+	OrgID uuid.UUID
+}
+
+func (q *Queries) DeletePhdStage(ctx context.Context, arg DeletePhdStageParams) (int32, error) {
+	row := q.db.QueryRow(ctx, deletePhdStage, arg.ID, arg.PhdID, arg.OrgID)
+	var position int32
+	err := row.Scan(&position)
+	return position, err
 }
 
 const getMyPhdRecord = `-- name: GetMyPhdRecord :one
@@ -595,6 +693,38 @@ func (q *Queries) GetPhdRecordForUpdate(ctx context.Context, arg GetPhdRecordFor
 	return i, err
 }
 
+const getPhdStageForUpdate = `-- name: GetPhdStageForUpdate :one
+SELECT id, org_id, phd_id, title, description_md, status, due_on, position, completed_at, created_by, created_at, updated_at FROM phd_stages
+WHERE id = $1 AND phd_id = $2 AND org_id = $3
+FOR NO KEY UPDATE
+`
+
+type GetPhdStageForUpdateParams struct {
+	ID    uuid.UUID
+	PhdID uuid.UUID
+	OrgID uuid.UUID
+}
+
+func (q *Queries) GetPhdStageForUpdate(ctx context.Context, arg GetPhdStageForUpdateParams) (PhdStage, error) {
+	row := q.db.QueryRow(ctx, getPhdStageForUpdate, arg.ID, arg.PhdID, arg.OrgID)
+	var i PhdStage
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.PhdID,
+		&i.Title,
+		&i.DescriptionMd,
+		&i.Status,
+		&i.DueOn,
+		&i.Position,
+		&i.CompletedAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const isPhdCosupervisor = `-- name: IsPhdCosupervisor :one
 SELECT EXISTS (
   SELECT 1 FROM phd_cosupervisors
@@ -882,6 +1012,54 @@ func (q *Queries) ListPhdCosupervisorsBatch(ctx context.Context, arg ListPhdCosu
 	return items, nil
 }
 
+const listPhdStages = `-- name: ListPhdStages :many
+SELECT id, org_id, phd_id, title, description_md, status, due_on, position, completed_at, created_by, created_at, updated_at
+FROM phd_stages
+WHERE phd_id = $1 AND org_id = $2
+ORDER BY position, id
+LIMIT $3
+`
+
+type ListPhdStagesParams struct {
+	PhdID uuid.UUID
+	OrgID uuid.UUID
+	Lim   int32
+}
+
+// Thesis stages (ordered by position, id; capped at 100 per PhD record).
+func (q *Queries) ListPhdStages(ctx context.Context, arg ListPhdStagesParams) ([]PhdStage, error) {
+	rows, err := q.db.Query(ctx, listPhdStages, arg.PhdID, arg.OrgID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PhdStage
+	for rows.Next() {
+		var i PhdStage
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrgID,
+			&i.PhdID,
+			&i.Title,
+			&i.DescriptionMd,
+			&i.Status,
+			&i.DueOn,
+			&i.Position,
+			&i.CompletedAt,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProfessorPhdRecords = `-- name: ListProfessorPhdRecords :many
 SELECT p.id, p.org_id, p.supervisor_id, p.student_id, p.title, p.abstract_md, p.laboratory, p.specialty, p.enrollment_year, p.state, p.started_on, p.defended_on, p.created_at, p.updated_at,
        sup.display_name AS supervisor_name,
@@ -1001,6 +1179,37 @@ func (q *Queries) ListProfessorPhdRecords(ctx context.Context, arg ListProfessor
 	return items, nil
 }
 
+const phdStageIDs = `-- name: PhdStageIDs :many
+SELECT id FROM phd_stages
+WHERE phd_id = $1 AND org_id = $2
+ORDER BY position, id
+`
+
+type PhdStageIDsParams struct {
+	PhdID uuid.UUID
+	OrgID uuid.UUID
+}
+
+func (q *Queries) PhdStageIDs(ctx context.Context, arg PhdStageIDsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, phdStageIDs, arg.PhdID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const removePhdCosupervisor = `-- name: RemovePhdCosupervisor :execrows
 DELETE FROM phd_cosupervisors
 WHERE phd_id = $1 AND org_id = $2 AND professor_id = $3
@@ -1014,6 +1223,26 @@ type RemovePhdCosupervisorParams struct {
 
 func (q *Queries) RemovePhdCosupervisor(ctx context.Context, arg RemovePhdCosupervisorParams) (int64, error) {
 	result, err := q.db.Exec(ctx, removePhdCosupervisor, arg.PhdID, arg.OrgID, arg.ProfessorID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const reorderPhdStages = `-- name: ReorderPhdStages :execrows
+UPDATE phd_stages s SET position = o.ord - 1, updated_at = now()
+FROM unnest($3::uuid[]) WITH ORDINALITY AS o (id, ord)
+WHERE s.id = o.id AND s.phd_id = $1 AND s.org_id = $2 AND s.position <> o.ord - 1
+`
+
+type ReorderPhdStagesParams struct {
+	PhdID uuid.UUID
+	OrgID uuid.UUID
+	Ids   []uuid.UUID
+}
+
+func (q *Queries) ReorderPhdStages(ctx context.Context, arg ReorderPhdStagesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, reorderPhdStages, arg.PhdID, arg.OrgID, arg.Ids)
 	if err != nil {
 		return 0, err
 	}
@@ -1196,6 +1425,58 @@ func (q *Queries) UpdatePhdRecord(ctx context.Context, arg UpdatePhdRecordParams
 		&i.State,
 		&i.StartedOn,
 		&i.DefendedOn,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const updatePhdStage = `-- name: UpdatePhdStage :one
+UPDATE phd_stages
+SET title = $1,
+    description_md = $2,
+    due_on = $3,
+    status = $4,
+    completed_at = $5,
+    updated_at = now()
+WHERE id = $6 AND phd_id = $7 AND org_id = $8
+RETURNING id, org_id, phd_id, title, description_md, status, due_on, position, completed_at, created_by, created_at, updated_at
+`
+
+type UpdatePhdStageParams struct {
+	Title         string
+	DescriptionMd string
+	DueOn         *time.Time
+	Status        string
+	CompletedAt   *time.Time
+	ID            uuid.UUID
+	PhdID         uuid.UUID
+	OrgID         uuid.UUID
+}
+
+func (q *Queries) UpdatePhdStage(ctx context.Context, arg UpdatePhdStageParams) (PhdStage, error) {
+	row := q.db.QueryRow(ctx, updatePhdStage,
+		arg.Title,
+		arg.DescriptionMd,
+		arg.DueOn,
+		arg.Status,
+		arg.CompletedAt,
+		arg.ID,
+		arg.PhdID,
+		arg.OrgID,
+	)
+	var i PhdStage
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.PhdID,
+		&i.Title,
+		&i.DescriptionMd,
+		&i.Status,
+		&i.DueOn,
+		&i.Position,
+		&i.CompletedAt,
+		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
