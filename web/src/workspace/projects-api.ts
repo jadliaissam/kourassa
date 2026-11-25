@@ -14,9 +14,46 @@ export type ProjectState = (typeof PROJECT_STATES)[number]
 export const MAX_PROJECT_STUDENTS = 6
 export const PROJECT_STUDENT_QUERY_MIN = 2
 export const MAX_PROJECT_MILESTONES = 100
+export const MAX_PROJECT_MEETINGS = 200
 
 export const MILESTONE_STATUSES = ['todo', 'in_progress', 'done'] as const
 export type MilestoneStatus = (typeof MILESTONE_STATUSES)[number]
+
+export const MEETING_STATES = ['scheduled', 'held', 'cancelled'] as const
+export type MeetingState = (typeof MEETING_STATES)[number]
+
+export interface ProjectMeeting {
+  id: string
+  org_id: string
+  project_id: string
+  title: string
+  scheduled_at: string
+  location: string
+  agenda_md: string
+  minutes_md: string
+  state: MeetingState
+  created_by: string
+  created_at: string
+  updated_at: string
+}
+
+export interface MeetingCreateInput {
+  title: string
+  scheduled_at: string
+  location?: string
+  agenda_md?: string
+}
+
+export interface MeetingPatchInput {
+  title?: string
+  scheduled_at?: string
+  location?: string
+  agenda_md?: string
+  minutes_md?: string
+  state?: MeetingState
+}
+
+export type MeetingField = 'title' | 'scheduled_at' | 'location' | 'agenda_md' | 'minutes_md' | 'state'
 
 export interface ProjectMilestone {
   id: string
@@ -124,6 +161,7 @@ export const projectKeys = {
   list: (filters: ProjectFilters = {}) => ['projects', 'list', filters.state ?? '', filters.kind ?? ''] as const,
   detail: (id: string) => ['projects', 'detail', id] as const,
   milestones: (id: string) => ['projects', 'milestones', id] as const,
+  meetings: (id: string) => ['projects', 'meetings', id] as const,
   students: (q: string) => ['projects', 'students', q] as const,
 }
 
@@ -132,6 +170,7 @@ export const myProjectKeys = {
   list: ['me', 'projects', 'list'] as const,
   detail: (id: string) => ['me', 'projects', 'detail', id] as const,
   milestones: (id: string) => ['me', 'projects', 'milestones', id] as const,
+  meetings: (id: string) => ['me', 'projects', 'meetings', id] as const,
 }
 
 function buildListQuery(filters: ProjectFilters, cursor: string): string {
@@ -330,4 +369,67 @@ export function milestoneError(err: unknown): { field: MilestoneField | null; ke
     if (f) return f
   }
   return { field: null, key: errorMessageKey(err, MILESTONE_GENERAL_ERRORS) }
+}
+
+export const projectMeetingsQuery = (id: string) =>
+  queryOptions({
+    queryKey: projectKeys.meetings(id),
+    queryFn: async ({ signal }) =>
+      (await api.get<{ meetings: ProjectMeeting[] }>(`/app/projects/${encodeURIComponent(id)}/meetings`, { signal })).meetings,
+  })
+
+export const myProjectMeetingsQuery = (id: string) =>
+  queryOptions({
+    queryKey: myProjectKeys.meetings(id),
+    queryFn: async ({ signal }) =>
+      (await api.get<{ meetings: ProjectMeeting[] }>(`/app/me/projects/${encodeURIComponent(id)}/meetings`, { signal })).meetings,
+  })
+
+export async function createProjectMeeting(qc: QueryClient, projectId: string, input: MeetingCreateInput): Promise<ProjectMeeting> {
+  const { meeting } = await api.post<{ meeting: ProjectMeeting }>(`/app/projects/${encodeURIComponent(projectId)}/meetings`, input)
+  await qc.invalidateQueries({ queryKey: projectKeys.meetings(projectId) })
+  return meeting
+}
+
+export async function updateProjectMeeting(
+  qc: QueryClient,
+  projectId: string,
+  meetingId: string,
+  input: MeetingPatchInput,
+): Promise<ProjectMeeting> {
+  const { meeting } = await request<{ meeting: ProjectMeeting }>(
+    'PATCH',
+    `/app/projects/${encodeURIComponent(projectId)}/meetings/${encodeURIComponent(meetingId)}`,
+    { body: input },
+  )
+  await qc.invalidateQueries({ queryKey: projectKeys.meetings(projectId) })
+  return meeting
+}
+
+export async function deleteProjectMeeting(qc: QueryClient, projectId: string, meetingId: string): Promise<void> {
+  await api.delete(`/app/projects/${encodeURIComponent(projectId)}/meetings/${encodeURIComponent(meetingId)}`)
+  await qc.invalidateQueries({ queryKey: projectKeys.meetings(projectId) })
+}
+
+const MEETING_FIELD_ERRORS: Record<string, { field: MeetingField; key: MessageKey }> = {
+  invalid_title: { field: 'title', key: 'projects.meetings.error.title' },
+  invalid_scheduled_at: { field: 'scheduled_at', key: 'projects.meetings.error.scheduledAt' },
+  invalid_location: { field: 'location', key: 'projects.meetings.error.location' },
+  invalid_agenda: { field: 'agenda_md', key: 'projects.meetings.error.agenda' },
+  invalid_minutes: { field: 'minutes_md', key: 'projects.meetings.error.minutes' },
+  invalid_state: { field: 'state', key: 'projects.meetings.error.state' },
+}
+
+const MEETING_GENERAL_ERRORS: Partial<Record<string, MessageKey>> = {
+  meeting_limit: 'projects.meetings.error.limit',
+  project_archived: 'projects.error.archived',
+  org_archived: 'projects.error.orgArchived',
+}
+
+export function meetingError(err: unknown): { field: MeetingField | null; key: MessageKey } {
+  if (isApiError(err)) {
+    const f = MEETING_FIELD_ERRORS[err.code]
+    if (f) return f
+  }
+  return { field: null, key: errorMessageKey(err, MEETING_GENERAL_ERRORS) }
 }

@@ -29,18 +29,24 @@ import { orgYearsQuery } from '../workspace/classes-api'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import {
   createProject,
+  createProjectMeeting,
   createProjectMilestone,
   deleteProject,
+  deleteProjectMeeting,
   deleteProjectMilestone,
   linkProjectStudent,
+  MAX_PROJECT_MEETINGS,
   MAX_PROJECT_MILESTONES,
   MAX_PROJECT_STUDENTS,
+  MEETING_STATES,
+  meetingError,
   MILESTONE_STATUSES,
   milestoneError,
   PROJECT_KINDS,
   PROJECT_STATES,
   PROJECT_STUDENT_QUERY_MIN,
   projectError,
+  projectMeetingsQuery,
   projectMilestonesQuery,
   projectQuery,
   projectsQuery,
@@ -48,12 +54,16 @@ import {
   searchProjectStudentsQuery,
   unlinkProjectStudent,
   updateProject,
+  updateProjectMeeting,
   updateProjectMilestone,
+  type MeetingField,
+  type MeetingState,
   type MilestoneField,
   type MilestoneStatus,
   type Project,
   type ProjectField,
   type ProjectKind,
+  type ProjectMeeting,
   type ProjectMilestone,
   type ProjectState,
 } from '../workspace/projects-api'
@@ -886,6 +896,415 @@ function ProjectMilestonesCard({ projectId, readOnly }: { projectId: string; rea
   )
 }
 
+const MEETING_TONE: Record<MeetingState, BadgeTone> = {
+  scheduled: 'accent',
+  held: 'success',
+  cancelled: 'neutral',
+}
+
+interface MeetingFormValues {
+  title: string
+  scheduled_at: string
+  location: string
+  agenda_md: string
+  minutes_md: string
+  state: MeetingState
+}
+
+function emptyMeetingForm(): MeetingFormValues {
+  return { title: '', scheduled_at: '', location: '', agenda_md: '', minutes_md: '', state: 'scheduled' }
+}
+
+function meetingFormFromItem(m: ProjectMeeting, tz: string | null): MeetingFormValues {
+  return {
+    title: m.title,
+    scheduled_at: tz ? wallClock(m.scheduled_at, tz) : '',
+    location: m.location,
+    agenda_md: m.agenda_md,
+    minutes_md: m.minutes_md,
+    state: m.state,
+  }
+}
+
+function ProjectMeetingsCard({ projectId, readOnly }: { projectId: string; readOnly: boolean }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const tz = useTimeZone()
+  const qc = useQueryClient()
+  const toast = useToast()
+
+  const list = useQuery(projectMeetingsQuery(projectId))
+  const [createOpen, setCreateOpen] = useState(false)
+  const [createForm, setCreateForm] = useState<MeetingFormValues>(emptyMeetingForm)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editForm, setEditForm] = useState<MeetingFormValues>(emptyMeetingForm)
+  const [deleting, setDeleting] = useState<ProjectMeeting | null>(null)
+
+  const create = useMutation({
+    mutationFn: (v: MeetingFormValues) =>
+      createProjectMeeting(qc, projectId, {
+        title: v.title,
+        scheduled_at: v.scheduled_at,
+        location: v.location,
+        agenda_md: v.agenda_md,
+      }),
+    onSuccess: () => {
+      toast.push({ kind: 'success', message: t('projects.meetings.created') })
+      setCreateForm(emptyMeetingForm())
+      setCreateOpen(false)
+    },
+  })
+
+  const saveEdit = useMutation({
+    mutationFn: ({ id, v }: { id: string; v: MeetingFormValues }) =>
+      updateProjectMeeting(qc, projectId, id, {
+        title: v.title,
+        scheduled_at: v.scheduled_at,
+        location: v.location,
+        agenda_md: v.agenda_md,
+        minutes_md: v.minutes_md,
+        state: v.state,
+      }),
+    onSuccess: () => {
+      toast.push({ kind: 'success', message: t('projects.meetings.saved') })
+      setEditingId(null)
+    },
+  })
+
+  const remove = useMutation({
+    mutationFn: (id: string) => deleteProjectMeeting(qc, projectId, id),
+    onSuccess: () => {
+      toast.push({ kind: 'success', message: t('projects.meetings.deleted') })
+      setDeleting(null)
+    },
+  })
+
+  const meetings = list.data ?? []
+  const atLimit = meetings.length >= MAX_PROJECT_MEETINGS
+  const stateOptions = MEETING_STATES.map((s) => ({ value: s, label: t(`projects.meetings.state.${s}`) }))
+  const createErr = create.isError ? meetingError(create.error) : null
+  const editErr = saveEdit.isError ? meetingError(saveEdit.error) : null
+  const zoneLabel = tz ?? 'UTC'
+
+  const errFor = (err: { field: MeetingField | null; key: Parameters<typeof t>[0] } | null, field: MeetingField) =>
+    err?.field === field ? t(err.key) : undefined
+
+  return (
+    <Card testId="project-meetings-card" as="section">
+      <CardHeader
+        testId="project-meetings-header"
+        title={t('projects.meetings.title')}
+        action={
+          <div data-testid="project-meetings-header-actions" className="flex items-center gap-2">
+            <Badge testId="project-meetings-count" tone="neutral">
+              {t('projects.meetings.count', { count: meetings.length, max: MAX_PROJECT_MEETINGS })}
+            </Badge>
+            {!readOnly && !atLimit && (
+              <Button
+                testId="project-meeting-add-toggle"
+                variant="secondary"
+                size="sm"
+                icon="plus"
+                onClick={() => {
+                  create.reset()
+                  setCreateOpen((o) => !o)
+                }}
+              >
+                {t('projects.meetings.add')}
+              </Button>
+            )}
+          </div>
+        }
+        className="mb-4"
+      />
+
+      {!readOnly && atLimit && (
+        <p data-testid="project-meetings-limit" className="mb-3 text-body-sm text-fg-muted">
+          {t('projects.meetings.limitReached')}
+        </p>
+      )}
+
+      {createOpen && !readOnly && (
+        <form
+          data-testid="project-meeting-create-form"
+          onSubmit={(e) => {
+            e.preventDefault()
+            create.mutate(createForm)
+          }}
+          className="mb-4 flex flex-col gap-3 rounded-xl border border-border bg-surface-muted p-4"
+        >
+          <div data-testid="project-meeting-create-fields" className="grid gap-3 sm:grid-cols-2">
+            <Input
+              testId="project-meeting-create-title"
+              label={t('projects.meetings.field.title')}
+              required
+              maxLength={200}
+              value={createForm.title}
+              error={errFor(createErr, 'title')}
+              onChange={(e) => setCreateForm({ ...createForm, title: e.target.value })}
+            />
+            <Input
+              testId="project-meeting-create-scheduled"
+              type="datetime-local"
+              dir="ltr"
+              required
+              label={t('projects.meetings.field.scheduledAt', { zone: zoneLabel })}
+              value={createForm.scheduled_at}
+              disabled={tz === null}
+              error={errFor(createErr, 'scheduled_at')}
+              onChange={(e) => setCreateForm({ ...createForm, scheduled_at: e.target.value })}
+            />
+            <div data-testid="project-meeting-create-location-wrap" className="sm:col-span-2">
+              <Input
+                testId="project-meeting-create-location"
+                label={t('projects.meetings.field.location')}
+                maxLength={200}
+                value={createForm.location}
+                error={errFor(createErr, 'location')}
+                onChange={(e) => setCreateForm({ ...createForm, location: e.target.value })}
+              />
+            </div>
+            <div data-testid="project-meeting-create-agenda-wrap" className="sm:col-span-2">
+              <Textarea
+                testId="project-meeting-create-agenda"
+                label={t('projects.meetings.field.agenda')}
+                rows={3}
+                maxLength={10000}
+                value={createForm.agenda_md}
+                error={errFor(createErr, 'agenda_md')}
+                onChange={(e) => setCreateForm({ ...createForm, agenda_md: e.target.value })}
+              />
+            </div>
+          </div>
+          {createErr && createErr.field === null && (
+            <FormError testId="project-meeting-create-error" message={t(createErr.key)} />
+          )}
+          <div data-testid="project-meeting-create-actions" className="flex justify-end gap-2">
+            <Button
+              testId="project-meeting-create-cancel"
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                create.reset()
+                setCreateOpen(false)
+              }}
+            >
+              {t('projects.meetings.cancel')}
+            </Button>
+            <Button testId="project-meeting-create-submit" type="submit" variant="primary" size="sm" loading={create.isPending}>
+              {t('projects.meetings.create')}
+            </Button>
+          </div>
+        </form>
+      )}
+
+      {list.isPending ? (
+        <SkeletonText testId="project-meetings-loading" lines={3} />
+      ) : list.isError ? (
+        <FormError testId="project-meetings-error" message={t(meetingError(list.error).key)} />
+      ) : meetings.length === 0 ? (
+        <div data-testid="project-meetings-empty" className="text-body-sm text-fg-muted">
+          <p data-testid="project-meetings-empty-title">{t('projects.meetings.empty')}</p>
+          <p data-testid="project-meetings-empty-hint" className="mt-1 text-caption">
+            {t('projects.meetings.emptyHint')}
+          </p>
+        </div>
+      ) : (
+        <ul data-testid="project-meetings-list" className="divide-y divide-divider">
+          {meetings.map((m) => {
+            const isEditing = editingId === m.id && !readOnly
+            return (
+              <li key={m.id} data-testid={`project-meeting-${m.id}`} className="py-3 first:pt-0 last:pb-0">
+                {isEditing ? (
+                  <form
+                    data-testid={`project-meeting-edit-form-${m.id}`}
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      saveEdit.mutate({ id: m.id, v: editForm })
+                    }}
+                    className="flex flex-col gap-3 rounded-xl border border-border bg-surface-muted p-4"
+                  >
+                    <div data-testid={`project-meeting-edit-fields-${m.id}`} className="grid gap-3 sm:grid-cols-2">
+                      <Input
+                        testId={`project-meeting-edit-title-${m.id}`}
+                        label={t('projects.meetings.field.title')}
+                        required
+                        maxLength={200}
+                        value={editForm.title}
+                        error={errFor(editErr, 'title')}
+                        onChange={(e) => setEditForm({ ...editForm, title: e.target.value })}
+                      />
+                      <Select
+                        testId={`project-meeting-edit-state-${m.id}`}
+                        label={t('projects.meetings.field.state')}
+                        value={editForm.state}
+                        options={stateOptions}
+                        error={errFor(editErr, 'state')}
+                        onChange={(e) => setEditForm({ ...editForm, state: e.target.value as MeetingState })}
+                      />
+                      <Input
+                        testId={`project-meeting-edit-scheduled-${m.id}`}
+                        type="datetime-local"
+                        dir="ltr"
+                        required
+                        label={t('projects.meetings.field.scheduledAt', { zone: zoneLabel })}
+                        value={editForm.scheduled_at}
+                        disabled={tz === null}
+                        error={errFor(editErr, 'scheduled_at')}
+                        onChange={(e) => setEditForm({ ...editForm, scheduled_at: e.target.value })}
+                      />
+                      <Input
+                        testId={`project-meeting-edit-location-${m.id}`}
+                        label={t('projects.meetings.field.location')}
+                        maxLength={200}
+                        value={editForm.location}
+                        error={errFor(editErr, 'location')}
+                        onChange={(e) => setEditForm({ ...editForm, location: e.target.value })}
+                      />
+                      <div data-testid={`project-meeting-edit-agenda-wrap-${m.id}`} className="sm:col-span-2">
+                        <Textarea
+                          testId={`project-meeting-edit-agenda-${m.id}`}
+                          label={t('projects.meetings.field.agenda')}
+                          rows={3}
+                          maxLength={10000}
+                          value={editForm.agenda_md}
+                          error={errFor(editErr, 'agenda_md')}
+                          onChange={(e) => setEditForm({ ...editForm, agenda_md: e.target.value })}
+                        />
+                      </div>
+                      <div data-testid={`project-meeting-edit-minutes-wrap-${m.id}`} className="sm:col-span-2">
+                        <Textarea
+                          testId={`project-meeting-edit-minutes-${m.id}`}
+                          label={t('projects.meetings.field.minutes')}
+                          rows={4}
+                          maxLength={20000}
+                          value={editForm.minutes_md}
+                          error={errFor(editErr, 'minutes_md')}
+                          onChange={(e) => setEditForm({ ...editForm, minutes_md: e.target.value })}
+                        />
+                      </div>
+                    </div>
+                    {editErr && editErr.field === null && (
+                      <FormError testId={`project-meeting-edit-error-${m.id}`} message={t(editErr.key)} />
+                    )}
+                    <div data-testid={`project-meeting-edit-actions-${m.id}`} className="flex justify-end gap-2">
+                      <Button
+                        testId={`project-meeting-edit-cancel-${m.id}`}
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          saveEdit.reset()
+                          setEditingId(null)
+                        }}
+                      >
+                        {t('projects.meetings.cancel')}
+                      </Button>
+                      <Button
+                        testId={`project-meeting-edit-save-${m.id}`}
+                        type="submit"
+                        variant="primary"
+                        size="sm"
+                        loading={saveEdit.isPending}
+                      >
+                        {t('projects.meetings.save')}
+                      </Button>
+                    </div>
+                  </form>
+                ) : (
+                  <div data-testid={`project-meeting-row-${m.id}`} className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                    <div data-testid={`project-meeting-info-${m.id}`} className="min-w-0 flex-1 space-y-1.5">
+                      <div data-testid={`project-meeting-head-${m.id}`} className="flex flex-wrap items-center gap-2">
+                        <span data-testid={`project-meeting-title-${m.id}`} dir="auto" className="font-medium text-fg">
+                          {m.title}
+                        </span>
+                        <StatusPill testId={`project-meeting-state-${m.id}`} tone={MEETING_TONE[m.state]}>
+                          {t(`projects.meetings.state.${m.state}`)}
+                        </StatusPill>
+                      </div>
+                      <div data-testid={`project-meeting-meta-${m.id}`} className="flex flex-wrap gap-x-4 gap-y-1 text-caption text-fg-muted">
+                        <span data-testid={`project-meeting-scheduled-${m.id}`} className="tabular-nums">
+                          {t('projects.meetings.scheduledAt', { date: fmt.dateTime(m.scheduled_at) })}
+                        </span>
+                        {m.location && (
+                          <span data-testid={`project-meeting-location-${m.id}`} dir="auto">
+                            {t('projects.meetings.location', { location: m.location })}
+                          </span>
+                        )}
+                      </div>
+                      {m.agenda_md && (
+                        <div data-testid={`project-meeting-agenda-wrap-${m.id}`} className="space-y-0.5 pt-1">
+                          <p data-testid={`project-meeting-agenda-label-${m.id}`} className="text-caption font-medium text-fg-muted">
+                            {t('projects.meetings.agendaLabel')}
+                          </p>
+                          <p data-testid={`project-meeting-agenda-${m.id}`} dir="auto" className="whitespace-pre-wrap text-body-sm text-fg-secondary">
+                            {m.agenda_md}
+                          </p>
+                        </div>
+                      )}
+                      {m.minutes_md && (
+                        <div data-testid={`project-meeting-minutes-wrap-${m.id}`} className="space-y-0.5 pt-1">
+                          <p data-testid={`project-meeting-minutes-label-${m.id}`} className="text-caption font-medium text-fg-muted">
+                            {t('projects.meetings.minutesLabel')}
+                          </p>
+                          <p data-testid={`project-meeting-minutes-${m.id}`} dir="auto" className="whitespace-pre-wrap text-body-sm text-fg-secondary">
+                            {m.minutes_md}
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                    {!readOnly && (
+                      <div data-testid={`project-meeting-actions-${m.id}`} className="flex shrink-0 flex-wrap items-center gap-1.5">
+                        <Button
+                          testId={`project-meeting-edit-${m.id}`}
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => {
+                            saveEdit.reset()
+                            setEditForm(meetingFormFromItem(m, tz))
+                            setEditingId(m.id)
+                          }}
+                        >
+                          {t('projects.meetings.edit')}
+                        </Button>
+                        <Button
+                          testId={`project-meeting-delete-${m.id}`}
+                          variant="danger"
+                          size="sm"
+                          onClick={() => {
+                            remove.reset()
+                            setDeleting(m)
+                          }}
+                        >
+                          {t('projects.meetings.delete')}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+
+      <ConfirmModal
+        testId="project-meeting-delete-modal"
+        open={deleting !== null}
+        title={t('projects.meetings.deleteConfirmTitle')}
+        body={t('projects.meetings.deleteConfirmBody')}
+        confirmLabel={t('projects.meetings.deleteConfirmSubmit')}
+        pending={remove.isPending}
+        error={remove.isError ? t(meetingError(remove.error).key) : undefined}
+        onConfirm={() => deleting && remove.mutate(deleting.id)}
+        onClose={() => {
+          remove.reset()
+          setDeleting(null)
+        }}
+      />
+    </Card>
+  )
+}
+
 export function ProjectPage() {
   const { t } = useI18n()
   const { orgId, projectId } = detailRoute.useParams()
@@ -1122,6 +1541,8 @@ export function ProjectPage() {
           </Card>
 
           <ProjectMilestonesCard projectId={p.id} readOnly={isReadOnly} />
+
+          <ProjectMeetingsCard projectId={p.id} readOnly={isReadOnly} />
 
           <Card testId="project-students-card" as="section">
             <CardHeader

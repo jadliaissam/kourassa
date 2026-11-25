@@ -18,13 +18,16 @@ import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
 import {
+  meetingError,
   MILESTONE_STATUSES,
   milestoneError,
+  myProjectMeetingsQuery,
   myProjectMilestonesQuery,
   myProjectQuery,
   myProjectsQuery,
   projectError,
   updateMyProjectMilestoneStatus,
+  type MeetingState,
   type MilestoneStatus,
   type ProjectKind,
   type ProjectMilestone,
@@ -49,6 +52,12 @@ const MILESTONE_TONE: Record<MilestoneStatus, BadgeTone> = {
   todo: 'neutral',
   in_progress: 'accent',
   done: 'success',
+}
+
+const MEETING_TONE: Record<MeetingState, BadgeTone> = {
+  scheduled: 'accent',
+  held: 'success',
+  cancelled: 'neutral',
 }
 
 function isMilestoneOverdue(m: ProjectMilestone): boolean {
@@ -141,6 +150,74 @@ function StudentMilestonesCard({ projectId, readOnly }: { projectId: string; rea
               </li>
             )
           })}
+        </ul>
+      )}
+    </Card>
+  )
+}
+
+function StudentMeetingsCard({ projectId }: { projectId: string }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const list = useQuery(myProjectMeetingsQuery(projectId))
+  const meetings = list.data ?? []
+
+  return (
+    <Card testId="student-project-meetings-card" as="section">
+      <CardHeader testId="student-project-meetings-header" title={t('projects.meetings.title')} className="mb-3" />
+
+      {list.isPending ? (
+        <SkeletonText testId="student-project-meetings-loading" lines={3} />
+      ) : list.isError ? (
+        <FormError testId="student-project-meetings-error" message={t(meetingError(list.error).key)} />
+      ) : meetings.length === 0 ? (
+        <p data-testid="student-project-meetings-empty" className="text-body-sm text-fg-muted">
+          {t('projects.meetings.empty')}
+        </p>
+      ) : (
+        <ul data-testid="student-project-meetings-list" className="divide-y divide-divider">
+          {meetings.map((m) => (
+            <li key={m.id} data-testid={`student-project-meeting-${m.id}`} className="space-y-1.5 py-3 first:pt-0 last:pb-0">
+              <div data-testid={`student-project-meeting-head-${m.id}`} className="flex flex-wrap items-center gap-2">
+                <span data-testid={`student-project-meeting-title-${m.id}`} dir="auto" className="font-medium text-fg">
+                  {m.title}
+                </span>
+                <StatusPill testId={`student-project-meeting-state-${m.id}`} tone={MEETING_TONE[m.state]}>
+                  {t(`projects.meetings.state.${m.state}`)}
+                </StatusPill>
+              </div>
+              <div data-testid={`student-project-meeting-meta-${m.id}`} className="flex flex-wrap gap-x-4 gap-y-1 text-caption text-fg-muted">
+                <span data-testid={`student-project-meeting-scheduled-${m.id}`} className="tabular-nums">
+                  {t('projects.meetings.scheduledAt', { date: fmt.dateTime(m.scheduled_at) })}
+                </span>
+                {m.location && (
+                  <span data-testid={`student-project-meeting-location-${m.id}`} dir="auto">
+                    {t('projects.meetings.location', { location: m.location })}
+                  </span>
+                )}
+              </div>
+              {m.agenda_md && (
+                <div data-testid={`student-project-meeting-agenda-wrap-${m.id}`} className="space-y-0.5 pt-1">
+                  <p data-testid={`student-project-meeting-agenda-label-${m.id}`} className="text-caption font-medium text-fg-muted">
+                    {t('projects.meetings.agendaLabel')}
+                  </p>
+                  <p data-testid={`student-project-meeting-agenda-${m.id}`} dir="auto" className="whitespace-pre-wrap text-body-sm text-fg-secondary">
+                    {m.agenda_md}
+                  </p>
+                </div>
+              )}
+              {m.minutes_md && (
+                <div data-testid={`student-project-meeting-minutes-wrap-${m.id}`} className="space-y-0.5 pt-1">
+                  <p data-testid={`student-project-meeting-minutes-label-${m.id}`} className="text-caption font-medium text-fg-muted">
+                    {t('projects.meetings.minutesLabel')}
+                  </p>
+                  <p data-testid={`student-project-meeting-minutes-${m.id}`} dir="auto" className="whitespace-pre-wrap text-body-sm text-fg-secondary">
+                    {m.minutes_md}
+                  </p>
+                </div>
+              )}
+            </li>
+          ))}
         </ul>
       )}
     </Card>
@@ -356,6 +433,8 @@ export function StudentProjectPage() {
           </Card>
 
           <StudentMilestonesCard projectId={p.id} readOnly={p.read_only} />
+
+          <StudentMeetingsCard projectId={p.id} />
 
           <Card testId="student-project-teammates-card" as="section">
             <CardHeader testId="student-project-teammates-header" title={t('projects.teammates.title')} className="mb-3" />

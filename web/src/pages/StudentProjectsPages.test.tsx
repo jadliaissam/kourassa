@@ -3,7 +3,7 @@ import type { Account } from '../auth/session'
 import { PROFESSOR, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
-import type { MilestoneStatus, Project, ProjectMilestone } from '../workspace/projects-api'
+import type { MilestoneStatus, Project, ProjectMeeting, ProjectMilestone } from '../workspace/projects-api'
 
 const STUDENT: Account = {
   ...PROFESSOR,
@@ -62,6 +62,7 @@ test('student projects list: shows linked projects, pagination, and navigates to
       },
       'GET /app/me/projects/p1': () => json(200, { project: P1 }),
       'GET /app/me/projects/p1/milestones': () => json(200, { milestones: [] }),
+      'GET /app/me/projects/p1/meetings': () => json(200, { meetings: [] }),
     },
   })
 
@@ -93,6 +94,7 @@ test('student project detail: shows read-only notice when read_only is true', as
     account: STUDENT,
     routes: {
       'GET /app/me/projects/p2': () => json(200, { project: P2 }),
+      'GET /app/me/projects/p2/meetings': () => json(200, { meetings: [] }),
       'GET /app/me/projects/p2/milestones': () =>
         json(200, {
           milestones: [
@@ -146,6 +148,7 @@ test('student project detail: lists milestones in order, formats due date, and t
     routes: {
       'GET /app/me/projects/p1': () => json(200, { project: P1 }),
       'GET /app/me/projects/p1/milestones': () => json(200, { milestones }),
+      'GET /app/me/projects/p1/meetings': () => json(200, { meetings: [] }),
       'PATCH /app/me/projects/p1/milestones/m1': (init) => {
         const { status } = JSON.parse(String(init!.body)) as { status: MilestoneStatus }
         milestones[0] = {
@@ -181,4 +184,59 @@ test('student projects list: empty state when no linked projects', async () => {
 
   renderApp('/home/projects')
   expect(await screen.findByTestId('student-projects-empty')).toHaveTextContent('Aucun projet')
+})
+
+test('student project detail: lists meetings with date/time, location, state, agenda, and minutes (read-only)', async () => {
+  const meetings: ProjectMeeting[] = [
+    {
+      id: 'mt2',
+      org_id: 'org-a',
+      project_id: 'p1',
+      title: 'Point avancement',
+      scheduled_at: '2026-12-03T14:30:00Z',
+      location: '',
+      agenda_md: 'Démo prototype',
+      minutes_md: '',
+      state: 'cancelled',
+      created_by: 'prof-1',
+      created_at: '2026-11-20T10:00:00Z',
+      updated_at: '2026-11-20T10:00:00Z',
+    },
+    {
+      id: 'mt1',
+      org_id: 'org-a',
+      project_id: 'p1',
+      title: 'Lancement PFE',
+      scheduled_at: '2026-11-26T10:00:00Z',
+      location: 'Salle B12',
+      agenda_md: 'Revue du sujet',
+      minutes_md: 'Périmètre approuvé.',
+      state: 'held',
+      created_by: 'prof-1',
+      created_at: '2026-11-18T10:00:00Z',
+      updated_at: '2026-11-26T12:00:00Z',
+    },
+  ]
+
+  fakeApi({
+    account: STUDENT,
+    routes: {
+      'GET /app/me/projects/p1': () => json(200, { project: P1 }),
+      'GET /app/me/projects/p1/milestones': () => json(200, { milestones: [] }),
+      'GET /app/me/projects/p1/meetings': () => json(200, { meetings }),
+    },
+  })
+
+  const { container } = renderApp('/home/projects/p1')
+  expect(await screen.findByTestId('student-project-meeting-title-mt1')).toHaveTextContent('Lancement PFE')
+  expect(screen.getByTestId('student-project-meeting-state-mt1')).toHaveTextContent('Tenue')
+  expect(screen.getByTestId('student-project-meeting-scheduled-mt1')).toBeInTheDocument()
+  expect(screen.getByTestId('student-project-meeting-location-mt1')).toHaveTextContent('Salle B12')
+  expect(screen.getByTestId('student-project-meeting-agenda-mt1')).toHaveTextContent('Revue du sujet')
+  expect(screen.getByTestId('student-project-meeting-minutes-mt1')).toHaveTextContent('Périmètre approuvé.')
+  expect(screen.getByTestId('student-project-meeting-state-mt2')).toHaveTextContent('Annulée')
+  expect(screen.queryByTestId('student-project-meeting-location-mt2')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('student-project-meeting-minutes-mt2')).not.toBeInTheDocument()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
 })
