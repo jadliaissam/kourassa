@@ -24,6 +24,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/audit"
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
+	"github.com/jadliaissam/kourassa/backend/internal/chat"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/files"
@@ -57,17 +58,24 @@ var States = []string{"active", "completed", "archived"}
 type Service struct {
 	pool  *pgxpool.Pool
 	files *files.Service
+	chat  *chat.Service
 	now   func() time.Time
 }
 
 // New returns a Service on pool, the request pool.
 func New(pool *pgxpool.Pool) *Service {
-	return &Service{pool: pool, now: time.Now}
+	return &Service{pool: pool, chat: chat.New(pool, chat.Config{}), now: time.Now}
 }
 
 // WithFiles configures the files service used by project report submissions and downloads.
 func (s *Service) WithFiles(fs *files.Service) *Service {
 	s.files = fs
+	return s
+}
+
+// WithChat configures the chat service used by project messaging.
+func (s *Service) WithChat(c *chat.Service) *Service {
+	s.chat = c
 	return s
 }
 
@@ -99,6 +107,8 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET /app/projects/{id}/reports", authz.Professor, s.run(authz.Read, s.listReports))
 	reg.Handle("POST /app/projects/{id}/reports/{rid}/feedback", authz.Professor, s.run(authz.Create, s.postReportFeedback))
 	reg.Handle("GET /app/projects/{id}/reports/files/{fileId}/download", authz.Professor, s.run(authz.Read, s.downloadReportFile))
+	reg.Handle("GET /app/projects/{id}/chat", authz.Professor, s.getProjectChat)
+	reg.Handle("POST /app/projects/{id}/chat/messages", authz.Professor, s.postProjectChatMessage)
 
 	reg.Handle("GET /app/me/projects", authz.Student, s.run(authz.Read, s.listMine))
 	reg.Handle("GET /app/me/projects/{id}", authz.Student, s.run(authz.Read, s.getMine))
@@ -108,6 +118,8 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET /app/me/projects/{id}/reports", authz.Student, s.run(authz.Read, s.listMyReports))
 	reg.Handle("POST /app/me/projects/{id}/reports", authz.Student, s.submitReport)
 	reg.Handle("GET /app/me/projects/{id}/reports/files/{fileId}/download", authz.Student, s.run(authz.Read, s.downloadMyReportFile))
+	reg.Handle("GET /app/me/projects/{id}/chat", authz.Student, s.getMyProjectChat)
+	reg.Handle("POST /app/me/projects/{id}/chat/messages", authz.Student, s.postMyProjectChatMessage)
 }
 
 // LinkedStudent is one student linked to a project. Email, InstitutionalID,
@@ -659,6 +671,13 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request, a auth.Actor, t
 		EndsOn:             endsOn,
 	})
 	if err != nil {
+		return err
+	}
+	if err := q.EnsureProjectChatChannel(ctx, dbq.EnsureProjectChatChannelParams{
+		ID:        db.NewID(),
+		OrgID:     orgID,
+		ProjectID: &p.ID,
+	}); err != nil {
 		return err
 	}
 	for _, sid := range studentIDs {

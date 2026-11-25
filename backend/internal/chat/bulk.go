@@ -196,7 +196,7 @@ func (s *Service) BulkDM(ctx context.Context, q *dbq.Queries, a auth.Actor, c db
 			return res, err
 		}
 		mid := nextID(ch.LastMessageID)
-		if _, err := q.InsertChatMessage(ctx, dbq.InsertChatMessageParams{ID: mid, OrgID: c.OrgID, ClassID: c.ID, ChannelID: ch.ID,
+		if _, err := q.InsertChatMessage(ctx, dbq.InsertChatMessageParams{ID: mid, OrgID: c.OrgID, ClassID: &c.ID, ChannelID: ch.ID,
 			SenderID: &a.AccountID, ClientID: bulkClientID(key, id), Body: body}); errors.Is(err, pgx.ErrNoRows) {
 			res.Already++
 			continue
@@ -207,7 +207,7 @@ func (s *Service) BulkDM(ctx context.Context, q *dbq.Queries, a auth.Actor, c db
 			return res, err
 		}
 		if _, err := q.AdvanceChatRead(ctx, dbq.AdvanceChatReadParams{ChannelID: ch.ID, AccountID: a.AccountID, OrgID: c.OrgID,
-			ClassID: c.ID, LastReadID: mid}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			ClassID: &c.ID, LastReadID: mid}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return res, err
 		}
 		// Last: the event.

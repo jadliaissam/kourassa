@@ -320,18 +320,18 @@ func (s *Service) report(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 		return httpx.Conflict("message_deleted", "this message was deleted")
 	}
 	rid := db.NewID()
-	at, err := q.InsertChatReport(ctx, dbq.InsertChatReportParams{ID: rid, OrgID: a.ActiveOrgID, ClassID: ch.ClassID, MessageID: m.ID, ReporterID: a.AccountID, AuthorID: m.SenderID, Kind: kind, Reason: reason})
+	at, err := q.InsertChatReport(ctx, dbq.InsertChatReportParams{ID: rid, OrgID: a.ActiveOrgID, ClassID: *ch.ClassID, MessageID: m.ID, ReporterID: a.AccountID, AuthorID: m.SenderID, Kind: kind, Reason: reason})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return httpx.Conflict("already_reported", "you already reported this message")
 	} else if err != nil {
 		return err
 	}
-	title, err := q.ChatClassTitle(ctx, dbq.ChatClassTitleParams{ID: ch.ClassID, OrgID: a.ActiveOrgID})
+	title, err := q.ChatClassTitle(ctx, dbq.ChatClassTitleParams{ID: *ch.ClassID, OrgID: a.ActiveOrgID})
 	if err != nil {
 		return err
 	}
-	to, err := notify.Account(ctx, q, a.ActiveOrgID, &ch.ClassID, ch.OwnerID, NotifyReported,
-		map[string]any{"class": ch.ClassID, "class_title": title, "channel": ch.ID, "message": m.ID, "report": rid}, a.AccountID)
+	to, err := notify.Account(ctx, q, a.ActiveOrgID, ch.ClassID, ch.OwnerID, NotifyReported,
+		map[string]any{"class": *ch.ClassID, "class_title": title, "channel": ch.ID, "message": m.ID, "report": rid}, a.AccountID)
 	if err != nil {
 		return err
 	}

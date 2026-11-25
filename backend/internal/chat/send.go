@@ -152,11 +152,21 @@ func (s *Service) writeTarget(ctx context.Context, q *dbq.Queries, a auth.Actor,
 	if err := q.ShareChatClass(ctx, dbq.ShareChatClassParams{ID: id, OrgID: a.ActiveOrgID}); err != nil {
 		return dbq.ChatWriteTargetRow{}, err
 	}
+	if err := q.ShareChatProject(ctx, dbq.ShareChatProjectParams{ID: id, OrgID: a.ActiveOrgID}); err != nil {
+		return dbq.ChatWriteTargetRow{}, err
+	}
 	ch, err := q.ChatWriteTarget(ctx, dbq.ChatWriteTargetParams{ID: id, OrgID: a.ActiveOrgID, AccountID: a.AccountID, Now: s.now()})
 	if err != nil {
 		return ch, noRows(err)
 	}
 	return ch, nil
+}
+
+// SendToChannel stores in as a message of channelID from a, returning the
+// stored message, whether it is newly created (false on client_id resend),
+// and any rate-limit retry wait duration.
+func (s *Service) SendToChannel(ctx context.Context, a auth.Actor, channelID uuid.UUID, in Input) (Message, bool, time.Duration, error) {
+	return s.send(ctx, a, channelID, in)
 }
 
 // send stores in as a message of channel id from a: (the message, whether
@@ -286,6 +296,16 @@ func (s *Service) store(ctx context.Context, q *dbq.Queries, a auth.Actor, id uu
 		return Message{}, false, max(wait, time.Second), nil
 	}
 	if reason := readOnly(ch.ClassArchivedAt, ch.OrgArchivedAt, ch.OwnerStatus); reason != "" {
+		if ch.Kind == KindProject {
+			switch reason {
+			case "class_archived":
+				return Message{}, false, 0, httpx.Conflict("project_archived", "this project is archived")
+			case "org_archived":
+				return Message{}, false, 0, httpx.Conflict("org_archived", "this organization is archived")
+			case "owner_inactive":
+				return Message{}, false, 0, httpx.Conflict("supervisor_inactive", "this project's supervisor is inactive")
+			}
+		}
 		return Message{}, false, 0, classes.ErrReadOnly(reason)
 	}
 	if !ch.Enabled {
@@ -389,6 +409,12 @@ func (s *Service) post(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	m, fresh, wait, err := s.send(r.Context(), a, id, in)
+	return SendHTTPStatus(w, m, fresh, wait, err)
+}
+
+// SendHTTPStatus writes the standard HTTP response for a channel send result
+// (201 on fresh, 200 on resend, 429 with Retry-After on rate limit).
+func SendHTTPStatus(w http.ResponseWriter, m Message, fresh bool, wait time.Duration, err error) error {
 	if wait > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
 		return httpx.TooManyRequests()

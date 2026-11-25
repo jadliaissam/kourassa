@@ -589,7 +589,7 @@ func TestCrossTenant(t *testing.T) {
 					return nil, err
 				}
 				id := db.NewID()
-				return id, q.EnsureClassChannel(ctx, dbq.EnsureClassChannelParams{ID: id, OrgID: b.Org.ID, ClassID: c.ID})
+				return id, q.EnsureClassChannel(ctx, dbq.EnsureClassChannelParams{ID: id, OrgID: b.Org.ID, ClassID: &c.ID})
 			},
 			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
 				var n int
@@ -618,11 +618,11 @@ func TestCrossTenant(t *testing.T) {
 					return nil, err
 				}
 				ch := db.NewID()
-				if err := q.EnsureClassChannel(ctx, dbq.EnsureClassChannelParams{ID: ch, OrgID: b.Org.ID, ClassID: c.ID}); err != nil {
+				if err := q.EnsureClassChannel(ctx, dbq.EnsureClassChannelParams{ID: ch, OrgID: b.Org.ID, ClassID: &c.ID}); err != nil {
 					return nil, err
 				}
 				id := db.NewID()
-				_, err = q.InsertChatMessage(ctx, dbq.InsertChatMessageParams{ID: id, OrgID: b.Org.ID, ClassID: c.ID, ChannelID: ch,
+				_, err = q.InsertChatMessage(ctx, dbq.InsertChatMessageParams{ID: id, OrgID: b.Org.ID, ClassID: &c.ID, ChannelID: ch,
 					SenderID: &b.Professor.ID, ClientID: "seed", Body: "Bonjour"})
 				return id, err
 			},
@@ -656,11 +656,11 @@ func TestCrossTenant(t *testing.T) {
 					return nil, err
 				}
 				ch := db.NewID()
-				if err := q.EnsureClassChannel(ctx, dbq.EnsureClassChannelParams{ID: ch, OrgID: b.Org.ID, ClassID: c.ID}); err != nil {
+				if err := q.EnsureClassChannel(ctx, dbq.EnsureClassChannelParams{ID: ch, OrgID: b.Org.ID, ClassID: &c.ID}); err != nil {
 					return nil, err
 				}
 				m := db.NewID()
-				if _, err := q.InsertChatMessage(ctx, dbq.InsertChatMessageParams{ID: m, OrgID: b.Org.ID, ClassID: c.ID, ChannelID: ch,
+				if _, err := q.InsertChatMessage(ctx, dbq.InsertChatMessageParams{ID: m, OrgID: b.Org.ID, ClassID: &c.ID, ChannelID: ch,
 					SenderID: &b.Professor.ID, ClientID: "seed", Body: "Bonjour"}); err != nil {
 					return nil, err
 				}
@@ -697,11 +697,11 @@ func TestCrossTenant(t *testing.T) {
 					return nil, err
 				}
 				ch := db.NewID()
-				if err := q.EnsureClassChannel(ctx, dbq.EnsureClassChannelParams{ID: ch, OrgID: b.Org.ID, ClassID: c.ID}); err != nil {
+				if err := q.EnsureClassChannel(ctx, dbq.EnsureClassChannelParams{ID: ch, OrgID: b.Org.ID, ClassID: &c.ID}); err != nil {
 					return nil, err
 				}
 				m := db.NewID()
-				if _, err := q.InsertChatMessage(ctx, dbq.InsertChatMessageParams{ID: m, OrgID: b.Org.ID, ClassID: c.ID, ChannelID: ch,
+				if _, err := q.InsertChatMessage(ctx, dbq.InsertChatMessageParams{ID: m, OrgID: b.Org.ID, ClassID: &c.ID, ChannelID: ch,
 					SenderID: &b.Professor.ID, ClientID: "seed", Body: "Bonjour"}); err != nil {
 					return nil, err
 				}
@@ -738,11 +738,11 @@ func TestCrossTenant(t *testing.T) {
 					return nil, err
 				}
 				ch := db.NewID()
-				if err := q.EnsureClassChannel(ctx, dbq.EnsureClassChannelParams{ID: ch, OrgID: b.Org.ID, ClassID: c.ID}); err != nil {
+				if err := q.EnsureClassChannel(ctx, dbq.EnsureClassChannelParams{ID: ch, OrgID: b.Org.ID, ClassID: &c.ID}); err != nil {
 					return nil, err
 				}
 				m := db.NewID()
-				if _, err := q.InsertChatMessage(ctx, dbq.InsertChatMessageParams{ID: m, OrgID: b.Org.ID, ClassID: c.ID, ChannelID: ch,
+				if _, err := q.InsertChatMessage(ctx, dbq.InsertChatMessageParams{ID: m, OrgID: b.Org.ID, ClassID: &c.ID, ChannelID: ch,
 					SenderID: &b.Professor.ID, ClientID: "seed", Body: "Bonjour"}); err != nil {
 					return nil, err
 				}
@@ -778,16 +778,16 @@ func TestCrossTenant(t *testing.T) {
 					return nil, err
 				}
 				ch := db.NewID()
-				if err := q.EnsureClassChannel(ctx, dbq.EnsureClassChannelParams{ID: ch, OrgID: b.Org.ID, ClassID: c.ID}); err != nil {
+				if err := q.EnsureClassChannel(ctx, dbq.EnsureClassChannelParams{ID: ch, OrgID: b.Org.ID, ClassID: &c.ID}); err != nil {
 					return nil, err
 				}
 				m := db.NewID()
-				if _, err := q.InsertChatMessage(ctx, dbq.InsertChatMessageParams{ID: m, OrgID: b.Org.ID, ClassID: c.ID, ChannelID: ch,
+				if _, err := q.InsertChatMessage(ctx, dbq.InsertChatMessageParams{ID: m, OrgID: b.Org.ID, ClassID: &c.ID, ChannelID: ch,
 					SenderID: &b.Professor.ID, ClientID: "seed", Body: "Bonjour"}); err != nil {
 					return nil, err
 				}
 				r := db.NewID()
-				if _, err := q.InsertChatMessage(ctx, dbq.InsertChatMessageParams{ID: r, OrgID: b.Org.ID, ClassID: c.ID, ChannelID: ch,
+				if _, err := q.InsertChatMessage(ctx, dbq.InsertChatMessageParams{ID: r, OrgID: b.Org.ID, ClassID: &c.ID, ChannelID: ch,
 					SenderID: &b.Professor.ID, ClientID: "seed-reply", Body: "Reponse", ReplyToID: &m}); err != nil {
 					return nil, err
 				}
@@ -824,15 +824,15 @@ func TestCrossTenant(t *testing.T) {
 					return nil, err
 				}
 				ch := db.NewID()
-				if err := q.EnsureClassChannel(ctx, dbq.EnsureClassChannelParams{ID: ch, OrgID: b.Org.ID, ClassID: c.ID}); err != nil {
+				if err := q.EnsureClassChannel(ctx, dbq.EnsureClassChannelParams{ID: ch, OrgID: b.Org.ID, ClassID: &c.ID}); err != nil {
 					return nil, err
 				}
 				m := db.NewID()
-				if _, err := q.InsertChatMessage(ctx, dbq.InsertChatMessageParams{ID: m, OrgID: b.Org.ID, ClassID: c.ID, ChannelID: ch,
+				if _, err := q.InsertChatMessage(ctx, dbq.InsertChatMessageParams{ID: m, OrgID: b.Org.ID, ClassID: &c.ID, ChannelID: ch,
 					SenderID: &b.Professor.ID, ClientID: "seed", Body: "Bonjour"}); err != nil {
 					return nil, err
 				}
-				_, err = q.AdvanceChatRead(ctx, dbq.AdvanceChatReadParams{ChannelID: ch, AccountID: b.Professor.ID, OrgID: b.Org.ID, ClassID: c.ID, LastReadID: m})
+				_, err = q.AdvanceChatRead(ctx, dbq.AdvanceChatReadParams{ChannelID: ch, AccountID: b.Professor.ID, OrgID: b.Org.ID, ClassID: &c.ID, LastReadID: m})
 				return ch, err
 			},
 			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {

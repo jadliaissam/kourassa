@@ -328,3 +328,22 @@ FROM project_report_feedback f
 JOIN accounts a ON a.id = f.author_id
 WHERE f.org_id = @org_id AND f.report_id = ANY(@report_ids::uuid[])
 ORDER BY f.report_id, f.created_at DESC, f.id DESC;
+
+-- Project messaging (M12-T06a).
+
+-- name: EnsureProjectChatChannel :exec
+INSERT INTO chat_channels (id, org_id, project_id, kind)
+VALUES (@id, @org_id, @project_id, 'project')
+ON CONFLICT (project_id) WHERE kind = 'project' DO NOTHING;
+
+-- name: GetProjectChatChannel :one
+SELECT ch.id, ch.last_message_id, r.last_read_id,
+       (SELECT count(*) FROM (
+          SELECT 1 FROM chat_messages um
+          WHERE um.channel_id = ch.id AND um.org_id = @org_id AND um.deleted_at IS NULL AND um.sender_id <> @account_id
+            AND um.id > coalesce(r.last_read_id, '00000000-0000-0000-0000-000000000000'::uuid)
+          LIMIT 100
+        ) x)::int AS unread
+FROM chat_channels ch
+LEFT JOIN chat_reads r ON r.channel_id = ch.id AND r.account_id = @account_id AND r.org_id = @org_id
+WHERE ch.project_id = @project_id AND ch.org_id = @org_id AND ch.kind = 'project';

@@ -39,6 +39,9 @@ const (
 	// KindDM is a DM channel's kind (M8-T02a): one student member and the
 	// class's owner.
 	KindDM = "dm"
+	// KindProject is a project channel's kind (M12-T06a): the project's
+	// supervisor and linked students.
+	KindProject = "project"
 	// SendWindow is the send limit's window (Config.SendRate per window).
 	SendWindow = 10 * time.Second
 	// DefaultSendRate is the send limit without a configuration.
@@ -199,10 +202,19 @@ func readOnly(classArchived, orgArchived *time.Time, ownerStatus string) string 
 func emit(ctx context.Context, q *dbq.Queries, ch dbq.ChatWriteTargetRow, typ string, payload any) error {
 	var topics []string
 	switch {
-	case ch.Kind == KindClass:
-		topics = []string{classes.ClassTopic(ch.ClassID)}
+	case ch.Kind == KindClass && ch.ClassID != nil:
+		topics = []string{classes.ClassTopic(*ch.ClassID)}
 	case ch.Kind == KindDM && ch.DmAccountID != nil:
 		topics = []string{realtime.UserTopic(ch.OwnerID), realtime.UserTopic(*ch.DmAccountID)}
+	case ch.Kind == KindProject && ch.ProjectID != nil:
+		ids, err := q.ProjectChatTopicsFor(ctx, dbq.ProjectChatTopicsForParams{ProjectID: *ch.ProjectID, OrgID: ch.OrgID})
+		if err != nil {
+			return err
+		}
+		topics = make([]string, 0, len(ids))
+		for _, id := range ids {
+			topics = append(topics, realtime.UserTopic(id))
+		}
 	default:
 		return fmt.Errorf("chat: no topic for a %q channel's %s", ch.Kind, typ)
 	}
@@ -373,7 +385,7 @@ func (s *Service) setSettings(w http.ResponseWriter, r *http.Request, a auth.Act
 		dmOn = *in.DMEnabled
 	}
 	if classOn {
-		if err := q.EnsureClassChannel(ctx, dbq.EnsureClassChannelParams{ID: db.NewID(), OrgID: c.OrgID, ClassID: c.ID}); err != nil {
+		if err := q.EnsureClassChannel(ctx, dbq.EnsureClassChannelParams{ID: db.NewID(), OrgID: c.OrgID, ClassID: &c.ID}); err != nil {
 			return err
 		}
 	}
@@ -510,6 +522,77 @@ func message(a auth.Actor, x dbq.GetChatMessageRow) Message {
 	return m
 }
 
+// ParseMessagesQuery parses ?before=&after=&limit= for a channel's message list.
+func ParseMessagesQuery(r *http.Request) (before, after *uuid.UUID, limit int, err error) {
+	qs := r.URL.Query()
+	limit = PageSize
+	if l := qs.Get("limit"); l != "" {
+		n, err := strconv.Atoi(l)
+		if err != nil || n < 1 || n > PageSize {
+			return nil, nil, 0, httpx.BadRequest("bad_limit", "limit must be between 1 and 50")
+		}
+		limit = n
+	}
+	cursor := func(name string) (*uuid.UUID, error) {
+		v := qs.Get(name)
+		if v == "" {
+			return nil, nil
+		}
+		u, err := uuid.Parse(v)
+		if err != nil {
+			return nil, httpx.BadRequest("bad_cursor", "invalid cursor")
+		}
+		return &u, nil
+	}
+	before, err = cursor("before")
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	after, err = cursor("after")
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	if before != nil && after != nil {
+		return nil, nil, 0, httpx.BadRequest("bad_cursor", "before or after, not both")
+	}
+	return before, after, limit, nil
+}
+
+// ListMessages returns one keyset-paginated page of messages for channelID
+// along with whether more rows exist beyond limit.
+func ListMessages(ctx context.Context, q *dbq.Queries, a auth.Actor, channelID uuid.UUID, before, after *uuid.UUID, limit int) ([]Message, bool, error) {
+	var rows []dbq.GetChatMessageRow
+	if after != nil {
+		xs, err := q.ChatMessagesAfter(ctx, dbq.ChatMessagesAfterParams{ChannelID: channelID, OrgID: a.ActiveOrgID, After: *after, Lim: int32(limit + 1)})
+		if err != nil {
+			return nil, false, err
+		}
+		for _, x := range xs {
+			rows = append(rows, dbq.GetChatMessageRow(x))
+		}
+	} else {
+		xs, err := q.ChatMessagesBefore(ctx, dbq.ChatMessagesBeforeParams{ChannelID: channelID, OrgID: a.ActiveOrgID, Before: before, Lim: int32(limit + 1)})
+		if err != nil {
+			return nil, false, err
+		}
+		for _, x := range xs {
+			rows = append(rows, dbq.GetChatMessageRow(x))
+		}
+	}
+	more := len(rows) > limit
+	if more {
+		rows = rows[:limit]
+	}
+	out := make([]Message, 0, len(rows))
+	for _, x := range rows {
+		out = append(out, message(a, x))
+	}
+	if err := attachReactions(ctx, q, a, out); err != nil {
+		return nil, false, err
+	}
+	return out, more, nil
+}
+
 // messages answers GET /app/chat/channels/{id}/messages?before=|after=&limit=:
 // {messages, more}. Keyset on the message id: before (or neither: the
 // newest) returns the page newest first; after returns the page oldest
@@ -523,65 +606,12 @@ func (s *Service) messages(w http.ResponseWriter, r *http.Request, a auth.Actor,
 	if err != nil {
 		return err
 	}
-	qs := r.URL.Query()
-	lim := PageSize
-	if l := qs.Get("limit"); l != "" {
-		n, err := strconv.Atoi(l)
-		if err != nil || n < 1 || n > PageSize {
-			return httpx.BadRequest("bad_limit", "limit must be between 1 and 50")
-		}
-		lim = n
-	}
-	cursor := func(name string) (*uuid.UUID, error) {
-		v := qs.Get(name)
-		if v == "" {
-			return nil, nil
-		}
-		u, err := uuid.Parse(v)
-		if err != nil {
-			return nil, httpx.BadRequest("bad_cursor", "invalid cursor")
-		}
-		return &u, nil
-	}
-	before, err := cursor("before")
+	before, after, lim, err := ParseMessagesQuery(r)
 	if err != nil {
 		return err
 	}
-	after, err := cursor("after")
+	out, more, err := ListMessages(r.Context(), q, a, ch.ID, before, after, lim)
 	if err != nil {
-		return err
-	}
-	if before != nil && after != nil {
-		return httpx.BadRequest("bad_cursor", "before or after, not both")
-	}
-	ctx := r.Context()
-	var rows []dbq.GetChatMessageRow
-	if after != nil {
-		xs, err := q.ChatMessagesAfter(ctx, dbq.ChatMessagesAfterParams{ChannelID: ch.ID, OrgID: a.ActiveOrgID, After: *after, Lim: int32(lim + 1)})
-		if err != nil {
-			return err
-		}
-		for _, x := range xs {
-			rows = append(rows, dbq.GetChatMessageRow(x))
-		}
-	} else {
-		xs, err := q.ChatMessagesBefore(ctx, dbq.ChatMessagesBeforeParams{ChannelID: ch.ID, OrgID: a.ActiveOrgID, Before: before, Lim: int32(lim + 1)})
-		if err != nil {
-			return err
-		}
-		for _, x := range xs {
-			rows = append(rows, dbq.GetChatMessageRow(x))
-		}
-	}
-	more := len(rows) > lim
-	if more {
-		rows = rows[:lim]
-	}
-	out := make([]Message, 0, len(rows))
-	for _, x := range rows {
-		out = append(out, message(a, x))
-	}
-	if err := attachReactions(ctx, q, a, out); err != nil {
 		return err
 	}
 	return httpx.JSON(w, http.StatusOK, map[string]any{"messages": out, "more": more})
@@ -651,7 +681,13 @@ func (s *Service) tombstone(ctx context.Context, q *dbq.Queries, a auth.Actor, c
 		// moves to the "former" account then (M8-T06a). A live message
 		// of another than the owner is a member's (only members and the
 		// owner write); a member id is always there.
-		meta := map[string]any{"class": ch.ClassID, "channel": ch.ID}
+		meta := map[string]any{"channel": ch.ID}
+		if ch.ClassID != nil {
+			meta["class"] = *ch.ClassID
+		}
+		if ch.ProjectID != nil {
+			meta["project"] = *ch.ProjectID
+		}
 		if m.SenderMemberID != nil {
 			meta["member"] = *m.SenderMemberID
 		}
