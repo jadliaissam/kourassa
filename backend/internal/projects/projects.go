@@ -97,6 +97,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("PATCH /app/projects/{id}/meetings/{mid}", authz.Professor, s.run(authz.Update, s.patchMeeting))
 	reg.Handle("DELETE /app/projects/{id}/meetings/{mid}", authz.Professor, s.run(authz.Delete, s.deleteMeeting))
 	reg.Handle("GET /app/projects/{id}/reports", authz.Professor, s.run(authz.Read, s.listReports))
+	reg.Handle("POST /app/projects/{id}/reports/{rid}/feedback", authz.Professor, s.run(authz.Create, s.postReportFeedback))
 	reg.Handle("GET /app/projects/{id}/reports/files/{fileId}/download", authz.Professor, s.run(authz.Read, s.downloadReportFile))
 
 	reg.Handle("GET /app/me/projects", authz.Student, s.run(authz.Read, s.listMine))

@@ -194,3 +194,36 @@ Audit (org set, IDs/codes/field names only):
 ### Tests
 - `internal/projects/reports_test.go`: MinIO presigned upload/download, version increments & concurrency, 1–5 files, cap 50, IDOR/colleague/org/impersonation/archived/inactive-supervisor refusals, bell notifications & realtime events, audit assertions, project delete cascade.
 - `internal/projects/plans_test.go`, `internal/db/rls_test.go`, `internal/files/cleanup_test.go`, `internal/attendance/m10_data_test.go`, `internal/studentmerge/studentmerge_test.go`, `internal/server/server_test.go`.
+
+## Report feedback (M12-T05a)
+
+Code: `backend/internal/projects/feedback.go`, migration `00143_project_report_feedback.sql`, queries `internal/db/queries/projects.sql`.
+
+### Data
+- `project_report_feedback(id, org_id, project_id, report_id, author_id, status, comment_md, created_at)`:
+  - Org-scoped with **org RLS** (`app_enable_org_rls`), composite FK `(report_id, project_id, org_id)` to `project_reports (id, project_id, org_id)` `ON DELETE CASCADE`, `author_id` `uuid NOT NULL REFERENCES accounts (id)` (`NO ACTION`).
+  - `status`: `'approved' | 'needs_revision' | 'commented'`.
+  - `comment_md`: Markdown up to 10,000 characters (CRLF/CR normalized to LF, trimmed, no control characters other than `\n` and `\t`; defaults to `""`). Required (non-empty) when `status = 'commented'` (`400 invalid_comment`).
+  - Indexes `(report_id, created_at DESC, id DESC)` and `(project_id, created_at DESC)`.
+  - Immutable entries: `kourassa_app` has `SELECT, INSERT` only.
+- Bounded to at most 50 feedback entries per report version (`409 feedback_limit`).
+
+### Access and notifications
+- **Professor route** (`authz.Professor`): owner-only (`supervisor_id = a.AccountID`) in `a.ActiveOrgID`; colleague, switched active org, or other org gets `404`. `rid` must belong to `project_id` and `org_id` (`404` otherwise). Posting feedback is refused when `read_only` (`409 project_archived`, `409 org_archived`).
+- **Impersonation:** `POST` refused (`403 read_only_impersonation`).
+- **Bell notifications (`internal/notify`):** posting feedback (`project.report_feedback`) notifies active linked students (`{project, project_title, report, rev, status}` — bell + `notification.created` realtime push on `user:{id}`, never emailed).
+
+### API
+| Route | Access | Behaviour |
+|---|---|---|
+| `POST /app/projects/{id}/reports/{rid}/feedback` | Professor | Body `{status, comment_md?}`. Validates `status`, `comment_md` (required if `status = 'commented'`), cap 50 per report version (`409 feedback_limit`). Returns `201 {feedback}`. |
+| `GET /app/projects/{id}/reports` | Professor | Includes `feedback: []ReportFeedback` (newest first, with `id`, `status`, `comment_md`, `author_name`, `created_at`), batch-loaded. |
+| `GET /app/me/projects/{id}/reports` | Student | Includes `feedback: []ReportFeedback` (newest first), batch-loaded. |
+
+Errors: `400 invalid_status`, `invalid_comment`; `409 feedback_limit`, `project_archived`, `org_archived`.
+
+Audit (org set, IDs/codes/field names only):
+- `project.report_feedback` (`{report, rev, feedback, status}`)
+
+### Tests
+- `internal/projects/feedback_test.go`, `internal/projects/plans_test.go`, `internal/db/rls_test.go`, `internal/attendance/m10_data_test.go`, `internal/studentmerge/studentmerge_test.go`, `internal/server/server_test.go`.

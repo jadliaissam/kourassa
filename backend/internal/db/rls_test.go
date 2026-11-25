@@ -1515,6 +1515,44 @@ func TestCrossTenant(t *testing.T) {
 				return 0, nil
 			},
 		},
+		{
+			Name: "project_report_feedback",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				p, err := q.CreateProject(ctx, dbq.CreateProjectParams{
+					ID: db.NewID(), OrgID: b.Org.ID, SupervisorID: b.Professor.ID, Title: "Report Feedback Proj", Kind: "pfe",
+				})
+				if err != nil {
+					return nil, err
+				}
+				rep, err := q.CreateProjectReport(ctx, dbq.CreateProjectReportParams{
+					ID: db.NewID(), OrgID: b.Org.ID, ProjectID: p.ID, Rev: 1, NoteMd: "v1", SubmittedBy: b.Professor.ID,
+				})
+				if err != nil {
+					return nil, err
+				}
+				return q.CreateProjectReportFeedback(ctx, dbq.CreateProjectReportFeedbackParams{
+					ID: db.NewID(), OrgID: b.Org.ID, ProjectID: p.ID, ReportID: rep.ID, AuthorID: b.Professor.ID, Status: "commented", CommentMd: "Looks good",
+				})
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				fb := h.(dbq.ProjectReportFeedback)
+				rows, err := dbq.New(tx).ListProjectReportFeedbackBatch(ctx, dbq.ListProjectReportFeedbackBatchParams{
+					OrgID: fb.OrgID, ReportIds: []uuid.UUID{fb.ReportID},
+				})
+				return len(rows) > 0, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO project_report_feedback (id, org_id, project_id, report_id, author_id, status, comment_md) VALUES ($1, $2, $3, $4, $5, 'commented', 'x')`,
+					db.NewID(), b.Org.ID, db.NewID(), db.NewID(), b.Professor.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				return 0, nil
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				return 0, nil
+			},
+		},
 	})
 }
 

@@ -1140,6 +1140,17 @@ type ProjectReport struct {
 	CreatedAt   time.Time
 }
 
+type ProjectReportFeedback struct {
+	ID        uuid.UUID
+	OrgID     uuid.UUID
+	ProjectID uuid.UUID
+	ReportID  uuid.UUID
+	AuthorID  uuid.UUID
+	Status    string
+	CommentMd string
+	CreatedAt time.Time
+}
+
 type ProjectReportFile struct {
 	ReportID  uuid.UUID
 	FileID    uuid.UUID
