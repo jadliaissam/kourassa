@@ -18,6 +18,7 @@ type Target =
   | { to: '/home/grades'; hash: string }
   | { to: '/home/classes/$classId'; params: { classId: string }; hash?: string }
   | { to: '/home/classes/$classId/labs/$labId'; params: { classId: string; labId: string } }
+  | { to: '/home/projects/$projectId'; params: { projectId: string } }
   | { to: '/workspace/$orgId/classes/$classId'; params: { orgId: string; classId: string }; search?: { tab: 'discussion'; chat: 'reports' } }
   | { to: '/workspace/$orgId/classes/$classId/students/$memberId'; params: { orgId: string; classId: string; memberId: string } }
 
@@ -140,6 +141,16 @@ export function describe(n: Notification, account: Account): Shown {
     case 'student.reminder':
       // A reminder from the class's professor (UX4-T05s; bell only, never emailed): the student's class page. Ids and the class title only, no text.
       return { icon: 'bell', key: 'notifications.kind.studentReminder', item: '', target: classPage }
+    case 'project.milestone_created':
+    case 'project.milestone_due': {
+      const projectId = str(p.project)
+      return {
+        icon: n.kind === 'project.milestone_created' ? 'flag' : 'clock',
+        key: n.kind === 'project.milestone_created' ? 'notifications.kind.projectMilestoneCreated' : 'notifications.kind.projectMilestoneDue',
+        item: str(p.milestone_title),
+        target: student && projectId ? { to: '/home/projects/$projectId', params: { projectId } } : null,
+      }
+    }
     case 'chat.reported':
       // A student reported a message (M8-T04b): the class's "Signalements" in the Discussion tab. No body in the payload.
       return {

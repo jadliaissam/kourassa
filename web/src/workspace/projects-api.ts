@@ -13,6 +13,40 @@ export type ProjectState = (typeof PROJECT_STATES)[number]
 
 export const MAX_PROJECT_STUDENTS = 6
 export const PROJECT_STUDENT_QUERY_MIN = 2
+export const MAX_PROJECT_MILESTONES = 100
+
+export const MILESTONE_STATUSES = ['todo', 'in_progress', 'done'] as const
+export type MilestoneStatus = (typeof MILESTONE_STATUSES)[number]
+
+export interface ProjectMilestone {
+  id: string
+  org_id: string
+  project_id: string
+  title: string
+  description_md: string
+  due_at: string | null
+  position: number
+  status: MilestoneStatus
+  completed_at: string | null
+  created_by: string
+  created_at: string
+  updated_at: string
+}
+
+export interface MilestoneCreateInput {
+  title: string
+  description_md?: string
+  due_at?: string | null
+}
+
+export interface MilestonePatchInput {
+  title?: string
+  description_md?: string
+  due_at?: string | null
+  status?: MilestoneStatus
+}
+
+export type MilestoneField = 'title' | 'description_md' | 'due_at' | 'status'
 
 export interface LinkedStudent {
   account_id: string
@@ -89,6 +123,7 @@ export const projectKeys = {
   all: ['projects'] as const,
   list: (filters: ProjectFilters = {}) => ['projects', 'list', filters.state ?? '', filters.kind ?? ''] as const,
   detail: (id: string) => ['projects', 'detail', id] as const,
+  milestones: (id: string) => ['projects', 'milestones', id] as const,
   students: (q: string) => ['projects', 'students', q] as const,
 }
 
@@ -96,6 +131,7 @@ export const myProjectKeys = {
   all: ['me', 'projects'] as const,
   list: ['me', 'projects', 'list'] as const,
   detail: (id: string) => ['me', 'projects', 'detail', id] as const,
+  milestones: (id: string) => ['me', 'projects', 'milestones', id] as const,
 }
 
 function buildListQuery(filters: ProjectFilters, cursor: string): string {
@@ -203,4 +239,95 @@ export function projectError(err: unknown): { field: ProjectField | null; key: M
     if (f) return f
   }
   return { field: null, key: errorMessageKey(err, GENERAL_ERRORS) }
+}
+
+export const projectMilestonesQuery = (id: string) =>
+  queryOptions({
+    queryKey: projectKeys.milestones(id),
+    queryFn: async ({ signal }) =>
+      (await api.get<{ milestones: ProjectMilestone[] }>(`/app/projects/${encodeURIComponent(id)}/milestones`, { signal })).milestones,
+  })
+
+export const myProjectMilestonesQuery = (id: string) =>
+  queryOptions({
+    queryKey: myProjectKeys.milestones(id),
+    queryFn: async ({ signal }) =>
+      (await api.get<{ milestones: ProjectMilestone[] }>(`/app/me/projects/${encodeURIComponent(id)}/milestones`, { signal })).milestones,
+  })
+
+export async function createProjectMilestone(qc: QueryClient, projectId: string, input: MilestoneCreateInput): Promise<ProjectMilestone> {
+  const { milestone } = await api.post<{ milestone: ProjectMilestone }>(`/app/projects/${encodeURIComponent(projectId)}/milestones`, input)
+  await qc.invalidateQueries({ queryKey: projectKeys.milestones(projectId) })
+  return milestone
+}
+
+export async function updateProjectMilestone(
+  qc: QueryClient,
+  projectId: string,
+  milestoneId: string,
+  input: MilestonePatchInput,
+): Promise<ProjectMilestone> {
+  const { milestone } = await request<{ milestone: ProjectMilestone }>(
+    'PATCH',
+    `/app/projects/${encodeURIComponent(projectId)}/milestones/${encodeURIComponent(milestoneId)}`,
+    { body: input },
+  )
+  await qc.invalidateQueries({ queryKey: projectKeys.milestones(projectId) })
+  return milestone
+}
+
+export async function reorderProjectMilestones(qc: QueryClient, projectId: string, ids: string[]): Promise<ProjectMilestone[]> {
+  const { milestones } = await request<{ milestones: ProjectMilestone[] }>(
+    'PUT',
+    `/app/projects/${encodeURIComponent(projectId)}/milestones/reorder`,
+    { body: { ids } },
+  )
+  qc.setQueryData(projectKeys.milestones(projectId), milestones)
+  return milestones
+}
+
+export async function deleteProjectMilestone(qc: QueryClient, projectId: string, milestoneId: string): Promise<void> {
+  await api.delete(`/app/projects/${encodeURIComponent(projectId)}/milestones/${encodeURIComponent(milestoneId)}`)
+  await qc.invalidateQueries({ queryKey: projectKeys.milestones(projectId) })
+}
+
+export async function updateMyProjectMilestoneStatus(
+  qc: QueryClient,
+  projectId: string,
+  milestoneId: string,
+  status: MilestoneStatus,
+): Promise<ProjectMilestone> {
+  const { milestone } = await request<{ milestone: ProjectMilestone }>(
+    'PATCH',
+    `/app/me/projects/${encodeURIComponent(projectId)}/milestones/${encodeURIComponent(milestoneId)}`,
+    { body: { status } },
+  )
+  qc.setQueryData<ProjectMilestone[]>(myProjectKeys.milestones(projectId), (prev) =>
+    prev ? prev.map((m) => (m.id === milestone.id ? milestone : m)) : prev,
+  )
+  await qc.invalidateQueries({ queryKey: myProjectKeys.milestones(projectId) })
+  return milestone
+}
+
+const MILESTONE_FIELD_ERRORS: Record<string, { field: MilestoneField; key: MessageKey }> = {
+  invalid_title: { field: 'title', key: 'projects.milestones.error.title' },
+  invalid_description: { field: 'description_md', key: 'projects.milestones.error.description' },
+  invalid_due_at: { field: 'due_at', key: 'projects.milestones.error.dueAt' },
+  invalid_status: { field: 'status', key: 'projects.milestones.error.status' },
+}
+
+const MILESTONE_GENERAL_ERRORS: Partial<Record<string, MessageKey>> = {
+  invalid_order: 'projects.milestones.error.order',
+  milestone_limit: 'projects.milestones.error.limit',
+  project_archived: 'projects.error.archived',
+  org_archived: 'projects.error.orgArchived',
+  supervisor_inactive: 'projects.milestones.error.supervisorInactive',
+}
+
+export function milestoneError(err: unknown): { field: MilestoneField | null; key: MessageKey } {
+  if (isApiError(err)) {
+    const f = MILESTONE_FIELD_ERRORS[err.code]
+    if (f) return f
+  }
+  return { field: null, key: errorMessageKey(err, MILESTONE_GENERAL_ERRORS) }
 }
