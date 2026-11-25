@@ -2,6 +2,7 @@
 // docs/specs/projects.md). Professor CRUD + student links, and student reads.
 import { infiniteQueryOptions, queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api, isApiError, request } from '../api/client'
+import { uploadFile, type FileView, type UploadProgress } from '../api/files'
 import { errorMessageKey } from '../api/messages'
 import type { MessageKey } from '../i18n/messages'
 
@@ -15,6 +16,9 @@ export const MAX_PROJECT_STUDENTS = 6
 export const PROJECT_STUDENT_QUERY_MIN = 2
 export const MAX_PROJECT_MILESTONES = 100
 export const MAX_PROJECT_MEETINGS = 200
+export const MAX_PROJECT_REPORTS = 50
+export const MAX_PROJECT_REPORT_FILES = 5
+export const MAX_PROJECT_REPORT_NOTE = 10000
 
 export const MILESTONE_STATUSES = ['todo', 'in_progress', 'done'] as const
 export type MilestoneStatus = (typeof MILESTONE_STATUSES)[number]
@@ -162,6 +166,7 @@ export const projectKeys = {
   detail: (id: string) => ['projects', 'detail', id] as const,
   milestones: (id: string) => ['projects', 'milestones', id] as const,
   meetings: (id: string) => ['projects', 'meetings', id] as const,
+  reports: (id: string) => ['projects', 'reports', id] as const,
   students: (q: string) => ['projects', 'students', q] as const,
 }
 
@@ -171,6 +176,7 @@ export const myProjectKeys = {
   detail: (id: string) => ['me', 'projects', 'detail', id] as const,
   milestones: (id: string) => ['me', 'projects', 'milestones', id] as const,
   meetings: (id: string) => ['me', 'projects', 'meetings', id] as const,
+  reports: (id: string) => ['me', 'projects', 'reports', id] as const,
 }
 
 function buildListQuery(filters: ProjectFilters, cursor: string): string {
@@ -432,4 +438,87 @@ export function meetingError(err: unknown): { field: MeetingField | null; key: M
     if (f) return f
   }
   return { field: null, key: errorMessageKey(err, MEETING_GENERAL_ERRORS) }
+}
+
+export interface ProjectReportFile {
+  id: string
+  name: string
+  mime: string
+  size: number
+}
+
+export interface ProjectReport {
+  id: string
+  project_id: string
+  rev: number
+  note_md: string
+  submitted_by: string
+  submitted_by_name: string
+  files: ProjectReportFile[]
+  created_at: string
+}
+
+export interface ReportSubmitInput {
+  note_md?: string
+  file_ids: string[]
+}
+
+export type ReportField = 'note_md' | 'file_ids'
+
+export const projectReportsQuery = (id: string) =>
+  queryOptions({
+    queryKey: projectKeys.reports(id),
+    queryFn: async ({ signal }) =>
+      (await api.get<{ reports: ProjectReport[] }>(`/app/projects/${encodeURIComponent(id)}/reports`, { signal })).reports,
+  })
+
+export const myProjectReportsQuery = (id: string) =>
+  queryOptions({
+    queryKey: myProjectKeys.reports(id),
+    queryFn: async ({ signal }) =>
+      (await api.get<{ reports: ProjectReport[] }>(`/app/me/projects/${encodeURIComponent(id)}/reports`, { signal })).reports,
+  })
+
+export const uploadProjectReportFile = (file: File, signal?: AbortSignal, onProgress?: UploadProgress): Promise<FileView> =>
+  uploadFile({ purpose: 'project_report', file }, signal, onProgress)
+
+export async function submitProjectReport(qc: QueryClient, projectId: string, input: ReportSubmitInput): Promise<ProjectReport> {
+  const { report } = await api.post<{ report: ProjectReport }>(`/app/me/projects/${encodeURIComponent(projectId)}/reports`, input)
+  await qc.invalidateQueries({ queryKey: myProjectKeys.reports(projectId) })
+  return report
+}
+
+export const projectReportFileUrl = (projectId: string, fileId: string): string =>
+  `/app/projects/${encodeURIComponent(projectId)}/reports/files/${encodeURIComponent(fileId)}/download`
+
+export const myProjectReportFileUrl = (projectId: string, fileId: string): string =>
+  `/app/me/projects/${encodeURIComponent(projectId)}/reports/files/${encodeURIComponent(fileId)}/download`
+
+const REPORT_FIELD_ERRORS: Record<string, { field: ReportField; key: MessageKey }> = {
+  invalid_note: { field: 'note_md', key: 'projects.reports.error.note' },
+  invalid_files: { field: 'file_ids', key: 'projects.reports.error.files' },
+  invalid_file_id: { field: 'file_ids', key: 'projects.reports.error.fileId' },
+}
+
+const REPORT_GENERAL_ERRORS: Partial<Record<string, MessageKey>> = {
+  report_limit: 'projects.reports.error.limit',
+  project_archived: 'projects.error.archived',
+  org_archived: 'projects.error.orgArchived',
+  supervisor_inactive: 'projects.milestones.error.supervisorInactive',
+  upload_missing: 'files.error.upload_missing',
+  upload_mismatch: 'files.error.upload_mismatch',
+  file_too_large: 'files.error.file_too_large',
+  files_not_configured: 'files.error.files_not_configured',
+  invalid_name: 'files.error.invalid_name',
+  invalid_size: 'files.error.invalid_size',
+  type_not_allowed: 'files.error.type_not_allowed',
+  upload_refused: 'files.error.upload_refused',
+}
+
+export function reportError(err: unknown): { field: ReportField | null; key: MessageKey } {
+  if (isApiError(err)) {
+    const f = REPORT_FIELD_ERRORS[err.code]
+    if (f) return f
+  }
+  return { field: null, key: errorMessageKey(err, REPORT_GENERAL_ERRORS) }
 }

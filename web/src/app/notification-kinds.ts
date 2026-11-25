@@ -21,6 +21,7 @@ type Target =
   | { to: '/home/projects/$projectId'; params: { projectId: string } }
   | { to: '/workspace/$orgId/classes/$classId'; params: { orgId: string; classId: string }; search?: { tab: 'discussion'; chat: 'reports' } }
   | { to: '/workspace/$orgId/classes/$classId/students/$memberId'; params: { orgId: string; classId: string; memberId: string } }
+  | { to: '/workspace/$orgId/projects/$projectId'; params: { orgId: string; projectId: string } }
 
 export interface Shown {
   icon: IconName
@@ -159,6 +160,19 @@ export function describe(n: Notification, account: Account): Shown {
         key: n.kind === 'project.meeting_scheduled' ? 'notifications.kind.projectMeetingScheduled' : 'notifications.kind.projectMeetingUpdated',
         item: str(p.meeting_title),
         target: student && projectId ? { to: '/home/projects/$projectId', params: { projectId } } : null,
+      }
+    }
+    case 'project.report_submitted': {
+      const projectId = str(p.project)
+      const rev = num(p.rev)
+      return {
+        icon: 'fileText',
+        key: 'notifications.kind.projectReportSubmitted',
+        item: rev > 0 ? `v${rev}` : '',
+        target:
+          account.kind === 'professor' && projectId && account.active_org_id
+            ? { to: '/workspace/$orgId/projects/$projectId', params: { orgId: account.active_org_id, projectId } }
+            : null,
       }
     }
     case 'chat.reported':

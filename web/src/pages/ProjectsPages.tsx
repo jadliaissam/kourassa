@@ -7,6 +7,7 @@ import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
 import { useState, type FormEvent } from 'react'
 import { BackLink, ConfirmModal, FormError } from '../admin/period-ui'
 import { meQuery } from '../auth/session'
+import { formatBytes } from '../i18n/format'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat, useTimeZone } from '../i18n/time-zone'
 import { PageHeader } from '../layouts/PageHeader'
@@ -37,6 +38,7 @@ import {
   linkProjectStudent,
   MAX_PROJECT_MEETINGS,
   MAX_PROJECT_MILESTONES,
+  MAX_PROJECT_REPORTS,
   MAX_PROJECT_STUDENTS,
   MEETING_STATES,
   meetingError,
@@ -49,8 +51,11 @@ import {
   projectMeetingsQuery,
   projectMilestonesQuery,
   projectQuery,
+  projectReportFileUrl,
+  projectReportsQuery,
   projectsQuery,
   reorderProjectMilestones,
+  reportError,
   searchProjectStudentsQuery,
   unlinkProjectStudent,
   updateProject,
@@ -1305,6 +1310,80 @@ function ProjectMeetingsCard({ projectId, readOnly }: { projectId: string; readO
   )
 }
 
+function ProjectReportsCard({ projectId }: { projectId: string }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const list = useQuery(projectReportsQuery(projectId))
+  const reports = list.data ?? []
+
+  return (
+    <Card testId="project-reports-card" as="section">
+      <CardHeader
+        testId="project-reports-header"
+        title={t('projects.reports.title')}
+        action={
+          <Badge testId="project-reports-count" tone="neutral">
+            {t('projects.reports.count', { count: reports.length, max: MAX_PROJECT_REPORTS })}
+          </Badge>
+        }
+        className="mb-4"
+      />
+
+      {list.isPending ? (
+        <SkeletonText testId="project-reports-loading" lines={3} />
+      ) : list.isError ? (
+        <FormError testId="project-reports-error" message={t(reportError(list.error).key)} />
+      ) : reports.length === 0 ? (
+        <p data-testid="project-reports-empty" className="text-body-sm text-fg-muted">
+          {t('projects.reports.empty')}
+        </p>
+      ) : (
+        <ul data-testid="project-reports-list" className="divide-y divide-divider">
+          {reports.map((r) => (
+            <li key={r.id} data-testid={`project-report-${r.id}`} className="space-y-2 py-3 first:pt-0 last:pb-0">
+              <div data-testid={`project-report-head-${r.id}`} className="flex flex-wrap items-center gap-2">
+                <Badge testId={`project-report-rev-${r.id}`} tone="accent" shape="tag">
+                  {t('projects.reports.rev', { rev: r.rev })}
+                </Badge>
+                <span data-testid={`project-report-meta-${r.id}`} dir="auto" className="text-caption text-fg-muted tabular-nums">
+                  {t('projects.reports.submittedBy', {
+                    name: r.submitted_by_name,
+                    date: fmt.dateTime(r.created_at, 'short'),
+                  })}
+                </span>
+              </div>
+              {r.note_md && (
+                <p data-testid={`project-report-note-${r.id}`} dir="auto" className="whitespace-pre-wrap text-body-sm text-fg-secondary">
+                  {r.note_md}
+                </p>
+              )}
+              <ul data-testid={`project-report-files-${r.id}`} className="flex flex-wrap gap-2">
+                {r.files.map((f) => (
+                  <li key={f.id} data-testid={`project-report-file-${r.id}-${f.id}`}>
+                    <a
+                      data-testid={`project-report-file-link-${r.id}-${f.id}`}
+                      href={projectReportFileUrl(projectId, f.id)}
+                      target="_blank"
+                      rel="noreferrer"
+                      dir="auto"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface-muted px-2.5 py-1 text-caption font-medium text-link hover:border-border-strong hover:text-link-hover"
+                    >
+                      <span data-testid={`project-report-file-name-${r.id}-${f.id}`}>{f.name}</span>
+                      <span data-testid={`project-report-file-size-${r.id}-${f.id}`} className="text-fg-muted tabular-nums">
+                        ({formatBytes(fmt, f.size)})
+                      </span>
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  )
+}
+
 export function ProjectPage() {
   const { t } = useI18n()
   const { orgId, projectId } = detailRoute.useParams()
@@ -1543,6 +1622,8 @@ export function ProjectPage() {
           <ProjectMilestonesCard projectId={p.id} readOnly={isReadOnly} />
 
           <ProjectMeetingsCard projectId={p.id} readOnly={isReadOnly} />
+
+          <ProjectReportsCard projectId={p.id} />
 
           <Card testId="project-students-card" as="section">
             <CardHeader

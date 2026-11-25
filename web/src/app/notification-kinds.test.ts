@@ -208,3 +208,25 @@ test.each([
   expect(shownOf(x, { ...PROFESSOR, active_org_id: 'org-a' }).target).toBeNull()
   expect(shownOf({ ...x, payload: { ...payload, project: '' } }, STUDENT).target).toBeNull()
 })
+
+// M12-T04b: project report submitted bell notification leads the professor to the project page.
+test('project.report_submitted: fr and ar sentence, professor link in active org, null for student', () => {
+  const x: Notification = {
+    id: 'n-rep',
+    kind: 'project.report_submitted',
+    class_id: null,
+    payload: { project: 'p1', project_title: 'PFE Vision', report: 'r1', rev: 2 },
+    created_at: '2026-11-20T10:00:00Z',
+    read_at: null,
+  }
+  const prof: Account = { ...PROFESSOR, active_org_id: 'org-a' }
+  const shown = shownOf(x, prof)
+  expect(shown.icon).toBe('fileText')
+  expect(shown.item).toBe('v2')
+  expect(translate('fr', shown.key, { project: 'PFE Vision', item: shown.item })).toBe('Nouveau rapport v2 déposé dans PFE Vision')
+  expect(translate('ar', shown.key, { project: 'PFE Vision', item: shown.item })).toBe('تم إيداع تقرير جديد v2 في PFE Vision')
+  expect(shown.target).toEqual({ to: '/workspace/$orgId/projects/$projectId', params: { orgId: 'org-a', projectId: 'p1' } })
+  expect(shownOf(x, STUDENT).target).toBeNull()
+  expect(shownOf(x, { ...PROFESSOR, active_org_id: null }).target).toBeNull()
+  expect(shownOf({ ...x, payload: { project: '', project_title: 'PFE Vision', rev: 2 } }, prof).target).toBeNull()
+})

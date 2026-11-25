@@ -13,6 +13,7 @@ import type {
   ProjectMeeting,
   ProjectMilestone,
   ProjectPatchInput,
+  ProjectReport,
   StudentOption,
 } from '../workspace/projects-api'
 
@@ -47,10 +48,14 @@ function makeProject(over: Partial<Project> & Pick<Project, 'id' | 'title'>): Pr
   }
 }
 
-function projectsBackend(initial: Project[], opts?: { pageSize?: number; milestones?: ProjectMilestone[]; meetings?: ProjectMeeting[] }) {
+function projectsBackend(
+  initial: Project[],
+  opts?: { pageSize?: number; milestones?: ProjectMilestone[]; meetings?: ProjectMeeting[]; reports?: ProjectReport[] },
+) {
   const projects = structuredClone(initial)
   const milestones = structuredClone(opts?.milestones ?? [])
   const meetings = structuredClone(opts?.meetings ?? [])
+  const reports = structuredClone(opts?.reports ?? [])
   const pageSize = opts?.pageSize ?? 50
   let seq = 0
   let mSeq = 0
@@ -296,9 +301,15 @@ function projectsBackend(initial: Project[], opts?: { pageSize?: number; milesto
         meetings.splice(idx, 1)
         return new Response(null, { status: 204 })
       },
+      'GET /app/projects/*/reports': (_init, url) => {
+        const id = url.pathname.split('/')[3]
+        return json(200, {
+          reports: reports.filter((r) => r.project_id === id).sort((a, b) => b.rev - a.rev),
+        })
+      },
     },
   })
-  return { projects, milestones, meetings, calls }
+  return { projects, milestones, meetings, reports, calls }
 }
 
 test('professor projects list: filters by state and kind, paginates with Afficher plus, and has unique testids', async () => {
@@ -524,4 +535,52 @@ test('professor project detail: create, edit (agenda/minutes/state), delete meet
   expect(screen.queryByTestId('project-meeting-add-toggle')).not.toBeInTheDocument()
   expect(screen.queryByTestId('project-meeting-edit-mt-1')).not.toBeInTheDocument()
   expect(screen.queryByTestId('project-meeting-delete-mt-1')).not.toBeInTheDocument()
+})
+
+test('professor project detail: lists versioned reports newest first with download links', async () => {
+  projectsBackend([makeProject({ id: 'p1', title: 'PFE IA', kind: 'pfe', state: 'active' })], {
+    reports: [
+      {
+        id: 'rep-1',
+        project_id: 'p1',
+        rev: 1,
+        note_md: 'Brouillon initial',
+        submitted_by: 'stu-1',
+        submitted_by_name: 'Amina Bennani',
+        files: [{ id: 'rf-1', name: 'draft.pdf', mime: 'application/pdf', size: 1024 }],
+        created_at: '2026-11-20T10:00:00Z',
+      },
+      {
+        id: 'rep-2',
+        project_id: 'p1',
+        rev: 2,
+        note_md: 'Corrections appliquées',
+        submitted_by: 'stu-2',
+        submitted_by_name: 'Youssef Alami',
+        files: [
+          { id: 'rf-2', name: 'rapport-v2.pdf', mime: 'application/pdf', size: 3072 },
+          { id: 'rf-3', name: 'annexes.zip', mime: 'application/zip', size: 5120 },
+        ],
+        created_at: '2026-11-22T15:30:00Z',
+      },
+    ],
+  })
+
+  const { container } = renderApp('/workspace/org-a/projects/p1')
+  expect(await screen.findByTestId('project-report-rev-rep-2')).toHaveTextContent('v2')
+  const items = screen.getByTestId('project-reports-list').querySelectorAll(':scope > li')
+  expect(items[0]).toHaveAttribute('data-testid', 'project-report-rep-2')
+  expect(items[1]).toHaveAttribute('data-testid', 'project-report-rep-1')
+  expect(screen.getByTestId('project-report-meta-rep-2')).toHaveTextContent('Youssef Alami')
+  expect(screen.getByTestId('project-report-note-rep-2')).toHaveTextContent('Corrections appliquées')
+  expect(screen.getByTestId('project-report-file-link-rep-2-rf-2')).toHaveAttribute(
+    'href',
+    '/app/projects/p1/reports/files/rf-2/download',
+  )
+  expect(screen.getByTestId('project-report-file-link-rep-2-rf-3')).toHaveAttribute(
+    'href',
+    '/app/projects/p1/reports/files/rf-3/download',
+  )
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
 })
