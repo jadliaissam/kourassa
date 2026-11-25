@@ -1404,6 +1404,40 @@ func TestCrossTenant(t *testing.T) {
 				return tag.RowsAffected(), err
 			},
 		},
+		{
+			Name: "project_meetings",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				p, err := q.CreateProject(ctx, dbq.CreateProjectParams{
+					ID: db.NewID(), OrgID: b.Org.ID, SupervisorID: b.Professor.ID, Title: "Meeting Proj", Kind: "pfe",
+				})
+				if err != nil {
+					return nil, err
+				}
+				return q.CreateProjectMeeting(ctx, dbq.CreateProjectMeetingParams{
+					ID: db.NewID(), OrgID: b.Org.ID, ProjectID: p.ID, Title: "Kickoff", ScheduledAt: time.Now().UTC(), CreatedBy: b.Professor.ID,
+				})
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				m := h.(dbq.ProjectMeeting)
+				rows, err := dbq.New(tx).ListProjectMeetings(ctx, dbq.ListProjectMeetingsParams{
+					ProjectID: m.ProjectID, OrgID: m.OrgID, Lim: 200,
+				})
+				return len(rows) > 0, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO project_meetings (id, org_id, project_id, title, scheduled_at, created_by) VALUES ($1, $2, $3, 'x', now(), $4)`,
+					db.NewID(), b.Org.ID, db.NewID(), b.Professor.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE project_meetings SET title = 'hijack' WHERE id = $1", h.(dbq.ProjectMeeting).ID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM project_meetings WHERE id = $1", h.(dbq.ProjectMeeting).ID)
+				return tag.RowsAffected(), err
+			},
+		},
 	})
 }
 

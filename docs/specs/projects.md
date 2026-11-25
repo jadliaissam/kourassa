@@ -107,3 +107,46 @@ Audit (org set, IDs/codes/field names only):
 ### Tests
 - `internal/projects/milestones_test.go`: CRUD, validation, limit (100), partial patch & null-clearing, no-op saves, `completed_at` lifecycle, reorder permutation & gap compaction, student reads & status updates, IDOR/colleague/org/impersonation/archived/inactive-supervisor refusals, bell notifications & realtime events, audit assertions, project delete cascade.
 - `internal/projects/plans_test.go`, `internal/db/rls_test.go`, `internal/attendance/m10_data_test.go`, `internal/studentmerge/studentmerge_test.go`, `internal/server/server_test.go`, `internal/server/impersonation_test.go`.
+
+## Meetings (M12-T03a)
+
+Code: `backend/internal/projects/meetings.go`, migration `00141_project_meetings.sql`, queries `internal/db/queries/projects.sql`.
+
+### Data
+- `project_meetings(id, org_id, project_id, title, scheduled_at, location, agenda_md, minutes_md, state, created_by, created_at, updated_at)`:
+  - Org-scoped with **org RLS** (`app_enable_org_rls`), composite FK `(project_id, org_id)` to `projects (id, org_id)` `ON DELETE CASCADE`, index `(project_id, scheduled_at DESC, id DESC)`.
+  - `title`: 1–200 characters (trimmed, no control or format/bidi characters).
+  - `scheduled_at`: required `timestamptz`; parsed either as RFC3339 or as wall-clock `YYYY-MM-DDTHH:MM` in the org's time zone, and returned as UTC RFC3339.
+  - `location`: optional single-line string up to 200 characters (trimmed, no control or format/bidi characters; defaults to `""`).
+  - `agenda_md`: Markdown up to 10,000 characters (CRLF/CR normalized to LF, trimmed, no control characters other than `\n` and `\t`; defaults to `""`).
+  - `minutes_md`: Markdown up to 20,000 characters (CRLF/CR normalized to LF, trimmed, no control characters other than `\n` and `\t`; defaults to `""`).
+  - `state`: `'scheduled' | 'held' | 'cancelled'` (default `'scheduled'`).
+  - `created_by`: `uuid NOT NULL REFERENCES accounts (id)` (`NO ACTION`, professor account; `not_student` in student purge/merge coverage).
+  - `kourassa_app`: `SELECT, INSERT, DELETE` and column `UPDATE (title, scheduled_at, location, agenda_md, minutes_md, state, updated_at)`.
+- Bounded to at most 200 meetings per project (`409 meeting_limit`).
+
+### Access and notifications
+- **Professor routes** (`authz.Professor`): owner-only (`supervisor_id = a.AccountID`) in `a.ActiveOrgID`; colleague, switched active org, or other org gets `404`. Writes require an active org membership, active org (`409 org_archived`), and non-archived project (`409 project_archived`).
+- **Student routes** (`authz.Student`): linked students (`project_students`) in `a.ActiveOrgID`; unlinked or other-org students get `404`. Read-only for students.
+- **Impersonation:** `GET` allowed; all writes refused (`403 read_only_impersonation`).
+- **Bell notifications (`internal/notify`):** scheduling a meeting (`project.meeting_scheduled`) or rescheduling (`scheduled_at` change), cancelling (`state` -> `'cancelled'`), or reopening (`'cancelled'` -> `'scheduled'`) a meeting (`project.meeting_updated`) notifies active linked students of the project (bell + `notification.created` realtime push on `user:{id}`, never emailed). Editing only `title`, `location`, `agenda_md`, `minutes_md`, marking `held`, or deleting a meeting notifies nothing.
+
+### API
+| Route | Access | Behaviour |
+|---|---|---|
+| `GET /app/projects/{id}/meetings` | Professor | Lists meetings ordered by `scheduled_at DESC, id DESC` (max 200). Returns `200 {meetings}`. |
+| `POST /app/projects/{id}/meetings` | Professor | Body `{title, scheduled_at, location?, agenda_md?}` (`state = 'scheduled'`, cap 200 -> `409 meeting_limit`). Returns `201 {meeting}`. |
+| `PATCH /app/projects/{id}/meetings/{mid}` | Professor | Partial update of `title`, `scheduled_at`, `location`, `agenda_md`, `minutes_md`, `state`. Unchanged save writes nothing. Returns `200 {meeting}`. |
+| `DELETE /app/projects/{id}/meetings/{mid}` | Professor | Deletes meeting. Returns `204`. |
+| `GET /app/me/projects/{id}/meetings` | Student | Lists meetings ordered by `scheduled_at DESC, id DESC` for a linked project. Returns `200 {meetings}`. |
+
+Errors: `400 invalid_title`, `invalid_scheduled_at`, `invalid_location`, `invalid_agenda`, `invalid_minutes`, `invalid_state`; `409 meeting_limit`, `project_archived`, `org_archived`.
+
+Audit (org set, IDs/codes/field names only):
+- `project.meeting_created` (`{meeting, scheduled_at}`)
+- `project.meeting_updated` (`{meeting, fields, state}`)
+- `project.meeting_deleted` (`{meeting}`)
+
+### Tests
+- `internal/projects/meetings_test.go`: CRUD, validation (wall-clock & RFC3339 `scheduled_at`, location, agenda/minutes, state), limit (200), ordering (`scheduled_at DESC, id DESC`), partial patch & no-op saves, student reads, IDOR/colleague/org/impersonation/archived refusals, bell notifications & realtime events, audit assertions, project delete cascade.
+- `internal/projects/plans_test.go`, `internal/db/rls_test.go`, `internal/attendance/m10_data_test.go`, `internal/studentmerge/studentmerge_test.go`, `internal/server/server_test.go`, `internal/server/impersonation_test.go`.
