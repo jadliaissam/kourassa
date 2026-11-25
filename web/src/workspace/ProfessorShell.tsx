@@ -12,7 +12,7 @@ import { Menu, MenuItem } from '../ui/Menu'
 import { myOrgsQuery } from './workspace-api'
 
 /** `search` is the search page: it highlights no entry. */
-export type WorkspaceSection = 'classes' | 'calendar' | 'courses' | 'rubrics' | 'projects' | 'search'
+export type WorkspaceSection = 'classes' | 'calendar' | 'courses' | 'rubrics' | 'projects' | 'phd' | 'search'
 
 /** SignedInShell for professors (with the search of UX1-T02): Classes · Calendar (M7-T05a) · Courses · Rubrics (owner decision D3) · Projects (M12-T01b), and the org button. */
 export function ProfessorShell({ orgId, active, children }: { orgId: string; active: WorkspaceSection; children: ReactNode }) {
@@ -28,6 +28,7 @@ export function ProfessorShell({ orgId, active, children }: { orgId: string; act
         { id: 'courses', label: t('nav.courses'), href: `/workspace/${orgId}/courses`, icon: 'fileText' },
         { id: 'rubrics', label: t('nav.rubrics'), href: `/workspace/${orgId}/rubrics`, icon: 'clipboardCheck' },
         { id: 'projects', label: t('nav.projects'), href: `/workspace/${orgId}/projects`, icon: 'folder' },
+        { id: 'phd', label: t('nav.phd'), href: `/workspace/${orgId}/phd`, icon: 'award' },
       ]}
       activeId={active}
       headerStart={<HeaderOrg testId="prof-shell-topbar-org" orgId={orgId} />}

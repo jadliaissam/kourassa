@@ -1,0 +1,318 @@
+// PhD supervision (M13-T01b; backend: internal/phd, docs/specs/phd.md).
+// Professor CRUD + co-supervisor links + comments, and student reads + comments.
+import { infiniteQueryOptions, queryOptions, type QueryClient } from '@tanstack/react-query'
+import { api, isApiError, request } from '../api/client'
+import { errorMessageKey } from '../api/messages'
+import type { MessageKey } from '../i18n/messages'
+
+export const PHD_STATES = ['active', 'defended', 'suspended', 'archived'] as const
+export type PhdState = (typeof PHD_STATES)[number]
+
+export const PHD_ROLES = ['supervisor', 'cosupervisor'] as const
+export type PhdRole = (typeof PHD_ROLES)[number]
+
+export const PHD_COMMENT_TARGETS = ['record', 'stage', 'report', 'publication'] as const
+export type PhdCommentTargetKind = (typeof PHD_COMMENT_TARGETS)[number]
+
+export const MAX_PHD_COSUPERVISORS = 3
+export const PHD_QUERY_MIN = 2
+
+export interface PhdStudentSummary {
+  id: string
+  display_name: string
+  email?: string
+  status?: string
+  institutional_id?: string | null
+}
+
+export interface PhdCosupervisor {
+  professor_id: string
+  display_name: string
+  email?: string
+  status?: string
+  membership_status?: string
+  added_at: string
+}
+
+export interface PhdStudentOption {
+  id: string
+  display_name: string
+  email: string
+  institutional_id: string | null
+}
+
+export interface PhdProfessorOption {
+  id: string
+  display_name: string
+  email: string
+}
+
+export interface PhdRecord {
+  id: string
+  org_id: string
+  supervisor_id: string
+  supervisor_name: string
+  role?: PhdRole
+  student: PhdStudentSummary
+  title: string
+  abstract_md: string
+  laboratory: string
+  specialty: string
+  enrollment_year: number
+  state: PhdState
+  started_on: string | null
+  defended_on: string | null
+  read_only: boolean
+  created_at: string
+  updated_at: string
+  cosupervisors: PhdCosupervisor[]
+}
+
+export interface PhdComment {
+  id: string
+  phd_id: string
+  author_id: string
+  author_name: string
+  author_kind: string
+  target_kind: PhdCommentTargetKind
+  target_id: string | null
+  body_md: string
+  created_at: string
+}
+
+export interface PhdFilters {
+  state?: PhdState
+}
+
+export interface PhdCreateInput {
+  org_id?: string
+  student_id: string
+  title: string
+  abstract_md?: string
+  laboratory?: string
+  specialty?: string
+  enrollment_year: number
+  started_on?: string | null
+  defended_on?: string | null
+}
+
+export interface PhdPatchInput {
+  title?: string
+  abstract_md?: string
+  laboratory?: string
+  specialty?: string
+  enrollment_year?: number
+  state?: PhdState
+  started_on?: string | null
+  defended_on?: string | null
+}
+
+export type PhdField =
+  | 'student_id'
+  | 'title'
+  | 'abstract_md'
+  | 'laboratory'
+  | 'specialty'
+  | 'enrollment_year'
+  | 'state'
+  | 'dates'
+
+export interface PhdCommentInput {
+  body_md: string
+  target_kind?: PhdCommentTargetKind
+  target_id?: string | null
+}
+
+// Under the org: switching org drops these (switchOrg keeps only 'me' queries).
+export const phdKeys = {
+  all: ['phd'] as const,
+  list: (filters: PhdFilters = {}) => ['phd', 'list', filters.state ?? ''] as const,
+  detail: (id: string) => ['phd', 'detail', id] as const,
+  comments: (id: string) => ['phd', 'comments', id] as const,
+  students: (q: string) => ['phd', 'students', q] as const,
+  professors: (q: string) => ['phd', 'professors', q] as const,
+}
+
+export const myPhdKeys = {
+  all: ['me', 'phd'] as const,
+  list: ['me', 'phd', 'list'] as const,
+  detail: (id: string) => ['me', 'phd', 'detail', id] as const,
+  comments: (id: string) => ['me', 'phd', 'comments', id] as const,
+}
+
+function buildListQuery(filters: PhdFilters, cursor: string): string {
+  const qs = new URLSearchParams()
+  if (filters.state) qs.set('state', filters.state)
+  if (cursor) qs.set('cursor', cursor)
+  const s = qs.toString()
+  return s ? `/app/phd?${s}` : '/app/phd'
+}
+
+export const phdRecordsQuery = (filters: PhdFilters = {}) =>
+  infiniteQueryOptions({
+    queryKey: phdKeys.list(filters),
+    queryFn: ({ pageParam, signal }) =>
+      api.get<{ phds: PhdRecord[]; next: string }>(buildListQuery(filters, pageParam), { signal }),
+    initialPageParam: '',
+    getNextPageParam: (last) => last.next || undefined,
+  })
+
+export const phdRecordQuery = (id: string) =>
+  queryOptions({
+    queryKey: phdKeys.detail(id),
+    queryFn: async ({ signal }) =>
+      (await api.get<{ phd: PhdRecord }>(`/app/phd/${encodeURIComponent(id)}`, { signal })).phd,
+  })
+
+export const phdCommentsQuery = (id: string) =>
+  infiniteQueryOptions({
+    queryKey: phdKeys.comments(id),
+    queryFn: ({ pageParam, signal }) =>
+      api.get<{ comments: PhdComment[]; next: string }>(
+        `/app/phd/${encodeURIComponent(id)}/comments${pageParam ? `?cursor=${encodeURIComponent(pageParam)}` : ''}`,
+        { signal },
+      ),
+    initialPageParam: '',
+    getNextPageParam: (last) => last.next || undefined,
+  })
+
+export const searchPhdStudentsQuery = (q: string) => {
+  const trimmed = q.trim()
+  return queryOptions({
+    queryKey: phdKeys.students(trimmed),
+    queryFn: async ({ signal }) => {
+      const path = trimmed ? `/app/phd/students?q=${encodeURIComponent(trimmed)}` : '/app/phd/students'
+      return (await api.get<{ students: PhdStudentOption[] }>(path, { signal })).students
+    },
+  })
+}
+
+export const searchPhdProfessorsQuery = (q: string) => {
+  const trimmed = q.trim()
+  return queryOptions({
+    queryKey: phdKeys.professors(trimmed),
+    queryFn: async ({ signal }) => {
+      const path = trimmed ? `/app/phd/professors?q=${encodeURIComponent(trimmed)}` : '/app/phd/professors'
+      return (await api.get<{ professors: PhdProfessorOption[] }>(path, { signal })).professors
+    },
+  })
+}
+
+export const myPhdRecordsQuery = infiniteQueryOptions({
+  queryKey: myPhdKeys.list,
+  queryFn: ({ pageParam, signal }) =>
+    api.get<{ phds: PhdRecord[]; next: string }>(
+      `/app/me/phd${pageParam ? `?cursor=${encodeURIComponent(pageParam)}` : ''}`,
+      { signal },
+    ),
+  initialPageParam: '',
+  getNextPageParam: (last) => last.next || undefined,
+})
+
+export const myPhdRecordQuery = (id: string) =>
+  queryOptions({
+    queryKey: myPhdKeys.detail(id),
+    queryFn: async ({ signal }) =>
+      (await api.get<{ phd: PhdRecord }>(`/app/me/phd/${encodeURIComponent(id)}`, { signal })).phd,
+  })
+
+export const myPhdCommentsQuery = (id: string) =>
+  infiniteQueryOptions({
+    queryKey: myPhdKeys.comments(id),
+    queryFn: ({ pageParam, signal }) =>
+      api.get<{ comments: PhdComment[]; next: string }>(
+        `/app/me/phd/${encodeURIComponent(id)}/comments${pageParam ? `?cursor=${encodeURIComponent(pageParam)}` : ''}`,
+        { signal },
+      ),
+    initialPageParam: '',
+    getNextPageParam: (last) => last.next || undefined,
+  })
+
+async function saved(qc: QueryClient, phd: PhdRecord): Promise<PhdRecord> {
+  qc.setQueryData(phdKeys.detail(phd.id), phd)
+  await qc.invalidateQueries({ queryKey: ['phd', 'list'] })
+  return phd
+}
+
+export const createPhdRecord = async (qc: QueryClient, input: PhdCreateInput): Promise<PhdRecord> =>
+  saved(qc, (await api.post<{ phd: PhdRecord }>('/app/phd', input)).phd)
+
+export const updatePhdRecord = async (qc: QueryClient, id: string, input: PhdPatchInput): Promise<PhdRecord> =>
+  saved(qc, (await request<{ phd: PhdRecord }>('PATCH', `/app/phd/${encodeURIComponent(id)}`, { body: input })).phd)
+
+export async function deletePhdRecord(qc: QueryClient, id: string): Promise<void> {
+  await api.delete(`/app/phd/${encodeURIComponent(id)}`)
+  qc.removeQueries({ queryKey: phdKeys.detail(id) })
+  await qc.invalidateQueries({ queryKey: ['phd', 'list'] })
+}
+
+export const addPhdCosupervisor = async (qc: QueryClient, id: string, professorId: string): Promise<PhdRecord> =>
+  saved(
+    qc,
+    (await api.post<{ phd: PhdRecord }>(`/app/phd/${encodeURIComponent(id)}/cosupervisors`, { professor_id: professorId }))
+      .phd,
+  )
+
+export async function removePhdCosupervisor(qc: QueryClient, id: string, professorId: string): Promise<void> {
+  await api.delete(`/app/phd/${encodeURIComponent(id)}/cosupervisors/${encodeURIComponent(professorId)}`)
+  await Promise.all([
+    qc.invalidateQueries({ queryKey: phdKeys.detail(id) }),
+    qc.invalidateQueries({ queryKey: ['phd', 'list'] }),
+  ])
+}
+
+export async function postPhdComment(qc: QueryClient, id: string, input: PhdCommentInput): Promise<PhdComment> {
+  const { comment } = await api.post<{ comment: PhdComment }>(`/app/phd/${encodeURIComponent(id)}/comments`, input)
+  await qc.invalidateQueries({ queryKey: phdKeys.comments(id) })
+  return comment
+}
+
+export async function postMyPhdComment(qc: QueryClient, id: string, input: PhdCommentInput): Promise<PhdComment> {
+  const { comment } = await api.post<{ comment: PhdComment }>(`/app/me/phd/${encodeURIComponent(id)}/comments`, input)
+  await qc.invalidateQueries({ queryKey: myPhdKeys.comments(id) })
+  return comment
+}
+
+const FIELD_ERRORS: Record<string, { field: PhdField; key: MessageKey }> = {
+  invalid_account: { field: 'student_id', key: 'phd.error.student' },
+  invalid_title: { field: 'title', key: 'phd.error.title' },
+  invalid_abstract: { field: 'abstract_md', key: 'phd.error.abstract' },
+  invalid_laboratory: { field: 'laboratory', key: 'phd.error.laboratory' },
+  invalid_specialty: { field: 'specialty', key: 'phd.error.specialty' },
+  invalid_enrollment_year: { field: 'enrollment_year', key: 'phd.error.enrollmentYear' },
+  invalid_state: { field: 'state', key: 'phd.error.state' },
+  invalid_dates: { field: 'dates', key: 'phd.error.dates' },
+}
+
+const GENERAL_ERRORS: Partial<Record<string, MessageKey>> = {
+  phd_archived: 'phd.error.archived',
+  org_archived: 'phd.error.orgArchived',
+  supervisor_inactive: 'phd.error.supervisorInactive',
+  student_not_active: 'phd.error.studentNotActive',
+  professor_not_active: 'phd.error.professorNotActive',
+  too_many_cosupervisors: 'phd.error.tooManyCosupervisors',
+  already_linked: 'phd.error.alreadyLinked',
+  cannot_cosupervise_self: 'phd.error.cannotCosuperviseSelf',
+  invalid_query: 'phd.error.invalidQuery',
+}
+
+export function phdError(err: unknown): { field: PhdField | null; key: MessageKey } {
+  if (isApiError(err)) {
+    const f = FIELD_ERRORS[err.code]
+    if (f) return f
+  }
+  return { field: null, key: errorMessageKey(err, GENERAL_ERRORS) }
+}
+
+const COMMENT_ERRORS: Partial<Record<string, MessageKey>> = {
+  invalid_body: 'phd.comments.error.body',
+  invalid_target_kind: 'phd.comments.error.target',
+  invalid_target_id: 'phd.comments.error.target',
+  phd_archived: 'phd.error.archived',
+  org_archived: 'phd.error.orgArchived',
+  supervisor_inactive: 'phd.error.supervisorInactive',
+}
+
+export function phdCommentError(err: unknown): { key: MessageKey } {
+  return { key: errorMessageKey(err, COMMENT_ERRORS) }
+}
