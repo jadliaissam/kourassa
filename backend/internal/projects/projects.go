@@ -79,9 +79,16 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("DELETE /app/projects/{id}", authz.Professor, s.run(authz.Delete, s.delete))
 	reg.Handle("POST /app/projects/{id}/students", authz.Professor, s.run(authz.Update, s.linkStudent))
 	reg.Handle("DELETE /app/projects/{id}/students/{studentId}", authz.Professor, s.run(authz.Update, s.unlinkStudent))
+	reg.Handle("GET /app/projects/{id}/milestones", authz.Professor, s.run(authz.Read, s.listMilestones))
+	reg.Handle("POST /app/projects/{id}/milestones", authz.Professor, s.run(authz.Create, s.createMilestone))
+	reg.Handle("PATCH /app/projects/{id}/milestones/{mid}", authz.Professor, s.run(authz.Update, s.patchMilestone))
+	reg.Handle("PUT /app/projects/{id}/milestones/reorder", authz.Professor, s.run(authz.Update, s.reorderMilestones))
+	reg.Handle("DELETE /app/projects/{id}/milestones/{mid}", authz.Professor, s.run(authz.Delete, s.deleteMilestone))
 
 	reg.Handle("GET /app/me/projects", authz.Student, s.run(authz.Read, s.listMine))
 	reg.Handle("GET /app/me/projects/{id}", authz.Student, s.run(authz.Read, s.getMine))
+	reg.Handle("GET /app/me/projects/{id}/milestones", authz.Student, s.run(authz.Read, s.listMyMilestones))
+	reg.Handle("PATCH /app/me/projects/{id}/milestones/{mid}", authz.Student, s.run(authz.Update, s.patchMyMilestoneStatus))
 }
 
 // LinkedStudent is one student linked to a project. Email, InstitutionalID,
@@ -182,13 +189,17 @@ func validateLine(s string, required bool, maxLen int, code, msg string) (string
 	return s, nil
 }
 
-func validateDescription(s string) (string, error) {
+func validateMarkdown(s string, maxLen int, msg string) (string, error) {
 	s = strings.TrimSpace(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s))
-	if utf8.RuneCountInString(s) > maxDescription ||
+	if utf8.RuneCountInString(s) > maxLen ||
 		strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\t' }) {
-		return "", httpx.BadRequest("invalid_description", "description_md has at most 50000 characters")
+		return "", httpx.BadRequest("invalid_description", msg)
 	}
 	return s, nil
+}
+
+func validateDescription(s string) (string, error) {
+	return validateMarkdown(s, maxDescription, "description_md has at most 50000 characters")
 }
 
 func parseDateOpt(s *string) (*time.Time, error) {

@@ -141,3 +141,87 @@ JOIN accounts sup ON sup.id = p.supervisor_id
 LEFT JOIN org_memberships om ON om.org_id = p.org_id AND om.professor_id = p.supervisor_id
 LEFT JOIN semesters s ON s.id = p.semester_id AND s.org_id = p.org_id
 WHERE ps.project_id = @project_id AND ps.org_id = @org_id AND ps.account_id = @account_id;
+
+-- Milestones (M12-T02a).
+
+-- name: GetMyProjectForUpdate :one
+-- scope-exempt: projects and project_students are filtered by org_id; supervisor_id is a global professor account (org_id NULL)
+SELECT p.id, p.org_id, p.state, o.archived_at AS org_archived_at,
+       coalesce(om.status, '')::text AS membership_status, sup.status AS supervisor_status
+FROM project_students ps
+JOIN projects p ON p.id = ps.project_id AND p.org_id = ps.org_id
+JOIN orgs o ON o.id = p.org_id
+JOIN accounts sup ON sup.id = p.supervisor_id
+LEFT JOIN org_memberships om ON om.org_id = p.org_id AND om.professor_id = p.supervisor_id
+WHERE ps.project_id = @project_id AND ps.org_id = @org_id AND ps.account_id = @account_id
+FOR NO KEY UPDATE OF p;
+
+-- name: TouchProjectUpdatedInOrg :exec
+UPDATE projects SET updated_at = now()
+WHERE id = @id AND org_id = @org_id;
+
+-- name: ListProjectMilestones :many
+SELECT id, org_id, project_id, title, description_md, due_at, position, status, completed_at, created_by, created_at, updated_at
+FROM project_milestones
+WHERE project_id = @project_id AND org_id = @org_id
+ORDER BY position, id
+LIMIT @lim;
+
+-- name: CountProjectMilestones :one
+SELECT count(*)::integer FROM project_milestones
+WHERE project_id = @project_id AND org_id = @org_id;
+
+-- name: CreateProjectMilestone :one
+INSERT INTO project_milestones (id, org_id, project_id, title, description_md, due_at, position, status, completed_at, created_by)
+VALUES (@id, @org_id, @project_id, @title, @description_md, sqlc.narg(due_at), @position, 'todo', NULL, @created_by)
+RETURNING *;
+
+-- name: GetProjectMilestoneForUpdate :one
+SELECT * FROM project_milestones
+WHERE id = @id AND project_id = @project_id AND org_id = @org_id
+FOR NO KEY UPDATE;
+
+-- name: UpdateProjectMilestone :one
+UPDATE project_milestones
+SET title = @title,
+    description_md = @description_md,
+    due_at = sqlc.narg(due_at),
+    status = @status,
+    completed_at = sqlc.narg(completed_at),
+    updated_at = now()
+WHERE id = @id AND project_id = @project_id AND org_id = @org_id
+RETURNING *;
+
+-- name: UpdateProjectMilestoneStatus :one
+UPDATE project_milestones
+SET status = @status,
+    completed_at = sqlc.narg(completed_at),
+    updated_at = now()
+WHERE id = @id AND project_id = @project_id AND org_id = @org_id
+RETURNING *;
+
+-- name: ProjectMilestoneIDs :many
+SELECT id FROM project_milestones
+WHERE project_id = @project_id AND org_id = @org_id
+ORDER BY position, id;
+
+-- name: ReorderProjectMilestones :execrows
+UPDATE project_milestones m SET position = o.ord - 1, updated_at = now()
+FROM unnest(@ids::uuid[]) WITH ORDINALITY AS o (id, ord)
+WHERE m.id = o.id AND m.project_id = @project_id AND m.org_id = @org_id AND m.position <> o.ord - 1;
+
+-- name: DeleteProjectMilestone :one
+DELETE FROM project_milestones
+WHERE id = @id AND project_id = @project_id AND org_id = @org_id
+RETURNING position;
+
+-- name: CloseProjectMilestoneGap :exec
+UPDATE project_milestones SET position = position - 1
+WHERE project_id = @project_id AND org_id = @org_id AND position > @position;
+
+-- name: ListActiveProjectStudentIDs :many
+SELECT ps.account_id
+FROM project_students ps
+JOIN accounts a ON a.id = ps.account_id AND a.org_id = ps.org_id
+WHERE ps.project_id = @project_id AND ps.org_id = @org_id AND a.org_id = @org_id AND a.status = 'active'
+ORDER BY ps.account_id;

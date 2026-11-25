@@ -200,13 +200,28 @@ func TestProjectPlans(t *testing.T) {
 		targetProj, w.A.Org.ID, w.StudentA.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.owner.Exec(ctx, `ANALYZE projects, project_students, accounts`); err != nil {
+	// Noise milestones across colleague projects, org B projects, and 20 milestones on targetProj.
+	if _, err := f.owner.Exec(ctx, `
+		INSERT INTO project_milestones (id, org_id, project_id, title, position, created_by)
+		SELECT gen_random_uuid(), p.org_id, p.id, 'Noise M ' || g, g - 1, p.supervisor_id
+		FROM projects p, generate_series(1, 5) g
+		WHERE p.id <> $1`, targetProj); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.Exec(ctx, `
+		INSERT INTO project_milestones (id, org_id, project_id, title, position, created_by)
+		SELECT gen_random_uuid(), $1, $2, 'Target M ' || g, g - 1, $3
+		FROM generate_series(1, 20) g`, w.A.Org.ID, targetProj, w.A.Professor.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.Exec(ctx, `ANALYZE projects, project_students, project_milestones, accounts`); err != nil {
 		t.Fatal(err)
 	}
 
 	profScope := testdb.Tenant{Org: w.A.Org, Professor: w.A.Professor}.Scope()
 	profScope.ReadOnly = true
 	studScope := db.Scope{OrgID: w.A.Org.ID, AccountID: w.StudentA.ID, Role: db.RoleStudent, ReadOnly: true}
+	studWriteScope := db.Scope{OrgID: w.A.Org.ID, AccountID: w.StudentA.ID, Role: db.RoleStudent}
 
 	for _, mode := range []string{"force_custom_plan", "force_generic_plan"} {
 		pList := f.explain(t, profScope, mode, "ListProjects", map[string]pa{
@@ -297,6 +312,40 @@ func TestProjectPlans(t *testing.T) {
 		})
 		if n := rowsRead(pMyGet, "project_students"); n > 1 {
 			t.Errorf("GetMyProject (%s) scanned %d project_students rows:\n%s", mode, n, pMyGet)
+		}
+
+		pMilestones := f.explain(t, profScope, mode, "ListProjectMilestones", map[string]pa{
+			"project_id": u(targetProj),
+			"org_id":     u(w.A.Org.ID),
+			"lim":        {typ: "integer", val: "100"},
+		})
+		if n := rowsRead(pMilestones, "project_milestones"); n > 25 {
+			t.Errorf("ListProjectMilestones (%s) scanned %d project_milestones rows:\n%s", mode, n, pMilestones)
+		}
+
+		pMilestoneCount := f.explain(t, profScope, mode, "CountProjectMilestones", map[string]pa{
+			"project_id": u(targetProj),
+			"org_id":     u(w.A.Org.ID),
+		})
+		if n := rowsRead(pMilestoneCount, "project_milestones"); n > 25 {
+			t.Errorf("CountProjectMilestones (%s) scanned %d project_milestones rows:\n%s", mode, n, pMilestoneCount)
+		}
+
+		pActiveStuds := f.explain(t, profScope, mode, "ListActiveProjectStudentIDs", map[string]pa{
+			"project_id": u(targetProj),
+			"org_id":     u(w.A.Org.ID),
+		})
+		if n := rowsRead(pActiveStuds, "project_students"); n > 5 {
+			t.Errorf("ListActiveProjectStudentIDs (%s) scanned %d project_students rows:\n%s", mode, n, pActiveStuds)
+		}
+
+		pMyForUpdate := f.explain(t, studWriteScope, mode, "GetMyProjectForUpdate", map[string]pa{
+			"project_id": u(targetProj),
+			"org_id":     u(w.A.Org.ID),
+			"account_id": u(w.StudentA.ID),
+		})
+		if n := rowsRead(pMyForUpdate, "project_students"); n > 1 {
+			t.Errorf("GetMyProjectForUpdate (%s) scanned %d project_students rows:\n%s", mode, n, pMyForUpdate)
 		}
 	}
 }
