@@ -1,9 +1,10 @@
-import { fireEvent, screen } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import type { Account } from '../auth/session'
 import { PROFESSOR, fakeApi, json } from '../test/fakeApi'
+import { FakeXhr, installFakeXhr } from '../test/fakeXhr'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
-import type { MilestoneStatus, Project, ProjectMeeting, ProjectMilestone } from '../workspace/projects-api'
+import type { MilestoneStatus, Project, ProjectMeeting, ProjectMilestone, ProjectReport } from '../workspace/projects-api'
 
 const STUDENT: Account = {
   ...PROFESSOR,
@@ -63,6 +64,7 @@ test('student projects list: shows linked projects, pagination, and navigates to
       'GET /app/me/projects/p1': () => json(200, { project: P1 }),
       'GET /app/me/projects/p1/milestones': () => json(200, { milestones: [] }),
       'GET /app/me/projects/p1/meetings': () => json(200, { meetings: [] }),
+      'GET /app/me/projects/p1/reports': () => json(200, { reports: [] }),
     },
   })
 
@@ -95,6 +97,7 @@ test('student project detail: shows read-only notice when read_only is true', as
     routes: {
       'GET /app/me/projects/p2': () => json(200, { project: P2 }),
       'GET /app/me/projects/p2/meetings': () => json(200, { meetings: [] }),
+      'GET /app/me/projects/p2/reports': () => json(200, { reports: [] }),
       'GET /app/me/projects/p2/milestones': () =>
         json(200, {
           milestones: [
@@ -149,6 +152,7 @@ test('student project detail: lists milestones in order, formats due date, and t
       'GET /app/me/projects/p1': () => json(200, { project: P1 }),
       'GET /app/me/projects/p1/milestones': () => json(200, { milestones }),
       'GET /app/me/projects/p1/meetings': () => json(200, { meetings: [] }),
+      'GET /app/me/projects/p1/reports': () => json(200, { reports: [] }),
       'PATCH /app/me/projects/p1/milestones/m1': (init) => {
         const { status } = JSON.parse(String(init!.body)) as { status: MilestoneStatus }
         milestones[0] = {
@@ -224,6 +228,7 @@ test('student project detail: lists meetings with date/time, location, state, ag
       'GET /app/me/projects/p1': () => json(200, { project: P1 }),
       'GET /app/me/projects/p1/milestones': () => json(200, { milestones: [] }),
       'GET /app/me/projects/p1/meetings': () => json(200, { meetings }),
+      'GET /app/me/projects/p1/reports': () => json(200, { reports: [] }),
     },
   })
 
@@ -237,6 +242,115 @@ test('student project detail: lists meetings with date/time, location, state, ag
   expect(screen.getByTestId('student-project-meeting-state-mt2')).toHaveTextContent('Annulée')
   expect(screen.queryByTestId('student-project-meeting-location-mt2')).not.toBeInTheDocument()
   expect(screen.queryByTestId('student-project-meeting-minutes-mt2')).not.toBeInTheDocument()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+})
+
+test('student project detail: upload project_report files, submit version, and view history', async () => {
+  installFakeXhr()
+  const reports: ProjectReport[] = []
+  let fileSeq = 0
+
+  const { calls } = fakeApi({
+    account: STUDENT,
+    routes: {
+      'GET /app/me/projects/p1': () => json(200, { project: P1 }),
+      'GET /app/me/projects/p1/milestones': () => json(200, { milestones: [] }),
+      'GET /app/me/projects/p1/meetings': () => json(200, { meetings: [] }),
+      'GET /app/me/projects/p1/reports': () => json(200, { reports }),
+      'POST /app/files': (init) => {
+        const b = JSON.parse(String(init!.body)) as { purpose: string; name: string; size: number }
+        const id = `rf-${++fileSeq}`
+        return json(201, {
+          file: { id, purpose: b.purpose, name: b.name, mime: 'application/pdf', size: b.size, url: `/app/files/${id}`, created_at: '' },
+          upload: { method: 'PUT', url: `https://bucket.example/kourassa-files/orgs/org-a/${id}`, headers: {}, expires_at: '' },
+        })
+      },
+      'POST /app/me/projects/p1/reports': (init) => {
+        const b = JSON.parse(String(init!.body)) as { note_md?: string; file_ids: string[] }
+        const rep: ProjectReport = {
+          id: `rep-${reports.length + 1}`,
+          project_id: 'p1',
+          rev: reports.length + 1,
+          note_md: b.note_md ?? '',
+          submitted_by: STUDENT.id,
+          submitted_by_name: STUDENT.display_name,
+          files: b.file_ids.map((id) => ({ id, name: 'rapport-v1.pdf', mime: 'application/pdf', size: 2048 })),
+          created_at: '2026-11-22T14:00:00Z',
+        }
+        reports.unshift(rep)
+        return json(201, { report: rep })
+      },
+    },
+  })
+
+  const { container } = renderApp('/home/projects/p1')
+  expect(await screen.findByTestId('student-project-reports-empty')).toBeInTheDocument()
+  expect(screen.getByTestId('student-project-report-submit')).toBeDisabled()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  const file = new File([new Uint8Array(2048)], 'rapport-v1.pdf', { type: 'application/pdf' })
+  fireEvent.change(screen.getByTestId('student-project-report-file-input'), { target: { files: [file] } })
+
+  await waitFor(() => expect(FakeXhr.instances).toHaveLength(1))
+  expect(JSON.parse(String(calls('POST /app/files')[0]![1]!.body))).toEqual({
+    purpose: 'project_report',
+    name: 'rapport-v1.pdf',
+    size: 2048,
+  })
+
+  act(() => FakeXhr.instances[0]!.progress(1024, 2048))
+  expect(await screen.findByTestId('student-project-report-upload-progress')).toHaveTextContent('50 %')
+
+  act(() => FakeXhr.instances[0]!.respond(200))
+  expect(await screen.findByTestId('student-project-report-staged-file-rf-1')).toHaveTextContent('rapport-v1.pdf')
+  expect(screen.getByTestId('student-project-report-submit')).not.toBeDisabled()
+
+  fireEvent.change(screen.getByTestId('student-project-report-note'), { target: { value: 'Première version complète' } })
+  fireEvent.click(screen.getByTestId('student-project-report-submit'))
+
+  expect(await screen.findByTestId('student-project-report-rev-rep-1')).toHaveTextContent('v1')
+  expect(screen.getByTestId('student-project-report-meta-rep-1')).toHaveTextContent('Amina Bennani')
+  expect(screen.getByTestId('student-project-report-note-rep-1')).toHaveTextContent('Première version complète')
+  const link = screen.getByTestId('student-project-report-file-link-rep-1-rf-1')
+  expect(link).toHaveAttribute('href', '/app/me/projects/p1/reports/files/rf-1/download')
+  expect(link).toHaveTextContent('rapport-v1.pdf')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+})
+
+test('student project detail: read-only project hides report submission form while keeping history', async () => {
+  const reports: ProjectReport[] = [
+    {
+      id: 'rep-1',
+      project_id: 'p2',
+      rev: 1,
+      note_md: 'Version finale',
+      submitted_by: STUDENT.id,
+      submitted_by_name: STUDENT.display_name,
+      files: [{ id: 'rf-1', name: 'final.pdf', mime: 'application/pdf', size: 4096 }],
+      created_at: '2026-11-15T10:00:00Z',
+    },
+  ]
+
+  fakeApi({
+    account: STUDENT,
+    routes: {
+      'GET /app/me/projects/p2': () => json(200, { project: P2 }),
+      'GET /app/me/projects/p2/milestones': () => json(200, { milestones: [] }),
+      'GET /app/me/projects/p2/meetings': () => json(200, { meetings: [] }),
+      'GET /app/me/projects/p2/reports': () => json(200, { reports }),
+    },
+  })
+
+  const { container } = renderApp('/home/projects/p2')
+  expect(await screen.findByTestId('student-project-report-rev-rep-1')).toHaveTextContent('v1')
+  expect(screen.queryByTestId('student-project-report-form')).not.toBeInTheDocument()
+  expect(screen.getByTestId('student-project-report-file-link-rep-1-rf-1')).toHaveAttribute(
+    'href',
+    '/app/me/projects/p2/reports/files/rf-1/download',
+  )
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
 })

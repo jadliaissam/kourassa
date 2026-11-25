@@ -4,8 +4,11 @@
 // Spec: docs/specs/projects.md.
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link } from '@tanstack/react-router'
+import { useState, type FormEvent } from 'react'
 import { BackLink, FormError } from '../admin/period-ui'
+import type { FileView } from '../api/files'
 import { StudentShell } from '../app/StudentShell'
+import { formatBytes } from '../i18n/format'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
 import { PageHeader } from '../layouts/PageHeader'
@@ -16,17 +19,26 @@ import { EmptyState } from '../ui/EmptyState'
 import { InfoBanner } from '../ui/InfoBanner'
 import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
+import { Textarea } from '../ui/Textarea'
 import { useToast } from '../ui/toast-context'
 import {
+  MAX_PROJECT_REPORT_FILES,
+  MAX_PROJECT_REPORT_NOTE,
+  MAX_PROJECT_REPORTS,
   meetingError,
   MILESTONE_STATUSES,
   milestoneError,
   myProjectMeetingsQuery,
   myProjectMilestonesQuery,
   myProjectQuery,
+  myProjectReportFileUrl,
+  myProjectReportsQuery,
   myProjectsQuery,
   projectError,
+  reportError,
+  submitProjectReport,
   updateMyProjectMilestoneStatus,
+  uploadProjectReportFile,
   type MeetingState,
   type MilestoneStatus,
   type ProjectKind,
@@ -216,6 +228,223 @@ function StudentMeetingsCard({ projectId }: { projectId: string }) {
                   </p>
                 </div>
               )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  )
+}
+
+function StudentReportsCard({ projectId, readOnly }: { projectId: string; readOnly: boolean }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const qc = useQueryClient()
+  const toast = useToast()
+
+  const list = useQuery(myProjectReportsQuery(projectId))
+  const [note, setNote] = useState('')
+  const [files, setFiles] = useState<FileView[]>([])
+  const [uploadPct, setUploadPct] = useState<number | null>(null)
+
+  const upload = useMutation({
+    mutationFn: (file: File) =>
+      uploadProjectReportFile(file, undefined, (sent) => {
+        setUploadPct(Math.round(sent * 100))
+      }),
+    onSuccess: (f) => {
+      setFiles((prev) => [...prev, f])
+      setUploadPct(null)
+    },
+    onError: () => {
+      setUploadPct(null)
+    },
+  })
+
+  const submit = useMutation({
+    mutationFn: () =>
+      submitProjectReport(qc, projectId, {
+        note_md: note.trim() ? note : undefined,
+        file_ids: files.map((f) => f.id),
+      }),
+    onSuccess: () => {
+      setNote('')
+      setFiles([])
+      upload.reset()
+      toast.push({ kind: 'success', message: t('projects.reports.submitted') })
+    },
+  })
+
+  const reports = list.data ?? []
+  const atLimit = reports.length >= MAX_PROJECT_REPORTS
+  const submitErr = submit.isError ? reportError(submit.error) : null
+
+  const onSubmit = (e: FormEvent) => {
+    e.preventDefault()
+    if (!submit.isPending && !upload.isPending && files.length > 0) submit.mutate()
+  }
+
+  return (
+    <Card testId="student-project-reports-card" as="section">
+      <CardHeader
+        testId="student-project-reports-header"
+        title={t('projects.reports.title')}
+        action={
+          <Badge testId="student-project-reports-count" tone="neutral">
+            {t('projects.reports.count', { count: reports.length, max: MAX_PROJECT_REPORTS })}
+          </Badge>
+        }
+        className="mb-3"
+      />
+
+      {!readOnly &&
+        (atLimit ? (
+          <div data-testid="student-project-reports-limit-wrap" className="mb-4">
+            <InfoBanner testId="student-project-reports-limit" tone="warning" live="none">
+              {t('projects.reports.limitReached')}
+            </InfoBanner>
+          </div>
+        ) : (
+          <form data-testid="student-project-report-form" noValidate onSubmit={onSubmit} className="mb-4 flex flex-col gap-3 border-b border-divider pb-4">
+            <Textarea
+              testId="student-project-report-note"
+              label={t('projects.reports.noteLabel')}
+              placeholder={t('projects.reports.notePlaceholder')}
+              dir="auto"
+              rows={3}
+              maxLength={MAX_PROJECT_REPORT_NOTE}
+              value={note}
+              error={submitErr?.field === 'note_md' ? t(submitErr.key) : undefined}
+              onChange={(e) => setNote(e.target.value)}
+            />
+
+            <div data-testid="student-project-report-files-section" className="flex flex-col gap-2">
+              <span data-testid="student-project-report-files-label" className="text-body-sm font-medium text-fg">
+                {t('projects.reports.filesLabel')}
+              </span>
+              {files.length > 0 && (
+                <ul data-testid="student-project-report-staged-files" className="flex flex-col gap-1.5">
+                  {files.map((f) => (
+                    <li
+                      key={f.id}
+                      data-testid={`student-project-report-staged-file-${f.id}`}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-border bg-surface-muted px-3 py-1.5 text-body-sm"
+                    >
+                      <span data-testid={`student-project-report-staged-file-name-${f.id}`} dir="auto" className="min-w-0 flex-1 truncate text-fg">
+                        {f.name} ({formatBytes(fmt, f.size)})
+                      </span>
+                      <Button
+                        testId={`student-project-report-staged-file-remove-${f.id}`}
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setFiles((prev) => prev.filter((x) => x.id !== f.id))}
+                      >
+                        {t('projects.reports.removeFile')}
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              {files.length < MAX_PROJECT_REPORT_FILES && (
+                <label data-testid="student-project-report-add-file-label" className="flex flex-col gap-1 text-body-sm text-fg-secondary">
+                  <span data-testid="student-project-report-add-file-text">
+                    {t('projects.reports.addFile', { count: files.length, max: MAX_PROJECT_REPORT_FILES })}
+                  </span>
+                  <input
+                    data-testid="student-project-report-file-input"
+                    type="file"
+                    disabled={upload.isPending || submit.isPending}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0]
+                      e.target.value = ''
+                      if (!f) return
+                      upload.reset()
+                      setUploadPct(0)
+                      upload.mutate(f)
+                    }}
+                    className="text-body-sm"
+                  />
+                </label>
+              )}
+
+              {upload.isPending && uploadPct !== null && (
+                <p data-testid="student-project-report-upload-progress" className="text-caption text-fg-muted tabular-nums">
+                  {t('projects.reports.uploading', { pct: uploadPct })}
+                </p>
+              )}
+
+              {upload.isError && (
+                <FormError testId="student-project-report-upload-error" message={t(reportError(upload.error).key)} />
+              )}
+              {submitErr && submitErr.field !== 'note_md' && (
+                <FormError testId="student-project-report-submit-error" message={t(submitErr.key)} />
+              )}
+            </div>
+
+            <div data-testid="student-project-report-form-actions" className="flex items-center gap-2">
+              <Button
+                testId="student-project-report-submit"
+                type="submit"
+                variant="primary"
+                size="sm"
+                loading={submit.isPending}
+                disabled={files.length === 0 || upload.isPending}
+              >
+                {t('projects.reports.submit')}
+              </Button>
+            </div>
+          </form>
+        ))}
+
+      {list.isPending ? (
+        <SkeletonText testId="student-project-reports-loading" lines={3} />
+      ) : list.isError ? (
+        <FormError testId="student-project-reports-error" message={t(reportError(list.error).key)} />
+      ) : reports.length === 0 ? (
+        <p data-testid="student-project-reports-empty" className="text-body-sm text-fg-muted">
+          {t('projects.reports.empty')}
+        </p>
+      ) : (
+        <ul data-testid="student-project-reports-list" className="divide-y divide-divider">
+          {reports.map((r) => (
+            <li key={r.id} data-testid={`student-project-report-${r.id}`} className="space-y-2 py-3 first:pt-0 last:pb-0">
+              <div data-testid={`student-project-report-head-${r.id}`} className="flex flex-wrap items-center gap-2">
+                <Badge testId={`student-project-report-rev-${r.id}`} tone="accent" shape="tag">
+                  {t('projects.reports.rev', { rev: r.rev })}
+                </Badge>
+                <span data-testid={`student-project-report-meta-${r.id}`} dir="auto" className="text-caption text-fg-muted tabular-nums">
+                  {t('projects.reports.submittedBy', {
+                    name: r.submitted_by_name,
+                    date: fmt.dateTime(r.created_at, 'short'),
+                  })}
+                </span>
+              </div>
+              {r.note_md && (
+                <p data-testid={`student-project-report-note-${r.id}`} dir="auto" className="whitespace-pre-wrap text-body-sm text-fg-secondary">
+                  {r.note_md}
+                </p>
+              )}
+              <ul data-testid={`student-project-report-files-${r.id}`} className="flex flex-wrap gap-2">
+                {r.files.map((f) => (
+                  <li key={f.id} data-testid={`student-project-report-file-${r.id}-${f.id}`}>
+                    <a
+                      data-testid={`student-project-report-file-link-${r.id}-${f.id}`}
+                      href={myProjectReportFileUrl(projectId, f.id)}
+                      target="_blank"
+                      rel="noreferrer"
+                      dir="auto"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface-muted px-2.5 py-1 text-caption font-medium text-link hover:border-border-strong hover:text-link-hover"
+                    >
+                      <span data-testid={`student-project-report-file-name-${r.id}-${f.id}`}>{f.name}</span>
+                      <span data-testid={`student-project-report-file-size-${r.id}-${f.id}`} className="text-fg-muted tabular-nums">
+                        ({formatBytes(fmt, f.size)})
+                      </span>
+                    </a>
+                  </li>
+                ))}
+              </ul>
             </li>
           ))}
         </ul>
@@ -435,6 +664,8 @@ export function StudentProjectPage() {
           <StudentMilestonesCard projectId={p.id} readOnly={p.read_only} />
 
           <StudentMeetingsCard projectId={p.id} />
+
+          <StudentReportsCard projectId={p.id} readOnly={p.read_only} />
 
           <Card testId="student-project-teammates-card" as="section">
             <CardHeader testId="student-project-teammates-header" title={t('projects.teammates.title')} className="mb-3" />
