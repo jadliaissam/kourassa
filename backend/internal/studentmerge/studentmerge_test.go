@@ -227,7 +227,7 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		"item_progress.member_id": followsMembership, "lab_extensions.member_id": followsMembership,
 		"lab_submissions.member_id": followsMembership, "member_groups.member_id": followsMembership,
 		"lab_help_requests.member_id": followsMembership, // UX10-T02s
-		"member_notes.member_id": followsMembership, "participation_marks.member_id": followsMembership,
+		"member_notes.member_id":      followsMembership, "participation_marks.member_id": followsMembership,
 		"member_badges.member_id":       followsMembership, // M11-T02a; the opt-in is a column of the membership
 		"member_flag_snoozes.member_id": followsMembership, // M11-T03a
 		"roster_entries.claimed_by":     followsMembership,

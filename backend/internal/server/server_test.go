@@ -354,14 +354,14 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"DELETE /app/classes/{id}/labs/{lid}/files/{fid}":                                    authz.Professor,
 		"PUT /app/classes/{id}/labs/{lid}/exercises/{eid}/file":                              authz.Professor,
 		"POST /app/classes/{id}/labs/{lid}/exercises/{eid}/release":                          authz.Professor,
-		"PUT /app/classes/{id}/labs/{lid}/auto-release":                                       authz.Professor, // UX10-T02s
-		"GET /app/classes/{id}/labs/{lid}/room":                                               authz.Professor, // UX10-T02s
-		"GET /app/classes/{id}/labs/{lid}/projection":                                         authz.Professor, // UX10-T02s
-		"POST /app/classes/{id}/labs/{lid}/message":                                           authz.Professor, // UX10-T02s
-		"POST /app/classes/{id}/labs/{lid}/help/{hid}/take":                                   authz.Professor, // UX10-T02s
-		"POST /app/classes/{id}/labs/{lid}/help/{hid}/close":                                  authz.Professor, // UX10-T02s
-		"POST /app/me/classes/{id}/labs/{lid}/help":                                           authz.Student, // UX10-T02s
-		"DELETE /app/me/classes/{id}/labs/{lid}/help":                                         authz.Student, // UX10-T02s
+		"PUT /app/classes/{id}/labs/{lid}/auto-release":                                      authz.Professor, // UX10-T02s
+		"GET /app/classes/{id}/labs/{lid}/room":                                              authz.Professor, // UX10-T02s
+		"GET /app/classes/{id}/labs/{lid}/projection":                                        authz.Professor, // UX10-T02s
+		"POST /app/classes/{id}/labs/{lid}/message":                                          authz.Professor, // UX10-T02s
+		"POST /app/classes/{id}/labs/{lid}/help/{hid}/take":                                  authz.Professor, // UX10-T02s
+		"POST /app/classes/{id}/labs/{lid}/help/{hid}/close":                                 authz.Professor, // UX10-T02s
+		"POST /app/me/classes/{id}/labs/{lid}/help":                                          authz.Student,   // UX10-T02s
+		"DELETE /app/me/classes/{id}/labs/{lid}/help":                                        authz.Student,   // UX10-T02s
 		"PUT /app/classes/{id}/labs/{lid}/extensions/{memberId}":                             authz.Professor,
 		"DELETE /app/classes/{id}/labs/{lid}/extensions/{memberId}":                          authz.Professor,
 		"PUT /app/classes/{id}/labs/{lid}/grade":                                             authz.Professor,
@@ -465,17 +465,17 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"GET /app/projects/{id}/milestones": authz.Professor, "POST /app/projects/{id}/milestones": authz.Professor,
 		"PATCH /app/projects/{id}/milestones/{mid}": authz.Professor, "PUT /app/projects/{id}/milestones/reorder": authz.Professor,
 		"DELETE /app/projects/{id}/milestones/{mid}": authz.Professor,
-		"GET /app/projects/{id}/meetings": authz.Professor, "POST /app/projects/{id}/meetings": authz.Professor,
+		"GET /app/projects/{id}/meetings":            authz.Professor, "POST /app/projects/{id}/meetings": authz.Professor,
 		"PATCH /app/projects/{id}/meetings/{mid}": authz.Professor, "DELETE /app/projects/{id}/meetings/{mid}": authz.Professor,
 		"GET /app/projects/{id}/reports": authz.Professor, "POST /app/projects/{id}/reports/{rid}/feedback": authz.Professor,
 		"GET /app/projects/{id}/reports/files/{fileId}/download": authz.Professor,
-		"GET /app/projects/{id}/chat": authz.Professor, "POST /app/projects/{id}/chat/messages": authz.Professor,
+		"GET /app/projects/{id}/chat":                            authz.Professor, "POST /app/projects/{id}/chat/messages": authz.Professor,
 		"GET /app/me/projects": authz.Student, "GET /app/me/projects/{id}": authz.Student,
 		"GET /app/me/projects/{id}/milestones": authz.Student, "PATCH /app/me/projects/{id}/milestones/{mid}": authz.Student,
 		"GET /app/me/projects/{id}/meetings": authz.Student,
-		"GET /app/me/projects/{id}/reports": authz.Student, "POST /app/me/projects/{id}/reports": authz.Student,
+		"GET /app/me/projects/{id}/reports":  authz.Student, "POST /app/me/projects/{id}/reports": authz.Student,
 		"GET /app/me/projects/{id}/reports/files/{fileId}/download": authz.Student,
-		"GET /app/me/projects/{id}/chat": authz.Student, "POST /app/me/projects/{id}/chat/messages": authz.Student,
+		"GET /app/me/projects/{id}/chat":                            authz.Student, "POST /app/me/projects/{id}/chat/messages": authz.Student,
 		"GET /app/phd": authz.Professor, "POST /app/phd": authz.Professor,
 		"GET /app/phd/students": authz.Professor, "GET /app/phd/professors": authz.Professor,
 		"GET /app/phd/{id}": authz.Professor, "PATCH /app/phd/{id}": authz.Professor, "DELETE /app/phd/{id}": authz.Professor,

@@ -72,7 +72,7 @@ type Export struct {
 	// Labs (M4-T09a).
 	LabAnswers []LabAnswer `json:"lab_answers"`
 	// Help requests in live labs (UX10-T02s).
-	LabHelp []LabHelp `json:"lab_help_requests"`
+	LabHelp    []LabHelp   `json:"lab_help_requests"`
 	LabReopens []LabReopen `json:"lab_reopens"`
 	// Essay and code grades, assignments (M5-T07a).
 	AnswerGrades         []AnswerGrade         `json:"answer_grades"`

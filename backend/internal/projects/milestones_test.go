@@ -553,7 +553,10 @@ func TestMilestoneAccessAndReadOnlyRefusals(t *testing.T) {
 	p2 := f.create(t, w.ProfA, fmt.Sprintf(`{"title":"Other PFE","kind":"pfe","student_ids":[%q]}`, w.StudentA.ID))
 	p2ProfBase := "/app/projects/" + p2.ID.String() + "/milestones"
 	p2MeBase := "/app/me/projects/" + p2.ID.String() + "/milestones"
-	for _, tc := range []struct{ m, p, b string; c *http.Cookie }{
+	for _, tc := range []struct {
+		m, p, b string
+		c       *http.Cookie
+	}{
 		{"PATCH", p2ProfBase + "/" + m.ID.String(), `{"title":"x"}`, w.ProfA},
 		{"DELETE", p2ProfBase + "/" + m.ID.String(), "", w.ProfA},
 		{"PATCH", p2MeBase + "/" + m.ID.String(), `{"status":"done"}`, w.StudentAC},
