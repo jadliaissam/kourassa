@@ -1130,6 +1130,24 @@ type ProjectMilestone struct {
 	UpdatedAt     time.Time
 }
 
+type ProjectReport struct {
+	ID          uuid.UUID
+	OrgID       uuid.UUID
+	ProjectID   uuid.UUID
+	Rev         int32
+	NoteMd      string
+	SubmittedBy uuid.UUID
+	CreatedAt   time.Time
+}
+
+type ProjectReportFile struct {
+	ReportID  uuid.UUID
+	FileID    uuid.UUID
+	OrgID     uuid.UUID
+	ProjectID uuid.UUID
+	Position  int32
+}
+
 type ProjectStudent struct {
 	ProjectID uuid.UUID
 	OrgID     uuid.UUID

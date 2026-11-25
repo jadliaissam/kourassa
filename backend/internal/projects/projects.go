@@ -26,6 +26,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 )
 
@@ -54,13 +55,20 @@ var States = []string{"active", "completed", "archived"}
 
 // Service serves the project routes on the request pool.
 type Service struct {
-	pool *pgxpool.Pool
-	now  func() time.Time
+	pool  *pgxpool.Pool
+	files *files.Service
+	now   func() time.Time
 }
 
 // New returns a Service on pool, the request pool.
 func New(pool *pgxpool.Pool) *Service {
 	return &Service{pool: pool, now: time.Now}
+}
+
+// WithFiles configures the files service used by project report submissions and downloads.
+func (s *Service) WithFiles(fs *files.Service) *Service {
+	s.files = fs
+	return s
 }
 
 // WithClock overrides the service clock (tests).
@@ -88,12 +96,17 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("POST /app/projects/{id}/meetings", authz.Professor, s.run(authz.Create, s.createMeeting))
 	reg.Handle("PATCH /app/projects/{id}/meetings/{mid}", authz.Professor, s.run(authz.Update, s.patchMeeting))
 	reg.Handle("DELETE /app/projects/{id}/meetings/{mid}", authz.Professor, s.run(authz.Delete, s.deleteMeeting))
+	reg.Handle("GET /app/projects/{id}/reports", authz.Professor, s.run(authz.Read, s.listReports))
+	reg.Handle("GET /app/projects/{id}/reports/files/{fileId}/download", authz.Professor, s.run(authz.Read, s.downloadReportFile))
 
 	reg.Handle("GET /app/me/projects", authz.Student, s.run(authz.Read, s.listMine))
 	reg.Handle("GET /app/me/projects/{id}", authz.Student, s.run(authz.Read, s.getMine))
 	reg.Handle("GET /app/me/projects/{id}/milestones", authz.Student, s.run(authz.Read, s.listMyMilestones))
 	reg.Handle("PATCH /app/me/projects/{id}/milestones/{mid}", authz.Student, s.run(authz.Update, s.patchMyMilestoneStatus))
 	reg.Handle("GET /app/me/projects/{id}/meetings", authz.Student, s.run(authz.Read, s.listMyMeetings))
+	reg.Handle("GET /app/me/projects/{id}/reports", authz.Student, s.run(authz.Read, s.listMyReports))
+	reg.Handle("POST /app/me/projects/{id}/reports", authz.Student, s.submitReport)
+	reg.Handle("GET /app/me/projects/{id}/reports/files/{fileId}/download", authz.Student, s.run(authz.Read, s.downloadMyReportFile))
 }
 
 // LinkedStudent is one student linked to a project. Email, InstitutionalID,

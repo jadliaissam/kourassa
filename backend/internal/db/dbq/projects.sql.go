@@ -12,6 +12,30 @@ import (
 	"github.com/google/uuid"
 )
 
+const addProjectReportFile = `-- name: AddProjectReportFile :exec
+INSERT INTO project_report_files (report_id, file_id, org_id, project_id, position)
+VALUES ($1, $2, $3, $4, $5)
+`
+
+type AddProjectReportFileParams struct {
+	ReportID  uuid.UUID
+	FileID    uuid.UUID
+	OrgID     uuid.UUID
+	ProjectID uuid.UUID
+	Position  int32
+}
+
+func (q *Queries) AddProjectReportFile(ctx context.Context, arg AddProjectReportFileParams) error {
+	_, err := q.db.Exec(ctx, addProjectReportFile,
+		arg.ReportID,
+		arg.FileID,
+		arg.OrgID,
+		arg.ProjectID,
+		arg.Position,
+	)
+	return err
+}
+
 const closeProjectMilestoneGap = `-- name: CloseProjectMilestoneGap :exec
 UPDATE project_milestones SET position = position - 1
 WHERE project_id = $1 AND org_id = $2 AND position > $3
@@ -229,6 +253,43 @@ func (q *Queries) CreateProjectMilestone(ctx context.Context, arg CreateProjectM
 	return i, err
 }
 
+const createProjectReport = `-- name: CreateProjectReport :one
+INSERT INTO project_reports (id, org_id, project_id, rev, note_md, submitted_by)
+VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING id, org_id, project_id, rev, note_md, submitted_by, created_at
+`
+
+type CreateProjectReportParams struct {
+	ID          uuid.UUID
+	OrgID       uuid.UUID
+	ProjectID   uuid.UUID
+	Rev         int32
+	NoteMd      string
+	SubmittedBy uuid.UUID
+}
+
+func (q *Queries) CreateProjectReport(ctx context.Context, arg CreateProjectReportParams) (ProjectReport, error) {
+	row := q.db.QueryRow(ctx, createProjectReport,
+		arg.ID,
+		arg.OrgID,
+		arg.ProjectID,
+		arg.Rev,
+		arg.NoteMd,
+		arg.SubmittedBy,
+	)
+	var i ProjectReport
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.ProjectID,
+		&i.Rev,
+		&i.NoteMd,
+		&i.SubmittedBy,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const deleteProject = `-- name: DeleteProject :execrows
 DELETE FROM projects
 WHERE id = $1 AND org_id = $2 AND supervisor_id = $3
@@ -358,7 +419,7 @@ func (q *Queries) GetMyProject(ctx context.Context, arg GetMyProjectParams) (Get
 
 const getMyProjectForUpdate = `-- name: GetMyProjectForUpdate :one
 
-SELECT p.id, p.org_id, p.state, o.archived_at AS org_archived_at,
+SELECT p.id, p.org_id, p.supervisor_id, p.title, p.state, o.archived_at AS org_archived_at,
        coalesce(om.status, '')::text AS membership_status, sup.status AS supervisor_status
 FROM project_students ps
 JOIN projects p ON p.id = ps.project_id AND p.org_id = ps.org_id
@@ -378,6 +439,8 @@ type GetMyProjectForUpdateParams struct {
 type GetMyProjectForUpdateRow struct {
 	ID               uuid.UUID
 	OrgID            uuid.UUID
+	SupervisorID     uuid.UUID
+	Title            string
 	State            string
 	OrgArchivedAt    *time.Time
 	MembershipStatus string
@@ -392,6 +455,8 @@ func (q *Queries) GetMyProjectForUpdate(ctx context.Context, arg GetMyProjectFor
 	err := row.Scan(
 		&i.ID,
 		&i.OrgID,
+		&i.SupervisorID,
+		&i.Title,
 		&i.State,
 		&i.OrgArchivedAt,
 		&i.MembershipStatus,
@@ -587,6 +652,66 @@ func (q *Queries) GetProjectMilestoneForUpdate(ctx context.Context, arg GetProje
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
+	return i, err
+}
+
+const getProjectReportFile = `-- name: GetProjectReportFile :one
+SELECT f.id, f.owner_kind, f.org_id, f.owner_id, f.purpose, f.object_key, f.name, f.mime, f.size, f.sha256, f.ref_count, f.uploaded_at, f.created_at
+FROM project_report_files prf
+JOIN files f ON f.id = prf.file_id AND f.org_id = prf.org_id
+WHERE prf.project_id = $1 AND prf.org_id = $2 AND prf.file_id = $3
+LIMIT 1
+`
+
+type GetProjectReportFileParams struct {
+	ProjectID uuid.UUID
+	OrgID     uuid.UUID
+	FileID    uuid.UUID
+}
+
+func (q *Queries) GetProjectReportFile(ctx context.Context, arg GetProjectReportFileParams) (File, error) {
+	row := q.db.QueryRow(ctx, getProjectReportFile, arg.ProjectID, arg.OrgID, arg.FileID)
+	var i File
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerKind,
+		&i.OrgID,
+		&i.OwnerID,
+		&i.Purpose,
+		&i.ObjectKey,
+		&i.Name,
+		&i.Mime,
+		&i.Size,
+		&i.Sha256,
+		&i.RefCount,
+		&i.UploadedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getProjectReportStats = `-- name: GetProjectReportStats :one
+
+SELECT count(*)::integer AS count, coalesce(max(rev), 0)::integer AS max_rev
+FROM project_reports
+WHERE project_id = $1 AND org_id = $2
+`
+
+type GetProjectReportStatsParams struct {
+	ProjectID uuid.UUID
+	OrgID     uuid.UUID
+}
+
+type GetProjectReportStatsRow struct {
+	Count  int32
+	MaxRev int32
+}
+
+// Versioned reports (M12-T04a).
+func (q *Queries) GetProjectReportStats(ctx context.Context, arg GetProjectReportStatsParams) (GetProjectReportStatsRow, error) {
+	row := q.db.QueryRow(ctx, getProjectReportStats, arg.ProjectID, arg.OrgID)
+	var i GetProjectReportStatsRow
+	err := row.Scan(&i.Count, &i.MaxRev)
 	return i, err
 }
 
@@ -847,6 +972,109 @@ func (q *Queries) ListProjectMilestones(ctx context.Context, arg ListProjectMile
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProjectReportFilesBatch = `-- name: ListProjectReportFilesBatch :many
+SELECT prf.report_id, f.id, f.name, f.mime, f.size
+FROM project_report_files prf
+JOIN files f ON f.id = prf.file_id AND f.org_id = prf.org_id
+WHERE prf.org_id = $1 AND prf.report_id = ANY($2::uuid[])
+ORDER BY prf.report_id, prf.position ASC, f.id ASC
+`
+
+type ListProjectReportFilesBatchParams struct {
+	OrgID     uuid.UUID
+	ReportIds []uuid.UUID
+}
+
+type ListProjectReportFilesBatchRow struct {
+	ReportID uuid.UUID
+	ID       uuid.UUID
+	Name     string
+	Mime     string
+	Size     int64
+}
+
+func (q *Queries) ListProjectReportFilesBatch(ctx context.Context, arg ListProjectReportFilesBatchParams) ([]ListProjectReportFilesBatchRow, error) {
+	rows, err := q.db.Query(ctx, listProjectReportFilesBatch, arg.OrgID, arg.ReportIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProjectReportFilesBatchRow
+	for rows.Next() {
+		var i ListProjectReportFilesBatchRow
+		if err := rows.Scan(
+			&i.ReportID,
+			&i.ID,
+			&i.Name,
+			&i.Mime,
+			&i.Size,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProjectReports = `-- name: ListProjectReports :many
+SELECT r.id, r.org_id, r.project_id, r.rev, r.note_md, r.submitted_by, a.display_name AS submitted_by_name, r.created_at
+FROM project_reports r
+JOIN accounts a ON a.id = r.submitted_by
+WHERE r.project_id = $1 AND r.org_id = $2
+ORDER BY r.rev DESC
+LIMIT $3
+`
+
+type ListProjectReportsParams struct {
+	ProjectID uuid.UUID
+	OrgID     uuid.UUID
+	Lim       int32
+}
+
+type ListProjectReportsRow struct {
+	ID              uuid.UUID
+	OrgID           uuid.UUID
+	ProjectID       uuid.UUID
+	Rev             int32
+	NoteMd          string
+	SubmittedBy     uuid.UUID
+	SubmittedByName string
+	CreatedAt       time.Time
+}
+
+// scope-exempt: project_reports is filtered by org_id; submitted_by is an account in org_id (or org tombstone)
+func (q *Queries) ListProjectReports(ctx context.Context, arg ListProjectReportsParams) ([]ListProjectReportsRow, error) {
+	rows, err := q.db.Query(ctx, listProjectReports, arg.ProjectID, arg.OrgID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProjectReportsRow
+	for rows.Next() {
+		var i ListProjectReportsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrgID,
+			&i.ProjectID,
+			&i.Rev,
+			&i.NoteMd,
+			&i.SubmittedBy,
+			&i.SubmittedByName,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}

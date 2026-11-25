@@ -120,6 +120,10 @@ const (
 	// or reopened a meeting (M12-T03a). {project, project_title, meeting,
 	// meeting_title, scheduled_at, state}. Bell only: no email category.
 	ProjectMeetingUpdated = "project.meeting_updated"
+	// ProjectReportSubmitted: a linked student submitted a project report
+	// version (M12-T04a). {project, project_title, report, rev}. Bell only:
+	// no email category.
+	ProjectReportSubmitted = "project.report_submitted"
 )
 
 const (

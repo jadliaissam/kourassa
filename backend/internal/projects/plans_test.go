@@ -228,7 +228,37 @@ func TestProjectPlans(t *testing.T) {
 		FROM generate_series(1, 20) g`, w.A.Org.ID, targetProj, w.A.Professor.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.owner.Exec(ctx, `ANALYZE projects, project_students, project_milestones, project_meetings, accounts`); err != nil {
+	// Noise reports across other projects and 10 reports with files on targetProj.
+	if _, err := f.owner.Exec(ctx, `
+		INSERT INTO project_reports (id, org_id, project_id, rev, note_md, submitted_by)
+		SELECT gen_random_uuid(), p.org_id, p.id, g, 'Noise R ' || g, p.supervisor_id
+		FROM projects p, generate_series(1, 3) g
+		WHERE p.id <> $1`, targetProj); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.Exec(ctx, `
+		INSERT INTO project_reports (id, org_id, project_id, rev, note_md, submitted_by)
+		SELECT gen_random_uuid(), $1, $2, g, 'Target R ' || g, $3
+		FROM generate_series(1, 10) g`, w.A.Org.ID, targetProj, w.StudentA.ID); err != nil {
+		t.Fatal(err)
+	}
+	var targetReportID uuid.UUID
+	if err := f.owner.QueryRow(ctx, `SELECT id FROM project_reports WHERE project_id = $1 ORDER BY rev DESC LIMIT 1`, targetProj).Scan(&targetReportID); err != nil {
+		t.Fatal(err)
+	}
+	targetFileID := db.NewID()
+	if _, err := f.owner.Exec(ctx, `
+		INSERT INTO files (id, owner_kind, org_id, owner_id, purpose, object_key, name, mime, size, uploaded_at)
+		VALUES ($1, 'org', $2, $3, 'project_report', $4, 'report.pdf', 'application/pdf', 1024, now())`,
+		targetFileID, w.A.Org.ID, w.StudentA.ID, "orgs/"+w.A.Org.ID.String()+"/"+targetFileID.String()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.Exec(ctx, `
+		INSERT INTO project_report_files (report_id, file_id, org_id, project_id, position)
+		VALUES ($1, $2, $3, $4, 0)`, targetReportID, targetFileID, w.A.Org.ID, targetProj); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.Exec(ctx, `ANALYZE projects, project_students, project_milestones, project_meetings, project_reports, project_report_files, files, accounts`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -377,6 +407,32 @@ func TestProjectPlans(t *testing.T) {
 		})
 		if n := rowsRead(pMeetingCount, "project_meetings"); n > 25 {
 			t.Errorf("CountProjectMeetings (%s) scanned %d project_meetings rows:\n%s", mode, n, pMeetingCount)
+		}
+
+		pReports := f.explain(t, profScope, mode, "ListProjectReports", map[string]pa{
+			"project_id": u(targetProj),
+			"org_id":     u(w.A.Org.ID),
+			"lim":        {typ: "integer", val: "50"},
+		})
+		if n := rowsRead(pReports, "project_reports"); n > 15 {
+			t.Errorf("ListProjectReports (%s) scanned %d project_reports rows:\n%s", mode, n, pReports)
+		}
+
+		pReportFiles := f.explain(t, profScope, mode, "ListProjectReportFilesBatch", map[string]pa{
+			"org_id":     u(w.A.Org.ID),
+			"report_ids": {typ: "uuid[]", val: "{" + targetReportID.String() + "}"},
+		})
+		if n := rowsRead(pReportFiles, "project_report_files"); n > 5 {
+			t.Errorf("ListProjectReportFilesBatch (%s) scanned %d project_report_files rows:\n%s", mode, n, pReportFiles)
+		}
+
+		pReportFileGet := f.explain(t, profScope, mode, "GetProjectReportFile", map[string]pa{
+			"project_id": u(targetProj),
+			"org_id":     u(w.A.Org.ID),
+			"file_id":    u(targetFileID),
+		})
+		if n := rowsRead(pReportFileGet, "project_report_files"); n > 1 {
+			t.Errorf("GetProjectReportFile (%s) scanned %d project_report_files rows:\n%s", mode, n, pReportFileGet)
 		}
 	}
 }

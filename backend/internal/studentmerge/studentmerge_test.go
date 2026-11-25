@@ -235,7 +235,7 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		// Moved (decision 3).
 		"class_members.account_id": moved, "files.owner_id": moved, "chat_messages.sender_id": moved,
 		"chat_messages.deleted_by": moved, "chat_reads.account_id": moved, "chat_reactions.account_id": moved, "chat_reports.reporter_id": moved, "chat_reports.author_id": moved,
-		"notifications.account_id": moved, "absence_alerts.account_id": moved, "feedback.account_id": moved, "project_students.account_id": moved,
+		"notifications.account_id": moved, "absence_alerts.account_id": moved, "feedback.account_id": moved, "project_reports.submitted_by": moved, "project_students.account_id": moved,
 		// Gone with the absorbed account.
 		"sessions.account_id": goesWithAccount, "student_profiles.account_id": goesWithAccount,
 		"institutional_email_codes.account_id": goesWithAccount, "identity_reviews.account_id": goesWithAccount,
