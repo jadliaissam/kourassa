@@ -143,10 +143,10 @@ case " $frame_src " in
   *"https://www.youtube-nocookie.com"*) ok "CSP frame-src lists the video players only ($frame_src)" ;;
   *) fail "CSP frame-src misses the video players: '$frame_src'" ;;
 esac
-# Trusted Types (M8-T09), enforced, with the two allowed policies and the
-# report receiver.
+# Trusted Types (M8-T09 + UX9-T05 pdfjs-worker), enforced, with the allowed
+# policies and the report receiver.
 case $csp in
-  *"require-trusted-types-for 'script'"*"trusted-types sanitize-html dompurify;"*"report-to csp-endpoint"*) ok "CSP enforces Trusted Types (sanitize-html, dompurify)" ;;
+  *"require-trusted-types-for 'script'"*"trusted-types sanitize-html dompurify pdfjs-worker;"*"report-to csp-endpoint"*) ok "CSP enforces Trusted Types (sanitize-html, dompurify, pdfjs-worker)" ;;
   *) fail "CSP Trusted Types directives missing: '$csp'" ;;
 esac
 if [ -n "$(header Content-Security-Policy-Report-Only)" ]; then fail "a Report-Only CSP is left: '$(header Content-Security-Policy-Report-Only)'"; else ok "no Report-Only CSP"; fi
