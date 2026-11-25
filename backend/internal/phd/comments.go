@@ -5,6 +5,7 @@ package phd
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"time"
@@ -105,6 +106,35 @@ func parseCommentInput(w http.ResponseWriter, r *http.Request) (body, targetKind
 	return body, targetKind, in.TargetID, nil
 }
 
+func notifyParticipants(
+	ctx context.Context, q *dbq.Queries,
+	orgID, phdID, supervisorID, studentID, actorID uuid.UUID,
+	supervisorActive bool, kind string, payload any,
+) error {
+	var recipients []uuid.UUID
+	st, err := q.GetOrgStudentAccountForPhd(ctx, dbq.GetOrgStudentAccountForPhdParams{ID: studentID, OrgID: &orgID})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if err == nil && st.Status == "active" {
+		recipients = append(recipients, studentID)
+	}
+	if supervisorActive {
+		recipients = append(recipients, supervisorID)
+	}
+	cosupIDs, err := q.ListActivePhdCosupervisorIDs(ctx, dbq.ListActivePhdCosupervisorIDsParams{PhdID: phdID, OrgID: orgID})
+	if err != nil {
+		return err
+	}
+	recipients = append(recipients, cosupIDs...)
+
+	told, err := notify.Accounts(ctx, q, orgID, nil, recipients, kind, payload, actorID)
+	if err != nil {
+		return err
+	}
+	return notify.Tell(ctx, q, told, kind)
+}
+
 func (s *Service) postComment(
 	ctx context.Context, q *dbq.Queries, a auth.Actor,
 	phdID, orgID, supervisorID, studentID uuid.UUID, phdTitle, supervisorStatus, membershipStatus string,
@@ -132,29 +162,14 @@ func (s *Service) postComment(
 		return Comment{}, err
 	}
 
-	var recipients []uuid.UUID
-	if st, err := q.GetOrgStudentAccountForPhd(ctx, dbq.GetOrgStudentAccountForPhdParams{ID: studentID, OrgID: &orgID}); err == nil && st.Status == "active" {
-		recipients = append(recipients, studentID)
-	}
-	if supervisorStatus == "active" && membershipStatus == "active" {
-		recipients = append(recipients, supervisorID)
-	}
-	cosupIDs, err := q.ListActivePhdCosupervisorIDs(ctx, dbq.ListActivePhdCosupervisorIDsParams{PhdID: phdID, OrgID: orgID})
-	if err != nil {
-		return Comment{}, err
-	}
-	recipients = append(recipients, cosupIDs...)
-
-	told, err := notify.Accounts(ctx, q, orgID, nil, recipients, notify.PhdComment, map[string]any{
-		"phd":         phdID,
-		"phd_title":   phdTitle,
-		"comment":     c.ID,
-		"target_kind": c.TargetKind,
-	}, a.AccountID)
-	if err != nil {
-		return Comment{}, err
-	}
-	if err := notify.Tell(ctx, q, told, notify.PhdComment); err != nil {
+	if err := notifyParticipants(ctx, q, orgID, phdID, supervisorID, studentID, a.AccountID,
+		supervisorStatus == "active" && membershipStatus == "active",
+		notify.PhdComment, map[string]any{
+			"phd":         phdID,
+			"phd_title":   phdTitle,
+			"comment":     c.ID,
+			"target_kind": c.TargetKind,
+		}); err != nil {
 		return Comment{}, err
 	}
 

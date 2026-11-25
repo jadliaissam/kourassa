@@ -74,3 +74,51 @@ Audit (org set, IDs/codes/field names only):
 - `internal/phd/phd_test.go`: validation, CRUD, partial patch & null-clearing, no-op save, archive/unarchive rules, student & professor search, co-supervisor link/unlink bounds & self/non-member refusals, co-supervisor view+comment vs 403 on mutations, student reads & comments, bell notifications, IDOR/cross-org/colleague/impersonation/archived-org access, audit assertions, merge & purge checks.
 - `internal/phd/plans_test.go`: `EXPLAIN ANALYZE` as `kourassa_app` under RLS with noise data.
 - `internal/server/server_test.go`: route access matrix coverage for all 15 routes.
+
+## Thesis stages (M13-T02a)
+
+Code: `backend/internal/phd/stages.go`, migration `00147_phd_stages.sql`, queries `internal/db/queries/phd.sql`.
+
+### Data
+- `phd_stages(id, org_id, phd_id, title, description_md, due_on, position, status, completed_at, created_by, created_at, updated_at)`:
+  - Org-scoped with **org RLS** (`app_enable_org_rls`), composite FK `(phd_id, org_id)` to `phd_records (id, org_id)` `ON DELETE CASCADE`, index `(phd_id, position, id)`.
+  - `title`: 1–200 characters (trimmed, no control or format/bidi characters).
+  - `description_md`: Markdown up to 10,000 characters (CRLF/CR normalized to LF, trimmed, no control characters other than `\n` and `\t`).
+  - `due_on`: optional calendar date (`YYYY-MM-DD`, `""` or `null` clears it).
+  - `position`: 0-based `integer >= 0`, kept contiguous (`0..n-1`) on create, reorder, and delete.
+  - `status`: `'todo' | 'in_progress' | 'done'` (default `'todo'`). `completed_at` is non-null iff `status = 'done'` (set on transition to `'done'`, preserved when editing other fields while `'done'`, cleared otherwise).
+  - `created_by`: `uuid NOT NULL REFERENCES accounts (id)` (`NO ACTION`, supervisor professor account; `not_student` in student purge/merge coverage).
+  - `kourassa_app`: `SELECT, INSERT, DELETE` and column `UPDATE (title, description_md, due_on, position, status, completed_at, updated_at)`.
+- Bounded to at most 100 stages per PhD record (`409 stage_limit`).
+
+### Access and notifications
+- **Professor routes** (`authz.Professor`): scoped to `a.ActiveOrgID` (verified active in `org_memberships`).
+  - Supervisor (`supervisor_id = a.AccountID`) has full read/write access when the org and PhD record are not archived.
+  - Linked co-supervisor (`phd_cosupervisors.professor_id = a.AccountID`) can read (`GET /app/phd/{id}/stages`); all stage mutations (`POST`, `PATCH`, `PUT .../reorder`, `DELETE`) return `403 forbidden`.
+  - Unlinked colleague or other org gets `404 not_found`.
+- **Student routes** (`authz.Student`): linked PhD student (`student_id = a.AccountID`) in `a.ActiveOrgID` can read (`GET /app/me/phd/{id}/stages`); unlinked or other-org students get `404 not_found`.
+- **Impersonation:** `GET` allowed; all writes refused (`403 read_only_impersonation`).
+- **Archived org / PhD record:** writes refused with `409 org_archived` / `409 phd_archived`.
+- **Bell notifications (`internal/notify`):** creating a stage (`event = "created"`) or completing a stage (`before.status != 'done' -> 'done'`, `event = "completed"`) emits `phd.stage` (`{phd, phd_title, stage, stage_title, event}`) to the active linked PhD student and active co-supervisors (excluding the actor; bell + `notification.created` realtime push on `user:{id}`, never emailed). Non-completion edits, status moves away from `'done'`, reorders, and deletes notify nothing.
+
+### API
+| Route | Access | Behaviour |
+|---|---|---|
+| `GET /app/phd/{id}/stages` | Professor | Supervisor or linked co-supervisor. Lists stages ordered by `position, id` (max 100). Returns `200 {stages}`. |
+| `POST /app/phd/{id}/stages` | Professor | Supervisor only. Body `{title, description_md?, due_on?}`. Appends at `position = count` (cap 100 -> `409 stage_limit`). Returns `201 {stage}`. |
+| `PATCH /app/phd/{id}/stages/{stageId}` | Professor | Supervisor only. Partial update of `title`, `description_md`, `due_on`, `status`. Sets/clears `completed_at`. Unchanged save writes nothing. Returns `200 {stage}`. |
+| `PUT /app/phd/{id}/stages/reorder` | Professor | Supervisor only. Body `{ids}`: exact non-empty permutation of PhD record stage IDs (`400 invalid_order`). Unchanged order writes nothing. Returns `200 {stages}`. |
+| `DELETE /app/phd/{id}/stages/{stageId}` | Professor | Supervisor only. Deletes stage and compacts subsequent positions. Returns `204`. |
+| `GET /app/me/phd/{id}/stages` | Student | Linked PhD student only, else `404`. Lists stages ordered by `position, id` (max 100). Returns `200 {stages}`. |
+
+Errors: `400 invalid_title`, `invalid_description`, `invalid_due_on`, `invalid_status`, `invalid_order`; `403 forbidden`, `read_only_impersonation`; `404 not_found`; `409 stage_limit`, `phd_archived`, `org_archived`.
+
+Audit (org set, IDs/codes/field names only):
+- `phd.stage_created` (`{stage, has_due}`)
+- `phd.stage_updated` (`{stage, fields, status}`)
+- `phd.stages_reordered` (`{moved}`)
+- `phd.stage_deleted` (`{stage}`)
+
+### Tests
+- `internal/phd/phd_test.go`: stage CRUD, validation, limit (100), partial patch & null-clearing, no-op saves, `completed_at` lifecycle, reorder permutation & gap compaction, co-supervisor read vs `403` on mutations, student reads, IDOR/cross-PhD/colleague/org/impersonation/archived/inactive-member refusals, bell notifications (`phd.stage`) & realtime events, audit assertions, PhD record delete cascade.
+- `internal/phd/plans_test.go`, `internal/db/rls_test.go`, `internal/attendance/m10_data_test.go`, `internal/studentmerge/studentmerge_test.go`, `internal/server/server_test.go`.

@@ -481,8 +481,12 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"GET /app/phd/{id}": authz.Professor, "PATCH /app/phd/{id}": authz.Professor, "DELETE /app/phd/{id}": authz.Professor,
 		"POST /app/phd/{id}/cosupervisors": authz.Professor, "DELETE /app/phd/{id}/cosupervisors/{professorId}": authz.Professor,
 		"GET /app/phd/{id}/comments": authz.Professor, "POST /app/phd/{id}/comments": authz.Professor,
-		"GET /app/me/phd": authz.Student, "GET /app/me/phd/{id}": authz.Student,
+		"GET /app/phd/{id}/stages": authz.Professor, "POST /app/phd/{id}/stages": authz.Professor,
+		"PATCH /app/phd/{id}/stages/{stageId}": authz.Professor, "PUT /app/phd/{id}/stages/reorder": authz.Professor,
+		"DELETE /app/phd/{id}/stages/{stageId}": authz.Professor,
+		"GET /app/me/phd":                       authz.Student, "GET /app/me/phd/{id}": authz.Student,
 		"GET /app/me/phd/{id}/comments": authz.Student, "POST /app/me/phd/{id}/comments": authz.Student,
+		"GET /app/me/phd/{id}/stages": authz.Student,
 	}
 	got := map[string]authz.Access{}
 	for _, r := range reg.Routes() {

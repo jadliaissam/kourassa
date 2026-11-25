@@ -79,11 +79,17 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("DELETE /app/phd/{id}/cosupervisors/{professorId}", authz.Professor, s.run(authz.Update, s.removeCosupervisor))
 	reg.Handle("GET /app/phd/{id}/comments", authz.Professor, s.run(authz.Read, s.listComments))
 	reg.Handle("POST /app/phd/{id}/comments", authz.Professor, s.run(authz.Create, s.createComment))
+	reg.Handle("GET /app/phd/{id}/stages", authz.Professor, s.run(authz.Read, s.listStages))
+	reg.Handle("POST /app/phd/{id}/stages", authz.Professor, s.run(authz.Create, s.createStage))
+	reg.Handle("PATCH /app/phd/{id}/stages/{stageId}", authz.Professor, s.run(authz.Update, s.patchStage))
+	reg.Handle("PUT /app/phd/{id}/stages/reorder", authz.Professor, s.run(authz.Update, s.reorderStages))
+	reg.Handle("DELETE /app/phd/{id}/stages/{stageId}", authz.Professor, s.run(authz.Delete, s.deleteStage))
 
 	reg.Handle("GET /app/me/phd", authz.Student, s.run(authz.Read, s.listMine))
 	reg.Handle("GET /app/me/phd/{id}", authz.Student, s.run(authz.Read, s.getMine))
 	reg.Handle("GET /app/me/phd/{id}/comments", authz.Student, s.run(authz.Read, s.listMyComments))
 	reg.Handle("POST /app/me/phd/{id}/comments", authz.Student, s.run(authz.Create, s.createMyComment))
+	reg.Handle("GET /app/me/phd/{id}/stages", authz.Student, s.run(authz.Read, s.listMyStages))
 }
 
 // StudentSummary is the PhD candidate on a PhD record. Email, InstitutionalID,
@@ -464,6 +470,13 @@ func (s *Service) checkProfessorOrgWritable(ctx context.Context, q *dbq.Queries,
 }
 
 func (s *Service) lockSupervisorPhd(ctx context.Context, q *dbq.Queries, id, orgID, actorID uuid.UUID) (dbq.PhdRecord, error) {
+	member, err := q.IsActiveMember(ctx, dbq.IsActiveMemberParams{OrgID: orgID, ProfessorID: actorID})
+	if err != nil {
+		return dbq.PhdRecord{}, err
+	}
+	if !member {
+		return dbq.PhdRecord{}, httpx.NotFound("not_found")
+	}
 	acc, err := q.GetPhdRecordAccess(ctx, dbq.GetPhdRecordAccessParams{
 		ID:          id,
 		OrgID:       orgID,

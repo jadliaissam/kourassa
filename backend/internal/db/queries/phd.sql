@@ -293,3 +293,55 @@ JOIN org_memberships om ON om.org_id = pc.org_id AND om.professor_id = pc.profes
 JOIN accounts a ON a.id = pc.professor_id AND a.org_id IS NULL AND a.status = 'active'
 WHERE pc.phd_id = @phd_id AND pc.org_id = @org_id
 ORDER BY pc.professor_id;
+
+-- Thesis stages (ordered by position, id; capped at 100 per PhD record).
+-- name: ListPhdStages :many
+SELECT *
+FROM phd_stages
+WHERE phd_id = @phd_id AND org_id = @org_id
+ORDER BY position, id
+LIMIT @lim;
+
+-- name: CountPhdStages :one
+SELECT count(*)::integer FROM phd_stages
+WHERE phd_id = @phd_id AND org_id = @org_id;
+
+-- name: CreatePhdStage :one
+INSERT INTO phd_stages (id, org_id, phd_id, title, description_md, due_on, position, status, completed_at, created_by)
+VALUES (@id, @org_id, @phd_id, @title, @description_md, sqlc.narg(due_on), @position, 'todo', NULL, @created_by)
+RETURNING *;
+
+-- name: GetPhdStageForUpdate :one
+SELECT * FROM phd_stages
+WHERE id = @id AND phd_id = @phd_id AND org_id = @org_id
+FOR NO KEY UPDATE;
+
+-- name: UpdatePhdStage :one
+UPDATE phd_stages
+SET title = @title,
+    description_md = @description_md,
+    due_on = sqlc.narg(due_on),
+    status = @status,
+    completed_at = sqlc.narg(completed_at),
+    updated_at = now()
+WHERE id = @id AND phd_id = @phd_id AND org_id = @org_id
+RETURNING *;
+
+-- name: PhdStageIDs :many
+SELECT id FROM phd_stages
+WHERE phd_id = @phd_id AND org_id = @org_id
+ORDER BY position, id;
+
+-- name: ReorderPhdStages :execrows
+UPDATE phd_stages s SET position = o.ord - 1, updated_at = now()
+FROM unnest(@ids::uuid[]) WITH ORDINALITY AS o (id, ord)
+WHERE s.id = o.id AND s.phd_id = @phd_id AND s.org_id = @org_id AND s.position <> o.ord - 1;
+
+-- name: DeletePhdStage :one
+DELETE FROM phd_stages
+WHERE id = @id AND phd_id = @phd_id AND org_id = @org_id
+RETURNING position;
+
+-- name: ClosePhdStageGap :exec
+UPDATE phd_stages SET position = position - 1
+WHERE phd_id = @phd_id AND org_id = @org_id AND position > @position;
