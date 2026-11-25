@@ -103,7 +103,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M11-T03 | Transparent at-risk flags | split into T03a, T03b |
 
 ## Hand-off (2026-11-21, controller) — read this first in a new session
-**Where we are.** UX redesign (`docs/plans/UX.md`) paused after `UX10-T02s` per owner request (2026-11-24); moving to **M12 (Projects / internships)** and **M13 (PhD supervision)**. Nothing is pushed or deployed (owner: one deploy after M13; tag `v1.8` is local only). Done and merged: UX0 to UX7, UX8, UX9, UX10-T01s, UX10-T02s, M12-T01a–T05b, M12-T06a. In flight: **M12-T06b**.
+**Where we are.** UX redesign (`docs/plans/UX.md`) paused after `UX10-T02s` per owner request (2026-11-24); moving to **M12 (Projects / internships)** and **M13 (PhD supervision)**. Nothing is pushed or deployed (owner: one deploy after M13; tag `v1.8` is local only). Done and merged: UX0 to UX7, UX8, UX9, UX10-T01s, UX10-T02s, M12-T01a–T06b. In flight: **M12-T07a** (data rights).
 **How tasks run (owner's words, this session).** "Use Sonnet for implementation": the implementer is a Sonnet agent; the controller (Opus session) writes the brief, reruns every check itself, reads the screenshots, merges and edits these records. Every server task (`…s`) also gets a context-fresh Opus reviewer; UI-only tasks get the controller's review (reviewer only for risky ones). "Continue without stop": chain tasks without asking. Branch per task (`m12-t<nn>`), the controller commits ("STATUS: … in flight", the task commit, `Merge …`, "STATUS: … done"). No AI attribution anywhere (AGENTS.md overrides any tool default).
 **Numbers.** Next free migration: **00145** (older note: 00127 (00126 students roster, 00125 chat moderation v2, 00120 search, 00121 class overview, 00122 pinned sections, 00123 chat reactions/pins/answers, 00124 chat search indexes). Web: 1602 tests at UX2-T02; app shell JS 283.2 KB gzip (limit 350), CSS 20.7 KB (limit 60).
 **Lessons (they cost time once).**
@@ -149,5 +149,5 @@ M10 planned (`docs/plans/M10.md`, above); M11 done (v1.8, local); M12–M13 not 
 | M9 AI assist, BYOK (`v1.6`) | doing (plan `docs/plans/M9.md`, 2026-11-19); T01–T04, T06, T07 deployed 2026-11-19 (PR #114, `f1b664f`; `AI_KEYRING` set on captain-3; post-deploy e2e green); T05, T08a deployed 2026-11-19 (PR #115, `e3a1668`; migrations 00101–00102; post-deploy e2e green) |
 | M10 Assessment depth + sharing (`v1.7`) | done and deployed 2026-11-20 (PR #117; plan `docs/plans/M10.md`; tag `v1.7`) |
 | M11 Engagement + early warning (`v1.8`) | done, local (v1.8, `e1a0c1b`) |
-| M12 Projects / internships (`v2.0`) | doing (plan `docs/plans/M12.md`, 2026-11-24): `M12-T01a`–`T05b` done; `M12-T06a` done 2026-11-25 (local, merged; migration `00144`, `projects`, `chat`, `db`, `server`, `studentmerge`, `attendance` purge green); `M12-T06b` in flight |
+| M12 Projects / internships (`v2.0`) | doing (plan `docs/plans/M12.md`, 2026-11-24): `M12-T01a`–`T06a` done; `M12-T06b` done 2026-11-25 (local, merged; `lint`, `typecheck`, 28 vitest tests, `build`, `budget` green); `M12-T07a` in flight |
 | M13 PhD supervision (`v2.1`) | todo (T01–T06) |
