@@ -86,6 +86,25 @@ func (q *Queries) CountProjectMilestones(ctx context.Context, arg CountProjectMi
 	return column_1, err
 }
 
+const countProjectReportFeedback = `-- name: CountProjectReportFeedback :one
+SELECT count(*)::integer
+FROM project_report_feedback
+WHERE report_id = $1 AND project_id = $2 AND org_id = $3
+`
+
+type CountProjectReportFeedbackParams struct {
+	ReportID  uuid.UUID
+	ProjectID uuid.UUID
+	OrgID     uuid.UUID
+}
+
+func (q *Queries) CountProjectReportFeedback(ctx context.Context, arg CountProjectReportFeedbackParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countProjectReportFeedback, arg.ReportID, arg.ProjectID, arg.OrgID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countProjectStudents = `-- name: CountProjectStudents :one
 SELECT count(*)::integer FROM project_students
 WHERE project_id = $1 AND org_id = $2
@@ -285,6 +304,46 @@ func (q *Queries) CreateProjectReport(ctx context.Context, arg CreateProjectRepo
 		&i.Rev,
 		&i.NoteMd,
 		&i.SubmittedBy,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const createProjectReportFeedback = `-- name: CreateProjectReportFeedback :one
+INSERT INTO project_report_feedback (id, org_id, project_id, report_id, author_id, status, comment_md)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+RETURNING id, org_id, project_id, report_id, author_id, status, comment_md, created_at
+`
+
+type CreateProjectReportFeedbackParams struct {
+	ID        uuid.UUID
+	OrgID     uuid.UUID
+	ProjectID uuid.UUID
+	ReportID  uuid.UUID
+	AuthorID  uuid.UUID
+	Status    string
+	CommentMd string
+}
+
+func (q *Queries) CreateProjectReportFeedback(ctx context.Context, arg CreateProjectReportFeedbackParams) (ProjectReportFeedback, error) {
+	row := q.db.QueryRow(ctx, createProjectReportFeedback,
+		arg.ID,
+		arg.OrgID,
+		arg.ProjectID,
+		arg.ReportID,
+		arg.AuthorID,
+		arg.Status,
+		arg.CommentMd,
+	)
+	var i ProjectReportFeedback
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.ProjectID,
+		&i.ReportID,
+		&i.AuthorID,
+		&i.Status,
+		&i.CommentMd,
 		&i.CreatedAt,
 	)
 	return i, err
@@ -690,6 +749,39 @@ func (q *Queries) GetProjectReportFile(ctx context.Context, arg GetProjectReport
 	return i, err
 }
 
+const getProjectReportForFeedback = `-- name: GetProjectReportForFeedback :one
+
+SELECT id, org_id, project_id, rev
+FROM project_reports
+WHERE id = $1 AND project_id = $2 AND org_id = $3
+`
+
+type GetProjectReportForFeedbackParams struct {
+	ID        uuid.UUID
+	ProjectID uuid.UUID
+	OrgID     uuid.UUID
+}
+
+type GetProjectReportForFeedbackRow struct {
+	ID        uuid.UUID
+	OrgID     uuid.UUID
+	ProjectID uuid.UUID
+	Rev       int32
+}
+
+// Report feedback (M12-T05a).
+func (q *Queries) GetProjectReportForFeedback(ctx context.Context, arg GetProjectReportForFeedbackParams) (GetProjectReportForFeedbackRow, error) {
+	row := q.db.QueryRow(ctx, getProjectReportForFeedback, arg.ID, arg.ProjectID, arg.OrgID)
+	var i GetProjectReportForFeedbackRow
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.ProjectID,
+		&i.Rev,
+	)
+	return i, err
+}
+
 const getProjectReportStats = `-- name: GetProjectReportStats :one
 
 SELECT count(*)::integer AS count, coalesce(max(rev), 0)::integer AS max_rev
@@ -972,6 +1064,56 @@ func (q *Queries) ListProjectMilestones(ctx context.Context, arg ListProjectMile
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProjectReportFeedbackBatch = `-- name: ListProjectReportFeedbackBatch :many
+SELECT f.id, f.report_id, f.status, f.comment_md, a.display_name AS author_name, f.created_at
+FROM project_report_feedback f
+JOIN accounts a ON a.id = f.author_id
+WHERE f.org_id = $1 AND f.report_id = ANY($2::uuid[])
+ORDER BY f.report_id, f.created_at DESC, f.id DESC
+`
+
+type ListProjectReportFeedbackBatchParams struct {
+	OrgID     uuid.UUID
+	ReportIds []uuid.UUID
+}
+
+type ListProjectReportFeedbackBatchRow struct {
+	ID         uuid.UUID
+	ReportID   uuid.UUID
+	Status     string
+	CommentMd  string
+	AuthorName string
+	CreatedAt  time.Time
+}
+
+// scope-exempt: project_report_feedback is filtered by org_id; author_id is a global professor account (org_id NULL)
+func (q *Queries) ListProjectReportFeedbackBatch(ctx context.Context, arg ListProjectReportFeedbackBatchParams) ([]ListProjectReportFeedbackBatchRow, error) {
+	rows, err := q.db.Query(ctx, listProjectReportFeedbackBatch, arg.OrgID, arg.ReportIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProjectReportFeedbackBatchRow
+	for rows.Next() {
+		var i ListProjectReportFeedbackBatchRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ReportID,
+			&i.Status,
+			&i.CommentMd,
+			&i.AuthorName,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}

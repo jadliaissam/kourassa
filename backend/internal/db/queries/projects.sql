@@ -303,3 +303,28 @@ FROM project_report_files prf
 JOIN files f ON f.id = prf.file_id AND f.org_id = prf.org_id
 WHERE prf.project_id = @project_id AND prf.org_id = @org_id AND prf.file_id = @file_id
 LIMIT 1;
+
+-- Report feedback (M12-T05a).
+
+-- name: GetProjectReportForFeedback :one
+SELECT id, org_id, project_id, rev
+FROM project_reports
+WHERE id = @id AND project_id = @project_id AND org_id = @org_id;
+
+-- name: CountProjectReportFeedback :one
+SELECT count(*)::integer
+FROM project_report_feedback
+WHERE report_id = @report_id AND project_id = @project_id AND org_id = @org_id;
+
+-- name: CreateProjectReportFeedback :one
+INSERT INTO project_report_feedback (id, org_id, project_id, report_id, author_id, status, comment_md)
+VALUES (@id, @org_id, @project_id, @report_id, @author_id, @status, @comment_md)
+RETURNING *;
+
+-- name: ListProjectReportFeedbackBatch :many
+-- scope-exempt: project_report_feedback is filtered by org_id; author_id is a global professor account (org_id NULL)
+SELECT f.id, f.report_id, f.status, f.comment_md, a.display_name AS author_name, f.created_at
+FROM project_report_feedback f
+JOIN accounts a ON a.id = f.author_id
+WHERE f.org_id = @org_id AND f.report_id = ANY(@report_ids::uuid[])
+ORDER BY f.report_id, f.created_at DESC, f.id DESC;

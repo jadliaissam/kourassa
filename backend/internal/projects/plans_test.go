@@ -258,7 +258,13 @@ func TestProjectPlans(t *testing.T) {
 		VALUES ($1, $2, $3, $4, 0)`, targetReportID, targetFileID, w.A.Org.ID, targetProj); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.owner.Exec(ctx, `ANALYZE projects, project_students, project_milestones, project_meetings, project_reports, project_report_files, files, accounts`); err != nil {
+	if _, err := f.owner.Exec(ctx, `
+		INSERT INTO project_report_feedback (id, org_id, project_id, report_id, author_id, status, comment_md)
+		SELECT gen_random_uuid(), $1, $2, $3, $4, 'commented', 'Feedback ' || g
+		FROM generate_series(1, 5) g`, w.A.Org.ID, targetProj, targetReportID, w.A.Professor.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.Exec(ctx, `ANALYZE projects, project_students, project_milestones, project_meetings, project_reports, project_report_files, project_report_feedback, files, accounts`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -433,6 +439,14 @@ func TestProjectPlans(t *testing.T) {
 		})
 		if n := rowsRead(pReportFileGet, "project_report_files"); n > 1 {
 			t.Errorf("GetProjectReportFile (%s) scanned %d project_report_files rows:\n%s", mode, n, pReportFileGet)
+		}
+
+		pReportFeedback := f.explain(t, profScope, mode, "ListProjectReportFeedbackBatch", map[string]pa{
+			"org_id":     u(w.A.Org.ID),
+			"report_ids": {typ: "uuid[]", val: "{" + targetReportID.String() + "}"},
+		})
+		if n := rowsRead(pReportFeedback, "project_report_feedback"); n > 10 {
+			t.Errorf("ListProjectReportFeedbackBatch (%s) scanned %d project_report_feedback rows:\n%s", mode, n, pReportFeedback)
 		}
 	}
 }

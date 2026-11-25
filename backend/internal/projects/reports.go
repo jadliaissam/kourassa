@@ -41,14 +41,15 @@ type ReportFile struct {
 
 // Report is one immutable project report version as the API returns it.
 type Report struct {
-	ID              uuid.UUID    `json:"id"`
-	ProjectID       uuid.UUID    `json:"project_id"`
-	Rev             int32        `json:"rev"`
-	NoteMD          string       `json:"note_md"`
-	SubmittedBy     uuid.UUID    `json:"submitted_by"`
-	SubmittedByName string       `json:"submitted_by_name"`
-	Files           []ReportFile `json:"files"`
-	CreatedAt       time.Time    `json:"created_at"`
+	ID              uuid.UUID        `json:"id"`
+	ProjectID       uuid.UUID        `json:"project_id"`
+	Rev             int32            `json:"rev"`
+	NoteMD          string           `json:"note_md"`
+	SubmittedBy     uuid.UUID        `json:"submitted_by"`
+	SubmittedByName string           `json:"submitted_by_name"`
+	Files           []ReportFile     `json:"files"`
+	Feedback        []ReportFeedback `json:"feedback"`
+	CreatedAt       time.Time        `json:"created_at"`
 }
 
 func writeReportList(w http.ResponseWriter, ctx context.Context, q *dbq.Queries, projectID, orgID uuid.UUID) error {
@@ -61,6 +62,7 @@ func writeReportList(w http.ResponseWriter, ctx context.Context, q *dbq.Queries,
 		return err
 	}
 	filesByReport := make(map[uuid.UUID][]ReportFile, len(rows))
+	feedbackByReport := make(map[uuid.UUID][]ReportFeedback, len(rows))
 	if len(rows) > 0 {
 		ids := make([]uuid.UUID, len(rows))
 		for i, r := range rows {
@@ -81,12 +83,32 @@ func writeReportList(w http.ResponseWriter, ctx context.Context, q *dbq.Queries,
 				Size: f.Size,
 			})
 		}
+		fbrows, err := q.ListProjectReportFeedbackBatch(ctx, dbq.ListProjectReportFeedbackBatchParams{
+			OrgID:     orgID,
+			ReportIds: ids,
+		})
+		if err != nil {
+			return err
+		}
+		for _, fb := range fbrows {
+			feedbackByReport[fb.ReportID] = append(feedbackByReport[fb.ReportID], ReportFeedback{
+				ID:         fb.ID,
+				Status:     fb.Status,
+				CommentMD:  fb.CommentMd,
+				AuthorName: fb.AuthorName,
+				CreatedAt:  fb.CreatedAt,
+			})
+		}
 	}
 	out := make([]Report, 0, len(rows))
 	for _, r := range rows {
 		fs := filesByReport[r.ID]
 		if fs == nil {
 			fs = []ReportFile{}
+		}
+		fbs := feedbackByReport[r.ID]
+		if fbs == nil {
+			fbs = []ReportFeedback{}
 		}
 		out = append(out, Report{
 			ID:              r.ID,
@@ -96,6 +118,7 @@ func writeReportList(w http.ResponseWriter, ctx context.Context, q *dbq.Queries,
 			SubmittedBy:     r.SubmittedBy,
 			SubmittedByName: r.SubmittedByName,
 			Files:           fs,
+			Feedback:        fbs,
 			CreatedAt:       r.CreatedAt,
 		})
 	}
@@ -312,6 +335,7 @@ func (s *Service) submitReport(w http.ResponseWriter, r *http.Request) error {
 			SubmittedBy:     rep.SubmittedBy,
 			SubmittedByName: acc.DisplayName,
 			Files:           reportFiles,
+			Feedback:        []ReportFeedback{},
 			CreatedAt:       rep.CreatedAt,
 		}
 		return nil

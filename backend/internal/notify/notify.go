@@ -124,6 +124,10 @@ const (
 	// version (M12-T04a). {project, project_title, report, rev}. Bell only:
 	// no email category.
 	ProjectReportSubmitted = "project.report_submitted"
+	// ProjectReportFeedback: the project's supervisor posted feedback on a
+	// report version (M12-T05a). {project, project_title, report, rev,
+	// status}. Bell only: no email category.
+	ProjectReportFeedback = "project.report_feedback"
 )
 
 const (
