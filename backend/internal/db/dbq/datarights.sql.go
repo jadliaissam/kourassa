@@ -1369,7 +1369,8 @@ func (q *Queries) ExportNotificationPrefs(ctx context.Context, arg ExportNotific
 const exportNotifications = `-- name: ExportNotifications :many
 SELECT coalesce(c.title, '')::text AS class_title, n.kind,
        coalesce(n.payload->>'quiz_title', n.payload->>'lab_title', n.payload->>'section_title',
-                n.payload->>'assignment_title', n.payload->>'announcement_title', '')::text AS item,
+                n.payload->>'assignment_title', n.payload->>'announcement_title',
+                n.payload->>'milestone_title', n.payload->>'meeting_title', n.payload->>'project_title', '')::text AS item,
        n.created_at, n.read_at
 FROM notifications n
 LEFT JOIN classes c ON c.id = n.class_id AND c.org_id = n.org_id
@@ -1412,6 +1413,188 @@ func (q *Queries) ExportNotifications(ctx context.Context, arg ExportNotificatio
 			&i.Item,
 			&i.CreatedAt,
 			&i.ReadAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const exportProjectMeetings = `-- name: ExportProjectMeetings :many
+SELECT p.title AS project_title, pm.title AS meeting_title, pm.scheduled_at,
+       pm.location, pm.state, pm.agenda_md, pm.minutes_md
+FROM project_students ps
+JOIN projects p ON p.id = ps.project_id AND p.org_id = ps.org_id
+JOIN project_meetings pm ON pm.project_id = p.id AND pm.org_id = p.org_id
+WHERE ps.org_id = $1 AND ps.account_id = $2
+ORDER BY pm.scheduled_at, pm.id
+LIMIT $3
+`
+
+type ExportProjectMeetingsParams struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	Lim       int32
+}
+
+type ExportProjectMeetingsRow struct {
+	ProjectTitle string
+	MeetingTitle string
+	ScheduledAt  time.Time
+	Location     string
+	State        string
+	AgendaMd     string
+	MinutesMd    string
+}
+
+func (q *Queries) ExportProjectMeetings(ctx context.Context, arg ExportProjectMeetingsParams) ([]ExportProjectMeetingsRow, error) {
+	rows, err := q.db.Query(ctx, exportProjectMeetings, arg.OrgID, arg.AccountID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExportProjectMeetingsRow
+	for rows.Next() {
+		var i ExportProjectMeetingsRow
+		if err := rows.Scan(
+			&i.ProjectTitle,
+			&i.MeetingTitle,
+			&i.ScheduledAt,
+			&i.Location,
+			&i.State,
+			&i.AgendaMd,
+			&i.MinutesMd,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const exportProjectReports = `-- name: ExportProjectReports :many
+SELECT p.title AS project_title, r.rev,
+       (r.submitted_by = $1)::boolean AS submitted_by_me,
+       r.note_md,
+       coalesce((SELECT string_agg(f.name, '; ' ORDER BY rf.position)
+                 FROM project_report_files rf
+                 JOIN files f ON f.id = rf.file_id AND f.org_id = rf.org_id
+                 WHERE rf.report_id = r.id AND rf.org_id = r.org_id), '')::text AS files,
+       coalesce((SELECT string_agg(
+                   CASE WHEN fb.comment_md = '' THEN fb.status ELSE fb.status || ': ' || fb.comment_md END,
+                   E'\n' ORDER BY fb.created_at, fb.id)
+                 FROM project_report_feedback fb
+                 WHERE fb.report_id = r.id AND fb.org_id = r.org_id), '')::text AS feedback,
+       r.created_at
+FROM project_students ps
+JOIN projects p ON p.id = ps.project_id AND p.org_id = ps.org_id
+JOIN project_reports r ON r.project_id = p.id AND r.org_id = p.org_id
+WHERE ps.org_id = $2 AND ps.account_id = $1
+ORDER BY p.title, p.id, r.rev
+LIMIT $3
+`
+
+type ExportProjectReportsParams struct {
+	AccountID uuid.UUID
+	OrgID     uuid.UUID
+	Lim       int32
+}
+
+type ExportProjectReportsRow struct {
+	ProjectTitle  string
+	Rev           int32
+	SubmittedByMe bool
+	NoteMd        string
+	Files         string
+	Feedback      string
+	CreatedAt     time.Time
+}
+
+func (q *Queries) ExportProjectReports(ctx context.Context, arg ExportProjectReportsParams) ([]ExportProjectReportsRow, error) {
+	rows, err := q.db.Query(ctx, exportProjectReports, arg.AccountID, arg.OrgID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExportProjectReportsRow
+	for rows.Next() {
+		var i ExportProjectReportsRow
+		if err := rows.Scan(
+			&i.ProjectTitle,
+			&i.Rev,
+			&i.SubmittedByMe,
+			&i.NoteMd,
+			&i.Files,
+			&i.Feedback,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const exportProjects = `-- name: ExportProjects :many
+SELECT p.title, p.kind, p.state, sup.display_name AS supervisor_name,
+       p.company_name, p.starts_on, p.ends_on, ps.created_at AS linked_at
+FROM project_students ps
+JOIN projects p ON p.id = ps.project_id AND p.org_id = ps.org_id
+JOIN accounts sup ON sup.id = p.supervisor_id AND sup.org_id IS NULL
+WHERE ps.org_id = $1 AND ps.account_id = $2
+ORDER BY ps.created_at, p.id
+LIMIT $3
+`
+
+type ExportProjectsParams struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	Lim       int32
+}
+
+type ExportProjectsRow struct {
+	Title          string
+	Kind           string
+	State          string
+	SupervisorName string
+	CompanyName    string
+	StartsOn       *time.Time
+	EndsOn         *time.Time
+	LinkedAt       time.Time
+}
+
+// M12 (M12-T07a). Projects / internships the student is linked to, their
+// meetings, and their report versions with file names and supervisor feedback.
+// Never a teammate's name or id, nor another project's data.
+// Not an org filter: a professor's account is global (org_id NULL).
+func (q *Queries) ExportProjects(ctx context.Context, arg ExportProjectsParams) ([]ExportProjectsRow, error) {
+	rows, err := q.db.Query(ctx, exportProjects, arg.OrgID, arg.AccountID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExportProjectsRow
+	for rows.Next() {
+		var i ExportProjectsRow
+		if err := rows.Scan(
+			&i.Title,
+			&i.Kind,
+			&i.State,
+			&i.SupervisorName,
+			&i.CompanyName,
+			&i.StartsOn,
+			&i.EndsOn,
+			&i.LinkedAt,
 		); err != nil {
 			return nil, err
 		}

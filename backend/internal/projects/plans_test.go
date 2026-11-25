@@ -24,8 +24,12 @@ type pa struct {
 var paramRe = regexp.MustCompile(`sqlc\.narg\((\w+)\)|sqlc\.arg\((\w+)\)|@(\w+)`)
 
 func realQuery(t *testing.T, name string) (string, []string) {
+	return realQueryFrom(t, "../db/queries/projects.sql", name)
+}
+
+func realQueryFrom(t *testing.T, path, name string) (string, []string) {
 	t.Helper()
-	b, err := os.ReadFile("../db/queries/projects.sql")
+	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,9 +74,13 @@ func lit(p pa) string {
 func u(id uuid.UUID) pa { return pa{typ: "uuid", val: id.String()} }
 
 func (f *fixture) explain(t *testing.T, scope db.Scope, mode, name string, args map[string]pa) string {
+	return f.explainFrom(t, "../db/queries/projects.sql", scope, mode, name, args)
+}
+
+func (f *fixture) explainFrom(t *testing.T, path string, scope db.Scope, mode, name string, args map[string]pa) string {
 	t.Helper()
 	ctx := context.Background()
-	sql, names := realQuery(t, name)
+	sql, names := realQueryFrom(t, path, name)
 	lits := make([]string, len(names))
 	for i, n := range names {
 		p, ok := args[n]
@@ -456,6 +464,33 @@ func TestProjectPlans(t *testing.T) {
 		})
 		if n := rowsRead(pChatChannel, "chat_channels"); n > 1 {
 			t.Errorf("GetProjectChatChannel (%s) scanned %d chat_channels rows:\n%s", mode, n, pChatChannel)
+		}
+
+		pExpProjects := f.explainFrom(t, "../db/queries/datarights.sql", studScope, mode, "ExportProjects", map[string]pa{
+			"org_id":     u(w.A.Org.ID),
+			"account_id": u(w.StudentA.ID),
+			"lim":        {typ: "integer", val: "10001"},
+		})
+		if n := rowsRead(pExpProjects, "project_students"); n > 25 {
+			t.Errorf("ExportProjects (%s) scanned %d project_students rows:\n%s", mode, n, pExpProjects)
+		}
+
+		pExpMeetings := f.explainFrom(t, "../db/queries/datarights.sql", studScope, mode, "ExportProjectMeetings", map[string]pa{
+			"org_id":     u(w.A.Org.ID),
+			"account_id": u(w.StudentA.ID),
+			"lim":        {typ: "integer", val: "10001"},
+		})
+		if n := rowsRead(pExpMeetings, "project_students"); n > 25 {
+			t.Errorf("ExportProjectMeetings (%s) scanned %d project_students rows:\n%s", mode, n, pExpMeetings)
+		}
+
+		pExpReports := f.explainFrom(t, "../db/queries/datarights.sql", studScope, mode, "ExportProjectReports", map[string]pa{
+			"org_id":     u(w.A.Org.ID),
+			"account_id": u(w.StudentA.ID),
+			"lim":        {typ: "integer", val: "10001"},
+		})
+		if n := rowsRead(pExpReports, "project_students"); n > 25 {
+			t.Errorf("ExportProjectReports (%s) scanned %d project_students rows:\n%s", mode, n, pExpReports)
 		}
 	}
 }

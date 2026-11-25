@@ -93,6 +93,59 @@ func TestStudentExport(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Projects / internships (M12-T07a): Amina's linked project with a
+	// teammate (PEER-SECRET-NAME must never leak), a meeting, two report
+	// revisions (one by Amina, one by the teammate) with files and feedback,
+	// a project notification, and Badr's unlinked project.
+	_, peerID := f.namedStudent(t, class, td1, "active", "PEER-SECRET-NAME")
+	if _, err := f.owner.Exec(ctx, `
+		WITH amina AS (SELECT account_id FROM class_members WHERE id = $2),
+		     peer  AS (SELECT account_id FROM class_members WHERE id = $3),
+		     badr  AS (SELECT account_id FROM class_members WHERE id = $4),
+		     p1 AS (INSERT INTO projects (id, org_id, supervisor_id, title, kind, state, company_name, starts_on, ends_on)
+		            VALUES (gen_random_uuid(), $1, $5, '=PFE IA', 'pfe', 'active', '=Acme', '2026-02-01', '2026-06-30') RETURNING id),
+		     ps1 AS (INSERT INTO project_students (project_id, org_id, account_id)
+		             SELECT p1.id, $1, amina.account_id FROM p1, amina
+		             UNION ALL
+		             SELECT p1.id, $1, peer.account_id FROM p1, peer),
+		     pm1 AS (INSERT INTO project_meetings (id, org_id, project_id, title, scheduled_at, location, agenda_md, minutes_md, state, created_by)
+		             SELECT gen_random_uuid(), $1, p1.id, '=Réunion cadrage', '2026-03-01T10:00:00Z', '=Salle 1', '=Ordre', '=Compte rendu', 'held', $5 FROM p1),
+		     r1 AS (INSERT INTO project_reports (id, org_id, project_id, rev, note_md, submitted_by, created_at)
+		            SELECT gen_random_uuid(), $1, p1.id, 1, '=Version 1', amina.account_id, '2026-03-10T10:00:00Z' FROM p1, amina RETURNING id, project_id),
+		     r2 AS (INSERT INTO project_reports (id, org_id, project_id, rev, note_md, submitted_by, created_at)
+		            SELECT gen_random_uuid(), $1, p1.id, 2, 'Version 2', peer.account_id, '2026-03-15T10:00:00Z' FROM p1, peer RETURNING id, project_id),
+		     f1 AS (INSERT INTO files (id, owner_kind, org_id, owner_id, purpose, object_key, name, mime, size, uploaded_at)
+		            SELECT gen_random_uuid(), 'org', $1, amina.account_id, 'project_report', 'orgs/x/' || gen_random_uuid()::text, 'rapport_v1.pdf', 'application/pdf', 100, now() FROM amina RETURNING id),
+		     f2 AS (INSERT INTO files (id, owner_kind, org_id, owner_id, purpose, object_key, name, mime, size, uploaded_at)
+		            SELECT gen_random_uuid(), 'org', $1, amina.account_id, 'project_report', 'orgs/x/' || gen_random_uuid()::text, 'annexe.csv', 'text/csv', 50, now() FROM amina RETURNING id),
+		     f3 AS (INSERT INTO files (id, owner_kind, org_id, owner_id, purpose, object_key, name, mime, size, uploaded_at)
+		            SELECT gen_random_uuid(), 'org', $1, peer.account_id, 'project_report', 'orgs/x/' || gen_random_uuid()::text, 'rapport_v2.pdf', 'application/pdf', 120, now() FROM peer RETURNING id),
+		     rf AS (INSERT INTO project_report_files (report_id, file_id, org_id, project_id, position)
+		            SELECT r1.id, f1.id, $1, r1.project_id, 0 FROM r1, f1
+		            UNION ALL
+		            SELECT r1.id, f2.id, $1, r1.project_id, 1 FROM r1, f2
+		            UNION ALL
+		            SELECT r2.id, f3.id, $1, r2.project_id, 0 FROM r2, f3),
+		     fb AS (INSERT INTO project_report_feedback (id, org_id, project_id, report_id, author_id, status, comment_md, created_at)
+		            SELECT gen_random_uuid(), $1, r1.project_id, r1.id, $5, 'needs_revision', '=À compléter', '2026-03-11T10:00:00Z'::timestamptz FROM r1
+		            UNION ALL
+		            SELECT gen_random_uuid(), $1, r2.project_id, r2.id, $5, 'approved', 'Validé', '2026-03-16T10:00:00Z'::timestamptz FROM r2),
+		     nt AS (INSERT INTO notifications (id, org_id, account_id, kind, payload)
+		            SELECT gen_random_uuid(), $1, amina.account_id, 'project.meeting_scheduled', '{"project_title":"=PFE IA","meeting_title":"=Réunion cadrage"}'::jsonb FROM amina),
+		     p2 AS (INSERT INTO projects (id, org_id, supervisor_id, title, kind, state)
+		            VALUES (gen_random_uuid(), $1, $5, 'BADR-PROJECT', 'internship', 'active') RETURNING id),
+		     ps2 AS (INSERT INTO project_students (project_id, org_id, account_id)
+		             SELECT p2.id, $1, badr.account_id FROM p2, badr),
+		     pm2 AS (INSERT INTO project_meetings (id, org_id, project_id, title, scheduled_at, created_by)
+		             SELECT gen_random_uuid(), $1, p2.id, 'BADR-MEETING', '2026-04-01T10:00:00Z', $5 FROM p2),
+		     r3 AS (INSERT INTO project_reports (id, org_id, project_id, rev, note_md, submitted_by)
+		            SELECT gen_random_uuid(), $1, p2.id, 1, 'BADR-REPORT', badr.account_id FROM p2, badr RETURNING id, project_id)
+		INSERT INTO project_report_feedback (id, org_id, project_id, report_id, author_id, status, comment_md)
+		SELECT gen_random_uuid(), $1, r3.project_id, r3.id, $5, 'commented', 'BADR-REPORT-FEEDBACK' FROM r3`,
+		w.A.Org.ID, aminaID, peerID, badrID, w.A.Professor.ID); err != nil {
+		t.Fatal(err)
+	}
+
 	rec := f.do("GET", "/app/me/export", "", amina)
 	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/zip" || !strings.Contains(rec.Header().Get("Content-Disposition"), "attachment") {
 		t.Fatalf("export: %d %v", rec.Code, rec.Header())
@@ -112,7 +165,7 @@ func TestStudentExport(t *testing.T) {
 		files[zf.Name] = string(b)
 		all.Write(b)
 	}
-	for _, name := range []string{"README.txt", "data.json", "account.csv", "classes.csv", "attendance.csv", "justifications.csv", "attempts.csv", "answers.csv", "grades.csv", "lab_answers.csv", "lab_reopens.csv", "lab_help_requests.csv"} {
+	for _, name := range []string{"README.txt", "data.json", "account.csv", "classes.csv", "attendance.csv", "justifications.csv", "attempts.csv", "answers.csv", "grades.csv", "lab_answers.csv", "lab_reopens.csv", "lab_help_requests.csv", "projects.csv", "project_meetings.csv", "project_reports.csv"} {
 		if _, ok := files[name]; !ok {
 			t.Errorf("missing %s (have %v)", name, len(files))
 		}
@@ -181,6 +234,23 @@ func TestStudentExport(t *testing.T) {
 		!strings.Contains(files["answers.csv"], `,1,"""=Rabat""",`) || strings.Contains(files["grades.csv"], "7.77") || strings.Contains(files["grades.csv"], "3.33") {
 		t.Errorf("csv: %q %q %q", files["attempts.csv"], files["grades.csv"], files["answers.csv"])
 	}
+	// Projects / internships (M12-T07a): linked project, meeting, report
+	// versions with files and feedback, project notification, formula
+	// neutralization, and no teammate PII or unlinked project data.
+	if len(e.Projects) != 1 || e.Projects[0].Title != "=PFE IA" || e.Projects[0].Kind != "pfe" || e.Projects[0].State != "active" ||
+		e.Projects[0].CompanyName != "=Acme" || e.Projects[0].StartsOn == nil || e.Projects[0].EndsOn == nil ||
+		len(e.ProjectMeetings) != 1 || e.ProjectMeetings[0].Title != "=Réunion cadrage" || e.ProjectMeetings[0].State != "held" ||
+		len(e.ProjectReports) != 2 || e.ProjectReports[0].Revision != 1 || !e.ProjectReports[0].SubmittedByMe || e.ProjectReports[0].Files != "rapport_v1.pdf; annexe.csv" ||
+		e.ProjectReports[1].Revision != 2 || e.ProjectReports[1].SubmittedByMe || e.ProjectReports[1].Files != "rapport_v2.pdf" || e.ProjectReports[1].Feedback != "approved: Validé" {
+		t.Errorf("projects data.json: %+v %+v %+v", e.Projects, e.ProjectMeetings, e.ProjectReports)
+	}
+	if !strings.Contains(files["projects.csv"], "'=PFE IA,pfe,active,") || !strings.Contains(files["projects.csv"], ",'=Acme,2026-02-01,2026-06-30,") ||
+		!strings.Contains(files["project_meetings.csv"], "'=PFE IA,'=Réunion cadrage,2026-03-01T10:00:00Z,'=Salle 1,held,'=Ordre,'=Compte rendu") ||
+		!strings.Contains(files["project_reports.csv"], "'=PFE IA,1,true,'=Version 1,rapport_v1.pdf; annexe.csv,needs_revision: =À compléter,") ||
+		!strings.Contains(files["project_reports.csv"], "'=PFE IA,2,false,Version 2,rapport_v2.pdf,approved: Validé,") ||
+		!strings.Contains(files["notifications.csv"], ",project.meeting_scheduled,'=Réunion cadrage,") {
+		t.Errorf("projects csv: projects=%q meetings=%q reports=%q notifications=%q", files["projects.csv"], files["project_meetings.csv"], files["project_reports.csv"], files["notifications.csv"])
+	}
 	// A quiz whose publication is withdrawn: the attempt stays, without its
 	// score; its override leaves the export.
 	if _, err := f.owner.Exec(ctx, `UPDATE assessments SET grades_published_at = NULL WHERE id = $1`, qd.quiz); err != nil {
@@ -214,7 +284,8 @@ func TestStudentExport(t *testing.T) {
 		t.Error("participation.csv is in the export")
 	}
 	for _, leak := range []string{"PRIVATE-NOTE", "LEGACY-NOTE", "Bonne réponse", "Badr-Secret", "BADR-MARK", "BADR-ANSWER", "BADR-REASON",
-		"OVERRIDE-REASON", "Oral brouillon", "DEVICE-ONE", "BADR-LAB", "BADR-FEEDBACK", "BADR-HELP"} {
+		"OVERRIDE-REASON", "Oral brouillon", "DEVICE-ONE", "BADR-LAB", "BADR-FEEDBACK", "BADR-HELP",
+		"PEER-SECRET-NAME", "BADR-PROJECT", "BADR-MEETING", "BADR-REPORT", "BADR-REPORT-FEEDBACK"} {
 		if strings.Contains(all.String(), leak) {
 			t.Errorf("the export holds %q", leak)
 		}
