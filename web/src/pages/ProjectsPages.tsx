@@ -35,15 +35,19 @@ import {
   deleteProject,
   deleteProjectMeeting,
   deleteProjectMilestone,
+  FEEDBACK_STATUSES,
   linkProjectStudent,
   MAX_PROJECT_MEETINGS,
   MAX_PROJECT_MILESTONES,
   MAX_PROJECT_REPORTS,
   MAX_PROJECT_STUDENTS,
+  MAX_REPORT_FEEDBACK,
+  MAX_REPORT_FEEDBACK_COMMENT,
   MEETING_STATES,
   meetingError,
   MILESTONE_STATUSES,
   milestoneError,
+  postProjectReportFeedback,
   PROJECT_KINDS,
   PROJECT_STATES,
   PROJECT_STUDENT_QUERY_MIN,
@@ -55,7 +59,9 @@ import {
   projectReportsQuery,
   projectsQuery,
   reorderProjectMilestones,
+  REPORT_FEEDBACK_TONES,
   reportError,
+  reportFeedbackError,
   searchProjectStudentsQuery,
   unlinkProjectStudent,
   updateProject,
@@ -70,7 +76,9 @@ import {
   type ProjectKind,
   type ProjectMeeting,
   type ProjectMilestone,
+  type ProjectReport,
   type ProjectState,
+  type ReportFeedbackStatus,
 } from '../workspace/projects-api'
 
 const listRoute = getRouteApi('/workspace/$orgId/projects/')
@@ -1310,7 +1318,113 @@ function ProjectMeetingsCard({ projectId, readOnly }: { projectId: string; readO
   )
 }
 
-function ProjectReportsCard({ projectId }: { projectId: string }) {
+function ReportFeedbackForm({ projectId, report }: { projectId: string; report: ProjectReport }) {
+  const { t } = useI18n()
+  const qc = useQueryClient()
+  const toast = useToast()
+  const [status, setStatus] = useState<ReportFeedbackStatus>('approved')
+  const [comment, setComment] = useState('')
+  const [clientError, setClientError] = useState<string | null>(null)
+
+  const mutation = useMutation({
+    mutationFn: () =>
+      postProjectReportFeedback(qc, projectId, report.id, {
+        status,
+        comment_md: comment.trim() ? comment : undefined,
+      }),
+    onSuccess: () => {
+      setStatus('approved')
+      setComment('')
+      setClientError(null)
+      toast.push({ kind: 'success', message: t('projects.reports.feedback.saved') })
+    },
+  })
+
+  if ((report.feedback?.length ?? 0) >= MAX_REPORT_FEEDBACK) {
+    return (
+      <div data-testid={`project-report-feedback-limit-wrap-${report.id}`} className="pt-1">
+        <InfoBanner testId={`project-report-feedback-limit-${report.id}`} tone="warning" live="none">
+          {t('projects.reports.feedback.limitReached')}
+        </InfoBanner>
+      </div>
+    )
+  }
+
+  const err = mutation.isError ? reportFeedbackError(mutation.error) : null
+
+  const onSubmit = (e: FormEvent) => {
+    e.preventDefault()
+    if (mutation.isPending) return
+    if (status === 'commented' && comment.trim() === '') {
+      setClientError(t('projects.reports.feedback.error.commentRequired'))
+      return
+    }
+    setClientError(null)
+    mutation.mutate()
+  }
+
+  return (
+    <form
+      data-testid={`project-report-feedback-form-${report.id}`}
+      noValidate
+      onSubmit={onSubmit}
+      className="mt-2 flex flex-col gap-2.5 rounded-lg border border-border bg-surface-muted p-3"
+    >
+      <div
+        data-testid={`project-report-feedback-form-fields-${report.id}`}
+        className="grid gap-2.5 sm:grid-cols-[minmax(10rem,14rem)_1fr]"
+      >
+        <Select
+          testId={`project-report-feedback-status-select-${report.id}`}
+          label={t('projects.reports.feedback.statusLabel')}
+          value={status}
+          options={FEEDBACK_STATUSES.map((s) => ({ value: s, label: t(`projects.reports.feedback.status.${s}`) }))}
+          error={err?.field === 'status' ? t(err.key) : undefined}
+          onChange={(e) => {
+            setStatus(e.target.value as ReportFeedbackStatus)
+            setClientError(null)
+            if (mutation.isError) mutation.reset()
+          }}
+        />
+        <Textarea
+          testId={`project-report-feedback-comment-input-${report.id}`}
+          label={
+            status === 'commented'
+              ? t('projects.reports.feedback.commentRequiredLabel')
+              : t('projects.reports.feedback.commentLabel')
+          }
+          placeholder={t('projects.reports.feedback.commentPlaceholder')}
+          dir="auto"
+          rows={2}
+          maxLength={MAX_REPORT_FEEDBACK_COMMENT}
+          value={comment}
+          error={clientError ?? (err?.field === 'comment_md' ? t(err.key) : undefined)}
+          onChange={(e) => {
+            setComment(e.target.value)
+            if (clientError) setClientError(null)
+            if (mutation.isError) mutation.reset()
+          }}
+        />
+      </div>
+      {err && err.field === null && (
+        <FormError testId={`project-report-feedback-error-${report.id}`} message={t(err.key)} />
+      )}
+      <div data-testid={`project-report-feedback-form-actions-${report.id}`} className="flex justify-end">
+        <Button
+          testId={`project-report-feedback-submit-${report.id}`}
+          type="submit"
+          variant="secondary"
+          size="sm"
+          loading={mutation.isPending}
+        >
+          {t('projects.reports.feedback.submit')}
+        </Button>
+      </div>
+    </form>
+  )
+}
+
+function ProjectReportsCard({ projectId, readOnly }: { projectId: string; readOnly: boolean }) {
   const { t } = useI18n()
   const fmt = useFormat()
   const list = useQuery(projectReportsQuery(projectId))
@@ -1376,6 +1490,52 @@ function ProjectReportsCard({ projectId }: { projectId: string }) {
                   </li>
                 ))}
               </ul>
+              {(r.feedback?.length ?? 0) > 0 && (
+                <ul
+                  data-testid={`project-report-feedback-list-${r.id}`}
+                  className="mt-2 space-y-2 border-s-2 border-border ps-3"
+                >
+                  {r.feedback.map((fb) => (
+                    <li
+                      key={fb.id}
+                      data-testid={`project-report-feedback-${r.id}-${fb.id}`}
+                      className="space-y-1"
+                    >
+                      <div
+                        data-testid={`project-report-feedback-head-${r.id}-${fb.id}`}
+                        className="flex flex-wrap items-center gap-2"
+                      >
+                        <StatusPill
+                          testId={`project-report-feedback-status-${r.id}-${fb.id}`}
+                          tone={REPORT_FEEDBACK_TONES[fb.status]}
+                        >
+                          {t(`projects.reports.feedback.status.${fb.status}`)}
+                        </StatusPill>
+                        <span
+                          data-testid={`project-report-feedback-meta-${r.id}-${fb.id}`}
+                          dir="auto"
+                          className="text-caption text-fg-muted tabular-nums"
+                        >
+                          {t('projects.reports.feedback.by', {
+                            name: fb.author_name,
+                            date: fmt.dateTime(fb.created_at, 'short'),
+                          })}
+                        </span>
+                      </div>
+                      {fb.comment_md && (
+                        <p
+                          data-testid={`project-report-feedback-comment-${r.id}-${fb.id}`}
+                          dir="auto"
+                          className="whitespace-pre-wrap text-body-sm text-fg-secondary"
+                        >
+                          {fb.comment_md}
+                        </p>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {!readOnly && <ReportFeedbackForm projectId={projectId} report={r} />}
             </li>
           ))}
         </ul>
@@ -1623,7 +1783,7 @@ export function ProjectPage() {
 
           <ProjectMeetingsCard projectId={p.id} readOnly={isReadOnly} />
 
-          <ProjectReportsCard projectId={p.id} />
+          <ProjectReportsCard projectId={p.id} readOnly={isReadOnly} />
 
           <Card testId="project-students-card" as="section">
             <CardHeader

@@ -230,3 +230,23 @@ test('project.report_submitted: fr and ar sentence, professor link in active org
   expect(shownOf(x, { ...PROFESSOR, active_org_id: null }).target).toBeNull()
   expect(shownOf({ ...x, payload: { project: '', project_title: 'PFE Vision', rev: 2 } }, prof).target).toBeNull()
 })
+
+// M12-T05b: project report feedback bell notification leads the student to the project page.
+test('project.report_feedback: fr and ar sentence, student link, null for professor or missing project', () => {
+  const x: Notification = {
+    id: 'n-fb',
+    kind: 'project.report_feedback',
+    class_id: null,
+    payload: { project: 'p1', project_title: 'PFE Vision', report: 'r1', rev: 2, status: 'needs_revision' },
+    created_at: '2026-11-20T10:00:00Z',
+    read_at: null,
+  }
+  const shown = shownOf(x, STUDENT)
+  expect(shown.icon).toBe('message')
+  expect(shown.item).toBe('v2')
+  expect(translate('fr', shown.key, { project: 'PFE Vision', item: shown.item })).toBe('Nouveau retour sur votre rapport v2 dans PFE Vision')
+  expect(translate('ar', shown.key, { project: 'PFE Vision', item: shown.item })).toBe('ملاحظة جديدة على تقريرك v2 في PFE Vision')
+  expect(shown.target).toEqual({ to: '/home/projects/$projectId', params: { projectId: 'p1' } })
+  expect(shownOf(x, { ...PROFESSOR, active_org_id: 'org-a' }).target).toBeNull()
+  expect(shownOf({ ...x, payload: { project: '', project_title: 'PFE Vision', rev: 2 } }, STUDENT).target).toBeNull()
+})

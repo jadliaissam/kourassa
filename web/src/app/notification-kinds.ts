@@ -175,6 +175,16 @@ export function describe(n: Notification, account: Account): Shown {
             : null,
       }
     }
+    case 'project.report_feedback': {
+      const projectId = str(p.project)
+      const rev = num(p.rev)
+      return {
+        icon: 'message',
+        key: 'notifications.kind.projectReportFeedback',
+        item: rev > 0 ? `v${rev}` : '',
+        target: student && projectId ? { to: '/home/projects/$projectId', params: { projectId } } : null,
+      }
+    }
     case 'chat.reported':
       // A student reported a message (M8-T04b): the class's "Signalements" in the Discussion tab. No body in the payload.
       return {
