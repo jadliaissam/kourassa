@@ -1309,6 +1309,67 @@ func TestCrossTenant(t *testing.T) {
 				return tag.RowsAffected(), err
 			},
 		},
+		{
+			Name: "projects",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				return q.CreateProject(ctx, dbq.CreateProjectParams{
+					ID: db.NewID(), OrgID: b.Org.ID, SupervisorID: b.Professor.ID, Title: "PFE", Kind: "pfe",
+				})
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				p := h.(dbq.Project)
+				_, err := dbq.New(tx).GetProject(ctx, dbq.GetProjectParams{ID: p.ID, OrgID: p.OrgID, SupervisorID: p.SupervisorID})
+				if errors.Is(err, pgx.ErrNoRows) {
+					return false, nil
+				}
+				return err == nil, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO projects (id, org_id, supervisor_id, title, kind) VALUES ($1, $2, $3, 'x', 'pfe')`,
+					db.NewID(), b.Org.ID, b.Professor.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE projects SET title = 'hijack' WHERE id = $1", h.(dbq.Project).ID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM projects WHERE id = $1", h.(dbq.Project).ID)
+				return tag.RowsAffected(), err
+			},
+		},
+		{
+			Name: "project_students",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				p, err := q.CreateProject(ctx, dbq.CreateProjectParams{
+					ID: db.NewID(), OrgID: b.Org.ID, SupervisorID: b.Professor.ID, Title: "Stage", Kind: "internship",
+				})
+				if err != nil {
+					return nil, err
+				}
+				st, err := seedStudent(ctx, q, b, "proj-"+p.ID.String()+"@test")
+				if err != nil {
+					return nil, err
+				}
+				return q.LinkProjectStudent(ctx, dbq.LinkProjectStudentParams{ProjectID: p.ID, OrgID: b.Org.ID, AccountID: st.ID})
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				ps := h.(dbq.ProjectStudent)
+				return dbq.New(tx).IsStudentLinkedToProject(ctx, dbq.IsStudentLinkedToProjectParams{
+					ProjectID: ps.ProjectID, OrgID: ps.OrgID, AccountID: ps.AccountID,
+				})
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO project_students (project_id, org_id, account_id) VALUES ($1, $2, $3)`,
+					db.NewID(), b.Org.ID, db.NewID())
+				return err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				ps := h.(dbq.ProjectStudent)
+				tag, err := tx.Exec(ctx, "DELETE FROM project_students WHERE project_id = $1 AND account_id = $2", ps.ProjectID, ps.AccountID)
+				return tag.RowsAffected(), err
+			},
+		},
 	})
 }
 

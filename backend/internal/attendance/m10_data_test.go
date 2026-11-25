@@ -328,6 +328,7 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 		"grade_overrides.member_id": scrubbed, "participation_marks.member_id": scrubbed, "roster_entries.claimed_by": scrubbed,
 		// The account's own rows.
 		"class_members.account_id": moved, "files.owner_id": deleted, "impersonations.account_id": deleted,
+		"project_students.account_id": moved,
 		"chat_messages.sender_id": setNull, "chat_messages.deleted_by": setNull, "chat_reports.author_id": setNull,
 		"absence_alerts.account_id": cascade, "calendar_feeds.account_id": cascade, "chat_reads.account_id": cascade,
 		"chat_reports.reporter_id": cascade, "chat_reactions.account_id": cascade, "email_verifications.account_id": cascade, "identity_reviews.account_id": cascade,
@@ -353,7 +354,7 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 		"lab_feedback.given_by": notStudent, "member_notes.updated_by": notStudent, "org_ai_budgets.updated_by": notStudent,
 		"org_ai_keys.created_by": notStudent, "org_memberships.professor_id": notStudent,
 		"participation_marks.created_by": notStudent, "password_resets.requested_by": notStudent,
-		"professor_ai_keys.owner_id": notStudent, "questions.owner_id": notStudent, "roster_imports.created_by": notStudent, "roster_invites.sent_by": notStudent, "student_reminders.sent_by": notStudent,
+		"professor_ai_keys.owner_id": notStudent, "projects.supervisor_id": notStudent, "questions.owner_id": notStudent, "roster_imports.created_by": notStudent, "roster_invites.sent_by": notStudent, "student_reminders.sent_by": notStudent,
 		"rubrics.owner_id": notStudent, "sessions.impersonator_id": notStudent,
 		"audit_log.actor_id": history, "audit_log.target_id": history,
 		"ai_generations.item_ids": notAccount, "ai_generations.example_ids": notAccount, "grade_publications.assessment_ids": notAccount, "roster_entries.group_ids": notAccount,

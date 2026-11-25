@@ -1082,6 +1082,31 @@ type ProfessorAiKey struct {
 	PriceOutPerMtok pgtype.Numeric
 }
 
+type Project struct {
+	ID                 uuid.UUID
+	OrgID              uuid.UUID
+	SupervisorID       uuid.UUID
+	SemesterID         *uuid.UUID
+	Title              string
+	Kind               string
+	State              string
+	DescriptionMd      string
+	CompanyName        string
+	ExternalSupervisor string
+	StartsOn           *time.Time
+	EndsOn             *time.Time
+	ArchivedAt         *time.Time
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+}
+
+type ProjectStudent struct {
+	ProjectID uuid.UUID
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	CreatedAt time.Time
+}
+
 type Question struct {
 	ID            uuid.UUID
 	CourseID      uuid.UUID

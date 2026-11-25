@@ -38,6 +38,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/participation"
 	"github.com/jadliaissam/kourassa/backend/internal/professors"
 	"github.com/jadliaissam/kourassa/backend/internal/profiles"
+	"github.com/jadliaissam/kourassa/backend/internal/projects"
 	"github.com/jadliaissam/kourassa/backend/internal/quizzes"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 	"github.com/jadliaissam/kourassa/backend/internal/reports"
@@ -115,6 +116,8 @@ type Services struct {
 	Overview *overview.Service
 	// Students serves the students list and its bulk actions (UX4-T01s).
 	Students *students.Service
+	// Projects serves student projects and internships (M12-T01a).
+	Projects *projects.Service
 }
 
 // New returns the root handler for cfg, using database for health checks.
@@ -262,6 +265,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.Students != nil {
 		svc.Students.Routes(reg)
+	}
+	if svc.Projects != nil {
+		svc.Projects.Routes(reg)
 	}
 	if svc.Realtime != nil && svc.Attendance != nil {
 		svc.Attendance.Socket(svc.Realtime)

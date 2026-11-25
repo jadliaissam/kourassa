@@ -1,0 +1,63 @@
+# Projects and internships (M12)
+
+Plan: `docs/plans/M12.md`. Standalone supervision workspace for student projects and internships (`pfe`, `internship`, `project`): supervisor-student links, goals and milestones, meetings, versioned report submissions with feedback, and project messaging.
+
+## Model, links, access (M12-T01a)
+
+Code: `backend/internal/projects`, migration `00139_projects.sql`, queries `internal/db/queries/projects.sql`.
+
+### Data
+- `projects(id, org_id, supervisor_id, semester_id, title, kind, state, description_md, company_name, external_supervisor, starts_on, ends_on, archived_at, created_at, updated_at)`:
+  - Org-scoped with **org RLS** (`app_enable_org_rls`), belonging to `(org_id, supervisor_id)` where `supervisor_id` references `accounts(id)` (`NO ACTION`).
+  - `semester_id`: optional (`NULL` allowed); composite FK `(semester_id, org_id)` to `semesters (id, org_id)` with `ON DELETE SET NULL (semester_id)`.
+  - `kind`: `'pfe' | 'internship' | 'project'`.
+  - `state`: `'active' | 'completed' | 'archived'` (default `'active'`). `archived_at` is non-null iff `state = 'archived'`.
+  - `title`: 1–200 characters (trimmed, no control or format/bidi characters).
+  - `description_md`: Markdown up to 50,000 characters (CRLF/CR normalized to LF, trimmed, no control characters other than `\n` and `\t`).
+  - `company_name`, `external_supervisor`: optional strings up to 200 characters (trimmed, no control or format characters).
+  - `starts_on`, `ends_on`: optional calendar dates (`YYYY-MM-DD`); when both are set, `starts_on <= ends_on`.
+  - `kourassa_app`: `SELECT, INSERT, DELETE` and column `UPDATE` (no `org_id` or `supervisor_id` change).
+- `project_students(project_id, org_id, account_id, created_at)`:
+  - Composite PK `(project_id, account_id)`, composite FK `(project_id, org_id)` to `projects (id, org_id)` `ON DELETE CASCADE`, `account_id` referencing `accounts (id)` (`NO ACTION`), org RLS (`app_enable_org_rls`), `kourassa_app` `SELECT, INSERT, DELETE`.
+  - At most 6 linked students per project.
+- **Data rights & privacy:**
+  - `app_purge_student` re-points `project_students.account_id` to the org's `"Ancien étudiant #N"` tombstone account (with `purge_student` policy `TO CURRENT_USER`).
+  - `app_merge_students` removes duplicate `project_students` links where both kept and absorbed accounts share a project and re-points remaining `project_students.account_id` rows to the kept account (with `merge_students` policy `TO CURRENT_USER`).
+  - `projects.supervisor_id` is `not_student` (`NO ACTION`), untouched by student merge/purge.
+
+### Access and read-only rules
+- **Professor routes** (`authz.Professor`): scoped to the professor's active org (`a.ActiveOrgID`, verified active in `org_memberships`) and owner (`supervisor_id = a.AccountID`). Another org's professor, a colleague in the same org, or the owner switched to another active org gets `404 not_found`. Admin and students get `403 forbidden`.
+- **Student routes** (`authz.Student`): scoped to `a.ActiveOrgID` and projects linked to `a.AccountID` via `project_students`. Unlinked students in the same org or students in another org get `404 not_found`. Admin and professors get `403 forbidden`. Student responses include `read_only` (`state = 'archived'`, archived org, or inactive supervisor) and omit teammates' emails and institutional IDs.
+- **Impersonation:** reads (`GET`) are allowed; all writes are refused (`403 read_only_impersonation`).
+- **Archived org:** all professor writes in an archived org are refused (`409 org_archived`).
+- **Archived project (`state = 'archived'`):** writes (`PATCH` non-state fields, `DELETE`, `POST/DELETE` student links) are refused with `409 project_archived`. Unarchiving (`PATCH` changing `state` from `'archived'` to `'active'` or `'completed'` with no other field edits, while the org is active) is allowed.
+
+### API
+| Route | Access | Behaviour |
+|---|---|---|
+| `GET /app/projects?state=&kind=&limit=&cursor=` | Professor | Bounded keyset-paginated list (`limit` 1–50, default 50, newest first) with optional `state` (`active\|completed\|archived`) and `kind` (`pfe\|internship\|project`) filters; each project includes `students`. |
+| `POST /app/projects` | Professor | Creates a project in the active org (`org_id` optional in body; if present must match active org). Optional `student_ids` (up to 6 active students in same org). Returns `201 {project}`. |
+| `GET /app/projects/{id}` | Professor | Returns `200 {project}` with `students`. |
+| `PATCH /app/projects/{id}` | Professor | Partial update of `title`, `kind`, `description_md`, `company_name`, `external_supervisor`, `semester_id`, `state`, `starts_on`, `ends_on`. Unchanged save writes nothing. Returns `200 {project}`. |
+| `DELETE /app/projects/{id}` | Professor | Deletes an active or completed project (cascading `project_students`). Refused when archived (`409 project_archived`). Returns `204`. |
+| `GET /app/projects/students?q=` | Professor | Bounded search (limit 20) of active student accounts in the active org (excluding disabled, pending deletion, and former accounts) by `display_name`, `email`, or `institutional_id`. Empty `q` lists up to 20 active students; non-empty `q` must be 2–100 characters (`400 invalid_query`). |
+| `POST /app/projects/{id}/students` | Professor | Body `{account_id}`: links an active student of the same org (max 6 per project; `409 too_many_students`, `409 already_linked`, `409 student_not_active`, `404 not_found`). Returns `201 {project}`. |
+| `DELETE /app/projects/{id}/students/{studentId}` | Professor | Unlinks a student from the project. Returns `204` (`404 not_found` if not linked). |
+| `GET /app/me/projects?limit=&cursor=` | Student | Bounded keyset-paginated list (1–50, default 50, newest first) of projects linked to the caller. |
+| `GET /app/me/projects/{id}` | Student | Returns `200 {project}` for a project linked to the caller, else `404`. |
+
+Errors: `400 invalid_title`, `invalid_kind`, `invalid_state`, `invalid_description`, `invalid_company_name`, `invalid_external_supervisor`, `invalid_dates`, `invalid_semester`, `invalid_account`, `invalid_query`, `bad_limit`, `bad_cursor`; `409 project_archived`, `org_archived`, `too_many_students`, `already_linked`, `student_not_active`.
+
+Audit (org set, IDs/codes/field names only):
+- `project.created` (`{kind}`, optional `semester`, `students` count)
+- `project.updated` (`{fields, state}`)
+- `project.deleted` (`{kind, state}`)
+- `project.student_linked` (`{student}`)
+- `project.student_unlinked` (`{student}`)
+
+### Tests
+- `internal/db/rls_test.go`: `projects` and `project_students` in `TestCrossTenant`.
+- `internal/attendance/m10_data_test.go` (`TestStudentPurgeCoversEveryAccountReference`) and `internal/studentmerge/studentmerge_test.go` (`TestMergeCoversEveryAccountReference`).
+- `internal/projects/projects_test.go`: validation, CRUD, partial patch & null-clearing, no-op save, archive/unarchive rules, student search & link/unlink bounds, student reads, IDOR/cross-org/colleague/impersonation/archived-org access, audit assertions, merge & purge checks.
+- `internal/projects/plans_test.go`: `EXPLAIN ANALYZE` as `kourassa_app` under RLS with noise data.
+- `internal/server/server_test.go`: route access matrix coverage for all 10 routes.

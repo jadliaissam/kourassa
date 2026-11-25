@@ -149,5 +149,5 @@ M10 planned (`docs/plans/M10.md`, above); M11 done (v1.8, local); M12–M13 not 
 | M9 AI assist, BYOK (`v1.6`) | doing (plan `docs/plans/M9.md`, 2026-11-19); T01–T04, T06, T07 deployed 2026-11-19 (PR #114, `f1b664f`; `AI_KEYRING` set on captain-3; post-deploy e2e green); T05, T08a deployed 2026-11-19 (PR #115, `e3a1668`; migrations 00101–00102; post-deploy e2e green) |
 | M10 Assessment depth + sharing (`v1.7`) | done and deployed 2026-11-20 (PR #117; plan `docs/plans/M10.md`; tag `v1.7`) |
 | M11 Engagement + early warning (`v1.8`) | done, local (v1.8, `e1a0c1b`) |
-| M12 Projects / internships (`v2.0`) | todo (T01–T07) |
+| M12 Projects / internships (`v2.0`) | doing (plan `docs/plans/M12.md`, 2026-11-24): `M12-T01a` in flight (migration 00139) |
 | M13 PhD supervision (`v2.1`) | todo (T01–T06) |

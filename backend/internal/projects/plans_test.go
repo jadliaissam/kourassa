@@ -1,0 +1,302 @@
+package projects_test
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/testdb"
+)
+
+type pa struct {
+	typ, val string
+	null     bool
+}
+
+var paramRe = regexp.MustCompile(`sqlc\.narg\((\w+)\)|sqlc\.arg\((\w+)\)|@(\w+)`)
+
+func realQuery(t *testing.T, name string) (string, []string) {
+	t.Helper()
+	b, err := os.ReadFile("../db/queries/projects.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body []string
+	in := false
+	for _, l := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(l, "-- name: ") {
+			if in {
+				break
+			}
+			in = strings.HasPrefix(l, "-- name: "+name+" ")
+			continue
+		}
+		if in && !strings.HasPrefix(strings.TrimSpace(l), "--") {
+			body = append(body, l)
+		}
+	}
+	if len(body) == 0 {
+		t.Fatalf("no query %s", name)
+	}
+	var names []string
+	idx := map[string]int{}
+	sql := paramRe.ReplaceAllStringFunc(strings.Join(body, "\n"), func(m string) string {
+		sub := paramRe.FindStringSubmatch(m)
+		n := sub[1] + sub[2] + sub[3]
+		if _, ok := idx[n]; !ok {
+			names = append(names, n)
+			idx[n] = len(names)
+		}
+		return "$" + strconv.Itoa(idx[n])
+	})
+	return strings.TrimSuffix(strings.TrimSpace(sql), ";"), names
+}
+
+func lit(p pa) string {
+	if p.null {
+		return "NULL::" + p.typ
+	}
+	return "'" + strings.ReplaceAll(p.val, "'", "''") + "'::" + p.typ
+}
+
+func u(id uuid.UUID) pa { return pa{typ: "uuid", val: id.String()} }
+
+func (f *fixture) explain(t *testing.T, scope db.Scope, mode, name string, args map[string]pa) string {
+	t.Helper()
+	ctx := context.Background()
+	sql, names := realQuery(t, name)
+	lits := make([]string, len(names))
+	for i, n := range names {
+		p, ok := args[n]
+		if !ok {
+			t.Fatalf("%s: missing arg %s", name, n)
+		}
+		lits[i] = lit(p)
+	}
+	stmt := "proj_q_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	var out strings.Builder
+	errRollback := fmt.Errorf("rollback")
+	err := db.InTx(ctx, f.api, scope, func(tx pgx.Tx) error {
+		for _, sx := range []string{"SET LOCAL plan_cache_mode = " + mode, "PREPARE " + stmt + " AS " + sql} {
+			if _, err := tx.Exec(ctx, sx); err != nil {
+				return fmt.Errorf("%s: %w", name, err)
+			}
+		}
+		call := "EXPLAIN (ANALYZE, TIMING OFF) EXECUTE " + stmt
+		if len(lits) > 0 {
+			call += "(" + strings.Join(lits, ", ") + ")"
+		}
+		rows, err := tx.Query(ctx, call)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var l string
+			if err := rows.Scan(&l); err != nil {
+				return err
+			}
+			out.WriteString(l + "\n")
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		return errRollback
+	})
+	if err != nil && err != errRollback {
+		t.Fatalf("%s (%s): %v", name, mode, err)
+	}
+	return out.String()
+}
+
+var (
+	scanRe    = regexp.MustCompile(`(?:Scan|Scan Backward) (?:using \S+ )?on (\w+)`)
+	actualRe  = regexp.MustCompile(`actual rows=(\d+) loops=(\d+)`)
+	removedRe = regexp.MustCompile(`Rows Removed by (?:Filter|Index Recheck): (\d+)`)
+)
+
+func rowsRead(plan, table string) int {
+	total, extra := 0, 0
+	var loops, rows int
+	active := false
+	flush := func() {
+		if active {
+			total += (rows + extra) * loops
+		}
+	}
+	for _, l := range strings.Split(plan, "\n") {
+		if m := scanRe.FindStringSubmatch(l); m != nil {
+			flush()
+			active, extra = m[1] == table, 0
+			if am := actualRe.FindStringSubmatch(l); am != nil {
+				rows, _ = strconv.Atoi(am[1])
+				loops, _ = strconv.Atoi(am[2])
+			}
+			continue
+		}
+		if active {
+			if m := removedRe.FindStringSubmatch(l); m != nil {
+				n, _ := strconv.Atoi(m[1])
+				extra += n
+			}
+		}
+	}
+	flush()
+	return total
+}
+
+func TestProjectPlans(t *testing.T) {
+	f := newFixture(t)
+	w := f.world
+	ctx := context.Background()
+
+	// Seed noise in org A (another professor) and org B, plus target professor's projects & students.
+	colleague := db.NewID()
+	if _, err := f.owner.Exec(ctx, `INSERT INTO accounts (id, kind, email, display_name) VALUES ($1, 'professor', 'col@plans.test', 'Colleague')`, colleague); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.Exec(ctx, `INSERT INTO org_memberships (org_id, professor_id) VALUES ($1, $2)`, w.A.Org.ID, colleague); err != nil {
+		t.Fatal(err)
+	}
+	// 500 students in org A and 500 in org B.
+	for _, org := range []uuid.UUID{w.A.Org.ID, w.B.Org.ID} {
+		if _, err := f.owner.Exec(ctx, `
+			INSERT INTO accounts (id, kind, org_id, email, display_name, status)
+			SELECT gen_random_uuid(), 'student', $1::uuid, $1::uuid::text || '-' || g || '@noise.test', 'Noise Student ' || lpad(g::text, 4, '0'), 'active'
+			FROM generate_series(1, 500) g`, org); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 250 projects for colleague in org A, 250 in org B, 160 for ProfA.
+	for _, p := range []struct {
+		org, sup uuid.UUID
+		n        int
+	}{
+		{w.A.Org.ID, colleague, 250},
+		{w.B.Org.ID, w.B.Professor.ID, 250},
+		{w.A.Org.ID, w.A.Professor.ID, 160},
+	} {
+		if _, err := f.owner.Exec(ctx, `
+			INSERT INTO projects (id, org_id, supervisor_id, title, kind, state, created_at)
+			SELECT gen_random_uuid(), $1, $2, 'Project ' || g, 'pfe', 'active', now() - make_interval(mins => g)
+			FROM generate_series(1, $3::int) g`, p.org, p.sup, p.n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var targetProj uuid.UUID
+	if err := f.owner.QueryRow(ctx, `SELECT id FROM projects WHERE org_id = $1 AND supervisor_id = $2 ORDER BY created_at DESC LIMIT 1`,
+		w.A.Org.ID, w.A.Professor.ID).Scan(&targetProj); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.Exec(ctx, `INSERT INTO project_students (project_id, org_id, account_id) VALUES ($1, $2, $3)`,
+		targetProj, w.A.Org.ID, w.StudentA.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.Exec(ctx, `ANALYZE projects, project_students, accounts`); err != nil {
+		t.Fatal(err)
+	}
+
+	profScope := testdb.Tenant{Org: w.A.Org, Professor: w.A.Professor}.Scope()
+	profScope.ReadOnly = true
+	studScope := db.Scope{OrgID: w.A.Org.ID, AccountID: w.StudentA.ID, Role: db.RoleStudent, ReadOnly: true}
+
+	for _, mode := range []string{"force_custom_plan", "force_generic_plan"} {
+		pList := f.explain(t, profScope, mode, "ListProjects", map[string]pa{
+			"org_id":        u(w.A.Org.ID),
+			"supervisor_id": u(w.A.Professor.ID),
+			"state":         {typ: "text", null: true},
+			"kind":          {typ: "text", null: true},
+			"before_id":     {typ: "uuid", null: true},
+			"before_at":     {typ: "timestamptz", null: true},
+			"lim":           {typ: "integer", val: "51"},
+		})
+		if n := rowsRead(pList, "projects"); n > 55 {
+			t.Errorf("ListProjects (%s) scanned %d projects rows, expected <= 55:\n%s", mode, n, pList)
+		}
+		pListFiltered := f.explain(t, profScope, mode, "ListProjects", map[string]pa{
+			"org_id":        u(w.A.Org.ID),
+			"supervisor_id": u(w.A.Professor.ID),
+			"state":         {typ: "text", val: "active"},
+			"kind":          {typ: "text", val: "pfe"},
+			"before_id":     u(targetProj),
+			"before_at":     {typ: "timestamptz", val: "2026-01-01T00:00:00Z"},
+			"lim":           {typ: "integer", val: "51"},
+		})
+		if n := rowsRead(pListFiltered, "projects"); n > 160 {
+			t.Errorf("ListProjects filtered (%s) scanned %d projects rows:\n%s", mode, n, pListFiltered)
+		}
+
+		pGet := f.explain(t, profScope, mode, "GetProject", map[string]pa{
+			"id":            u(targetProj),
+			"org_id":        u(w.A.Org.ID),
+			"supervisor_id": u(w.A.Professor.ID),
+		})
+		if n := rowsRead(pGet, "projects"); n > 1 {
+			t.Errorf("GetProject (%s) scanned %d projects rows:\n%s", mode, n, pGet)
+		}
+
+		pBatch := f.explain(t, profScope, mode, "ListProjectStudentsBatch", map[string]pa{
+			"org_id":      u(w.A.Org.ID),
+			"project_ids": {typ: "uuid[]", val: "{" + targetProj.String() + "}"},
+		})
+		if n := rowsRead(pBatch, "project_students"); n > 5 {
+			t.Errorf("ListProjectStudentsBatch (%s) scanned %d rows:\n%s", mode, n, pBatch)
+		}
+
+		pSearchEmpty := f.explain(t, profScope, mode, "SearchOrgActiveStudents", map[string]pa{
+			"org_id":  u(w.A.Org.ID),
+			"pattern": {typ: "text", null: true},
+			"lim":     {typ: "integer", val: "20"},
+		})
+		if n := rowsRead(pSearchEmpty, "accounts"); n > 25 {
+			t.Errorf("SearchOrgActiveStudents empty (%s) scanned %d accounts rows:\n%s", mode, n, pSearchEmpty)
+		}
+
+		pSearchMatch := f.explain(t, profScope, mode, "SearchOrgActiveStudents", map[string]pa{
+			"org_id":  u(w.A.Org.ID),
+			"pattern": {typ: "text", val: "%noise student%"},
+			"lim":     {typ: "integer", val: "20"},
+		})
+		if n := rowsRead(pSearchMatch, "accounts"); n > 550 {
+			t.Errorf("SearchOrgActiveStudents match (%s) scanned %d accounts rows:\n%s", mode, n, pSearchMatch)
+		}
+
+		pMyList := f.explain(t, studScope, mode, "ListMyProjects", map[string]pa{
+			"org_id":     u(w.A.Org.ID),
+			"account_id": u(w.StudentA.ID),
+			"before_id":  {typ: "uuid", null: true},
+			"before_at":  {typ: "timestamptz", null: true},
+			"lim":        {typ: "integer", val: "51"},
+		})
+		if n := rowsRead(pMyList, "project_students"); n > 5 {
+			t.Errorf("ListMyProjects (%s) scanned %d project_students rows:\n%s", mode, n, pMyList)
+		}
+		pMyListCursor := f.explain(t, studScope, mode, "ListMyProjects", map[string]pa{
+			"org_id":     u(w.A.Org.ID),
+			"account_id": u(w.StudentA.ID),
+			"before_id":  u(targetProj),
+			"before_at":  {typ: "timestamptz", val: "2026-01-01T00:00:00Z"},
+			"lim":        {typ: "integer", val: "51"},
+		})
+		if n := rowsRead(pMyListCursor, "project_students"); n > 5 {
+			t.Errorf("ListMyProjects cursor (%s) scanned %d project_students rows:\n%s", mode, n, pMyListCursor)
+		}
+
+		pMyGet := f.explain(t, studScope, mode, "GetMyProject", map[string]pa{
+			"project_id": u(targetProj),
+			"org_id":     u(w.A.Org.ID),
+			"account_id": u(w.StudentA.ID),
+		})
+		if n := rowsRead(pMyGet, "project_students"); n > 1 {
+			t.Errorf("GetMyProject (%s) scanned %d project_students rows:\n%s", mode, n, pMyGet)
+		}
+	}
+}
