@@ -96,6 +96,10 @@ type Export struct {
 	// Badges (M11-T04a): the badges she earned; her leaderboard opt-in is
 	// per class, in Classes.
 	Badges []Badge `json:"badges"`
+	// Projects / internships (M12-T07a).
+	Projects        []Project        `json:"projects"`
+	ProjectMeetings []ProjectMeeting `json:"project_meetings"`
+	ProjectReports  []ProjectReport  `json:"project_reports"`
 	// Truncated names the lists cut at rowLimit rows.
 	Truncated []string `json:"truncated"`
 }
@@ -388,6 +392,42 @@ type Badge struct {
 	EarnedAt time.Time `json:"earned_at"`
 }
 
+// Project is a project or internship the student is linked to (M12-T07a).
+type Project struct {
+	Title       string     `json:"title"`
+	Kind        string     `json:"kind"`
+	State       string     `json:"state"`
+	Supervisor  string     `json:"supervisor"`
+	CompanyName string     `json:"company_name"`
+	StartsOn    *time.Time `json:"starts_on"`
+	EndsOn      *time.Time `json:"ends_on"`
+	LinkedAt    time.Time  `json:"linked_at"`
+}
+
+// ProjectMeeting is a meeting on a project the student is linked to (M12-T07a).
+type ProjectMeeting struct {
+	Project     string    `json:"project"`
+	Title       string    `json:"title"`
+	ScheduledAt time.Time `json:"scheduled_at"`
+	Location    string    `json:"location"`
+	State       string    `json:"state"`
+	Agenda      string    `json:"agenda"`
+	Minutes     string    `json:"minutes"`
+}
+
+// ProjectReport is a report version on a project the student is linked to
+// (M12-T07a): SubmittedByMe flags whether she uploaded this version (never a
+// teammate's name or id), with its files' names and supervisor feedback.
+type ProjectReport struct {
+	Project       string    `json:"project"`
+	Revision      int32     `json:"revision"`
+	SubmittedByMe bool      `json:"submitted_by_me"`
+	Note          string    `json:"note"`
+	Files         string    `json:"files"`
+	Feedback      string    `json:"feedback"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
 // feedback is the student's view of stored rubric scores over the item's
 // snapshot (nil when either is missing or they no longer match).
 func feedback(snapshot, scores []byte, itemPoints float64) (*rubrics.RubricFeedback, error) {
@@ -424,7 +464,8 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 			"answer_grades": len(out.AnswerGrades), "assignment_revisions": len(out.AssignmentRevisions), "assignment_feedback": len(out.AssignmentFeedback),
 			"assignment_files": len(out.AssignmentFiles), "assignment_extensions": len(out.AssignmentExtensions), "assignment_annotations": len(out.AssignmentAnnotations),
 			"notifications": len(out.Notifications), "notification_prefs": len(out.NotificationPrefs), "absence_alerts": len(out.AbsenceAlerts),
-			"chat_messages": len(out.ChatMessages), "chat_reactions": len(out.ChatReactions), "item_progress": len(out.ItemProgress), "badges": len(out.Badges), "truncated": len(out.Truncated) > 0,
+			"chat_messages": len(out.ChatMessages), "chat_reactions": len(out.ChatReactions), "item_progress": len(out.ItemProgress), "badges": len(out.Badges),
+			"projects": len(out.Projects), "project_meetings": len(out.ProjectMeetings), "project_reports": len(out.ProjectReports), "truncated": len(out.Truncated) > 0,
 		})
 	})
 	if err != nil {
@@ -762,6 +803,43 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 		out.Badges = append(out.Badges, Badge{x.ClassTitle, x.Badge, x.EarnedAt})
 	}
 
+	// Projects / internships (M12-T07a).
+	prs, err := q.ExportProjects(ctx, dbq.ExportProjectsParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	if err != nil {
+		return out, err
+	}
+	if cut("projects", len(prs)) {
+		prs = prs[:rowLimit]
+	}
+	out.Projects = make([]Project, 0, len(prs))
+	for _, x := range prs {
+		out.Projects = append(out.Projects, Project{x.Title, x.Kind, x.State, x.SupervisorName, x.CompanyName, x.StartsOn, x.EndsOn, x.LinkedAt})
+	}
+
+	pms, err := q.ExportProjectMeetings(ctx, dbq.ExportProjectMeetingsParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	if err != nil {
+		return out, err
+	}
+	if cut("project_meetings", len(pms)) {
+		pms = pms[:rowLimit]
+	}
+	out.ProjectMeetings = make([]ProjectMeeting, 0, len(pms))
+	for _, x := range pms {
+		out.ProjectMeetings = append(out.ProjectMeetings, ProjectMeeting{x.ProjectTitle, x.MeetingTitle, x.ScheduledAt, x.Location, x.State, x.AgendaMd, x.MinutesMd})
+	}
+
+	prps, err := q.ExportProjectReports(ctx, dbq.ExportProjectReportsParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	if err != nil {
+		return out, err
+	}
+	if cut("project_reports", len(prps)) {
+		prps = prps[:rowLimit]
+	}
+	out.ProjectReports = make([]ProjectReport, 0, len(prps))
+	for _, x := range prps {
+		out.ProjectReports = append(out.ProjectReports, ProjectReport{x.ProjectTitle, x.Rev, x.SubmittedByMe, x.NoteMd, x.Files, x.Feedback, x.CreatedAt})
+	}
+
 	return out, nil
 }
 
@@ -795,6 +873,13 @@ func at(t *time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
+func dateStr(t *time.Time) string {
+	if t == nil {
+		return ""
+	}
+	return t.UTC().Format("2006-01-02")
+}
+
 const readme = `Kourassa — export de vos données / تصدير بياناتك
 
 data.json : vos données dans cet établissement : compte et profil (dont
@@ -814,7 +899,9 @@ sans son texte ni son fichier, avec la date et l’auteur de la suppression,
 « author » vous-même ou « professor » l’enseignant), les émojis dont vous avez réagi à des messages (classe, canal, émoji, date ; jamais le message) et les éléments de
 cours que vous avez marqués comme terminés (classe, élément, date), vos
 badges (classe, badge, date) et, par classe, votre choix de figurer au
-classement (leaderboard_optin). Les points ne sont pas stockés : ils se
+classement (leaderboard_optin) ; projets et stages : projets auxquels vous
+êtes rattaché, réunions (ordre du jour et compte rendu), versions de
+rapports (fichiers et retours de l’encadrant). Les points ne sont pas stockés : ils se
 calculent à partir des présences, quiz et rendus ci-dessus. Les
 fichiers CSV en reprennent les listes (UTF-8, séparateur virgule). Les
 dates sont en UTC (ISO 8601).
@@ -825,7 +912,7 @@ ou de code y figurent une fois les notes du quiz publiées et le quiz fermé
 pour tous. Le détail de la grille (critères, niveaux, commentaires) n’y est
 que si l’enseignant le montre (« Montrer la grille »).
 
-data.json: بياناتك في هذه المؤسسة: الحساب والملف الشخصي (بما فيه وجود اشتراكك في التقويم، دون عنوانه)، الأقسام، الحضور، المبررات؛ الاختبارات: المحاولات وإجاباتك (بما فيها الإجابات المحررة والشيفرة) والنتائج؛ النقط المنشورة؛ الأعمال التطبيقية: إجاباتك بنسخها وملاحظات الأستاذ وإعادات الفتح؛ الفروض: ما سلمته بنسخه وملفاته (الاسم والنوع والحجم والتاريخ، دون المحتوى: حمّلها من التطبيق) وتعليقات الأستاذ والتمديدات؛ إشعاراتك (القسم والنوع والعنصر وتاريخا الإرسال والقراءة؛ تُحفظ 90 يومًا)، واختياراتك للبريد الإلكتروني حسب الفئة (الفئة غير المذكورة معطلة، وهو الاختيار الافتراضي)، وتنبيهات الغياب التي بلغتها، ورسائلك في المحادثة (رسائلك أنت فقط: القسم، والقناة «class» أو الرسالة الخاصة «dm»، والتاريخ، والنص، واسم الملف المرفق؛ الرسالة المحذوفة تظهر دون نصها ولا ملفها، مع تاريخ الحذف ومن حذفها: «author» أنت أو «professor» الأستاذ)، والرموز التعبيرية التي تفاعلت بها مع الرسائل (القسم والقناة والرمز والتاريخ؛ دون الرسالة)، وعناصر الدروس التي أشرت إلى إتمامها (القسم والعنصر والتاريخ)، وشاراتك (القسم والشارة والتاريخ)، واختيارك الظهور في الترتيب لكل قسم (leaderboard_optin). النقاط لا تُخزَّن: تُحسب من الحضور والاختبارات والتسليمات المذكورة أعلاه. ملفات CSV تتضمن القوائم نفسها (UTF-8). التواريخ بتوقيت UTC.
+data.json: بياناتك في هذه المؤسسة: الحساب والملف الشخصي (بما فيه وجود اشتراكك في التقويم، دون عنوانه)، الأقسام، الحضور، المبررات؛ الاختبارات: المحاولات وإجاباتك (بما فيها الإجابات المحررة والشيفرة) والنتائج؛ النقط المنشورة؛ الأعمال التطبيقية: إجاباتك بنسخها وملاحظات الأستاذ وإعادات الفتح؛ الفروض: ما سلمته بنسخه وملفاته (الاسم والنوع والحجم والتاريخ، دون المحتوى: حمّلها من التطبيق) وتعليقات الأستاذ والتمديدات؛ إشعاراتك (القسم والنوع والعنصر وتاريخا الإرسال والقراءة؛ تُحفظ 90 يومًا)، واختياراتك للبريد الإلكتروني حسب الفئة (الفئة غير المذكورة معطلة، وهو الاختيار الافتراضي)، وتنبيهات الغياب التي بلغتها، ورسائلك في المحادثة (رسائلك أنت فقط: القسم، والقناة «class» أو الرسالة الخاصة «dm»، والتاريخ، والنص، واسم الملف المرفق؛ الرسالة المحذوفة تظهر دون نصها ولا ملفها، مع تاريخ الحذف ومن حذفها: «author» أنت أو «professor» الأستاذ)، والرموز التعبيرية التي تفاعلت بها مع الرسائل (القسم والقناة والرمز والتاريخ؛ دون الرسالة)، وعناصر الدروس التي أشرت إلى إتمامها (القسم والعنصر والتاريخ)، وشاراتك (القسم والشارة والتاريخ)، واختيارك الظهور في الترتيب لكل قسم (leaderboard_optin)؛ المشاريع والتداريب: المشاريع المرتبط بها، والاجتماعات (جدول الأعمال والمحضر)، ونسخ التقارير (الملفات وملاحظات المشرف). النقاط لا تُخزَّن: تُحسب من الحضور والاختبارات والتسليمات المذكورة أعلاه. ملفات CSV تتضمن القوائم نفسها (UTF-8). التواريخ بتوقيت UTC.
 
 لا تظهر النقطة أو النتيجة أو تعليق الأستاذ على الفرض إلا بعد نشرها. تظهر نقطة الإجابة المحررة أو الشيفرة وتعليقها بعد نشر نقط الاختبار وإغلاقه للجميع. لا يظهر تفصيل شبكة التقييم (المعايير والمستويات والتعليقات) إلا إذا أظهره الأستاذ.
 `
@@ -1062,6 +1149,27 @@ func writeZip(w http.ResponseWriter, e Export) error {
 		rows = append(rows, []string{cell(x.Class), x.Badge, at(&x.EarnedAt)})
 	}
 	if err := table("badges.csv", []string{"class", "badge", "earned_at"}, rows); err != nil {
+		return err
+	}
+	rows = make([][]string, 0, len(e.Projects))
+	for _, x := range e.Projects {
+		rows = append(rows, []string{cell(x.Title), x.Kind, x.State, cell(x.Supervisor), cell(x.CompanyName), dateStr(x.StartsOn), dateStr(x.EndsOn), at(&x.LinkedAt)})
+	}
+	if err := table("projects.csv", []string{"project", "kind", "state", "supervisor", "company_name", "starts_on", "ends_on", "linked_at"}, rows); err != nil {
+		return err
+	}
+	rows = make([][]string, 0, len(e.ProjectMeetings))
+	for _, x := range e.ProjectMeetings {
+		rows = append(rows, []string{cell(x.Project), cell(x.Title), at(&x.ScheduledAt), cell(x.Location), x.State, cell(x.Agenda), cell(x.Minutes)})
+	}
+	if err := table("project_meetings.csv", []string{"project", "title", "scheduled_at", "location", "state", "agenda", "minutes"}, rows); err != nil {
+		return err
+	}
+	rows = make([][]string, 0, len(e.ProjectReports))
+	for _, x := range e.ProjectReports {
+		rows = append(rows, []string{cell(x.Project), strconv.Itoa(int(x.Revision)), strconv.FormatBool(x.SubmittedByMe), cell(x.Note), cell(x.Files), cell(x.Feedback), at(&x.CreatedAt)})
+	}
+	if err := table("project_reports.csv", []string{"project", "revision", "submitted_by_me", "note", "files", "feedback", "created_at"}, rows); err != nil {
 		return err
 	}
 	return z.Close()
