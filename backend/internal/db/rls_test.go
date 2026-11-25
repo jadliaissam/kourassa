@@ -1438,6 +1438,83 @@ func TestCrossTenant(t *testing.T) {
 				return tag.RowsAffected(), err
 			},
 		},
+		{
+			Name: "project_reports",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				p, err := q.CreateProject(ctx, dbq.CreateProjectParams{
+					ID: db.NewID(), OrgID: b.Org.ID, SupervisorID: b.Professor.ID, Title: "Report Proj", Kind: "pfe",
+				})
+				if err != nil {
+					return nil, err
+				}
+				return q.CreateProjectReport(ctx, dbq.CreateProjectReportParams{
+					ID: db.NewID(), OrgID: b.Org.ID, ProjectID: p.ID, Rev: 1, NoteMd: "v1", SubmittedBy: b.Professor.ID,
+				})
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				r := h.(dbq.ProjectReport)
+				rows, err := dbq.New(tx).ListProjectReports(ctx, dbq.ListProjectReportsParams{
+					ProjectID: r.ProjectID, OrgID: r.OrgID, Lim: 50,
+				})
+				return len(rows) > 0, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO project_reports (id, org_id, project_id, rev, submitted_by) VALUES ($1, $2, $3, 1, $4)`,
+					db.NewID(), b.Org.ID, db.NewID(), b.Professor.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				return 0, nil
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				return 0, nil
+			},
+		},
+		{
+			Name: "project_report_files",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				p, err := q.CreateProject(ctx, dbq.CreateProjectParams{
+					ID: db.NewID(), OrgID: b.Org.ID, SupervisorID: b.Professor.ID, Title: "Report File Proj", Kind: "pfe",
+				})
+				if err != nil {
+					return nil, err
+				}
+				rep, err := q.CreateProjectReport(ctx, dbq.CreateProjectReportParams{
+					ID: db.NewID(), OrgID: b.Org.ID, ProjectID: p.ID, Rev: 1, NoteMd: "v1", SubmittedBy: b.Professor.ID,
+				})
+				if err != nil {
+					return nil, err
+				}
+				f, err := seedOrgFile(ctx, q, b)
+				if err != nil {
+					return nil, err
+				}
+				if err := q.AddProjectReportFile(ctx, dbq.AddProjectReportFileParams{
+					ReportID: rep.ID, FileID: f.ID, OrgID: b.Org.ID, ProjectID: p.ID, Position: 0,
+				}); err != nil {
+					return nil, err
+				}
+				return rep, nil
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				r := h.(dbq.ProjectReport)
+				rows, err := dbq.New(tx).ListProjectReportFilesBatch(ctx, dbq.ListProjectReportFilesBatchParams{
+					OrgID: r.OrgID, ReportIds: []uuid.UUID{r.ID},
+				})
+				return len(rows) > 0, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO project_report_files (report_id, file_id, org_id, project_id, position) VALUES ($1, $2, $3, $4, 0)`,
+					db.NewID(), db.NewID(), b.Org.ID, db.NewID())
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				return 0, nil
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				return 0, nil
+			},
+		},
 	})
 }
 

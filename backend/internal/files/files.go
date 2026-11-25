@@ -77,6 +77,10 @@ const (
 	// read by the student and by the professor who owns the class
 	// (AssignmentFileReader).
 	PurposeAssignmentSubmission = "assignment_submission"
+	// PurposeProjectReport is a file a student attaches to a project report
+	// submission (M12-T04a; any type, under 10 MB): read by the project's
+	// supervisor and linked students through the project report download routes.
+	PurposeProjectReport = "project_report"
 	// PurposeChatAttachment is a file sent with a chat message (M8-T03a,
 	// M8 decision 7): uploaded by an account that may send in the chat
 	// channel named at upload (channel_id), org-owned, the org's types and
@@ -407,13 +411,13 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) error {
 			})
 			return err
 		})
-	case PurposeRoster, PurposeFeedbackScreenshot, PurposeProfilePhoto, PurposeJustification, PurposeLabFile, PurposeLabSubmission, PurposeAssignmentSubmission:
+	case PurposeRoster, PurposeFeedbackScreenshot, PurposeProfilePhoto, PurposeJustification, PurposeLabFile, PurposeLabSubmission, PurposeAssignmentSubmission, PurposeProjectReport:
 		if err := authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: a.ActiveOrgID}, authz.Create); err != nil {
 			return err
 		}
 		// A photo and a justification are a student's (M1-T07a, M1-T21);
 		// rosters and screenshots are professors'.
-		studentFile := in.Purpose == PurposeProfilePhoto || in.Purpose == PurposeJustification || in.Purpose == PurposeLabSubmission || in.Purpose == PurposeAssignmentSubmission
+		studentFile := in.Purpose == PurposeProfilePhoto || in.Purpose == PurposeJustification || in.Purpose == PurposeLabSubmission || in.Purpose == PurposeAssignmentSubmission || in.Purpose == PurposeProjectReport
 		if studentFile != (a.Kind == db.RoleStudent) || (a.Kind != db.RoleStudent && a.Kind != db.RoleProfessor) {
 			return httpx.Forbidden(authz.CodeForbidden)
 		}
@@ -435,6 +439,8 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) error {
 			purpose, maxBytes, types = PurposeLabSubmission, LabSubmissionMaxBytes, nil
 		case PurposeAssignmentSubmission:
 			purpose, maxBytes, types = PurposeAssignmentSubmission, LabSubmissionMaxBytes, nil
+		case PurposeProjectReport:
+			purpose, maxBytes, types = PurposeProjectReport, LabSubmissionMaxBytes, nil
 		}
 		org := a.ActiveOrgID
 		err = db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) error {
@@ -448,7 +454,7 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) error {
 			if types != nil {
 				l.Types = types
 			}
-			l.AnyType = purpose == PurposeLabSubmission || purpose == PurposeAssignmentSubmission
+			l.AnyType = purpose == PurposeLabSubmission || purpose == PurposeAssignmentSubmission || purpose == PurposeProjectReport
 			if err := l.check(ext, in.Size); err != nil {
 				return err
 			}
@@ -558,7 +564,7 @@ func authorizeRead(a auth.Actor, f dbq.File) error {
 		if f.Purpose == PurposeChatAttachment {
 			return httpx.NotFound("not_found")
 		}
-		if (f.Purpose == PurposeRoster || f.Purpose == PurposeLabFile || f.Purpose == PurposeLabSubmission || f.Purpose == PurposeAssignmentSubmission) && f.OwnerID != a.AccountID {
+		if (f.Purpose == PurposeRoster || f.Purpose == PurposeLabFile || f.Purpose == PurposeLabSubmission || f.Purpose == PurposeAssignmentSubmission || f.Purpose == PurposeProjectReport) && f.OwnerID != a.AccountID {
 			return httpx.NotFound("not_found")
 		}
 		// A feedback screenshot: its uploader, and the platform admin who
@@ -696,6 +702,14 @@ func (s *Service) HandleDownload(w http.ResponseWriter, r *http.Request) error {
 		if err := authorizeRead(a, f); err != nil {
 			return err
 		}
+	}
+	return s.RedirectDownload(w, r, f)
+}
+
+// RedirectDownload answers with a 302 to a presigned GET URL for f.
+func (s *Service) RedirectDownload(w http.ResponseWriter, r *http.Request, f dbq.File) error {
+	if s.store == nil {
+		return ErrNotConfigured
 	}
 	if f.UploadedAt == nil {
 		return httpx.NotFound("not_found")

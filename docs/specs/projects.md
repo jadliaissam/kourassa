@@ -150,3 +150,47 @@ Audit (org set, IDs/codes/field names only):
 ### Tests
 - `internal/projects/meetings_test.go`: CRUD, validation (wall-clock & RFC3339 `scheduled_at`, location, agenda/minutes, state), limit (200), ordering (`scheduled_at DESC, id DESC`), partial patch & no-op saves, student reads, IDOR/colleague/org/impersonation/archived refusals, bell notifications & realtime events, audit assertions, project delete cascade.
 - `internal/projects/plans_test.go`, `internal/db/rls_test.go`, `internal/attendance/m10_data_test.go`, `internal/studentmerge/studentmerge_test.go`, `internal/server/server_test.go`, `internal/server/impersonation_test.go`.
+
+## Versioned reports (M12-T04a)
+
+Code: `backend/internal/projects/reports.go`, migration `00142_project_reports.sql`, queries `internal/db/queries/projects.sql`.
+
+### Data
+- `project_reports(id, org_id, project_id, rev, note_md, submitted_by, created_at)`:
+  - Org-scoped with **org RLS** (`app_enable_org_rls`), composite FK `(project_id, org_id)` to `projects (id, org_id)` `ON DELETE CASCADE`, unique `(project_id, rev)`, composite unique `(id, project_id, org_id)`, index `(project_id, rev DESC)`.
+  - `rev`: 1-based `integer >= 1`, monotonically incremented (`max(rev) + 1`) under the project lock (`GetMyProjectForUpdate`).
+  - `note_md`: optional Markdown up to 10,000 characters (CRLF/CR normalized to LF, trimmed, no control characters other than `\n` and `\t`; defaults to `""`).
+  - `submitted_by`: `uuid NOT NULL REFERENCES accounts (id)` (`NO ACTION`).
+  - Immutable versions: `kourassa_app` has `SELECT, INSERT` only.
+- `project_report_files(report_id, file_id, org_id, project_id, position)`:
+  - Composite PK `(report_id, file_id)`, composite FK `(report_id, project_id, org_id)` to `project_reports (id, project_id, org_id)` `ON DELETE CASCADE`, `file_id` referencing `files (id)` (`NO ACTION`), index `(file_id)`, org RLS (`app_enable_org_rls`), `kourassa_app` `SELECT, INSERT`.
+  - 1–5 files per version (`files` with `purpose = 'project_report'`, `owner_kind = 'org'`, any type, at most 10 MiB / org limit, uploaded by the caller in the active org).
+- Bounded to at most 50 report versions per project (`409 report_limit`).
+- **Data rights & privacy:**
+  - `app_merge_students` re-points `project_reports.submitted_by` to the kept account (with `merge_students` policy `TO CURRENT_USER`).
+  - `app_purge_student` moves `project_reports.submitted_by` to the org's `"Ancien étudiant #N"` tombstone account (with `purge_student` policy `TO CURRENT_USER`), and deletes `project_report_files` rows for the purged student's files before deleting those `files` rows (with `purge_student` policy `TO CURRENT_USER`).
+  - `app_unreferenced_org_files` and `app_delete_unreferenced_file` exclude files referenced by `project_report_files`.
+
+### Access and notifications
+- **Professor routes** (`authz.Professor`): owner-only (`supervisor_id = a.AccountID`) in `a.ActiveOrgID`; colleague, switched active org, or other org gets `404`.
+- **Student routes** (`authz.Student`): linked students (`project_students`) in `a.ActiveOrgID`; unlinked or other-org students get `404`. Submitting a report is refused when `read_only` (`409 project_archived`, `409 org_archived`, `409 supervisor_inactive`).
+- **Impersonation:** `GET` allowed; `POST` refused (`403 read_only_impersonation`).
+- **Bell notifications (`internal/notify`):** submitting a report (`project.report_submitted`) notifies the project's supervisor (`{project, project_title, report, rev}` — bell + `notification.created` realtime push on `user:{id}`, never emailed).
+
+### API
+| Route | Access | Behaviour |
+|---|---|---|
+| `GET /app/projects/{id}/reports` | Professor | Lists report versions ordered by `rev DESC` (max 50), with `submitted_by`, `submitted_by_name`, and `files` (`[{id, name, mime, size}]`). Returns `200 {reports}`. |
+| `GET /app/projects/{id}/reports/files/{fileId}/download` | Professor | Redirects (`302`) to a presigned download URL for a file attached to a report of this project. |
+| `GET /app/me/projects/{id}/reports` | Student | Lists report versions ordered by `rev DESC` (max 50) for a linked project. Returns `200 {reports}`. |
+| `POST /app/me/projects/{id}/reports` | Student | Body `{note_md?, file_ids}` (1–5 uploaded `project_report` files belonging to the caller in `org_id`; cap 50 -> `409 report_limit`). Returns `201 {report}`. |
+| `GET /app/me/projects/{id}/reports/files/{fileId}/download` | Student | Redirects (`302`) to a presigned download URL for a file attached to a report of this linked project. |
+
+Errors: `400 invalid_note`, `invalid_files`, `invalid_file_id`; `409 report_limit`, `project_archived`, `org_archived`, `supervisor_inactive`, `upload_missing`, `upload_mismatch`.
+
+Audit (org set, IDs/codes/field names only):
+- `project.report_submitted` (`{report, rev, files}`)
+
+### Tests
+- `internal/projects/reports_test.go`: MinIO presigned upload/download, version increments & concurrency, 1–5 files, cap 50, IDOR/colleague/org/impersonation/archived/inactive-supervisor refusals, bell notifications & realtime events, audit assertions, project delete cascade.
+- `internal/projects/plans_test.go`, `internal/db/rls_test.go`, `internal/files/cleanup_test.go`, `internal/attendance/m10_data_test.go`, `internal/studentmerge/studentmerge_test.go`, `internal/server/server_test.go`.

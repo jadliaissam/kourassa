@@ -328,7 +328,7 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 		"grade_overrides.member_id": scrubbed, "participation_marks.member_id": scrubbed, "roster_entries.claimed_by": scrubbed,
 		// The account's own rows.
 		"class_members.account_id": moved, "files.owner_id": deleted, "impersonations.account_id": deleted,
-		"project_students.account_id": moved,
+		"project_reports.submitted_by": moved, "project_students.account_id": moved,
 		"chat_messages.sender_id": setNull, "chat_messages.deleted_by": setNull, "chat_reports.author_id": setNull,
 		"absence_alerts.account_id": cascade, "calendar_feeds.account_id": cascade, "chat_reads.account_id": cascade,
 		"chat_reports.reporter_id": cascade, "chat_reactions.account_id": cascade, "email_verifications.account_id": cascade, "identity_reviews.account_id": cascade,

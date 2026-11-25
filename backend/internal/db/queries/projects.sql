@@ -146,7 +146,7 @@ WHERE ps.project_id = @project_id AND ps.org_id = @org_id AND ps.account_id = @a
 
 -- name: GetMyProjectForUpdate :one
 -- scope-exempt: projects and project_students are filtered by org_id; supervisor_id is a global professor account (org_id NULL)
-SELECT p.id, p.org_id, p.state, o.archived_at AS org_archived_at,
+SELECT p.id, p.org_id, p.supervisor_id, p.title, p.state, o.archived_at AS org_archived_at,
        coalesce(om.status, '')::text AS membership_status, sup.status AS supervisor_status
 FROM project_students ps
 JOIN projects p ON p.id = ps.project_id AND p.org_id = ps.org_id
@@ -264,3 +264,42 @@ RETURNING *;
 -- name: DeleteProjectMeeting :execrows
 DELETE FROM project_meetings
 WHERE id = @id AND project_id = @project_id AND org_id = @org_id;
+
+-- Versioned reports (M12-T04a).
+
+-- name: GetProjectReportStats :one
+SELECT count(*)::integer AS count, coalesce(max(rev), 0)::integer AS max_rev
+FROM project_reports
+WHERE project_id = @project_id AND org_id = @org_id;
+
+-- name: CreateProjectReport :one
+INSERT INTO project_reports (id, org_id, project_id, rev, note_md, submitted_by)
+VALUES (@id, @org_id, @project_id, @rev, @note_md, @submitted_by)
+RETURNING *;
+
+-- name: AddProjectReportFile :exec
+INSERT INTO project_report_files (report_id, file_id, org_id, project_id, position)
+VALUES (@report_id, @file_id, @org_id, @project_id, @position);
+
+-- name: ListProjectReports :many
+-- scope-exempt: project_reports is filtered by org_id; submitted_by is an account in org_id (or org tombstone)
+SELECT r.id, r.org_id, r.project_id, r.rev, r.note_md, r.submitted_by, a.display_name AS submitted_by_name, r.created_at
+FROM project_reports r
+JOIN accounts a ON a.id = r.submitted_by
+WHERE r.project_id = @project_id AND r.org_id = @org_id
+ORDER BY r.rev DESC
+LIMIT @lim;
+
+-- name: ListProjectReportFilesBatch :many
+SELECT prf.report_id, f.id, f.name, f.mime, f.size
+FROM project_report_files prf
+JOIN files f ON f.id = prf.file_id AND f.org_id = prf.org_id
+WHERE prf.org_id = @org_id AND prf.report_id = ANY(@report_ids::uuid[])
+ORDER BY prf.report_id, prf.position ASC, f.id ASC;
+
+-- name: GetProjectReportFile :one
+SELECT f.*
+FROM project_report_files prf
+JOIN files f ON f.id = prf.file_id AND f.org_id = prf.org_id
+WHERE prf.project_id = @project_id AND prf.org_id = @org_id AND prf.file_id = @file_id
+LIMIT 1;
