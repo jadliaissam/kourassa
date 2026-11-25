@@ -307,6 +307,28 @@ function projectsBackend(
           reports: reports.filter((r) => r.project_id === id).sort((a, b) => b.rev - a.rev),
         })
       },
+      'POST /app/projects/*/reports/*/feedback': (init, url) => {
+        const parts = url.pathname.split('/')
+        const id = parts[3]
+        const rid = parts[5]
+        const rep = reports.find((r) => r.id === rid && r.project_id === id)
+        if (!rep) return apiError(404, 'not_found')
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          status: 'approved' | 'needs_revision' | 'commented'
+          comment_md?: string
+        }
+        const comment = (body.comment_md ?? '').trim()
+        if (body.status === 'commented' && !comment) return apiError(400, 'invalid_comment')
+        const fb = {
+          id: `fb-${rep.feedback.length + 1}`,
+          status: body.status,
+          comment_md: comment,
+          author_name: 'Prof. Nadia',
+          created_at: '2026-11-23T09:00:00Z',
+        }
+        rep.feedback.unshift(fb)
+        return json(201, { feedback: fb })
+      },
     },
   })
   return { projects, milestones, meetings, reports, calls }
@@ -548,6 +570,7 @@ test('professor project detail: lists versioned reports newest first with downlo
         submitted_by: 'stu-1',
         submitted_by_name: 'Amina Bennani',
         files: [{ id: 'rf-1', name: 'draft.pdf', mime: 'application/pdf', size: 1024 }],
+        feedback: [],
         created_at: '2026-11-20T10:00:00Z',
       },
       {
@@ -561,6 +584,7 @@ test('professor project detail: lists versioned reports newest first with downlo
           { id: 'rf-2', name: 'rapport-v2.pdf', mime: 'application/pdf', size: 3072 },
           { id: 'rf-3', name: 'annexes.zip', mime: 'application/zip', size: 5120 },
         ],
+        feedback: [],
         created_at: '2026-11-22T15:30:00Z',
       },
     ],
@@ -583,4 +607,109 @@ test('professor project detail: lists versioned reports newest first with downlo
   )
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
+})
+
+test('professor project detail: posts report feedback, validates commented requires comment, and renders thread', async () => {
+  const { calls } = projectsBackend([makeProject({ id: 'p1', title: 'PFE IA', kind: 'pfe', state: 'active' })], {
+    reports: [
+      {
+        id: 'rep-1',
+        project_id: 'p1',
+        rev: 1,
+        note_md: 'Version 1',
+        submitted_by: 'stu-1',
+        submitted_by_name: 'Amina Bennani',
+        files: [{ id: 'rf-1', name: 'draft.pdf', mime: 'application/pdf', size: 1024 }],
+        feedback: [
+          {
+            id: 'fb-0',
+            status: 'needs_revision',
+            comment_md: 'Merci de détailler la section 2.',
+            author_name: 'Prof. Nadia',
+            created_at: '2026-11-21T10:00:00Z',
+          },
+        ],
+        created_at: '2026-11-20T10:00:00Z',
+      },
+    ],
+  })
+
+  const { container } = renderApp('/workspace/org-a/projects/p1')
+  expect(await screen.findByTestId('project-report-feedback-status-rep-1-fb-0')).toHaveTextContent('Révision demandée')
+  expect(screen.getByTestId('project-report-feedback-comment-rep-1-fb-0')).toHaveTextContent('Merci de détailler la section 2.')
+  expect(screen.getByTestId('project-report-feedback-meta-rep-1-fb-0')).toHaveTextContent('Prof. Nadia')
+
+  // Choosing "commented" without a comment fails client-side validation and does not POST.
+  fireEvent.change(screen.getByTestId('project-report-feedback-status-select-rep-1'), { target: { value: 'commented' } })
+  fireEvent.click(screen.getByTestId('project-report-feedback-submit-rep-1'))
+  expect(await screen.findByTestId('project-report-feedback-comment-input-rep-1-error')).toHaveTextContent(
+    'Un commentaire est requis pour ce statut.',
+  )
+  expect(calls('POST /app/projects/p1/reports/rep-1/feedback')).toHaveLength(0)
+
+  // Posting approved with a comment succeeds and prepends newest feedback first.
+  fireEvent.change(screen.getByTestId('project-report-feedback-status-select-rep-1'), { target: { value: 'approved' } })
+  fireEvent.change(screen.getByTestId('project-report-feedback-comment-input-rep-1'), { target: { value: 'Validé pour soutenance.' } })
+  fireEvent.click(screen.getByTestId('project-report-feedback-submit-rep-1'))
+
+  expect(await screen.findByTestId('project-report-feedback-status-rep-1-fb-2')).toHaveTextContent('Approuvé')
+  expect(screen.getByTestId('project-report-feedback-comment-rep-1-fb-2')).toHaveTextContent('Validé pour soutenance.')
+  const items = screen.getByTestId('project-report-feedback-list-rep-1').querySelectorAll(':scope > li')
+  expect(items[0]).toHaveAttribute('data-testid', 'project-report-feedback-rep-1-fb-2')
+  expect(items[1]).toHaveAttribute('data-testid', 'project-report-feedback-rep-1-fb-0')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+})
+
+test('professor project detail: read-only project hides feedback form and limit banner shows at 50 entries', async () => {
+  const fifty = Array.from({ length: 50 }, (_, i) => ({
+    id: `fb-${i}`,
+    status: 'commented' as const,
+    comment_md: `Note ${i}`,
+    author_name: 'Prof. Nadia',
+    created_at: '2026-11-21T10:00:00Z',
+  }))
+  projectsBackend([makeProject({ id: 'p2', title: 'PFE Archivé', kind: 'pfe', state: 'archived', read_only: true })], {
+    reports: [
+      {
+        id: 'rep-2',
+        project_id: 'p2',
+        rev: 1,
+        note_md: '',
+        submitted_by: 'stu-1',
+        submitted_by_name: 'Amina Bennani',
+        files: [{ id: 'rf-2', name: 'final.pdf', mime: 'application/pdf', size: 1024 }],
+        feedback: fifty.slice(0, 1),
+        created_at: '2026-11-20T10:00:00Z',
+      },
+    ],
+  })
+
+  const { container } = renderApp('/workspace/org-a/projects/p2')
+  expect(await screen.findByTestId('project-report-feedback-status-rep-2-fb-0')).toBeInTheDocument()
+  expect(screen.queryByTestId('project-report-feedback-form-rep-2')).not.toBeInTheDocument()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  // Writable project at 50 entries shows limit banner instead of form.
+  projectsBackend([makeProject({ id: 'p1', title: 'PFE IA', kind: 'pfe', state: 'active' })], {
+    reports: [
+      {
+        id: 'rep-1',
+        project_id: 'p1',
+        rev: 1,
+        note_md: '',
+        submitted_by: 'stu-1',
+        submitted_by_name: 'Amina Bennani',
+        files: [{ id: 'rf-1', name: 'draft.pdf', mime: 'application/pdf', size: 1024 }],
+        feedback: fifty,
+        created_at: '2026-11-20T10:00:00Z',
+      },
+    ],
+  })
+  renderApp('/workspace/org-a/projects/p1')
+  expect(await screen.findByTestId('project-report-feedback-limit-rep-1')).toHaveTextContent(
+    'La limite de 50 retours pour cette version est atteinte.',
+  )
+  expect(screen.queryByTestId('project-report-feedback-form-rep-1')).not.toBeInTheDocument()
 })

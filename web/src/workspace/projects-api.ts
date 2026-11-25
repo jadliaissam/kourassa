@@ -19,6 +19,17 @@ export const MAX_PROJECT_MEETINGS = 200
 export const MAX_PROJECT_REPORTS = 50
 export const MAX_PROJECT_REPORT_FILES = 5
 export const MAX_PROJECT_REPORT_NOTE = 10000
+export const MAX_REPORT_FEEDBACK = 50
+export const MAX_REPORT_FEEDBACK_COMMENT = 10000
+
+export const FEEDBACK_STATUSES = ['approved', 'needs_revision', 'commented'] as const
+export type ReportFeedbackStatus = (typeof FEEDBACK_STATUSES)[number]
+
+export const REPORT_FEEDBACK_TONES: Record<ReportFeedbackStatus, 'success' | 'warning' | 'neutral'> = {
+  approved: 'success',
+  needs_revision: 'warning',
+  commented: 'neutral',
+}
 
 export const MILESTONE_STATUSES = ['todo', 'in_progress', 'done'] as const
 export type MilestoneStatus = (typeof MILESTONE_STATUSES)[number]
@@ -447,6 +458,14 @@ export interface ProjectReportFile {
   size: number
 }
 
+export interface ReportFeedback {
+  id: string
+  status: ReportFeedbackStatus
+  comment_md: string
+  author_name: string
+  created_at: string
+}
+
 export interface ProjectReport {
   id: string
   project_id: string
@@ -455,8 +474,16 @@ export interface ProjectReport {
   submitted_by: string
   submitted_by_name: string
   files: ProjectReportFile[]
+  feedback: ReportFeedback[]
   created_at: string
 }
+
+export interface ReportFeedbackInput {
+  status: ReportFeedbackStatus
+  comment_md?: string
+}
+
+export type ReportFeedbackField = 'status' | 'comment_md'
 
 export interface ReportSubmitInput {
   note_md?: string
@@ -521,4 +548,37 @@ export function reportError(err: unknown): { field: ReportField | null; key: Mes
     if (f) return f
   }
   return { field: null, key: errorMessageKey(err, REPORT_GENERAL_ERRORS) }
+}
+
+export async function postProjectReportFeedback(
+  qc: QueryClient,
+  projectId: string,
+  reportId: string,
+  input: ReportFeedbackInput,
+): Promise<ReportFeedback> {
+  const { feedback } = await api.post<{ feedback: ReportFeedback }>(
+    `/app/projects/${encodeURIComponent(projectId)}/reports/${encodeURIComponent(reportId)}/feedback`,
+    input,
+  )
+  await qc.invalidateQueries({ queryKey: projectKeys.reports(projectId) })
+  return feedback
+}
+
+const REPORT_FEEDBACK_FIELD_ERRORS: Record<string, { field: ReportFeedbackField; key: MessageKey }> = {
+  invalid_status: { field: 'status', key: 'projects.reports.feedback.error.status' },
+  invalid_comment: { field: 'comment_md', key: 'projects.reports.feedback.error.comment' },
+}
+
+const REPORT_FEEDBACK_GENERAL_ERRORS: Partial<Record<string, MessageKey>> = {
+  feedback_limit: 'projects.reports.feedback.error.limit',
+  project_archived: 'projects.error.archived',
+  org_archived: 'projects.error.orgArchived',
+}
+
+export function reportFeedbackError(err: unknown): { field: ReportFeedbackField | null; key: MessageKey } {
+  if (isApiError(err)) {
+    const f = REPORT_FEEDBACK_FIELD_ERRORS[err.code]
+    if (f) return f
+  }
+  return { field: null, key: errorMessageKey(err, REPORT_FEEDBACK_GENERAL_ERRORS) }
 }

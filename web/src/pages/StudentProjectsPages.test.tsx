@@ -276,6 +276,7 @@ test('student project detail: upload project_report files, submit version, and v
           submitted_by: STUDENT.id,
           submitted_by_name: STUDENT.display_name,
           files: b.file_ids.map((id) => ({ id, name: 'rapport-v1.pdf', mime: 'application/pdf', size: 2048 })),
+          feedback: [],
           created_at: '2026-11-22T14:00:00Z',
         }
         reports.unshift(rep)
@@ -330,6 +331,15 @@ test('student project detail: read-only project hides report submission form whi
       submitted_by: STUDENT.id,
       submitted_by_name: STUDENT.display_name,
       files: [{ id: 'rf-1', name: 'final.pdf', mime: 'application/pdf', size: 4096 }],
+      feedback: [
+        {
+          id: 'fb-1',
+          status: 'approved',
+          comment_md: 'Très bon travail.',
+          author_name: 'Prof. Nadia',
+          created_at: '2026-11-16T09:30:00Z',
+        },
+      ],
       created_at: '2026-11-15T10:00:00Z',
     },
   ]
@@ -351,6 +361,9 @@ test('student project detail: read-only project hides report submission form whi
     'href',
     '/app/me/projects/p2/reports/files/rf-1/download',
   )
+  expect(screen.getByTestId('student-project-report-feedback-status-rep-1-fb-1')).toHaveTextContent('Approuvé')
+  expect(screen.getByTestId('student-project-report-feedback-meta-rep-1-fb-1')).toHaveTextContent('Prof. Nadia')
+  expect(screen.getByTestId('student-project-report-feedback-comment-rep-1-fb-1')).toHaveTextContent('Très bon travail.')
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
 })

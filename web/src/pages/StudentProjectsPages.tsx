@@ -35,6 +35,7 @@ import {
   myProjectReportsQuery,
   myProjectsQuery,
   projectError,
+  REPORT_FEEDBACK_TONES,
   reportError,
   submitProjectReport,
   updateMyProjectMilestoneStatus,
@@ -445,6 +446,51 @@ function StudentReportsCard({ projectId, readOnly }: { projectId: string; readOn
                   </li>
                 ))}
               </ul>
+              {(r.feedback?.length ?? 0) > 0 && (
+                <ul
+                  data-testid={`student-project-report-feedback-list-${r.id}`}
+                  className="mt-2 space-y-2 border-s-2 border-border ps-3"
+                >
+                  {r.feedback.map((fb) => (
+                    <li
+                      key={fb.id}
+                      data-testid={`student-project-report-feedback-${r.id}-${fb.id}`}
+                      className="space-y-1"
+                    >
+                      <div
+                        data-testid={`student-project-report-feedback-head-${r.id}-${fb.id}`}
+                        className="flex flex-wrap items-center gap-2"
+                      >
+                        <StatusPill
+                          testId={`student-project-report-feedback-status-${r.id}-${fb.id}`}
+                          tone={REPORT_FEEDBACK_TONES[fb.status]}
+                        >
+                          {t(`projects.reports.feedback.status.${fb.status}`)}
+                        </StatusPill>
+                        <span
+                          data-testid={`student-project-report-feedback-meta-${r.id}-${fb.id}`}
+                          dir="auto"
+                          className="text-caption text-fg-muted tabular-nums"
+                        >
+                          {t('projects.reports.feedback.by', {
+                            name: fb.author_name,
+                            date: fmt.dateTime(fb.created_at, 'short'),
+                          })}
+                        </span>
+                      </div>
+                      {fb.comment_md && (
+                        <p
+                          data-testid={`student-project-report-feedback-comment-${r.id}-${fb.id}`}
+                          dir="auto"
+                          className="whitespace-pre-wrap text-body-sm text-fg-secondary"
+                        >
+                          {fb.comment_md}
+                        </p>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </li>
           ))}
         </ul>
