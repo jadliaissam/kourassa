@@ -263,6 +263,7 @@ function Sentence({ n, shown }: { n: Notification; shown: Shown }) {
   return t(shown.key, {
     class: isolate(str(n.payload.class_title)),
     project: isolate(str(n.payload.project_title)),
+    phd: isolate(str(n.payload.phd_title)),
     item: isolate(shown.item),
     student: name ? isolate(name) : t('notifications.someStudent'),
     ...shown.numbers,

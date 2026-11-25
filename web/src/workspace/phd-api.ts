@@ -3,6 +3,7 @@
 import { infiniteQueryOptions, queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api, isApiError, request } from '../api/client'
 import { errorMessageKey } from '../api/messages'
+import { zonedDay } from '../app/calendar-api'
 import type { MessageKey } from '../i18n/messages'
 
 export const PHD_STATES = ['active', 'defended', 'suspended', 'archived'] as const
@@ -14,7 +15,11 @@ export type PhdRole = (typeof PHD_ROLES)[number]
 export const PHD_COMMENT_TARGETS = ['record', 'stage', 'report', 'publication'] as const
 export type PhdCommentTargetKind = (typeof PHD_COMMENT_TARGETS)[number]
 
+export const PHD_STAGE_STATUSES = ['todo', 'in_progress', 'done'] as const
+export type PhdStageStatus = (typeof PHD_STAGE_STATUSES)[number]
+
 export const MAX_PHD_COSUPERVISORS = 3
+export const MAX_PHD_STAGES = 100
 export const PHD_QUERY_MIN = 2
 
 export interface PhdStudentSummary {
@@ -123,11 +128,41 @@ export interface PhdCommentInput {
   target_id?: string | null
 }
 
+export interface PhdStage {
+  id: string
+  phd_id: string
+  title: string
+  description_md: string
+  status: PhdStageStatus
+  due_on: string | null
+  position: number
+  completed_at: string | null
+  created_by: string
+  created_at: string
+  updated_at: string
+}
+
+export interface PhdStageCreateInput {
+  title: string
+  description_md?: string
+  due_on?: string | null
+}
+
+export interface PhdStagePatchInput {
+  title?: string
+  description_md?: string
+  due_on?: string | null
+  status?: PhdStageStatus
+}
+
+export type PhdStageField = 'title' | 'description_md' | 'due_on' | 'status'
+
 // Under the org: switching org drops these (switchOrg keeps only 'me' queries).
 export const phdKeys = {
   all: ['phd'] as const,
   list: (filters: PhdFilters = {}) => ['phd', 'list', filters.state ?? ''] as const,
   detail: (id: string) => ['phd', 'detail', id] as const,
+  stages: (id: string) => ['phd', 'stages', id] as const,
   comments: (id: string) => ['phd', 'comments', id] as const,
   students: (q: string) => ['phd', 'students', q] as const,
   professors: (q: string) => ['phd', 'professors', q] as const,
@@ -137,6 +172,7 @@ export const myPhdKeys = {
   all: ['me', 'phd'] as const,
   list: ['me', 'phd', 'list'] as const,
   detail: (id: string) => ['me', 'phd', 'detail', id] as const,
+  stages: (id: string) => ['me', 'phd', 'stages', id] as const,
   comments: (id: string) => ['me', 'phd', 'comments', id] as const,
 }
 
@@ -315,4 +351,83 @@ const COMMENT_ERRORS: Partial<Record<string, MessageKey>> = {
 
 export function phdCommentError(err: unknown): { key: MessageKey } {
   return { key: errorMessageKey(err, COMMENT_ERRORS) }
+}
+
+export const phdStagesQuery = (id: string) =>
+  queryOptions({
+    queryKey: phdKeys.stages(id),
+    queryFn: async ({ signal }) =>
+      (await api.get<{ stages: PhdStage[] }>(`/app/phd/${encodeURIComponent(id)}/stages`, { signal })).stages,
+  })
+
+export const myPhdStagesQuery = (id: string) =>
+  queryOptions({
+    queryKey: myPhdKeys.stages(id),
+    queryFn: async ({ signal }) =>
+      (await api.get<{ stages: PhdStage[] }>(`/app/me/phd/${encodeURIComponent(id)}/stages`, { signal })).stages,
+  })
+
+export async function createPhdStage(qc: QueryClient, phdId: string, input: PhdStageCreateInput): Promise<PhdStage> {
+  const { stage } = await api.post<{ stage: PhdStage }>(`/app/phd/${encodeURIComponent(phdId)}/stages`, input)
+  await qc.invalidateQueries({ queryKey: phdKeys.stages(phdId) })
+  return stage
+}
+
+export async function updatePhdStage(
+  qc: QueryClient,
+  phdId: string,
+  stageId: string,
+  input: PhdStagePatchInput,
+): Promise<PhdStage> {
+  const { stage } = await request<{ stage: PhdStage }>(
+    'PATCH',
+    `/app/phd/${encodeURIComponent(phdId)}/stages/${encodeURIComponent(stageId)}`,
+    { body: input },
+  )
+  await qc.invalidateQueries({ queryKey: phdKeys.stages(phdId) })
+  return stage
+}
+
+export async function reorderPhdStages(qc: QueryClient, phdId: string, ids: string[]): Promise<PhdStage[]> {
+  const { stages } = await request<{ stages: PhdStage[] }>(
+    'PUT',
+    `/app/phd/${encodeURIComponent(phdId)}/stages/reorder`,
+    { body: { ids } },
+  )
+  qc.setQueryData(phdKeys.stages(phdId), stages)
+  return stages
+}
+
+export async function deletePhdStage(qc: QueryClient, phdId: string, stageId: string): Promise<void> {
+  await api.delete(`/app/phd/${encodeURIComponent(phdId)}/stages/${encodeURIComponent(stageId)}`)
+  await qc.invalidateQueries({ queryKey: phdKeys.stages(phdId) })
+}
+
+const STAGE_FIELD_ERRORS: Record<string, { field: PhdStageField; key: MessageKey }> = {
+  invalid_title: { field: 'title', key: 'phd.stages.error.title' },
+  invalid_description: { field: 'description_md', key: 'phd.stages.error.description' },
+  invalid_due_on: { field: 'due_on', key: 'phd.stages.error.dueOn' },
+  invalid_status: { field: 'status', key: 'phd.stages.error.status' },
+}
+
+const STAGE_GENERAL_ERRORS: Partial<Record<string, MessageKey>> = {
+  invalid_order: 'phd.stages.error.order',
+  stage_limit: 'phd.stages.error.limit',
+  phd_archived: 'phd.error.archived',
+  org_archived: 'phd.error.orgArchived',
+  supervisor_inactive: 'phd.error.supervisorInactive',
+}
+
+export function phdStageError(err: unknown): { field: PhdStageField | null; key: MessageKey } {
+  if (isApiError(err)) {
+    const f = STAGE_FIELD_ERRORS[err.code]
+    if (f) return f
+  }
+  return { field: null, key: errorMessageKey(err, STAGE_GENERAL_ERRORS) }
+}
+
+/** Past its due day in the org zone and not done; never while the zone is unknown. */
+export function isPhdStageOverdue(stage: PhdStage, timeZone: string | null): boolean {
+  if (!timeZone || stage.status === 'done' || !stage.due_on) return false
+  return stage.due_on < zonedDay(Date.now(), timeZone)
 }

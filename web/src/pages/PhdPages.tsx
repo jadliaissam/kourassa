@@ -8,7 +8,7 @@ import { useState, type FormEvent } from 'react'
 import { BackLink, ConfirmModal, FormError } from '../admin/period-ui'
 import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
-import { useFormat } from '../i18n/time-zone'
+import { useFormat, useTimeZone } from '../i18n/time-zone'
 import { PageHeader } from '../layouts/PageHeader'
 import { Badge, StatusPill, type BadgeTone } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -20,6 +20,7 @@ import { InfoBanner } from '../ui/InfoBanner'
 import { Input } from '../ui/Input'
 import { Modal } from '../ui/Modal'
 import { SearchField } from '../ui/SearchField'
+import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
 import { Textarea } from '../ui/Textarea'
 import { useToast } from '../ui/toast-context'
@@ -27,23 +28,35 @@ import { ProfessorShell } from '../workspace/ProfessorShell'
 import {
   addPhdCosupervisor,
   createPhdRecord,
+  createPhdStage,
   deletePhdRecord,
+  deletePhdStage,
+  isPhdStageOverdue,
   MAX_PHD_COSUPERVISORS,
+  MAX_PHD_STAGES,
   PHD_QUERY_MIN,
+  PHD_STAGE_STATUSES,
   PHD_STATES,
   phdCommentError,
   phdCommentsQuery,
   phdError,
   phdRecordQuery,
   phdRecordsQuery,
+  phdStageError,
+  phdStagesQuery,
   postPhdComment,
   removePhdCosupervisor,
+  reorderPhdStages,
   searchPhdProfessorsQuery,
   searchPhdStudentsQuery,
   updatePhdRecord,
+  updatePhdStage,
   type PhdField,
   type PhdRecord,
   type PhdRole,
+  type PhdStage,
+  type PhdStageField,
+  type PhdStageStatus,
   type PhdState,
   type PhdStudentOption,
 } from '../workspace/phd-api'
@@ -525,6 +538,410 @@ function CreatePhdModal({ open, orgId, onClose }: { open: boolean; orgId: string
         </div>
       </form>
     </Modal>
+  )
+}
+
+const STAGE_TONE: Record<PhdStageStatus, BadgeTone> = {
+  todo: 'neutral',
+  in_progress: 'accent',
+  done: 'success',
+}
+
+interface StageFormValues {
+  title: string
+  description_md: string
+  due_on: string
+  status: PhdStageStatus
+}
+
+function emptyStageForm(): StageFormValues {
+  return { title: '', description_md: '', due_on: '', status: 'todo' }
+}
+
+function stageFormFromItem(s: PhdStage): StageFormValues {
+  return {
+    title: s.title,
+    description_md: s.description_md,
+    due_on: s.due_on ?? '',
+    status: s.status,
+  }
+}
+
+function PhdStagesCard({ phdId, readOnly }: { phdId: string; readOnly: boolean }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const tz = useTimeZone()
+  const qc = useQueryClient()
+  const toast = useToast()
+
+  const list = useQuery(phdStagesQuery(phdId))
+  const [createOpen, setCreateOpen] = useState(false)
+  const [createForm, setCreateForm] = useState<StageFormValues>(emptyStageForm)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editForm, setEditForm] = useState<StageFormValues>(emptyStageForm)
+  const [deleting, setDeleting] = useState<PhdStage | null>(null)
+
+  const create = useMutation({
+    mutationFn: (v: StageFormValues) =>
+      createPhdStage(qc, phdId, {
+        title: v.title,
+        description_md: v.description_md,
+        due_on: v.due_on ? v.due_on : null,
+      }),
+    onSuccess: () => {
+      toast.push({ kind: 'success', message: t('phd.stages.created') })
+      setCreateForm(emptyStageForm())
+      setCreateOpen(false)
+    },
+  })
+
+  const saveEdit = useMutation({
+    mutationFn: ({ id, v }: { id: string; v: StageFormValues }) =>
+      updatePhdStage(qc, phdId, id, {
+        title: v.title,
+        description_md: v.description_md,
+        due_on: v.due_on ? v.due_on : null,
+        status: v.status,
+      }),
+    onSuccess: () => {
+      toast.push({ kind: 'success', message: t('phd.stages.saved') })
+      setEditingId(null)
+    },
+  })
+
+  const reorder = useMutation({
+    mutationFn: (ids: string[]) => reorderPhdStages(qc, phdId, ids),
+    onSuccess: () => {
+      toast.push({ kind: 'success', message: t('phd.stages.reordered') })
+    },
+  })
+
+  const remove = useMutation({
+    mutationFn: (id: string) => deletePhdStage(qc, phdId, id),
+    onSuccess: () => {
+      toast.push({ kind: 'success', message: t('phd.stages.deleted') })
+      setDeleting(null)
+    },
+  })
+
+  const stages = list.data ?? []
+  const atLimit = stages.length >= MAX_PHD_STAGES
+  const statusOptions = PHD_STAGE_STATUSES.map((s) => ({ value: s, label: t(`phd.stages.status.${s}`) }))
+  const createErr = create.isError ? phdStageError(create.error) : null
+  const editErr = saveEdit.isError ? phdStageError(saveEdit.error) : null
+  const zoneLabel = tz ?? 'UTC'
+
+  const move = (index: number, delta: -1 | 1) => {
+    const next = [...stages]
+    const target = index + delta
+    if (target < 0 || target >= next.length) return
+    const item = next[index]!
+    next[index] = next[target]!
+    next[target] = item
+    reorder.mutate(next.map((s) => s.id))
+  }
+
+  const errFor = (err: { field: PhdStageField | null; key: Parameters<typeof t>[0] } | null, field: PhdStageField) =>
+    err?.field === field ? t(err.key) : undefined
+
+  return (
+    <Card testId="phd-stages-card" as="section">
+      <CardHeader
+        testId="phd-stages-header"
+        title={t('phd.stages.title')}
+        action={
+          <div data-testid="phd-stages-header-actions" className="flex items-center gap-2">
+            <Badge testId="phd-stages-count" tone="neutral">
+              {t('phd.stages.count', { count: stages.length, max: MAX_PHD_STAGES })}
+            </Badge>
+            {!readOnly && !atLimit && (
+              <Button
+                testId="phd-stage-add-toggle"
+                variant="secondary"
+                size="sm"
+                icon="plus"
+                onClick={() => {
+                  create.reset()
+                  setCreateOpen((o) => !o)
+                }}
+              >
+                {t('phd.stages.add')}
+              </Button>
+            )}
+          </div>
+        }
+        className="mb-4"
+      />
+
+      {!readOnly && atLimit && (
+        <p data-testid="phd-stages-limit" className="mb-3 text-body-sm text-fg-muted">
+          {t('phd.stages.limitReached')}
+        </p>
+      )}
+
+      {createOpen && !readOnly && (
+        <form
+          data-testid="phd-stage-create-form"
+          onSubmit={(e) => {
+            e.preventDefault()
+            create.mutate(createForm)
+          }}
+          className="mb-4 flex flex-col gap-3 rounded-xl border border-border bg-surface-muted p-4"
+        >
+          <div data-testid="phd-stage-create-fields" className="grid gap-3 sm:grid-cols-2">
+            <Input
+              testId="phd-stage-create-title"
+              label={t('phd.stages.field.title')}
+              required
+              maxLength={200}
+              value={createForm.title}
+              error={errFor(createErr, 'title')}
+              onChange={(e) => setCreateForm({ ...createForm, title: e.target.value })}
+            />
+            <Input
+              testId="phd-stage-create-due"
+              type="date"
+              dir="ltr"
+              label={t('phd.stages.field.dueOn', { zone: zoneLabel })}
+              hint={t('phd.stages.field.dueOnHint')}
+              value={createForm.due_on}
+              error={errFor(createErr, 'due_on')}
+              onChange={(e) => setCreateForm({ ...createForm, due_on: e.target.value })}
+            />
+            <div data-testid="phd-stage-create-description-wrap" className="sm:col-span-2">
+              <Textarea
+                testId="phd-stage-create-description"
+                label={t('phd.stages.field.description')}
+                rows={3}
+                maxLength={10000}
+                value={createForm.description_md}
+                error={errFor(createErr, 'description_md')}
+                onChange={(e) => setCreateForm({ ...createForm, description_md: e.target.value })}
+              />
+            </div>
+          </div>
+          {createErr && createErr.field === null && (
+            <FormError testId="phd-stage-create-error" message={t(createErr.key)} />
+          )}
+          <div data-testid="phd-stage-create-actions" className="flex justify-end gap-2">
+            <Button
+              testId="phd-stage-create-cancel"
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                create.reset()
+                setCreateOpen(false)
+              }}
+            >
+              {t('phd.stages.cancel')}
+            </Button>
+            <Button testId="phd-stage-create-submit" type="submit" variant="primary" size="sm" loading={create.isPending}>
+              {t('phd.stages.create')}
+            </Button>
+          </div>
+        </form>
+      )}
+
+      {reorder.isError && (
+        <div data-testid="phd-stages-reorder-error-wrap" className="mb-3">
+          <FormError testId="phd-stages-reorder-error" message={t(phdStageError(reorder.error).key)} />
+        </div>
+      )}
+
+      {list.isPending ? (
+        <SkeletonText testId="phd-stages-loading" lines={3} />
+      ) : list.isError ? (
+        <FormError testId="phd-stages-error" message={t(phdStageError(list.error).key)} />
+      ) : stages.length === 0 ? (
+        <div data-testid="phd-stages-empty" className="text-body-sm text-fg-muted">
+          <p data-testid="phd-stages-empty-title">{t('phd.stages.empty')}</p>
+          <p data-testid="phd-stages-empty-hint" className="mt-1 text-caption">
+            {t('phd.stages.emptyHint')}
+          </p>
+        </div>
+      ) : (
+        <ul data-testid="phd-stages-list" className="divide-y divide-divider">
+          {stages.map((s, idx) => {
+            const isEditing = editingId === s.id && !readOnly
+            const overdue = isPhdStageOverdue(s, tz)
+            return (
+              <li key={s.id} data-testid={`phd-stage-${s.id}`} className="py-3 first:pt-0 last:pb-0">
+                {isEditing ? (
+                  <form
+                    data-testid={`phd-stage-edit-form-${s.id}`}
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      saveEdit.mutate({ id: s.id, v: editForm })
+                    }}
+                    className="flex flex-col gap-3 rounded-xl border border-border bg-surface-muted p-4"
+                  >
+                    <div data-testid={`phd-stage-edit-fields-${s.id}`} className="grid gap-3 sm:grid-cols-2">
+                      <Input
+                        testId={`phd-stage-edit-title-${s.id}`}
+                        label={t('phd.stages.field.title')}
+                        required
+                        maxLength={200}
+                        value={editForm.title}
+                        error={errFor(editErr, 'title')}
+                        onChange={(e) => setEditForm({ ...editForm, title: e.target.value })}
+                      />
+                      <Select
+                        testId={`phd-stage-edit-status-${s.id}`}
+                        label={t('phd.stages.field.status')}
+                        value={editForm.status}
+                        options={statusOptions}
+                        error={errFor(editErr, 'status')}
+                        onChange={(e) => setEditForm({ ...editForm, status: e.target.value as PhdStageStatus })}
+                      />
+                      <div data-testid={`phd-stage-edit-due-wrap-${s.id}`} className="sm:col-span-2">
+                        <Input
+                          testId={`phd-stage-edit-due-${s.id}`}
+                          type="date"
+                          dir="ltr"
+                          label={t('phd.stages.field.dueOn', { zone: zoneLabel })}
+                          hint={t('phd.stages.field.dueOnHint')}
+                          value={editForm.due_on}
+                          error={errFor(editErr, 'due_on')}
+                          onChange={(e) => setEditForm({ ...editForm, due_on: e.target.value })}
+                        />
+                      </div>
+                      <div data-testid={`phd-stage-edit-description-wrap-${s.id}`} className="sm:col-span-2">
+                        <Textarea
+                          testId={`phd-stage-edit-description-${s.id}`}
+                          label={t('phd.stages.field.description')}
+                          rows={3}
+                          maxLength={10000}
+                          value={editForm.description_md}
+                          error={errFor(editErr, 'description_md')}
+                          onChange={(e) => setEditForm({ ...editForm, description_md: e.target.value })}
+                        />
+                      </div>
+                    </div>
+                    {editErr && editErr.field === null && (
+                      <FormError testId={`phd-stage-edit-error-${s.id}`} message={t(editErr.key)} />
+                    )}
+                    <div data-testid={`phd-stage-edit-actions-${s.id}`} className="flex justify-end gap-2">
+                      <Button
+                        testId={`phd-stage-edit-cancel-${s.id}`}
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                          saveEdit.reset()
+                          setEditingId(null)
+                        }}
+                      >
+                        {t('phd.stages.cancel')}
+                      </Button>
+                      <Button
+                        testId={`phd-stage-edit-save-${s.id}`}
+                        type="submit"
+                        variant="primary"
+                        size="sm"
+                        loading={saveEdit.isPending}
+                      >
+                        {t('phd.stages.save')}
+                      </Button>
+                    </div>
+                  </form>
+                ) : (
+                  <div data-testid={`phd-stage-row-${s.id}`} className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                    <div data-testid={`phd-stage-info-${s.id}`} className="min-w-0 flex-1 space-y-1">
+                      <div data-testid={`phd-stage-head-${s.id}`} className="flex flex-wrap items-center gap-2">
+                        <span data-testid={`phd-stage-title-${s.id}`} dir="auto" className="font-medium text-fg">
+                          {s.title}
+                        </span>
+                        <StatusPill testId={`phd-stage-status-${s.id}`} tone={STAGE_TONE[s.status]}>
+                          {t(`phd.stages.status.${s.status}`)}
+                        </StatusPill>
+                        {overdue && (
+                          <Badge testId={`phd-stage-overdue-${s.id}`} tone="danger" shape="tag">
+                            {t('phd.stages.overdue')}
+                          </Badge>
+                        )}
+                      </div>
+                      {s.due_on && (
+                        <p data-testid={`phd-stage-due-${s.id}`} className="text-caption tabular-nums text-fg-muted">
+                          {t('phd.stages.dueOn', { date: fmt.date(s.due_on, 'medium') })}
+                        </p>
+                      )}
+                      {s.description_md && (
+                        <p data-testid={`phd-stage-description-${s.id}`} dir="auto" className="whitespace-pre-wrap text-body-sm text-fg-secondary">
+                          {s.description_md}
+                        </p>
+                      )}
+                    </div>
+                    {!readOnly && (
+                      <div data-testid={`phd-stage-actions-${s.id}`} className="flex shrink-0 flex-wrap items-center gap-1.5">
+                        <Button
+                          testId={`phd-stage-up-${s.id}`}
+                          variant="secondary"
+                          size="sm"
+                          disabled={idx === 0 || reorder.isPending}
+                          aria-label={t('phd.stages.moveUp')}
+                          onClick={() => move(idx, -1)}
+                        >
+                          {t('phd.stages.moveUp')}
+                        </Button>
+                        <Button
+                          testId={`phd-stage-down-${s.id}`}
+                          variant="secondary"
+                          size="sm"
+                          disabled={idx === stages.length - 1 || reorder.isPending}
+                          aria-label={t('phd.stages.moveDown')}
+                          onClick={() => move(idx, 1)}
+                        >
+                          {t('phd.stages.moveDown')}
+                        </Button>
+                        <Button
+                          testId={`phd-stage-edit-${s.id}`}
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => {
+                            saveEdit.reset()
+                            setEditForm(stageFormFromItem(s))
+                            setEditingId(s.id)
+                          }}
+                        >
+                          {t('phd.stages.edit')}
+                        </Button>
+                        <Button
+                          testId={`phd-stage-delete-${s.id}`}
+                          variant="danger"
+                          size="sm"
+                          onClick={() => {
+                            remove.reset()
+                            setDeleting(s)
+                          }}
+                        >
+                          {t('phd.stages.delete')}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+
+      <ConfirmModal
+        testId="phd-stage-delete-modal"
+        open={deleting !== null}
+        title={t('phd.stages.deleteConfirmTitle')}
+        body={t('phd.stages.deleteConfirmBody')}
+        confirmLabel={t('phd.stages.deleteConfirmSubmit')}
+        pending={remove.isPending}
+        error={remove.isError ? t(phdStageError(remove.error).key) : undefined}
+        onConfirm={() => {
+          if (deleting) remove.mutate(deleting.id)
+        }}
+        onClose={() => {
+          remove.reset()
+          setDeleting(null)
+        }}
+      />
+    </Card>
   )
 }
 
@@ -1031,6 +1448,8 @@ export function PhdDetailPage() {
               </div>
             )}
           </Card>
+
+          <PhdStagesCard phdId={p.id} readOnly={!canEdit} />
 
           <PhdCommentsCard phdId={p.id} canComment={canComment} />
 
