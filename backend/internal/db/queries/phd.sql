@@ -1,0 +1,295 @@
+-- PhD supervision (M13-T01a): org-scoped, supervisor-owned PhD records,
+-- minimal co-supervisors (view + comment), and comments.
+-- Spec: docs/specs/phd.md.
+
+-- name: CreatePhdRecord :one
+INSERT INTO phd_records (
+  id, org_id, supervisor_id, student_id, title, abstract_md,
+  laboratory, specialty, enrollment_year, state, started_on, defended_on
+)
+VALUES (
+  @id, @org_id, @supervisor_id, @student_id, @title, @abstract_md,
+  @laboratory, @specialty, @enrollment_year, 'active', sqlc.narg(started_on), sqlc.narg(defended_on)
+)
+RETURNING *;
+
+-- name: GetPhdRecordForProfessor :one
+-- scope-exempt: phd_records is filtered by org_id; supervisor_id is a global professor account (org_id NULL)
+SELECT p.*,
+       sup.display_name AS supervisor_name,
+       st.display_name AS student_name,
+       st.email AS student_email,
+       st.status AS student_status,
+       sp.institutional_id AS student_institutional_id,
+       o.archived_at AS org_archived_at,
+       coalesce(om.status, '')::text AS membership_status,
+       sup.status AS supervisor_status,
+       (CASE WHEN p.supervisor_id = @professor_id::uuid THEN 'supervisor' ELSE 'cosupervisor' END)::text AS role
+FROM phd_records p
+JOIN orgs o ON o.id = p.org_id
+JOIN accounts sup ON sup.id = p.supervisor_id
+JOIN accounts st ON st.id = p.student_id AND st.org_id = p.org_id
+LEFT JOIN student_profiles sp ON sp.account_id = st.id AND sp.org_id = st.org_id
+LEFT JOIN org_memberships om ON om.org_id = p.org_id AND om.professor_id = p.supervisor_id
+WHERE p.id = @id AND p.org_id = @org_id
+  AND (
+    p.supervisor_id = @professor_id::uuid
+    OR EXISTS (
+      SELECT 1 FROM phd_cosupervisors pc
+      WHERE pc.phd_id = p.id AND pc.org_id = p.org_id AND pc.professor_id = @professor_id::uuid
+    )
+  );
+
+-- name: GetPhdRecordAccess :one
+-- scope-exempt: phd_records is filtered by org_id; supervisor_id is a global professor account (org_id NULL)
+SELECT p.id, p.org_id, p.supervisor_id, p.student_id, p.title, p.state,
+       o.archived_at AS org_archived_at,
+       coalesce(om.status, '')::text AS membership_status,
+       sup.status AS supervisor_status,
+       (CASE WHEN p.supervisor_id = @professor_id::uuid THEN 'supervisor' ELSE 'cosupervisor' END)::text AS role
+FROM phd_records p
+JOIN orgs o ON o.id = p.org_id
+JOIN accounts sup ON sup.id = p.supervisor_id
+LEFT JOIN org_memberships om ON om.org_id = p.org_id AND om.professor_id = p.supervisor_id
+WHERE p.id = @id AND p.org_id = @org_id
+  AND (
+    p.supervisor_id = @professor_id::uuid
+    OR EXISTS (
+      SELECT 1 FROM phd_cosupervisors pc
+      WHERE pc.phd_id = p.id AND pc.org_id = p.org_id AND pc.professor_id = @professor_id::uuid
+    )
+  );
+
+-- name: GetPhdRecordAccessForUpdate :one
+-- scope-exempt: phd_records is filtered by org_id; supervisor_id is a global professor account (org_id NULL)
+SELECT p.id, p.org_id, p.supervisor_id, p.student_id, p.title, p.state,
+       o.archived_at AS org_archived_at,
+       coalesce(om.status, '')::text AS membership_status,
+       sup.status AS supervisor_status,
+       (CASE WHEN p.supervisor_id = @professor_id::uuid THEN 'supervisor' ELSE 'cosupervisor' END)::text AS role
+FROM phd_records p
+JOIN orgs o ON o.id = p.org_id
+JOIN accounts sup ON sup.id = p.supervisor_id
+LEFT JOIN org_memberships om ON om.org_id = p.org_id AND om.professor_id = p.supervisor_id
+WHERE p.id = @id AND p.org_id = @org_id
+  AND (
+    p.supervisor_id = @professor_id::uuid
+    OR EXISTS (
+      SELECT 1 FROM phd_cosupervisors pc
+      WHERE pc.phd_id = p.id AND pc.org_id = p.org_id AND pc.professor_id = @professor_id::uuid
+    )
+  )
+FOR NO KEY UPDATE OF p;
+
+-- name: GetPhdRecordForUpdate :one
+SELECT * FROM phd_records
+WHERE id = @id AND org_id = @org_id
+FOR NO KEY UPDATE;
+
+-- Newest first; keyset on (created_at, id).
+-- name: ListProfessorPhdRecords :many
+-- scope-exempt: phd_records is filtered by org_id; supervisor_id is a global professor account (org_id NULL)
+SELECT p.*,
+       sup.display_name AS supervisor_name,
+       st.display_name AS student_name,
+       st.email AS student_email,
+       st.status AS student_status,
+       sp.institutional_id AS student_institutional_id,
+       o.archived_at AS org_archived_at,
+       coalesce(om.status, '')::text AS membership_status,
+       sup.status AS supervisor_status,
+       (CASE WHEN p.supervisor_id = @professor_id::uuid THEN 'supervisor' ELSE 'cosupervisor' END)::text AS role
+FROM phd_records p
+JOIN orgs o ON o.id = p.org_id
+JOIN accounts sup ON sup.id = p.supervisor_id
+JOIN accounts st ON st.id = p.student_id AND st.org_id = p.org_id
+LEFT JOIN student_profiles sp ON sp.account_id = st.id AND sp.org_id = st.org_id
+LEFT JOIN org_memberships om ON om.org_id = p.org_id AND om.professor_id = p.supervisor_id
+WHERE p.org_id = @org_id
+  AND (
+    p.supervisor_id = @professor_id::uuid
+    OR EXISTS (
+      SELECT 1 FROM phd_cosupervisors pc
+      WHERE pc.phd_id = p.id AND pc.org_id = p.org_id AND pc.professor_id = @professor_id::uuid
+    )
+  )
+  AND (sqlc.narg(state)::text IS NULL OR p.state = sqlc.narg(state)::text)
+  AND (sqlc.narg(before_id)::uuid IS NULL OR (p.created_at, p.id) < (sqlc.narg(before_at)::timestamptz, sqlc.narg(before_id)::uuid))
+ORDER BY p.created_at DESC, p.id DESC
+LIMIT @lim;
+
+-- name: UpdatePhdRecord :one
+UPDATE phd_records
+SET title = @title,
+    abstract_md = @abstract_md,
+    laboratory = @laboratory,
+    specialty = @specialty,
+    enrollment_year = @enrollment_year,
+    state = @state,
+    started_on = sqlc.narg(started_on),
+    defended_on = sqlc.narg(defended_on),
+    updated_at = now()
+WHERE id = @id AND org_id = @org_id AND supervisor_id = @supervisor_id
+RETURNING *;
+
+-- name: TouchPhdRecordUpdated :exec
+UPDATE phd_records SET updated_at = now()
+WHERE id = @id AND org_id = @org_id;
+
+-- name: DeletePhdRecord :execrows
+DELETE FROM phd_records
+WHERE id = @id AND org_id = @org_id AND supervisor_id = @supervisor_id;
+
+-- Batch read of co-supervisors across a page of PhD records (no N+1).
+-- name: ListPhdCosupervisorsBatch :many
+-- scope-exempt: phd_cosupervisors is filtered by org_id; professor_id is a global professor account (org_id NULL)
+SELECT pc.phd_id, pc.professor_id, a.display_name, a.email, a.status,
+       coalesce(om.status, '')::text AS membership_status, pc.added_at
+FROM phd_cosupervisors pc
+JOIN accounts a ON a.id = pc.professor_id AND a.org_id IS NULL
+LEFT JOIN org_memberships om ON om.org_id = pc.org_id AND om.professor_id = pc.professor_id
+WHERE pc.org_id = @org_id AND pc.phd_id = ANY(@phd_ids::uuid[])
+ORDER BY pc.phd_id, pc.added_at ASC, pc.professor_id ASC;
+
+-- name: CountPhdCosupervisors :one
+SELECT count(*)::integer FROM phd_cosupervisors
+WHERE phd_id = @phd_id AND org_id = @org_id;
+
+-- name: IsPhdCosupervisor :one
+SELECT EXISTS (
+  SELECT 1 FROM phd_cosupervisors
+  WHERE phd_id = @phd_id AND org_id = @org_id AND professor_id = @professor_id
+)::boolean;
+
+-- name: AddPhdCosupervisor :one
+INSERT INTO phd_cosupervisors (phd_id, org_id, professor_id)
+VALUES (@phd_id, @org_id, @professor_id)
+RETURNING *;
+
+-- name: RemovePhdCosupervisor :execrows
+DELETE FROM phd_cosupervisors
+WHERE phd_id = @phd_id AND org_id = @org_id AND professor_id = @professor_id;
+
+-- name: GetOrgActiveProfessor :one
+-- scope-exempt: org_memberships is filtered by org_id; professor_id is a global professor account (org_id NULL)
+SELECT a.id, a.status AS account_status, om.status AS membership_status
+FROM org_memberships om
+JOIN accounts a ON a.id = om.professor_id AND a.org_id IS NULL AND a.kind = 'professor'
+WHERE om.org_id = @org_id AND om.professor_id = @professor_id;
+
+-- Bounded lookup of active professors in the org for co-supervisor selection.
+-- name: SearchOrgActiveProfessors :many
+-- scope-exempt: org_memberships is filtered by org_id; professor_id is a global professor account (org_id NULL)
+SELECT a.id, a.display_name, a.email
+FROM org_memberships om
+JOIN accounts a ON a.id = om.professor_id AND a.org_id IS NULL
+WHERE om.org_id = @org_id
+  AND om.status = 'active'
+  AND a.kind = 'professor'
+  AND a.status = 'active'
+  AND (sqlc.narg(pattern)::text IS NULL
+       OR lower(a.display_name) LIKE sqlc.narg(pattern)::text
+       OR lower(a.email) LIKE sqlc.narg(pattern)::text)
+ORDER BY lower(a.display_name), a.id
+LIMIT @lim;
+
+-- name: GetOrgStudentAccountForPhd :one
+SELECT id, status FROM accounts
+WHERE id = @id AND org_id = @org_id AND kind = 'student' AND email NOT LIKE ('former-%' || chr(64) || 'deleted.invalid');
+
+-- Bounded lookup of active students in the org for PhD record creation.
+-- name: SearchOrgActiveStudentsForPhd :many
+SELECT a.id, a.display_name, a.email, sp.institutional_id
+FROM accounts a
+LEFT JOIN student_profiles sp ON sp.account_id = a.id AND sp.org_id = a.org_id
+WHERE a.org_id = @org_id
+  AND a.kind = 'student'
+  AND a.status = 'active'
+  AND a.email NOT LIKE ('former-%' || chr(64) || 'deleted.invalid')
+  AND (sqlc.narg(pattern)::text IS NULL
+       OR lower(a.display_name) LIKE sqlc.narg(pattern)::text
+       OR lower(a.email) LIKE sqlc.narg(pattern)::text
+       OR lower(sp.institutional_id) LIKE sqlc.narg(pattern)::text)
+ORDER BY lower(a.display_name), a.id
+LIMIT @lim;
+
+-- Student reads: only PhD records where caller is student_id in their org.
+-- name: ListMyPhdRecords :many
+-- scope-exempt: phd_records is filtered by org_id; supervisor_id is a global professor account (org_id NULL)
+SELECT p.*,
+       sup.display_name AS supervisor_name,
+       st.display_name AS student_name,
+       st.email AS student_email,
+       st.status AS student_status,
+       sp.institutional_id AS student_institutional_id,
+       o.archived_at AS org_archived_at,
+       coalesce(om.status, '')::text AS membership_status,
+       sup.status AS supervisor_status
+FROM phd_records p
+JOIN orgs o ON o.id = p.org_id
+JOIN accounts sup ON sup.id = p.supervisor_id
+JOIN accounts st ON st.id = p.student_id AND st.org_id = p.org_id
+LEFT JOIN student_profiles sp ON sp.account_id = st.id AND sp.org_id = st.org_id
+LEFT JOIN org_memberships om ON om.org_id = p.org_id AND om.professor_id = p.supervisor_id
+WHERE p.org_id = @org_id AND p.student_id = @student_id
+  AND (sqlc.narg(before_id)::uuid IS NULL OR (p.created_at, p.id) < (sqlc.narg(before_at)::timestamptz, sqlc.narg(before_id)::uuid))
+ORDER BY p.created_at DESC, p.id DESC
+LIMIT @lim;
+
+-- name: GetMyPhdRecord :one
+-- scope-exempt: phd_records is filtered by org_id; supervisor_id is a global professor account (org_id NULL)
+SELECT p.*,
+       sup.display_name AS supervisor_name,
+       st.display_name AS student_name,
+       st.email AS student_email,
+       st.status AS student_status,
+       sp.institutional_id AS student_institutional_id,
+       o.archived_at AS org_archived_at,
+       coalesce(om.status, '')::text AS membership_status,
+       sup.status AS supervisor_status
+FROM phd_records p
+JOIN orgs o ON o.id = p.org_id
+JOIN accounts sup ON sup.id = p.supervisor_id
+JOIN accounts st ON st.id = p.student_id AND st.org_id = p.org_id
+LEFT JOIN student_profiles sp ON sp.account_id = st.id AND sp.org_id = st.org_id
+LEFT JOIN org_memberships om ON om.org_id = p.org_id AND om.professor_id = p.supervisor_id
+WHERE p.id = @id AND p.org_id = @org_id AND p.student_id = @student_id;
+
+-- name: GetMyPhdRecordForUpdate :one
+-- scope-exempt: phd_records is filtered by org_id; supervisor_id is a global professor account (org_id NULL)
+SELECT p.id, p.org_id, p.supervisor_id, p.student_id, p.title, p.state,
+       o.archived_at AS org_archived_at,
+       coalesce(om.status, '')::text AS membership_status,
+       sup.status AS supervisor_status
+FROM phd_records p
+JOIN orgs o ON o.id = p.org_id
+JOIN accounts sup ON sup.id = p.supervisor_id
+LEFT JOIN org_memberships om ON om.org_id = p.org_id AND om.professor_id = p.supervisor_id
+WHERE p.id = @id AND p.org_id = @org_id AND p.student_id = @student_id
+FOR NO KEY UPDATE OF p;
+
+-- Comments (newest first; keyset on created_at, id).
+-- name: ListPhdComments :many
+-- scope-exempt: phd_comments is filtered by org_id; author_id may be a global professor account (org_id NULL)
+SELECT c.id, c.org_id, c.phd_id, c.author_id, c.target_kind, c.target_id, c.body_md, c.created_at,
+       a.display_name AS author_name, a.kind AS author_kind
+FROM phd_comments c
+JOIN accounts a ON a.id = c.author_id
+WHERE c.phd_id = @phd_id AND c.org_id = @org_id
+  AND (sqlc.narg(before_id)::uuid IS NULL OR (c.created_at, c.id) < (sqlc.narg(before_at)::timestamptz, sqlc.narg(before_id)::uuid))
+ORDER BY c.created_at DESC, c.id DESC
+LIMIT @lim;
+
+-- name: CreatePhdComment :one
+INSERT INTO phd_comments (id, org_id, phd_id, author_id, target_kind, target_id, body_md)
+VALUES (@id, @org_id, @phd_id, @author_id, @target_kind, sqlc.narg(target_id), @body_md)
+RETURNING *;
+
+-- name: ListActivePhdCosupervisorIDs :many
+-- scope-exempt: phd_cosupervisors is filtered by org_id; professor_id is a global professor account (org_id NULL)
+SELECT pc.professor_id
+FROM phd_cosupervisors pc
+JOIN org_memberships om ON om.org_id = pc.org_id AND om.professor_id = pc.professor_id AND om.status = 'active'
+JOIN accounts a ON a.id = pc.professor_id AND a.org_id IS NULL AND a.status = 'active'
+WHERE pc.phd_id = @phd_id AND pc.org_id = @org_id
+ORDER BY pc.professor_id;
