@@ -4,6 +4,7 @@ import { infiniteQueryOptions, queryOptions, type QueryClient } from '@tanstack/
 import { api, isApiError, request } from '../api/client'
 import { uploadFile, type FileView, type UploadProgress } from '../api/files'
 import { errorMessageKey } from '../api/messages'
+import { CHAT_PAGE, onChannelEvent, type ChatMessage } from '../app/chat-api'
 import type { MessageKey } from '../i18n/messages'
 
 export const PROJECT_KINDS = ['pfe', 'internship', 'project'] as const
@@ -178,6 +179,7 @@ export const projectKeys = {
   milestones: (id: string) => ['projects', 'milestones', id] as const,
   meetings: (id: string) => ['projects', 'meetings', id] as const,
   reports: (id: string) => ['projects', 'reports', id] as const,
+  chat: (id: string) => ['projects', 'chat', id] as const,
   students: (q: string) => ['projects', 'students', q] as const,
 }
 
@@ -188,6 +190,7 @@ export const myProjectKeys = {
   milestones: (id: string) => ['me', 'projects', 'milestones', id] as const,
   meetings: (id: string) => ['me', 'projects', 'meetings', id] as const,
   reports: (id: string) => ['me', 'projects', 'reports', id] as const,
+  chat: (id: string) => ['me', 'projects', 'chat', id] as const,
 }
 
 function buildListQuery(filters: ProjectFilters, cursor: string): string {
@@ -582,3 +585,157 @@ export function reportFeedbackError(err: unknown): { field: ReportFeedbackField 
   }
   return { field: null, key: errorMessageKey(err, REPORT_FEEDBACK_GENERAL_ERRORS) }
 }
+
+// Project messaging (M12-T06b; backend: internal/projects/chat.go, docs/specs/projects.md).
+
+export interface ProjectChatChannel {
+  id: string
+  kind: 'project'
+  project_id: string
+  enabled: boolean
+  can_send: boolean
+  read_only: string
+  unread: number
+  last_read_id: string | null
+}
+
+export interface ProjectChatResponse {
+  channel: ProjectChatChannel
+  messages: ChatMessage[]
+  more: boolean
+}
+
+export interface ProjectChatSendInput {
+  client_id: string
+  body: string
+  file_id?: string
+}
+
+export const projectChatQuery = (id: string) =>
+  queryOptions({
+    queryKey: projectKeys.chat(id),
+    queryFn: ({ signal }) => api.get<ProjectChatResponse>(`/app/projects/${encodeURIComponent(id)}/chat`, { signal }),
+  })
+
+export const myProjectChatQuery = (id: string) =>
+  queryOptions({
+    queryKey: myProjectKeys.chat(id),
+    queryFn: ({ signal }) => api.get<ProjectChatResponse>(`/app/me/projects/${encodeURIComponent(id)}/chat`, { signal }),
+  })
+
+const projectChatKey = (role: 'professor' | 'student', projectId: string) =>
+  role === 'professor' ? projectKeys.chat(projectId) : myProjectKeys.chat(projectId)
+
+const projectChatPath = (role: 'professor' | 'student', projectId: string) =>
+  role === 'professor' ? `/app/projects/${encodeURIComponent(projectId)}/chat` : `/app/me/projects/${encodeURIComponent(projectId)}/chat`
+
+function mergeProjectMessages(existing: ChatMessage[], incoming: ChatMessage[], prepend: boolean): ChatMessage[] {
+  const byId = new Map<string, ChatMessage>()
+  const ordered = prepend ? [...incoming, ...existing] : [...existing, ...incoming]
+  for (const m of ordered) byId.set(m.id, m)
+  return [...byId.values()]
+}
+
+export async function loadOlderProjectChat(qc: QueryClient, projectId: string, role: 'professor' | 'student'): Promise<void> {
+  const key = projectChatKey(role, projectId)
+  const cur = qc.getQueryData<ProjectChatResponse>(key)
+  const oldest = cur?.messages[0]?.id
+  if (!cur || !cur.more || !oldest) return
+  const qs = new URLSearchParams({ before: oldest, limit: String(CHAT_PAGE) })
+  const page = await api.get<ProjectChatResponse>(`${projectChatPath(role, projectId)}?${qs.toString()}`)
+  qc.setQueryData<ProjectChatResponse>(key, (old) =>
+    old
+      ? {
+          ...old,
+          channel: page.channel,
+          messages: mergeProjectMessages(old.messages, page.messages, true),
+          more: page.more,
+        }
+      : page,
+  )
+}
+
+async function sendProjectMessage(
+  qc: QueryClient,
+  role: 'professor' | 'student',
+  projectId: string,
+  input: ProjectChatSendInput,
+): Promise<ChatMessage> {
+  const { message } = await api.post<{ message: ChatMessage }>(`${projectChatPath(role, projectId)}/messages`, input)
+  const key = projectChatKey(role, projectId)
+  qc.setQueryData<ProjectChatResponse>(key, (old) =>
+    old ? { ...old, messages: mergeProjectMessages(old.messages, [message], false) } : old,
+  )
+  return message
+}
+
+export const sendProjectChatMessage = (qc: QueryClient, projectId: string, input: ProjectChatSendInput): Promise<ChatMessage> =>
+  sendProjectMessage(qc, 'professor', projectId, input)
+
+export const sendMyProjectChatMessage = (qc: QueryClient, projectId: string, input: ProjectChatSendInput): Promise<ChatMessage> =>
+  sendProjectMessage(qc, 'student', projectId, input)
+
+export async function deleteProjectChatMessage(
+  qc: QueryClient,
+  projectId: string,
+  role: 'professor' | 'student',
+  messageId: string,
+): Promise<void> {
+  await api.delete(`/app/chat/messages/${encodeURIComponent(messageId)}`)
+  const key = projectChatKey(role, projectId)
+  qc.setQueryData<ProjectChatResponse>(key, (old) =>
+    old
+      ? {
+          ...old,
+          messages: old.messages.map((m) =>
+            m.id === messageId && !m.deleted
+              ? { ...m, body: '', file: null, deleted: { at: new Date().toISOString(), by: m.mine ? 'author' : 'professor' } }
+              : m,
+          ),
+        }
+      : old,
+  )
+}
+
+export const uploadProjectChatAttachment = (
+  channelId: string,
+  file: File,
+  signal?: AbortSignal,
+  onProgress?: UploadProgress,
+): Promise<FileView> => uploadFile({ purpose: 'chat_attachment', channel_id: channelId, file }, signal, onProgress)
+
+const PROJECT_CHAT_ERRORS: Partial<Record<string, MessageKey>> = {
+  invalid_body: 'chat.error.body',
+  not_found: 'chat.error.notFound',
+  not_author: 'chat.error.notAuthor',
+  invalid_file: 'chat.error.file',
+  message_deleted: 'chat.error.messageDeleted',
+  project_archived: 'projects.error.archived',
+  org_archived: 'projects.error.orgArchived',
+  supervisor_inactive: 'projects.milestones.error.supervisorInactive',
+  read_only_impersonation: 'projects.chat.readOnly.impersonation',
+  upload_missing: 'files.error.upload_missing',
+  upload_mismatch: 'files.error.upload_mismatch',
+  file_too_large: 'files.error.file_too_large',
+  files_not_configured: 'files.error.files_not_configured',
+  invalid_name: 'files.error.invalid_name',
+  invalid_size: 'files.error.invalid_size',
+  type_not_allowed: 'files.error.type_not_allowed',
+  upload_refused: 'files.error.upload_refused',
+}
+
+export function projectChatError(err: unknown): MessageKey {
+  return errorMessageKey(err, PROJECT_CHAT_ERRORS)
+}
+
+const offProjectChat = onChannelEvent((_type, channelId, _messageId, qc) => {
+  for (const prefix of [['projects', 'chat'], ['me', 'projects', 'chat']] as const) {
+    for (const q of qc.getQueryCache().findAll({ queryKey: [...prefix] })) {
+      const data = q.state.data as ProjectChatResponse | undefined
+      if (data?.channel.id === channelId) {
+        void qc.invalidateQueries({ queryKey: q.queryKey })
+      }
+    }
+  }
+})
+import.meta.hot?.dispose(() => offProjectChat())

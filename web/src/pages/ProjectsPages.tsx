@@ -28,6 +28,7 @@ import { useToast } from '../ui/toast-context'
 import { wallClock } from '../workspace/attendance-api'
 import { orgYearsQuery } from '../workspace/classes-api'
 import { ProfessorShell } from '../workspace/ProfessorShell'
+import { ProjectChatCard } from '../workspace/ProjectChatCard'
 import {
   createProject,
   createProjectMeeting,
@@ -1784,6 +1785,8 @@ export function ProjectPage() {
           <ProjectMeetingsCard projectId={p.id} readOnly={isReadOnly} />
 
           <ProjectReportsCard projectId={p.id} readOnly={isReadOnly} />
+
+          <ProjectChatCard projectId={p.id} role="professor" testIdPrefix="project-chat" />
 
           <Card testId="project-students-card" as="section">
             <CardHeader

@@ -8,6 +8,7 @@ import { useState, type FormEvent } from 'react'
 import { BackLink, FormError } from '../admin/period-ui'
 import type { FileView } from '../api/files'
 import { StudentShell } from '../app/StudentShell'
+import { ProjectChatCard } from '../workspace/ProjectChatCard'
 import { formatBytes } from '../i18n/format'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
@@ -712,6 +713,8 @@ export function StudentProjectPage() {
           <StudentMeetingsCard projectId={p.id} />
 
           <StudentReportsCard projectId={p.id} readOnly={p.read_only} />
+
+          <ProjectChatCard projectId={p.id} role="student" testIdPrefix="student-project-chat" />
 
           <Card testId="student-project-teammates-card" as="section">
             <CardHeader testId="student-project-teammates-header" title={t('projects.teammates.title')} className="mb-3" />

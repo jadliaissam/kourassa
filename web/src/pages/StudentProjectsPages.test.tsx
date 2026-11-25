@@ -4,6 +4,7 @@ import { PROFESSOR, fakeApi, json } from '../test/fakeApi'
 import { FakeXhr, installFakeXhr } from '../test/fakeXhr'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
+import type { ChatMessage } from '../app/chat-api'
 import type { MilestoneStatus, Project, ProjectMeeting, ProjectMilestone, ProjectReport } from '../workspace/projects-api'
 
 const STUDENT: Account = {
@@ -65,6 +66,12 @@ test('student projects list: shows linked projects, pagination, and navigates to
       'GET /app/me/projects/p1/milestones': () => json(200, { milestones: [] }),
       'GET /app/me/projects/p1/meetings': () => json(200, { meetings: [] }),
       'GET /app/me/projects/p1/reports': () => json(200, { reports: [] }),
+      'GET /app/me/projects/p1/chat': () =>
+        json(200, {
+          channel: { id: 'ch-p1', kind: 'project', project_id: 'p1', enabled: true, can_send: true, read_only: '', unread: 0, last_read_id: null },
+          messages: [],
+          more: false,
+        }),
     },
   })
 
@@ -98,6 +105,12 @@ test('student project detail: shows read-only notice when read_only is true', as
       'GET /app/me/projects/p2': () => json(200, { project: P2 }),
       'GET /app/me/projects/p2/meetings': () => json(200, { meetings: [] }),
       'GET /app/me/projects/p2/reports': () => json(200, { reports: [] }),
+      'GET /app/me/projects/p2/chat': () =>
+        json(200, {
+          channel: { id: 'ch-p2', kind: 'project', project_id: 'p2', enabled: true, can_send: false, read_only: 'project_archived', unread: 0, last_read_id: null },
+          messages: [],
+          more: false,
+        }),
       'GET /app/me/projects/p2/milestones': () =>
         json(200, {
           milestones: [
@@ -153,6 +166,12 @@ test('student project detail: lists milestones in order, formats due date, and t
       'GET /app/me/projects/p1/milestones': () => json(200, { milestones }),
       'GET /app/me/projects/p1/meetings': () => json(200, { meetings: [] }),
       'GET /app/me/projects/p1/reports': () => json(200, { reports: [] }),
+      'GET /app/me/projects/p1/chat': () =>
+        json(200, {
+          channel: { id: 'ch-p1', kind: 'project', project_id: 'p1', enabled: true, can_send: true, read_only: '', unread: 0, last_read_id: null },
+          messages: [],
+          more: false,
+        }),
       'PATCH /app/me/projects/p1/milestones/m1': (init) => {
         const { status } = JSON.parse(String(init!.body)) as { status: MilestoneStatus }
         milestones[0] = {
@@ -229,6 +248,12 @@ test('student project detail: lists meetings with date/time, location, state, ag
       'GET /app/me/projects/p1/milestones': () => json(200, { milestones: [] }),
       'GET /app/me/projects/p1/meetings': () => json(200, { meetings }),
       'GET /app/me/projects/p1/reports': () => json(200, { reports: [] }),
+      'GET /app/me/projects/p1/chat': () =>
+        json(200, {
+          channel: { id: 'ch-p1', kind: 'project', project_id: 'p1', enabled: true, can_send: true, read_only: '', unread: 0, last_read_id: null },
+          messages: [],
+          more: false,
+        }),
     },
   })
 
@@ -258,6 +283,12 @@ test('student project detail: upload project_report files, submit version, and v
       'GET /app/me/projects/p1/milestones': () => json(200, { milestones: [] }),
       'GET /app/me/projects/p1/meetings': () => json(200, { meetings: [] }),
       'GET /app/me/projects/p1/reports': () => json(200, { reports }),
+      'GET /app/me/projects/p1/chat': () =>
+        json(200, {
+          channel: { id: 'ch-p1', kind: 'project', project_id: 'p1', enabled: true, can_send: true, read_only: '', unread: 0, last_read_id: null },
+          messages: [],
+          more: false,
+        }),
       'POST /app/files': (init) => {
         const b = JSON.parse(String(init!.body)) as { purpose: string; name: string; size: number }
         const id = `rf-${++fileSeq}`
@@ -351,6 +382,12 @@ test('student project detail: read-only project hides report submission form whi
       'GET /app/me/projects/p2/milestones': () => json(200, { milestones: [] }),
       'GET /app/me/projects/p2/meetings': () => json(200, { meetings: [] }),
       'GET /app/me/projects/p2/reports': () => json(200, { reports }),
+      'GET /app/me/projects/p2/chat': () =>
+        json(200, {
+          channel: { id: 'ch-p2', kind: 'project', project_id: 'p2', enabled: true, can_send: false, read_only: 'project_archived', unread: 0, last_read_id: null },
+          messages: [],
+          more: false,
+        }),
     },
   })
 
@@ -364,6 +401,113 @@ test('student project detail: read-only project hides report submission form whi
   expect(screen.getByTestId('student-project-report-feedback-status-rep-1-fb-1')).toHaveTextContent('Approuvé')
   expect(screen.getByTestId('student-project-report-feedback-meta-rep-1-fb-1')).toHaveTextContent('Prof. Nadia')
   expect(screen.getByTestId('student-project-report-feedback-comment-rep-1-fb-1')).toHaveTextContent('Très bon travail.')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+})
+
+test('student project detail: renders chat messages, sends message, and updates via WS', async () => {
+  const messages: ChatMessage[] = [
+    {
+      id: 'msg-1',
+      channel_id: 'ch-p1',
+      sender: { id: 'prof-1', name: 'Nadia Prof', role: 'professor' },
+      mine: false,
+      body: 'Pensez à déposer le rapport vendredi.',
+      file: null,
+      created_at: '2026-11-22T09:00:00Z',
+      deleted: null,
+    },
+  ]
+
+  const { calls } = fakeApi({
+    account: STUDENT,
+    routes: {
+      'GET /app/me/projects/p1': () => json(200, { project: P1 }),
+      'GET /app/me/projects/p1/milestones': () => json(200, { milestones: [] }),
+      'GET /app/me/projects/p1/meetings': () => json(200, { meetings: [] }),
+      'GET /app/me/projects/p1/reports': () => json(200, { reports: [] }),
+      'GET /app/me/projects/p1/chat': () =>
+        json(200, {
+          channel: { id: 'ch-p1', kind: 'project', project_id: 'p1', enabled: true, can_send: true, read_only: '', unread: 0, last_read_id: null },
+          messages,
+          more: false,
+        }),
+      'POST /app/me/projects/p1/chat/messages': (init) => {
+        const b = JSON.parse(String(init!.body)) as { client_id: string; body: string }
+        const msg: ChatMessage = {
+          id: 'msg-2',
+          channel_id: 'ch-p1',
+          sender: { id: STUDENT.id, name: STUDENT.display_name, role: 'student' },
+          mine: true,
+          body: b.body,
+          file: null,
+          created_at: '2026-11-22T09:05:00Z',
+          deleted: null,
+        }
+        messages.push(msg)
+        return json(201, { message: msg })
+      },
+      'PUT /app/chat/channels/ch-p1/read': () => new Response(null, { status: 204 }),
+    },
+  })
+
+  const { container, sockets } = renderApp('/home/projects/p1')
+  expect(await screen.findByTestId('student-project-chat-msg-body-msg-1')).toHaveTextContent('Pensez à déposer le rapport vendredi.')
+  expect(screen.queryByTestId('student-project-chat-msg-delete-msg-1')).not.toBeInTheDocument()
+
+  fireEvent.change(screen.getByTestId('student-project-chat-input'), { target: { value: 'C’est noté, merci !' } })
+  fireEvent.click(screen.getByTestId('student-project-chat-send'))
+  expect(await screen.findByTestId('student-project-chat-msg-body-msg-2')).toHaveTextContent('C’est noté, merci !')
+  expect(calls('POST /app/me/projects/p1/chat/messages')).toHaveLength(1)
+
+  // WS chat.message event triggers refetch.
+  messages.push({
+    id: 'msg-3',
+    channel_id: 'ch-p1',
+    sender: { id: 'prof-1', name: 'Nadia Prof', role: 'professor' },
+    mine: false,
+    body: 'Parfait.',
+    file: null,
+    created_at: '2026-11-22T09:06:00Z',
+    deleted: null,
+  })
+  await waitFor(() => expect(sockets.sockets.length).toBeGreaterThan(0))
+  act(() => {
+    sockets.sockets[0]!.accept([`user:${STUDENT.id}`])
+    sockets.sockets[0]!.receive({
+      type: 'chat.message',
+      topic: `user:${STUDENT.id}`,
+      seq: 1,
+      data: { channel: 'ch-p1', id: 'msg-3' },
+    })
+  })
+  expect(await screen.findByTestId('student-project-chat-msg-body-msg-3')).toHaveTextContent('Parfait.')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+})
+
+test('student project detail: read-only chat disables composer with notice', async () => {
+  fakeApi({
+    account: STUDENT,
+    routes: {
+      'GET /app/me/projects/p2': () => json(200, { project: P2 }),
+      'GET /app/me/projects/p2/milestones': () => json(200, { milestones: [] }),
+      'GET /app/me/projects/p2/meetings': () => json(200, { meetings: [] }),
+      'GET /app/me/projects/p2/reports': () => json(200, { reports: [] }),
+      'GET /app/me/projects/p2/chat': () =>
+        json(200, {
+          channel: { id: 'ch-p2', kind: 'project', project_id: 'p2', enabled: true, can_send: false, read_only: 'project_archived', unread: 0, last_read_id: null },
+          messages: [],
+          more: false,
+        }),
+    },
+  })
+
+  const { container } = renderApp('/home/projects/p2')
+  expect(await screen.findByTestId('student-project-chat-readonly')).toHaveTextContent(
+    'Le projet est archivé : la discussion est en lecture seule.',
+  )
+  expect(screen.queryByTestId('student-project-chat-form')).not.toBeInTheDocument()
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
 })
