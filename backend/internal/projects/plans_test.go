@@ -214,7 +214,21 @@ func TestProjectPlans(t *testing.T) {
 		FROM generate_series(1, 20) g`, w.A.Org.ID, targetProj, w.A.Professor.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.owner.Exec(ctx, `ANALYZE projects, project_students, project_milestones, accounts`); err != nil {
+	// Noise meetings across colleague/org B projects and 20 meetings on targetProj.
+	if _, err := f.owner.Exec(ctx, `
+		INSERT INTO project_meetings (id, org_id, project_id, title, scheduled_at, created_by)
+		SELECT gen_random_uuid(), p.org_id, p.id, 'Noise Meeting ' || g, now() - make_interval(days => g), p.supervisor_id
+		FROM projects p, generate_series(1, 5) g
+		WHERE p.id <> $1`, targetProj); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.Exec(ctx, `
+		INSERT INTO project_meetings (id, org_id, project_id, title, scheduled_at, created_by)
+		SELECT gen_random_uuid(), $1, $2, 'Target Meeting ' || g, now() - make_interval(days => g), $3
+		FROM generate_series(1, 20) g`, w.A.Org.ID, targetProj, w.A.Professor.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.Exec(ctx, `ANALYZE projects, project_students, project_milestones, project_meetings, accounts`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -346,6 +360,23 @@ func TestProjectPlans(t *testing.T) {
 		})
 		if n := rowsRead(pMyForUpdate, "project_students"); n > 1 {
 			t.Errorf("GetMyProjectForUpdate (%s) scanned %d project_students rows:\n%s", mode, n, pMyForUpdate)
+		}
+
+		pMeetings := f.explain(t, profScope, mode, "ListProjectMeetings", map[string]pa{
+			"project_id": u(targetProj),
+			"org_id":     u(w.A.Org.ID),
+			"lim":        {typ: "integer", val: "200"},
+		})
+		if n := rowsRead(pMeetings, "project_meetings"); n > 25 {
+			t.Errorf("ListProjectMeetings (%s) scanned %d project_meetings rows:\n%s", mode, n, pMeetings)
+		}
+
+		pMeetingCount := f.explain(t, profScope, mode, "CountProjectMeetings", map[string]pa{
+			"project_id": u(targetProj),
+			"org_id":     u(w.A.Org.ID),
+		})
+		if n := rowsRead(pMeetingCount, "project_meetings"); n > 25 {
+			t.Errorf("CountProjectMeetings (%s) scanned %d project_meetings rows:\n%s", mode, n, pMeetingCount)
 		}
 	}
 }

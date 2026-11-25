@@ -260,7 +260,7 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		"lab_feedback.given_by": notStudent, "member_notes.updated_by": notStudent, "org_ai_budgets.updated_by": notStudent,
 		"org_ai_keys.created_by": notStudent, "org_memberships.professor_id": notStudent,
 		"participation_marks.created_by": notStudent, "password_resets.requested_by": notStudent,
-		"professor_ai_keys.owner_id": notStudent, "project_milestones.created_by": notStudent, "projects.supervisor_id": notStudent, "questions.owner_id": notStudent, "roster_imports.created_by": notStudent, "roster_invites.sent_by": notStudent, "student_reminders.sent_by": notStudent,
+		"professor_ai_keys.owner_id": notStudent, "project_meetings.created_by": notStudent, "project_milestones.created_by": notStudent, "projects.supervisor_id": notStudent, "questions.owner_id": notStudent, "roster_imports.created_by": notStudent, "roster_invites.sent_by": notStudent, "student_reminders.sent_by": notStudent,
 		"rubrics.owner_id": notStudent, "sessions.impersonator_id": notStudent,
 		// History.
 		"audit_log.actor_id": history, "audit_log.target_id": history,

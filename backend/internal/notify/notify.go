@@ -111,6 +111,15 @@ const (
 	// milestone's due date (M12-T02a). {project, project_title, milestone,
 	// milestone_title, due_at}. Bell only: no email category.
 	ProjectMilestoneDue = "project.milestone_due"
+
+	// ProjectMeetingScheduled: the project's supervisor scheduled a meeting
+	// (M12-T03a). {project, project_title, meeting, meeting_title,
+	// scheduled_at}. Bell only: no email category.
+	ProjectMeetingScheduled = "project.meeting_scheduled"
+	// ProjectMeetingUpdated: the project's supervisor rescheduled, cancelled,
+	// or reopened a meeting (M12-T03a). {project, project_title, meeting,
+	// meeting_title, scheduled_at, state}. Bell only: no email category.
+	ProjectMeetingUpdated = "project.meeting_updated"
 )
 
 const (

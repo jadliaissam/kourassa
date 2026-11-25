@@ -1100,6 +1100,21 @@ type Project struct {
 	UpdatedAt          time.Time
 }
 
+type ProjectMeeting struct {
+	ID          uuid.UUID
+	OrgID       uuid.UUID
+	ProjectID   uuid.UUID
+	Title       string
+	ScheduledAt time.Time
+	Location    string
+	AgendaMd    string
+	MinutesMd   string
+	State       string
+	CreatedBy   uuid.UUID
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
 type ProjectMilestone struct {
 	ID            uuid.UUID
 	OrgID         uuid.UUID

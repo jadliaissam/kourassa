@@ -225,3 +225,42 @@ FROM project_students ps
 JOIN accounts a ON a.id = ps.account_id AND a.org_id = ps.org_id
 WHERE ps.project_id = @project_id AND ps.org_id = @org_id AND a.org_id = @org_id AND a.status = 'active'
 ORDER BY ps.account_id;
+
+-- Meetings (M12-T03a).
+
+-- name: ListProjectMeetings :many
+SELECT id, org_id, project_id, title, scheduled_at, location, agenda_md, minutes_md, state, created_by, created_at, updated_at
+FROM project_meetings
+WHERE project_id = @project_id AND org_id = @org_id
+ORDER BY scheduled_at DESC, id DESC
+LIMIT @lim;
+
+-- name: CountProjectMeetings :one
+SELECT count(*)::integer FROM project_meetings
+WHERE project_id = @project_id AND org_id = @org_id;
+
+-- name: CreateProjectMeeting :one
+INSERT INTO project_meetings (id, org_id, project_id, title, scheduled_at, location, agenda_md, minutes_md, state, created_by)
+VALUES (@id, @org_id, @project_id, @title, @scheduled_at, @location, @agenda_md, '', 'scheduled', @created_by)
+RETURNING *;
+
+-- name: GetProjectMeetingForUpdate :one
+SELECT * FROM project_meetings
+WHERE id = @id AND project_id = @project_id AND org_id = @org_id
+FOR NO KEY UPDATE;
+
+-- name: UpdateProjectMeeting :one
+UPDATE project_meetings
+SET title = @title,
+    scheduled_at = @scheduled_at,
+    location = @location,
+    agenda_md = @agenda_md,
+    minutes_md = @minutes_md,
+    state = @state,
+    updated_at = now()
+WHERE id = @id AND project_id = @project_id AND org_id = @org_id
+RETURNING *;
+
+-- name: DeleteProjectMeeting :execrows
+DELETE FROM project_meetings
+WHERE id = @id AND project_id = @project_id AND org_id = @org_id;
