@@ -19,9 +19,11 @@ type Target =
   | { to: '/home/classes/$classId'; params: { classId: string }; hash?: string }
   | { to: '/home/classes/$classId/labs/$labId'; params: { classId: string; labId: string } }
   | { to: '/home/projects/$projectId'; params: { projectId: string } }
+  | { to: '/home/phd/$phdId'; params: { phdId: string } }
   | { to: '/workspace/$orgId/classes/$classId'; params: { orgId: string; classId: string }; search?: { tab: 'discussion'; chat: 'reports' } }
   | { to: '/workspace/$orgId/classes/$classId/students/$memberId'; params: { orgId: string; classId: string; memberId: string } }
   | { to: '/workspace/$orgId/projects/$projectId'; params: { orgId: string; projectId: string } }
+  | { to: '/workspace/$orgId/phd/$phdId'; params: { orgId: string; phdId: string } }
 
 export interface Shown {
   icon: IconName
@@ -183,6 +185,19 @@ export function describe(n: Notification, account: Account): Shown {
         key: 'notifications.kind.projectReportFeedback',
         item: rev > 0 ? `v${rev}` : '',
         target: student && projectId ? { to: '/home/projects/$projectId', params: { projectId } } : null,
+      }
+    }
+    case 'phd.comment': {
+      const phdId = str(p.phd)
+      return {
+        icon: 'message',
+        key: 'notifications.kind.phdComment',
+        item: str(p.phd_title),
+        target: student && phdId
+          ? { to: '/home/phd/$phdId', params: { phdId } }
+          : account.kind === 'professor' && phdId && account.active_org_id
+            ? { to: '/workspace/$orgId/phd/$phdId', params: { orgId: account.active_org_id, phdId } }
+            : null,
       }
     }
     case 'chat.reported':

@@ -250,3 +250,27 @@ test('project.report_feedback: fr and ar sentence, student link, null for profes
   expect(shownOf(x, { ...PROFESSOR, active_org_id: 'org-a' }).target).toBeNull()
   expect(shownOf({ ...x, payload: { project: '', project_title: 'PFE Vision', rev: 2 } }, STUDENT).target).toBeNull()
 })
+
+// M13-T01b: phd.comment bell notification leads students to /home/phd/$phdId and professors to /workspace/$orgId/phd/$phdId.
+test('phd.comment: fr and ar sentence, student and professor links', () => {
+  const x: Notification = {
+    id: 'n-phd',
+    kind: 'phd.comment',
+    class_id: null,
+    payload: { phd: 'phd-1', phd_title: 'Thèse IA', comment: 'c-1', target_kind: 'record' },
+    created_at: '2026-11-25T10:00:00Z',
+    read_at: null,
+  }
+  const shownStudent = shownOf(x, STUDENT)
+  expect(shownStudent.icon).toBe('message')
+  expect(shownStudent.item).toBe('Thèse IA')
+  expect(translate('fr', shownStudent.key, { item: shownStudent.item })).toBe('Nouveau commentaire sur le doctorat « Thèse IA »')
+  expect(translate('ar', shownStudent.key, { item: shownStudent.item })).toBe('تعليق جديد على الدكتوراه «Thèse IA»')
+  expect(shownStudent.target).toEqual({ to: '/home/phd/$phdId', params: { phdId: 'phd-1' } })
+
+  const prof: Account = { ...PROFESSOR, active_org_id: 'org-a' }
+  const shownProf = shownOf(x, prof)
+  expect(shownProf.target).toEqual({ to: '/workspace/$orgId/phd/$phdId', params: { orgId: 'org-a', phdId: 'phd-1' } })
+  expect(shownOf(x, { ...PROFESSOR, active_org_id: null }).target).toBeNull()
+  expect(shownOf({ ...x, payload: { phd: '', phd_title: 'Thèse IA' } }, STUDENT).target).toBeNull()
+})

@@ -18,6 +18,7 @@ import type { OrgStatus } from './admin/orgs-api'
 import type { ProfessorFilter } from './admin/professors-api'
 import type { QuestionKind } from './workspace/questions-api'
 import { PROJECT_KINDS, PROJECT_STATES, type ProjectKind, type ProjectState } from './workspace/projects-api'
+import { PHD_STATES, type PhdState } from './workspace/phd-api'
 import { parseMonth } from './app/calendar-api'
 import { RootLayout } from './app/ImpersonationBanner'
 import { AdminHomePage } from './pages/AdminHomePage'
@@ -247,6 +248,25 @@ const studentProjectRoute = createRoute({
     account: await requireAccount(context.queryClient, location, ['student']),
   }),
   component: lazyRouteComponent(() => import('./pages/StudentProjectsPages'), 'StudentProjectPage'),
+})
+
+// Student PhD supervision (M13-T01b).
+const studentPhdListRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/home/phd',
+  beforeLoad: async ({ context, location }) => ({
+    account: await requireAccount(context.queryClient, location, ['student']),
+  }),
+  component: lazyRouteComponent(() => import('./pages/StudentPhdPages'), 'StudentPhdListPage'),
+})
+
+const studentPhdDetailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/home/phd/$phdId',
+  beforeLoad: async ({ context, location }) => ({
+    account: await requireAccount(context.queryClient, location, ['student']),
+  }),
+  component: lazyRouteComponent(() => import('./pages/StudentPhdPages'), 'StudentPhdDetailPage'),
 })
 
 const studentClassRoute = createRoute({
@@ -649,6 +669,27 @@ const workspaceProjectRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/ProjectsPages'), 'ProjectPage'),
 })
 
+// PhD supervision (M13-T01b): the list and one PhD record's workspace.
+const workspacePhdRoute = createRoute({
+  getParentRoute: () => workspaceOrgRoute,
+  path: 'phd',
+})
+
+const workspacePhdListRoute = createRoute({
+  getParentRoute: () => workspacePhdRoute,
+  path: '/',
+  validateSearch: (search: Record<string, unknown>): { state?: PhdState } => ({
+    state: PHD_STATES.includes(search.state as PhdState) ? (search.state as PhdState) : undefined,
+  }),
+  component: lazyRouteComponent(() => import('./pages/PhdPages'), 'PhdListPage'),
+})
+
+const workspacePhdDetailRoute = createRoute({
+  getParentRoute: () => workspacePhdRoute,
+  path: '$phdId',
+  component: lazyRouteComponent(() => import('./pages/PhdPages'), 'PhdDetailPage'),
+})
+
 // Kit gallery and layout demos: dev server only. The condition is a build-time
 // constant, so production bundles contain neither the routes nor the pages.
 const devRoutes = import.meta.env.DEV
@@ -702,6 +743,8 @@ const routeTree = rootRoute.addChildren([
   studentCalendarRoute,
   studentProjectsRoute,
   studentProjectRoute,
+  studentPhdListRoute,
+  studentPhdDetailRoute,
   studentClassRoute,
   studentLabRoute,
   studentItemRoute,
@@ -735,6 +778,7 @@ const routeTree = rootRoute.addChildren([
       workspaceCoursesRoute.addChildren([workspaceCoursesListRoute, workspaceCourseRoute, workspaceCourseItemRoute, workspaceQuestionNewRoute, workspaceQuestionRoute, workspaceAiDraftsRoute, workspaceAiDraftRoute]),
       workspaceRubricsRoute.addChildren([workspaceRubricsListRoute, workspaceRubricNewRoute, workspaceRubricRoute]),
       workspaceProjectsRoute.addChildren([workspaceProjectsListRoute, workspaceProjectRoute]),
+      workspacePhdRoute.addChildren([workspacePhdListRoute, workspacePhdDetailRoute]),
     ]),
   ]),
   ...devRoutes,

@@ -64,7 +64,7 @@ test('the classes home: cards with group and status open the class page; the tab
     within(bar)
       .getAllByRole('link')
       .map((a) => a.getAttribute('href')),
-  ).toEqual(['/home', '/home/grades', '/home/calendar', '/home/projects', '/account'])
+  ).toEqual(['/home', '/home/grades', '/home/calendar', '/home/projects', '/home/phd', '/account'])
   expect(screen.getByTestId('home-shell-tabbar-item-classes')).toHaveAttribute('aria-current', 'page')
   expect(screen.getByTestId('home-shell-rail-item-grades')).toBeInTheDocument()
   expect(screen.queryByTestId('home-shell-menu')).not.toBeInTheDocument() // no drawer menu button any more
