@@ -102,6 +102,15 @@ const (
 	// 24 hours). {class, class_title}: never a text. The bell only: no email
 	// category (Category is ""), so it never emails.
 	StudentReminder = "student.reminder"
+
+	// ProjectMilestoneCreated: the project's supervisor added a milestone
+	// (M12-T02a). {project, project_title, milestone, milestone_title} (plus
+	// due_at when set). Bell only: no email category.
+	ProjectMilestoneCreated = "project.milestone_created"
+	// ProjectMilestoneDue: the project's supervisor set, moved, or cleared a
+	// milestone's due date (M12-T02a). {project, project_title, milestone,
+	// milestone_title, due_at}. Bell only: no email category.
+	ProjectMilestoneDue = "project.milestone_due"
 )
 
 const (

@@ -12,6 +12,39 @@ import (
 	"github.com/google/uuid"
 )
 
+const closeProjectMilestoneGap = `-- name: CloseProjectMilestoneGap :exec
+UPDATE project_milestones SET position = position - 1
+WHERE project_id = $1 AND org_id = $2 AND position > $3
+`
+
+type CloseProjectMilestoneGapParams struct {
+	ProjectID uuid.UUID
+	OrgID     uuid.UUID
+	Position  int32
+}
+
+func (q *Queries) CloseProjectMilestoneGap(ctx context.Context, arg CloseProjectMilestoneGapParams) error {
+	_, err := q.db.Exec(ctx, closeProjectMilestoneGap, arg.ProjectID, arg.OrgID, arg.Position)
+	return err
+}
+
+const countProjectMilestones = `-- name: CountProjectMilestones :one
+SELECT count(*)::integer FROM project_milestones
+WHERE project_id = $1 AND org_id = $2
+`
+
+type CountProjectMilestonesParams struct {
+	ProjectID uuid.UUID
+	OrgID     uuid.UUID
+}
+
+func (q *Queries) CountProjectMilestones(ctx context.Context, arg CountProjectMilestonesParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countProjectMilestones, arg.ProjectID, arg.OrgID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countProjectStudents = `-- name: CountProjectStudents :one
 SELECT count(*)::integer FROM project_students
 WHERE project_id = $1 AND org_id = $2
@@ -87,6 +120,52 @@ func (q *Queries) CreateProject(ctx context.Context, arg CreateProjectParams) (P
 	return i, err
 }
 
+const createProjectMilestone = `-- name: CreateProjectMilestone :one
+INSERT INTO project_milestones (id, org_id, project_id, title, description_md, due_at, position, status, completed_at, created_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7, 'todo', NULL, $8)
+RETURNING id, org_id, project_id, title, description_md, due_at, position, status, completed_at, created_by, created_at, updated_at
+`
+
+type CreateProjectMilestoneParams struct {
+	ID            uuid.UUID
+	OrgID         uuid.UUID
+	ProjectID     uuid.UUID
+	Title         string
+	DescriptionMd string
+	DueAt         *time.Time
+	Position      int32
+	CreatedBy     uuid.UUID
+}
+
+func (q *Queries) CreateProjectMilestone(ctx context.Context, arg CreateProjectMilestoneParams) (ProjectMilestone, error) {
+	row := q.db.QueryRow(ctx, createProjectMilestone,
+		arg.ID,
+		arg.OrgID,
+		arg.ProjectID,
+		arg.Title,
+		arg.DescriptionMd,
+		arg.DueAt,
+		arg.Position,
+		arg.CreatedBy,
+	)
+	var i ProjectMilestone
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.ProjectID,
+		&i.Title,
+		&i.DescriptionMd,
+		&i.DueAt,
+		&i.Position,
+		&i.Status,
+		&i.CompletedAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const deleteProject = `-- name: DeleteProject :execrows
 DELETE FROM projects
 WHERE id = $1 AND org_id = $2 AND supervisor_id = $3
@@ -104,6 +183,25 @@ func (q *Queries) DeleteProject(ctx context.Context, arg DeleteProjectParams) (i
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const deleteProjectMilestone = `-- name: DeleteProjectMilestone :one
+DELETE FROM project_milestones
+WHERE id = $1 AND project_id = $2 AND org_id = $3
+RETURNING position
+`
+
+type DeleteProjectMilestoneParams struct {
+	ID        uuid.UUID
+	ProjectID uuid.UUID
+	OrgID     uuid.UUID
+}
+
+func (q *Queries) DeleteProjectMilestone(ctx context.Context, arg DeleteProjectMilestoneParams) (int32, error) {
+	row := q.db.QueryRow(ctx, deleteProjectMilestone, arg.ID, arg.ProjectID, arg.OrgID)
+	var position int32
+	err := row.Scan(&position)
+	return position, err
 }
 
 const getMyProject = `-- name: GetMyProject :one
@@ -169,6 +267,50 @@ func (q *Queries) GetMyProject(ctx context.Context, arg GetMyProjectParams) (Get
 		&i.UpdatedAt,
 		&i.SemesterLabel,
 		&i.SupervisorName,
+		&i.OrgArchivedAt,
+		&i.MembershipStatus,
+		&i.SupervisorStatus,
+	)
+	return i, err
+}
+
+const getMyProjectForUpdate = `-- name: GetMyProjectForUpdate :one
+
+SELECT p.id, p.org_id, p.state, o.archived_at AS org_archived_at,
+       coalesce(om.status, '')::text AS membership_status, sup.status AS supervisor_status
+FROM project_students ps
+JOIN projects p ON p.id = ps.project_id AND p.org_id = ps.org_id
+JOIN orgs o ON o.id = p.org_id
+JOIN accounts sup ON sup.id = p.supervisor_id
+LEFT JOIN org_memberships om ON om.org_id = p.org_id AND om.professor_id = p.supervisor_id
+WHERE ps.project_id = $1 AND ps.org_id = $2 AND ps.account_id = $3
+FOR NO KEY UPDATE OF p
+`
+
+type GetMyProjectForUpdateParams struct {
+	ProjectID uuid.UUID
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+}
+
+type GetMyProjectForUpdateRow struct {
+	ID               uuid.UUID
+	OrgID            uuid.UUID
+	State            string
+	OrgArchivedAt    *time.Time
+	MembershipStatus string
+	SupervisorStatus string
+}
+
+// Milestones (M12-T02a).
+// scope-exempt: projects and project_students are filtered by org_id; supervisor_id is a global professor account (org_id NULL)
+func (q *Queries) GetMyProjectForUpdate(ctx context.Context, arg GetMyProjectForUpdateParams) (GetMyProjectForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getMyProjectForUpdate, arg.ProjectID, arg.OrgID, arg.AccountID)
+	var i GetMyProjectForUpdateRow
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.State,
 		&i.OrgArchivedAt,
 		&i.MembershipStatus,
 		&i.SupervisorStatus,
@@ -302,6 +444,38 @@ func (q *Queries) GetProjectForUpdate(ctx context.Context, arg GetProjectForUpda
 	return i, err
 }
 
+const getProjectMilestoneForUpdate = `-- name: GetProjectMilestoneForUpdate :one
+SELECT id, org_id, project_id, title, description_md, due_at, position, status, completed_at, created_by, created_at, updated_at FROM project_milestones
+WHERE id = $1 AND project_id = $2 AND org_id = $3
+FOR NO KEY UPDATE
+`
+
+type GetProjectMilestoneForUpdateParams struct {
+	ID        uuid.UUID
+	ProjectID uuid.UUID
+	OrgID     uuid.UUID
+}
+
+func (q *Queries) GetProjectMilestoneForUpdate(ctx context.Context, arg GetProjectMilestoneForUpdateParams) (ProjectMilestone, error) {
+	row := q.db.QueryRow(ctx, getProjectMilestoneForUpdate, arg.ID, arg.ProjectID, arg.OrgID)
+	var i ProjectMilestone
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.ProjectID,
+		&i.Title,
+		&i.DescriptionMd,
+		&i.DueAt,
+		&i.Position,
+		&i.Status,
+		&i.CompletedAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const isStudentLinkedToProject = `-- name: IsStudentLinkedToProject :one
 SELECT EXISTS (
   SELECT 1 FROM project_students
@@ -344,6 +518,39 @@ func (q *Queries) LinkProjectStudent(ctx context.Context, arg LinkProjectStudent
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const listActiveProjectStudentIDs = `-- name: ListActiveProjectStudentIDs :many
+SELECT ps.account_id
+FROM project_students ps
+JOIN accounts a ON a.id = ps.account_id AND a.org_id = ps.org_id
+WHERE ps.project_id = $1 AND ps.org_id = $2 AND a.org_id = $2 AND a.status = 'active'
+ORDER BY ps.account_id
+`
+
+type ListActiveProjectStudentIDsParams struct {
+	ProjectID uuid.UUID
+	OrgID     uuid.UUID
+}
+
+func (q *Queries) ListActiveProjectStudentIDs(ctx context.Context, arg ListActiveProjectStudentIDsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listActiveProjectStudentIDs, arg.ProjectID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var account_id uuid.UUID
+		if err := rows.Scan(&account_id); err != nil {
+			return nil, err
+		}
+		items = append(items, account_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listMyProjects = `-- name: ListMyProjects :many
@@ -430,6 +637,53 @@ func (q *Queries) ListMyProjects(ctx context.Context, arg ListMyProjectsParams) 
 			&i.OrgArchivedAt,
 			&i.MembershipStatus,
 			&i.SupervisorStatus,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProjectMilestones = `-- name: ListProjectMilestones :many
+SELECT id, org_id, project_id, title, description_md, due_at, position, status, completed_at, created_by, created_at, updated_at
+FROM project_milestones
+WHERE project_id = $1 AND org_id = $2
+ORDER BY position, id
+LIMIT $3
+`
+
+type ListProjectMilestonesParams struct {
+	ProjectID uuid.UUID
+	OrgID     uuid.UUID
+	Lim       int32
+}
+
+func (q *Queries) ListProjectMilestones(ctx context.Context, arg ListProjectMilestonesParams) ([]ProjectMilestone, error) {
+	rows, err := q.db.Query(ctx, listProjectMilestones, arg.ProjectID, arg.OrgID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ProjectMilestone
+	for rows.Next() {
+		var i ProjectMilestone
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrgID,
+			&i.ProjectID,
+			&i.Title,
+			&i.DescriptionMd,
+			&i.DueAt,
+			&i.Position,
+			&i.Status,
+			&i.CompletedAt,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -594,6 +848,57 @@ func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]L
 	return items, nil
 }
 
+const projectMilestoneIDs = `-- name: ProjectMilestoneIDs :many
+SELECT id FROM project_milestones
+WHERE project_id = $1 AND org_id = $2
+ORDER BY position, id
+`
+
+type ProjectMilestoneIDsParams struct {
+	ProjectID uuid.UUID
+	OrgID     uuid.UUID
+}
+
+func (q *Queries) ProjectMilestoneIDs(ctx context.Context, arg ProjectMilestoneIDsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, projectMilestoneIDs, arg.ProjectID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const reorderProjectMilestones = `-- name: ReorderProjectMilestones :execrows
+UPDATE project_milestones m SET position = o.ord - 1, updated_at = now()
+FROM unnest($3::uuid[]) WITH ORDINALITY AS o (id, ord)
+WHERE m.id = o.id AND m.project_id = $1 AND m.org_id = $2 AND m.position <> o.ord - 1
+`
+
+type ReorderProjectMilestonesParams struct {
+	ProjectID uuid.UUID
+	OrgID     uuid.UUID
+	Ids       []uuid.UUID
+}
+
+func (q *Queries) ReorderProjectMilestones(ctx context.Context, arg ReorderProjectMilestonesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, reorderProjectMilestones, arg.ProjectID, arg.OrgID, arg.Ids)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const searchOrgActiveStudents = `-- name: SearchOrgActiveStudents :many
 SELECT a.id, a.display_name, a.email, sp.institutional_id
 FROM accounts a
@@ -662,6 +967,21 @@ type TouchProjectUpdatedParams struct {
 
 func (q *Queries) TouchProjectUpdated(ctx context.Context, arg TouchProjectUpdatedParams) error {
 	_, err := q.db.Exec(ctx, touchProjectUpdated, arg.ID, arg.OrgID, arg.SupervisorID)
+	return err
+}
+
+const touchProjectUpdatedInOrg = `-- name: TouchProjectUpdatedInOrg :exec
+UPDATE projects SET updated_at = now()
+WHERE id = $1 AND org_id = $2
+`
+
+type TouchProjectUpdatedInOrgParams struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+func (q *Queries) TouchProjectUpdatedInOrg(ctx context.Context, arg TouchProjectUpdatedInOrgParams) error {
+	_, err := q.db.Exec(ctx, touchProjectUpdatedInOrg, arg.ID, arg.OrgID)
 	return err
 }
 
@@ -749,6 +1069,101 @@ func (q *Queries) UpdateProject(ctx context.Context, arg UpdateProjectParams) (P
 		&i.StartsOn,
 		&i.EndsOn,
 		&i.ArchivedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const updateProjectMilestone = `-- name: UpdateProjectMilestone :one
+UPDATE project_milestones
+SET title = $1,
+    description_md = $2,
+    due_at = $3,
+    status = $4,
+    completed_at = $5,
+    updated_at = now()
+WHERE id = $6 AND project_id = $7 AND org_id = $8
+RETURNING id, org_id, project_id, title, description_md, due_at, position, status, completed_at, created_by, created_at, updated_at
+`
+
+type UpdateProjectMilestoneParams struct {
+	Title         string
+	DescriptionMd string
+	DueAt         *time.Time
+	Status        string
+	CompletedAt   *time.Time
+	ID            uuid.UUID
+	ProjectID     uuid.UUID
+	OrgID         uuid.UUID
+}
+
+func (q *Queries) UpdateProjectMilestone(ctx context.Context, arg UpdateProjectMilestoneParams) (ProjectMilestone, error) {
+	row := q.db.QueryRow(ctx, updateProjectMilestone,
+		arg.Title,
+		arg.DescriptionMd,
+		arg.DueAt,
+		arg.Status,
+		arg.CompletedAt,
+		arg.ID,
+		arg.ProjectID,
+		arg.OrgID,
+	)
+	var i ProjectMilestone
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.ProjectID,
+		&i.Title,
+		&i.DescriptionMd,
+		&i.DueAt,
+		&i.Position,
+		&i.Status,
+		&i.CompletedAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const updateProjectMilestoneStatus = `-- name: UpdateProjectMilestoneStatus :one
+UPDATE project_milestones
+SET status = $1,
+    completed_at = $2,
+    updated_at = now()
+WHERE id = $3 AND project_id = $4 AND org_id = $5
+RETURNING id, org_id, project_id, title, description_md, due_at, position, status, completed_at, created_by, created_at, updated_at
+`
+
+type UpdateProjectMilestoneStatusParams struct {
+	Status      string
+	CompletedAt *time.Time
+	ID          uuid.UUID
+	ProjectID   uuid.UUID
+	OrgID       uuid.UUID
+}
+
+func (q *Queries) UpdateProjectMilestoneStatus(ctx context.Context, arg UpdateProjectMilestoneStatusParams) (ProjectMilestone, error) {
+	row := q.db.QueryRow(ctx, updateProjectMilestoneStatus,
+		arg.Status,
+		arg.CompletedAt,
+		arg.ID,
+		arg.ProjectID,
+		arg.OrgID,
+	)
+	var i ProjectMilestone
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.ProjectID,
+		&i.Title,
+		&i.DescriptionMd,
+		&i.DueAt,
+		&i.Position,
+		&i.Status,
+		&i.CompletedAt,
+		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)

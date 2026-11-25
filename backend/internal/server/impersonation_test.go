@@ -269,7 +269,7 @@ func TestImpersonationSuite(t *testing.T) {
 		}
 		refused++
 		path := strings.NewReplacer("{id}", uuid.NewString(), "{orgId}", w.A.Org.ID.String(), "{accountId}", w.A.Professor.ID.String(),
-			"{yearId}", uuid.NewString(), "{semesterId}", uuid.NewString(), "{inviteId}", uuid.NewString(), "{studentId}", uuid.NewString()).Replace(rt.Path)
+			"{yearId}", uuid.NewString(), "{semesterId}", uuid.NewString(), "{inviteId}", uuid.NewString(), "{studentId}", uuid.NewString(), "{mid}", uuid.NewString()).Replace(rt.Path)
 		rec := f.req(rt.Method, path, `{}`, imp, parked)
 		want := authz.CodeReadOnlyImpersonation
 		if !rt.Access.Permits("professor") {

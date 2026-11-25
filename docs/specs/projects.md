@@ -61,3 +61,49 @@ Audit (org set, IDs/codes/field names only):
 - `internal/projects/projects_test.go`: validation, CRUD, partial patch & null-clearing, no-op save, archive/unarchive rules, student search & link/unlink bounds, student reads, IDOR/cross-org/colleague/impersonation/archived-org access, audit assertions, merge & purge checks.
 - `internal/projects/plans_test.go`: `EXPLAIN ANALYZE` as `kourassa_app` under RLS with noise data.
 - `internal/server/server_test.go`: route access matrix coverage for all 10 routes.
+
+## Milestones (M12-T02a)
+
+Code: `backend/internal/projects/milestones.go`, migration `00140_project_milestones.sql`, queries `internal/db/queries/projects.sql`.
+
+### Data
+- `project_milestones(id, org_id, project_id, title, description_md, due_at, position, status, completed_at, created_by, created_at, updated_at)`:
+  - Org-scoped with **org RLS** (`app_enable_org_rls`), composite FK `(project_id, org_id)` to `projects (id, org_id)` `ON DELETE CASCADE`, index `(project_id, position, id)`.
+  - `title`: 1–200 characters (trimmed, no control or format/bidi characters).
+  - `description_md`: Markdown up to 10,000 characters (CRLF/CR normalized to LF, trimmed, no control characters other than `\n` and `\t`).
+  - `due_at`: optional `timestamptz` deadline; parsed as wall-clock `YYYY-MM-DDTHH:MM` in the org's time zone (`""` or `null` clears it) and returned as RFC3339 or `null`.
+  - `position`: 0-based `integer >= 0`, kept contiguous (`0..n-1`) on create, reorder, and delete.
+  - `status`: `'todo' | 'in_progress' | 'done'` (default `'todo'`). `completed_at` is non-null iff `status = 'done'` (set on transition to `'done'`, preserved when editing other fields while `'done'`, cleared otherwise).
+  - `created_by`: `uuid NOT NULL REFERENCES accounts (id)` (`NO ACTION`, professor account; `not_student` in student purge/merge coverage).
+  - `kourassa_app`: `SELECT, INSERT, DELETE` and column `UPDATE (title, description_md, due_at, position, status, completed_at, updated_at)`.
+- Bounded to at most 100 milestones per project (`409 milestone_limit`).
+
+### Access and notifications
+- **Professor routes** (`authz.Professor`): owner-only (`supervisor_id = a.AccountID`) in `a.ActiveOrgID`; colleague or other org gets `404`. Writes require an active org membership, active org (`409 org_archived`), and non-archived project (`409 project_archived`).
+- **Student routes** (`authz.Student`): linked students (`project_students`) in `a.ActiveOrgID`; unlinked or other-org students get `404`. Status updates are refused when `read_only` (`409 project_archived`, `409 org_archived`, `409 supervisor_inactive`).
+- **Impersonation:** `GET` allowed; all writes refused (`403 read_only_impersonation`).
+- **Bell notifications (`internal/notify`):** creating a milestone (`project.milestone_created`) or changing/setting/clearing its `due_at` (`project.milestone_due`) notifies active linked students of the project (bell + `notification.created` realtime push on `user:{id}`, never emailed). Editing only `title`, `description_md`, or `status` and student status updates notify nothing.
+
+### API
+| Route | Access | Behaviour |
+|---|---|---|
+| `GET /app/projects/{id}/milestones` | Professor | Lists milestones ordered by `position, id` (max 100). Returns `200 {milestones}`. |
+| `POST /app/projects/{id}/milestones` | Professor | Body `{title, description_md?, due_at?}`. Appends at `position = count` (cap 100 -> `409 milestone_limit`). Returns `201 {milestone}`. |
+| `PATCH /app/projects/{id}/milestones/{mid}` | Professor | Partial update of `title`, `description_md`, `due_at`, `status`. Sets/clears `completed_at`. Unchanged save writes nothing. Returns `200 {milestone}`. |
+| `PUT /app/projects/{id}/milestones/reorder` | Professor | Body `{ids}`: exact non-empty permutation of project milestone IDs (`400 invalid_order`). Unchanged order writes nothing. Returns `200 {milestones}`. |
+| `DELETE /app/projects/{id}/milestones/{mid}` | Professor | Deletes milestone and compacts subsequent positions. Returns `204`. |
+| `GET /app/me/projects/{id}/milestones` | Student | Lists milestones ordered by `position, id` for a linked project. Returns `200 {milestones}`. |
+| `PATCH /app/me/projects/{id}/milestones/{mid}` | Student | Body `{status}` (`todo \| in_progress \| done`). Sets/clears `completed_at`. Unchanged status writes nothing. Returns `200 {milestone}`. |
+
+Errors: `400 invalid_title`, `invalid_description`, `invalid_due_at`, `invalid_status`, `invalid_order`; `409 milestone_limit`, `project_archived`, `org_archived`, `supervisor_inactive`.
+
+Audit (org set, IDs/codes/field names only):
+- `project.milestone_created` (`{milestone, has_due}`)
+- `project.milestone_updated` (`{milestone, fields, status}`)
+- `project.milestone_reordered` (`{moved}`)
+- `project.milestone_deleted` (`{milestone}`)
+- `project.milestone_status` (`{milestone, from, to}`)
+
+### Tests
+- `internal/projects/milestones_test.go`: CRUD, validation, limit (100), partial patch & null-clearing, no-op saves, `completed_at` lifecycle, reorder permutation & gap compaction, student reads & status updates, IDOR/colleague/org/impersonation/archived/inactive-supervisor refusals, bell notifications & realtime events, audit assertions, project delete cascade.
+- `internal/projects/plans_test.go`, `internal/db/rls_test.go`, `internal/attendance/m10_data_test.go`, `internal/studentmerge/studentmerge_test.go`, `internal/server/server_test.go`, `internal/server/impersonation_test.go`.
