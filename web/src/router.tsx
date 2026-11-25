@@ -17,6 +17,7 @@ import type { InviteFilter } from './admin/invites-api'
 import type { OrgStatus } from './admin/orgs-api'
 import type { ProfessorFilter } from './admin/professors-api'
 import type { QuestionKind } from './workspace/questions-api'
+import { PROJECT_KINDS, PROJECT_STATES, type ProjectKind, type ProjectState } from './workspace/projects-api'
 import { parseMonth } from './app/calendar-api'
 import { RootLayout } from './app/ImpersonationBanner'
 import { AdminHomePage } from './pages/AdminHomePage'
@@ -227,6 +228,25 @@ const studentCalendarRoute = createRoute({
     account: await requireAccount(context.queryClient, location, ['student']),
   }),
   component: lazyRouteComponent(() => import('./pages/CalendarPage'), 'StudentCalendarPage'),
+})
+
+// Student projects & internships (M12-T01b).
+const studentProjectsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/home/projects',
+  beforeLoad: async ({ context, location }) => ({
+    account: await requireAccount(context.queryClient, location, ['student']),
+  }),
+  component: lazyRouteComponent(() => import('./pages/StudentProjectsPages'), 'StudentProjectsPage'),
+})
+
+const studentProjectRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/home/projects/$projectId',
+  beforeLoad: async ({ context, location }) => ({
+    account: await requireAccount(context.queryClient, location, ['student']),
+  }),
+  component: lazyRouteComponent(() => import('./pages/StudentProjectsPages'), 'StudentProjectPage'),
 })
 
 const studentClassRoute = createRoute({
@@ -607,6 +627,28 @@ const workspaceRubricRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/RubricsPages'), 'RubricPage'),
 })
 
+// Projects & internships (M12-T01b): the list and one project's workspace.
+const workspaceProjectsRoute = createRoute({
+  getParentRoute: () => workspaceOrgRoute,
+  path: 'projects',
+})
+
+const workspaceProjectsListRoute = createRoute({
+  getParentRoute: () => workspaceProjectsRoute,
+  path: '/',
+  validateSearch: (search: Record<string, unknown>): { state?: ProjectState; kind?: ProjectKind } => ({
+    state: PROJECT_STATES.includes(search.state as ProjectState) ? (search.state as ProjectState) : undefined,
+    kind: PROJECT_KINDS.includes(search.kind as ProjectKind) ? (search.kind as ProjectKind) : undefined,
+  }),
+  component: lazyRouteComponent(() => import('./pages/ProjectsPages'), 'ProjectsPage'),
+})
+
+const workspaceProjectRoute = createRoute({
+  getParentRoute: () => workspaceProjectsRoute,
+  path: '$projectId',
+  component: lazyRouteComponent(() => import('./pages/ProjectsPages'), 'ProjectPage'),
+})
+
 // Kit gallery and layout demos: dev server only. The condition is a build-time
 // constant, so production bundles contain neither the routes nor the pages.
 const devRoutes = import.meta.env.DEV
@@ -658,6 +700,8 @@ const routeTree = rootRoute.addChildren([
   homeRoute,
   gradesRoute,
   studentCalendarRoute,
+  studentProjectsRoute,
+  studentProjectRoute,
   studentClassRoute,
   studentLabRoute,
   studentItemRoute,
@@ -690,6 +734,7 @@ const routeTree = rootRoute.addChildren([
       workspaceSearchRoute,
       workspaceCoursesRoute.addChildren([workspaceCoursesListRoute, workspaceCourseRoute, workspaceCourseItemRoute, workspaceQuestionNewRoute, workspaceQuestionRoute, workspaceAiDraftsRoute, workspaceAiDraftRoute]),
       workspaceRubricsRoute.addChildren([workspaceRubricsListRoute, workspaceRubricNewRoute, workspaceRubricRoute]),
+      workspaceProjectsRoute.addChildren([workspaceProjectsListRoute, workspaceProjectRoute]),
     ]),
   ]),
   ...devRoutes,
