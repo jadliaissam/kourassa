@@ -21,8 +21,12 @@ features stay). Staff get the actions instead.
   linked to their project, or on their PhD record. One open request per student
   and kind; the professor may withdraw it while open.
 - The professor sees the state of their requests, never the file.
-- The student is emailed when a deletion is scheduled or cancelled. A pending
-  deletion stays visible and cancellable on their account page.
+- The student is emailed when a deletion is scheduled or cancelled.
+- **A staff deletion stays scheduled** (owner, 2026-11-26): the student cannot
+  sign in during the 7 days, and neither signing in nor a password reset
+  cancels it; the email says to contact the institution; only the admin
+  cancels. A student's own pending deletion keeps today's rule (signing in
+  cancels it).
 - A reason is required (1 to 500 characters), seen by the admin, not by the
   student.
 - Impersonation can do none of this.
