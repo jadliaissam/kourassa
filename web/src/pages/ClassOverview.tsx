@@ -26,6 +26,7 @@ import { useToast } from '../ui/toast-context'
 import { openSession, sessionError } from '../workspace/attendance-api'
 import type { SchoolClass } from '../workspace/classes-api'
 import { overviewKey, overviewQuery, type ClassOverview as Overview, type OverviewNextSession, type OverviewTodo } from '../workspace/overview-api'
+import { HoursPanel } from './ClassHoursPanel'
 import { ClassJoinCard } from './ClassJoinCard'
 import { JoinQueue } from './JoinQueue'
 
@@ -89,6 +90,7 @@ function overviewState(overview: { isError: boolean; error: unknown; refetch: ()
 
 function Dashboard({ cls, data, readOnly, joinCard }: { cls: SchoolClass; data: Overview; readOnly: boolean; joinCard?: ReactNode }) {
   const fmt = useFormat()
+  const { orgId } = classRoute.useParams()
   // Deadlines and the session's start: the labels change on time.
   const now = useNow([data.next_session?.starts_at, data.next_session?.ends_at, ...data.todo.map((i) => (i.type === 'assignment_closing' ? i.closes_at : null))])
   return (
@@ -107,6 +109,7 @@ function Dashboard({ cls, data, readOnly, joinCard }: { cls: SchoolClass; data: 
         <TodoPanel cls={cls} todo={data.todo} readOnly={readOnly} fmt={fmt} now={now} />
       </div>
       )}
+      <HoursPanel hours={data.hours} orgId={orgId} classId={cls.id} readOnly={readOnly} fmt={fmt} />
     </>
   )
 }
