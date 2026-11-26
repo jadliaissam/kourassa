@@ -253,6 +253,14 @@ func TestLoadInvalidPort(t *testing.T) {
 	}
 }
 
+func TestAddr(t *testing.T) {
+	for host, want := range map[string]string{"": ":8080", "127.0.0.1": "127.0.0.1:8080", "::1": "[::1]:8080"} {
+		if got := (Config{ListenHost: host, Port: 8080}).Addr(); got != want {
+			t.Errorf("Addr(%q) = %q, want %q", host, got, want)
+		}
+	}
+}
+
 func TestEnvVars(t *testing.T) {
 	v := EnvVars()
 	seen := map[string]bool{}
