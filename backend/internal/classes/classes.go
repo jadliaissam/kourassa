@@ -37,6 +37,8 @@ const (
 	// JoinCodeAlphabet has no 0/O, 1/I: codes are typed from a projector.
 	JoinCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 	joinCodeLen      = 8
+	// MaxAllocatedMinutes bounds an allocation of teaching time (1000 h, H-T02s).
+	MaxAllocatedMinutes = 60000
 )
 
 // Service serves the class routes on the request pool.
@@ -105,6 +107,12 @@ type Settings struct {
 	DefaultLateAfterMinutes int32     `json:"default_late_after_minutes"`
 	QrStepSeconds           int32     `json:"qr_step_seconds"`
 	GradeRelease            string    `json:"grade_release"`
+	// The teaching minutes allocated per activity type for the whole class
+	// (H-T02s), each 0 to 60000 or null (none). In a PUT, null clears one and
+	// an absent key keeps it.
+	AllocatedCoursMinutes *int32 `json:"allocated_cours_minutes"`
+	AllocatedTdMinutes    *int32 `json:"allocated_td_minutes"`
+	AllocatedTpMinutes    *int32 `json:"allocated_tp_minutes"`
 }
 
 // View is a class as the API returns it.
@@ -147,7 +155,8 @@ type View struct {
 
 func settingsOf(c dbq.Class) Settings {
 	return Settings{c.Title, c.CourseID, c.SemesterID, c.JoinEnabled, c.JoinAutoApprove, c.ProjectorShowNames,
-		c.DefaultSessionMinutes, c.DefaultLateAfterMinutes, c.QrStepSeconds, c.GradeRelease}
+		c.DefaultSessionMinutes, c.DefaultLateAfterMinutes, c.QrStepSeconds, c.GradeRelease,
+		c.AllocatedCoursMinutes, c.AllocatedTdMinutes, c.AllocatedTpMinutes}
 }
 
 func view(c dbq.Class, course, semester string) View {
@@ -219,6 +228,14 @@ func (in *Settings) normalize() error {
 		return httpx.BadRequest("invalid_qr_step_seconds", "qr_step_seconds must be 10 to 120")
 	case in.GradeRelease != "manual" && in.GradeRelease != "auto":
 		return httpx.BadRequest("invalid_grade_release", "grade_release must be manual or auto")
+	}
+	for _, x := range []struct {
+		v    *int32
+		name string
+	}{{in.AllocatedCoursMinutes, "allocated_cours_minutes"}, {in.AllocatedTdMinutes, "allocated_td_minutes"}, {in.AllocatedTpMinutes, "allocated_tp_minutes"}} {
+		if x.v != nil && (*x.v < 0 || *x.v > MaxAllocatedMinutes) {
+			return httpx.BadRequest("invalid_"+x.name, x.name+" must be 0 to 60000 minutes, or null")
+		}
 	}
 	return nil
 }
@@ -346,7 +363,8 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 			GradeRelease: c.GradeRelease, GradingConfig: c.GradingConfig, ArchivedAt: c.ArchivedAt, PurgeAt: c.PurgeAt,
 			CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt, PurgeNoticeAt: c.PurgeNoticeAt,
 			EmailAnnouncements: c.EmailAnnouncements, EmailGrades: c.EmailGrades, EmailAbsence: c.EmailAbsence,
-			EmailActivity: c.EmailActivity, EmailJoinDecisions: c.EmailJoinDecisions}
+			EmailActivity: c.EmailActivity, EmailJoinDecisions: c.EmailJoinDecisions,
+			AllocatedCoursMinutes: c.AllocatedCoursMinutes, AllocatedTdMinutes: c.AllocatedTdMinutes, AllocatedTpMinutes: c.AllocatedTpMinutes}
 		out.Classes = append(out.Classes, view(cl, c.CourseTitle, c.SemesterLabel))
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -357,6 +375,9 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 // some settings.
 func decode(w http.ResponseWriter, r *http.Request, base Settings) (Settings, error) {
 	in := base
+	// Fresh pointers: decoding into base's would change the settings it was
+	// copied from, and the change would compare as none.
+	in.AllocatedCoursMinutes, in.AllocatedTdMinutes, in.AllocatedTpMinutes = clone(base.AllocatedCoursMinutes), clone(base.AllocatedTdMinutes), clone(base.AllocatedTpMinutes)
 	if err := httpx.DecodeJSON(w, r, &in); err != nil {
 		return in, err
 	}
@@ -381,6 +402,7 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request, a auth.Actor, t
 			JoinCode: code, JoinEnabled: in.JoinEnabled, JoinAutoApprove: in.JoinAutoApprove, ProjectorShowNames: in.ProjectorShowNames,
 			DefaultSessionMinutes: in.DefaultSessionMinutes, DefaultLateAfterMinutes: in.DefaultLateAfterMinutes,
 			QrStepSeconds: in.QrStepSeconds, GradeRelease: in.GradeRelease,
+			AllocatedCoursMinutes: in.AllocatedCoursMinutes, AllocatedTdMinutes: in.AllocatedTdMinutes, AllocatedTpMinutes: in.AllocatedTpMinutes,
 		})
 	})
 	if err != nil {
@@ -496,6 +518,7 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, t
 			JoinEnabled: in.JoinEnabled, JoinAutoApprove: in.JoinAutoApprove, ProjectorShowNames: in.ProjectorShowNames,
 			DefaultSessionMinutes: in.DefaultSessionMinutes, DefaultLateAfterMinutes: in.DefaultLateAfterMinutes,
 			QrStepSeconds: in.QrStepSeconds, GradeRelease: in.GradeRelease,
+			AllocatedCoursMinutes: in.AllocatedCoursMinutes, AllocatedTdMinutes: in.AllocatedTdMinutes, AllocatedTpMinutes: in.AllocatedTpMinutes,
 		}); err != nil {
 			return err
 		}
@@ -531,7 +554,24 @@ func changed(a, b Settings) []string {
 	add(a.DefaultLateAfterMinutes != b.DefaultLateAfterMinutes, "default_late_after_minutes")
 	add(a.QrStepSeconds != b.QrStepSeconds, "qr_step_seconds")
 	add(a.GradeRelease != b.GradeRelease, "grade_release")
+	add(!samePtr(a.AllocatedCoursMinutes, b.AllocatedCoursMinutes), "allocated_cours_minutes")
+	add(!samePtr(a.AllocatedTdMinutes, b.AllocatedTdMinutes), "allocated_td_minutes")
+	add(!samePtr(a.AllocatedTpMinutes, b.AllocatedTpMinutes), "allocated_tp_minutes")
 	return out
+}
+
+// clone copies the value p points to.
+func clone(p *int32) *int32 {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+// samePtr: both null, or both set to the same value.
+func samePtr(a, b *int32) bool {
+	return (a == nil) == (b == nil) && (a == nil || *a == *b)
 }
 
 // regenerate answers POST /app/classes/{id}/join-code: a new code; the old

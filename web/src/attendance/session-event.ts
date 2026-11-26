@@ -32,6 +32,10 @@ const off = events.on('attendance.session', (event, queryClient) => {
     void queryClient.invalidateQueries({ queryKey: ['me', 'labs', classId] })
     void queryClient.invalidateQueries({ queryKey: ['classes', 'labs', classId] })
     void queryClient.invalidateQueries({ queryKey: ['classes', 'lab', classId] })
+    // The class overview (overview-api's overviewKey, kept literal so the
+    // student side does not load it): next session, chart and hours done
+    // (H-T02s) follow an open, close, cancel or confirmation.
+    void queryClient.invalidateQueries({ queryKey: ['classes', 'overview', classId] })
     // Attendance records count for the class's points (M11-T01b): read again.
     refreshEngagement(queryClient, classId)
     // The calendars (M7-T05a): a session planned, moved, opened or closed.
