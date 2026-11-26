@@ -424,3 +424,48 @@ FROM phd_yearly_report_files rf
 JOIN files f ON f.id = rf.file_id AND f.org_id = rf.org_id
 WHERE rf.phd_id = @phd_id AND rf.org_id = @org_id AND rf.file_id = @file_id
 LIMIT 1;
+
+-- Publications and conferences (M13-T04a; newest year first, capped at 100 per PhD record).
+-- name: ListPhdDeliverables :many
+SELECT * FROM phd_deliverables
+WHERE phd_id = @phd_id AND org_id = @org_id
+ORDER BY year DESC NULLS FIRST, created_at DESC, id DESC
+LIMIT @lim;
+
+-- name: CountPhdDeliverables :one
+SELECT count(*)::integer FROM phd_deliverables
+WHERE phd_id = @phd_id AND org_id = @org_id;
+
+-- name: CreatePhdDeliverable :one
+INSERT INTO phd_deliverables (id, org_id, phd_id, kind, title, venue, year, status, doi_or_url, authors_text, notes_md, created_by_role)
+VALUES (@id, @org_id, @phd_id, @kind, @title, @venue, sqlc.narg(year), @status, @doi_or_url, @authors_text, @notes_md, @created_by_role)
+RETURNING *;
+
+-- name: GetPhdDeliverableForUpdate :one
+SELECT * FROM phd_deliverables
+WHERE id = @id AND phd_id = @phd_id AND org_id = @org_id
+FOR NO KEY UPDATE;
+
+-- name: PhdDeliverableExists :one
+SELECT EXISTS (
+  SELECT 1 FROM phd_deliverables
+  WHERE id = @id AND phd_id = @phd_id AND org_id = @org_id
+)::boolean;
+
+-- name: UpdatePhdDeliverable :one
+UPDATE phd_deliverables
+SET kind = @kind,
+    title = @title,
+    venue = @venue,
+    year = sqlc.narg(year),
+    status = @status,
+    doi_or_url = @doi_or_url,
+    authors_text = @authors_text,
+    notes_md = @notes_md,
+    updated_at = now()
+WHERE id = @id AND phd_id = @phd_id AND org_id = @org_id
+RETURNING *;
+
+-- name: DeletePhdDeliverable :execrows
+DELETE FROM phd_deliverables
+WHERE id = @id AND phd_id = @phd_id AND org_id = @org_id AND created_by_role = @created_by_role;

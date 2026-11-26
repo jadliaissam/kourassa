@@ -191,3 +191,63 @@ Choices where the plan is silent (safest option): one report per academic year; 
 - `internal/classes/member_delete_phd_test.go`: a member's file also attached to a PhD report is not chosen by `app_member_delete_files`, and `app_delete_class_member`'s delete-time re-check keeps it under a stale choice (both clauses mutation-checked).
 - `internal/phd/plans_test.go`: `EXPLAIN ANALYZE` of the report queries as `kourassa_app` under RLS with noise data.
 - `internal/db/rls_test.go` (`phd_yearly_reports`, `phd_yearly_report_files` in `TestCrossTenant`), `internal/files/cleanup_test.go` (file references), `internal/attendance/m10_data_test.go`, `internal/studentmerge/studentmerge_test.go`, `internal/server/server_test.go` (7 new routes).
+
+## Publications and conferences (M13-T04a)
+
+Code: `backend/internal/phd/deliverables.go`, migration `00149_phd_deliverables.sql`, queries `internal/db/queries/phd.sql`.
+
+### Data
+- `phd_deliverables(id, org_id, phd_id, kind, title, venue, year, status, doi_or_url, authors_text, notes_md, created_by_role, created_at, updated_at)`:
+  - Org-scoped with **org RLS** (`app_enable_org_rls`), composite FK `(phd_id, org_id)` to `phd_records (id, org_id)` `ON DELETE CASCADE`, index `(phd_id, year DESC NULLS FIRST, created_at DESC, id DESC)` (the list order).
+  - `kind`: `'journal' | 'conference' | 'book_chapter' | 'patent'` (required).
+  - `title`: 1–300 characters (trimmed, no control or format/bidi characters).
+  - `venue`: optional, up to 300 characters (same rules).
+  - `year`: optional `smallint` in `1990..2100`.
+  - `status`: `'draft' | 'submitted' | 'accepted' | 'published'` (default `'draft'`).
+  - `doi_or_url`: optional, up to 500 characters (counted in characters, not bytes, by both the API and the table `CHECK`), no whitespace or control characters. Either a DOI `10.<4–9 digits>/<suffix>` (a leading `doi:` is dropped) or an absolute `http`/`https` URL with a host and no user info. Every other scheme (`javascript:`, `data:`, `vbscript:`, `ftp:`, relative paths) is refused (`400 invalid_doi_or_url`); a table `CHECK` repeats the rule.
+  - `authors_text`: optional single line up to 2,000 characters (same rules as `title`).
+  - `notes_md`: optional Markdown up to 10,000 characters (CRLF/CR normalized to LF, trimmed, no control characters other than `\n` and `\t`).
+  - `created_by_role`: `'supervisor' | 'student'`, the party that added the entry. It is a role, not an account ID: the supervisor never changes and `phd_records.student_id` already follows student merge/purge, so the table holds **no account reference**.
+  - `kourassa_app`: `SELECT, INSERT, DELETE` and column `UPDATE (kind, title, venue, year, status, doi_or_url, authors_text, notes_md, updated_at)` (no `org_id`, `phd_id` or `created_by_role` change).
+- Bounded to at most 100 entries per PhD record (`409 deliverable_limit`); lists return at most 100.
+- **Data rights & privacy:** no account column, so `app_purge_student`, `app_merge_students` and class member delete need no change. After a purge the student's entries stay on the record (now pointing at the tombstone account, as reports do); after a merge the kept student holds them, edits them and deletes the student-added ones. Student data export is M13-T06a.
+
+### Access and notifications
+- **Professor routes** (`authz.Professor`): scoped to `a.ActiveOrgID` (verified active in `org_memberships`).
+  - Supervisor and linked co-supervisors read entries.
+  - Only the supervisor creates, updates and deletes; a co-supervisor gets `403 forbidden`, an unlinked colleague or another org `404 not_found`. Writes are refused with `409 phd_archived` / `org_archived`.
+  - Order of checks (as for stages): the body is decoded first, so malformed JSON or an unknown field is `400 bad_request` before any role check; then access (`404`), role (`403 forbidden`) and the archived checks (`409`); field validation (`400 invalid_*`) comes last, so a co-supervisor gets `403` even for a well-formed body with invalid fields.
+  - Co-supervisors comment on an entry through `POST /app/phd/{id}/comments` with `target_kind = 'publication'`.
+- **Student routes** (`authz.Student`): linked PhD student (`student_id = a.AccountID`) in `a.ActiveOrgID`; unlinked or other-org students get `404 not_found`. Writes are refused with `409 phd_archived`, `org_archived` or `supervisor_inactive` (`ReadOnlyReason`, as for student comments).
+- **Who may change what:** the supervisor and the student both create entries and update any entry of the record (plan decision 5). Each party **deletes only the entries its own party added** (`created_by_role`); deleting an entry of the other party is `403 not_author`, so neither can erase the other party's record of a publication. A whole record still goes with `DELETE /app/phd/{id}`.
+- **Publication comments:** `target_kind = 'publication'` requires a `target_id` naming an entry of the same PhD record (`400 invalid_target_id` otherwise), on both professor and student comment routes. Deleting an entry leaves its comments on the record.
+- **Impersonation:** `GET` allowed; all writes refused (`403 read_only_impersonation`).
+- **Bell notifications (`internal/notify`):** `phd.deliverable` (`{phd, phd_title, deliverable, deliverable_title, kind, status, event}`), bell + `notification.created` realtime push on `user:{id}`, never emailed. `event = "created"` (new entry) and `"status_changed"` (an update that changes `status`) go to the other parties: the active linked student, the active supervisor (for a student write) and active co-supervisors. The actor is never notified; other edits, no-op saves and deletes notify nothing.
+
+### API
+| Route | Access | Behaviour |
+|---|---|---|
+| `GET /app/phd/{id}/deliverables` | Professor | Supervisor or linked co-supervisor. Entries ordered `year DESC NULLS FIRST, created_at DESC, id DESC` (max 100). Returns `200 {deliverables}`. |
+| `POST /app/phd/{id}/deliverables` | Professor | Supervisor only. Body `{kind, title, venue?, year?, status?, doi_or_url?, authors_text?, notes_md?}`. Returns `201 {deliverable}` (`created_by_role = 'supervisor'`). |
+| `PATCH /app/phd/{id}/deliverables/{deliverableId}` | Professor | Supervisor only, any entry. Partial update of the same fields; `null` or `""` clears `venue`, `doi_or_url`, `authors_text`, `notes_md`, and `null` clears `year`; `kind`, `title`, `status` cannot be null. Unchanged save writes nothing. Returns `200 {deliverable}`. |
+| `DELETE /app/phd/{id}/deliverables/{deliverableId}` | Professor | Supervisor only, supervisor-added entries (`403 not_author` otherwise). Returns `204`. |
+| `GET /app/me/phd/{id}/deliverables` | Student | Linked PhD student. Same list. Returns `200 {deliverables}`. |
+| `POST /app/me/phd/{id}/deliverables` | Student | Same body. Returns `201 {deliverable}` (`created_by_role = 'student'`). |
+| `PATCH /app/me/phd/{id}/deliverables/{deliverableId}` | Student | Any entry of the record, same rules as the professor route. Returns `200 {deliverable}`. |
+| `DELETE /app/me/phd/{id}/deliverables/{deliverableId}` | Student | Student-added entries only (`403 not_author` otherwise). Returns `204`. |
+
+Deliverable shape: `{id, phd_id, kind, title, venue, year, status, doi_or_url, authors_text, notes_md, created_by_role, created_at, updated_at}` (`year` is `null` when unknown).
+
+Errors: `400 invalid_kind`, `invalid_title`, `invalid_venue`, `invalid_year`, `invalid_status`, `invalid_doi_or_url`, `invalid_authors`, `invalid_notes`, `invalid_target_id`, `bad_request`; `403 forbidden`, `not_author`, `read_only_impersonation`; `404 not_found`; `409 deliverable_limit`, `phd_archived`, `org_archived`, `supervisor_inactive`.
+
+Audit (org set, target `phd`, IDs/codes/field names only; `by` is the caller's party, `supervisor | student`):
+- `phd.deliverable_created` (`{deliverable, kind, status, by}`)
+- `phd.deliverable_updated` (`{deliverable, fields, status, by}`)
+- `phd.deliverable_deleted` (`{deliverable, kind, by}`)
+
+Choices where the plan is silent (safest option): each party deletes only its own party's entries; `year` and `venue` are optional (a draft may have neither); links are a DOI or an http(s) URL only; at most 100 entries per record; publication comments must target an existing entry of the record; a bell (no email) on a new entry and on a status change, as for stages and reports.
+
+### Tests
+- `internal/phd/deliverables_test.go`: create/patch validation on both routes (unsafe `doi_or_url` schemes, DOI forms, user info, lengths (doi_or_url counted in characters), control and bidi characters), trimming and normalization, partial patch and null-clearing, no-op save, cross-party updates, the delete rule (`not_author`), list order, 100-entry cap, the table `CHECK` on `doi_or_url`, audit without free text, PhD record delete cascade; access matrix (supervisor, co-supervisor `403` before field validation, colleague, other org, other student, admin, role mismatch, cross-record IDOR), publication comment target validation, professor and student impersonation, archived record/org on every write, inactive supervisor, bell notifications (`phd.deliverable`, recipients, events) and no email; student merge and purge.
+- `internal/phd/plans_test.go`: `EXPLAIN ANALYZE` of the deliverable queries as `kourassa_app` under RLS with noise data.
+- `internal/db/rls_test.go` (`phd_deliverables` in `TestCrossTenant`), `internal/server/server_test.go` (8 new routes).

@@ -1084,6 +1084,23 @@ type PhdCosupervisor struct {
 	AddedAt     time.Time
 }
 
+type PhdDeliverable struct {
+	ID            uuid.UUID
+	OrgID         uuid.UUID
+	PhdID         uuid.UUID
+	Kind          string
+	Title         string
+	Venue         string
+	Year          *int16
+	Status        string
+	DoiOrUrl      string
+	AuthorsText   string
+	NotesMd       string
+	CreatedByRole string
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
 type PhdRecord struct {
 	ID             uuid.UUID
 	OrgID          uuid.UUID

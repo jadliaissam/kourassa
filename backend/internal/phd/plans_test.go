@@ -139,6 +139,13 @@ func TestPhdQueryPlans(t *testing.T) {
 		targetReport, f.world.A.Org.ID, target.ID, targetFile, stID); err != nil {
 		t.Fatal(err)
 	}
+	targetDeliverable := db.NewID()
+	if _, err := f.owner.Exec(ctx, `
+		INSERT INTO phd_deliverables (id, org_id, phd_id, kind, title, year, created_by_role)
+		VALUES ($1, $2, $3, 'journal', 'Target paper', 2025, 'student')`,
+		targetDeliverable, f.world.A.Org.ID, target.ID); err != nil {
+		t.Fatal(err)
+	}
 
 	// Noise rows across orgs so Postgres prefers index scans.
 	if _, err := f.owner.Exec(ctx, `
@@ -162,6 +169,10 @@ func TestPhdQueryPlans(t *testing.T) {
 			INSERT INTO phd_comments (id, org_id, phd_id, author_id, body_md)
 			SELECT gen_random_uuid(), $1::uuid, id, $2::uuid, 'noise' FROM pr
 		),
+		dl AS (
+			INSERT INTO phd_deliverables (id, org_id, phd_id, kind, title, year, created_by_role)
+			SELECT gen_random_uuid(), $1::uuid, id, 'conference', 'noise paper', 2024, 'supervisor' FROM pr
+		),
 		st2 AS (
 			INSERT INTO phd_stages (id, org_id, phd_id, title, position, created_by)
 			SELECT gen_random_uuid(), $1::uuid, id, 'noise stage', 0, $2::uuid FROM pr
@@ -181,7 +192,7 @@ func TestPhdQueryPlans(t *testing.T) {
 		f.world.B.Org.ID, f.world.B.Professor.ID, coID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.owner.Exec(ctx, "ANALYZE phd_records, phd_cosupervisors, phd_comments, phd_stages, phd_yearly_reports, phd_yearly_report_files, files"); err != nil {
+	if _, err := f.owner.Exec(ctx, "ANALYZE phd_records, phd_cosupervisors, phd_comments, phd_stages, phd_yearly_reports, phd_yearly_report_files, phd_deliverables, files"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -291,12 +302,32 @@ func TestPhdQueryPlans(t *testing.T) {
 			scope: profScope,
 			args:  map[string]pa{"id": u(targetReport), "phd_id": u(target.ID), "org_id": u(f.world.A.Org.ID)},
 		},
+		{
+			name:  "ListPhdDeliverables",
+			scope: profScope,
+			args:  map[string]pa{"phd_id": u(target.ID), "org_id": u(f.world.A.Org.ID), "lim": {typ: "int", val: "100"}},
+		},
+		{
+			name:  "ListPhdDeliverables",
+			scope: studScope,
+			args:  map[string]pa{"phd_id": u(target.ID), "org_id": u(f.world.A.Org.ID), "lim": {typ: "int", val: "100"}},
+		},
+		{
+			name:  "CountPhdDeliverables",
+			scope: studScope,
+			args:  map[string]pa{"phd_id": u(target.ID), "org_id": u(f.world.A.Org.ID)},
+		},
+		{
+			name:  "PhdDeliverableExists",
+			scope: profScope,
+			args:  map[string]pa{"id": u(targetDeliverable), "phd_id": u(target.ID), "org_id": u(f.world.A.Org.ID)},
+		},
 	}
 
 	for _, tc := range cases {
 		for _, mode := range []string{"force_custom_plan", "force_generic_plan"} {
 			plan := f.explain(t, tc.scope, mode, tc.name, tc.args)
-			for _, tbl := range []string{"phd_records", "phd_cosupervisors", "phd_comments", "phd_stages", "phd_yearly_reports", "phd_yearly_report_files", "files"} {
+			for _, tbl := range []string{"phd_records", "phd_cosupervisors", "phd_comments", "phd_stages", "phd_yearly_reports", "phd_yearly_report_files", "phd_deliverables", "files"} {
 				if strings.Contains(plan, "Seq Scan on "+tbl) {
 					t.Errorf("%s (%s) seq scan on %s:\n%s", tc.name, mode, tbl, plan)
 				}

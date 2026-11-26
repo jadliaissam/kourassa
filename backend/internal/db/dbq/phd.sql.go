@@ -93,6 +93,23 @@ func (q *Queries) CountPhdCosupervisors(ctx context.Context, arg CountPhdCosuper
 	return column_1, err
 }
 
+const countPhdDeliverables = `-- name: CountPhdDeliverables :one
+SELECT count(*)::integer FROM phd_deliverables
+WHERE phd_id = $1 AND org_id = $2
+`
+
+type CountPhdDeliverablesParams struct {
+	PhdID uuid.UUID
+	OrgID uuid.UUID
+}
+
+func (q *Queries) CountPhdDeliverables(ctx context.Context, arg CountPhdDeliverablesParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countPhdDeliverables, arg.PhdID, arg.OrgID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countPhdStages = `-- name: CountPhdStages :one
 SELECT count(*)::integer FROM phd_stages
 WHERE phd_id = $1 AND org_id = $2
@@ -163,6 +180,62 @@ func (q *Queries) CreatePhdComment(ctx context.Context, arg CreatePhdCommentPara
 		&i.TargetID,
 		&i.BodyMd,
 		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const createPhdDeliverable = `-- name: CreatePhdDeliverable :one
+INSERT INTO phd_deliverables (id, org_id, phd_id, kind, title, venue, year, status, doi_or_url, authors_text, notes_md, created_by_role)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+RETURNING id, org_id, phd_id, kind, title, venue, year, status, doi_or_url, authors_text, notes_md, created_by_role, created_at, updated_at
+`
+
+type CreatePhdDeliverableParams struct {
+	ID            uuid.UUID
+	OrgID         uuid.UUID
+	PhdID         uuid.UUID
+	Kind          string
+	Title         string
+	Venue         string
+	Year          *int16
+	Status        string
+	DoiOrUrl      string
+	AuthorsText   string
+	NotesMd       string
+	CreatedByRole string
+}
+
+func (q *Queries) CreatePhdDeliverable(ctx context.Context, arg CreatePhdDeliverableParams) (PhdDeliverable, error) {
+	row := q.db.QueryRow(ctx, createPhdDeliverable,
+		arg.ID,
+		arg.OrgID,
+		arg.PhdID,
+		arg.Kind,
+		arg.Title,
+		arg.Venue,
+		arg.Year,
+		arg.Status,
+		arg.DoiOrUrl,
+		arg.AuthorsText,
+		arg.NotesMd,
+		arg.CreatedByRole,
+	)
+	var i PhdDeliverable
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.PhdID,
+		&i.Kind,
+		&i.Title,
+		&i.Venue,
+		&i.Year,
+		&i.Status,
+		&i.DoiOrUrl,
+		&i.AuthorsText,
+		&i.NotesMd,
+		&i.CreatedByRole,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
@@ -315,6 +388,31 @@ func (q *Queries) CreatePhdYearlyReport(ctx context.Context, arg CreatePhdYearly
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const deletePhdDeliverable = `-- name: DeletePhdDeliverable :execrows
+DELETE FROM phd_deliverables
+WHERE id = $1 AND phd_id = $2 AND org_id = $3 AND created_by_role = $4
+`
+
+type DeletePhdDeliverableParams struct {
+	ID            uuid.UUID
+	PhdID         uuid.UUID
+	OrgID         uuid.UUID
+	CreatedByRole string
+}
+
+func (q *Queries) DeletePhdDeliverable(ctx context.Context, arg DeletePhdDeliverableParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deletePhdDeliverable,
+		arg.ID,
+		arg.PhdID,
+		arg.OrgID,
+		arg.CreatedByRole,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deletePhdRecord = `-- name: DeletePhdRecord :execrows
@@ -546,6 +644,40 @@ func (q *Queries) GetOrgStudentAccountForPhd(ctx context.Context, arg GetOrgStud
 	row := q.db.QueryRow(ctx, getOrgStudentAccountForPhd, arg.ID, arg.OrgID)
 	var i GetOrgStudentAccountForPhdRow
 	err := row.Scan(&i.ID, &i.Status)
+	return i, err
+}
+
+const getPhdDeliverableForUpdate = `-- name: GetPhdDeliverableForUpdate :one
+SELECT id, org_id, phd_id, kind, title, venue, year, status, doi_or_url, authors_text, notes_md, created_by_role, created_at, updated_at FROM phd_deliverables
+WHERE id = $1 AND phd_id = $2 AND org_id = $3
+FOR NO KEY UPDATE
+`
+
+type GetPhdDeliverableForUpdateParams struct {
+	ID    uuid.UUID
+	PhdID uuid.UUID
+	OrgID uuid.UUID
+}
+
+func (q *Queries) GetPhdDeliverableForUpdate(ctx context.Context, arg GetPhdDeliverableForUpdateParams) (PhdDeliverable, error) {
+	row := q.db.QueryRow(ctx, getPhdDeliverableForUpdate, arg.ID, arg.PhdID, arg.OrgID)
+	var i PhdDeliverable
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.PhdID,
+		&i.Kind,
+		&i.Title,
+		&i.Venue,
+		&i.Year,
+		&i.Status,
+		&i.DoiOrUrl,
+		&i.AuthorsText,
+		&i.NotesMd,
+		&i.CreatedByRole,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
 	return i, err
 }
 
@@ -1193,6 +1325,55 @@ func (q *Queries) ListPhdCosupervisorsBatch(ctx context.Context, arg ListPhdCosu
 	return items, nil
 }
 
+const listPhdDeliverables = `-- name: ListPhdDeliverables :many
+SELECT id, org_id, phd_id, kind, title, venue, year, status, doi_or_url, authors_text, notes_md, created_by_role, created_at, updated_at FROM phd_deliverables
+WHERE phd_id = $1 AND org_id = $2
+ORDER BY year DESC NULLS FIRST, created_at DESC, id DESC
+LIMIT $3
+`
+
+type ListPhdDeliverablesParams struct {
+	PhdID uuid.UUID
+	OrgID uuid.UUID
+	Lim   int32
+}
+
+// Publications and conferences (M13-T04a; newest year first, capped at 100 per PhD record).
+func (q *Queries) ListPhdDeliverables(ctx context.Context, arg ListPhdDeliverablesParams) ([]PhdDeliverable, error) {
+	rows, err := q.db.Query(ctx, listPhdDeliverables, arg.PhdID, arg.OrgID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PhdDeliverable
+	for rows.Next() {
+		var i PhdDeliverable
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrgID,
+			&i.PhdID,
+			&i.Kind,
+			&i.Title,
+			&i.Venue,
+			&i.Year,
+			&i.Status,
+			&i.DoiOrUrl,
+			&i.AuthorsText,
+			&i.NotesMd,
+			&i.CreatedByRole,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPhdStages = `-- name: ListPhdStages :many
 SELECT id, org_id, phd_id, title, description_md, status, due_on, position, completed_at, created_by, created_at, updated_at
 FROM phd_stages
@@ -1474,6 +1655,26 @@ func (q *Queries) ListProfessorPhdRecords(ctx context.Context, arg ListProfessor
 	return items, nil
 }
 
+const phdDeliverableExists = `-- name: PhdDeliverableExists :one
+SELECT EXISTS (
+  SELECT 1 FROM phd_deliverables
+  WHERE id = $1 AND phd_id = $2 AND org_id = $3
+)::boolean
+`
+
+type PhdDeliverableExistsParams struct {
+	ID    uuid.UUID
+	PhdID uuid.UUID
+	OrgID uuid.UUID
+}
+
+func (q *Queries) PhdDeliverableExists(ctx context.Context, arg PhdDeliverableExistsParams) (bool, error) {
+	row := q.db.QueryRow(ctx, phdDeliverableExists, arg.ID, arg.PhdID, arg.OrgID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const phdStageIDs = `-- name: PhdStageIDs :many
 SELECT id FROM phd_stages
 WHERE phd_id = $1 AND org_id = $2
@@ -1743,6 +1944,69 @@ type TouchPhdYearlyReportParams struct {
 func (q *Queries) TouchPhdYearlyReport(ctx context.Context, arg TouchPhdYearlyReportParams) error {
 	_, err := q.db.Exec(ctx, touchPhdYearlyReport, arg.ID, arg.PhdID, arg.OrgID)
 	return err
+}
+
+const updatePhdDeliverable = `-- name: UpdatePhdDeliverable :one
+UPDATE phd_deliverables
+SET kind = $1,
+    title = $2,
+    venue = $3,
+    year = $4,
+    status = $5,
+    doi_or_url = $6,
+    authors_text = $7,
+    notes_md = $8,
+    updated_at = now()
+WHERE id = $9 AND phd_id = $10 AND org_id = $11
+RETURNING id, org_id, phd_id, kind, title, venue, year, status, doi_or_url, authors_text, notes_md, created_by_role, created_at, updated_at
+`
+
+type UpdatePhdDeliverableParams struct {
+	Kind        string
+	Title       string
+	Venue       string
+	Year        *int16
+	Status      string
+	DoiOrUrl    string
+	AuthorsText string
+	NotesMd     string
+	ID          uuid.UUID
+	PhdID       uuid.UUID
+	OrgID       uuid.UUID
+}
+
+func (q *Queries) UpdatePhdDeliverable(ctx context.Context, arg UpdatePhdDeliverableParams) (PhdDeliverable, error) {
+	row := q.db.QueryRow(ctx, updatePhdDeliverable,
+		arg.Kind,
+		arg.Title,
+		arg.Venue,
+		arg.Year,
+		arg.Status,
+		arg.DoiOrUrl,
+		arg.AuthorsText,
+		arg.NotesMd,
+		arg.ID,
+		arg.PhdID,
+		arg.OrgID,
+	)
+	var i PhdDeliverable
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.PhdID,
+		&i.Kind,
+		&i.Title,
+		&i.Venue,
+		&i.Year,
+		&i.Status,
+		&i.DoiOrUrl,
+		&i.AuthorsText,
+		&i.NotesMd,
+		&i.CreatedByRole,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const updatePhdRecord = `-- name: UpdatePhdRecord :one

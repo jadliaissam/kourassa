@@ -96,6 +96,10 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET /app/phd/{id}/reports", authz.Professor, s.run(authz.Read, s.listReports))
 	reg.Handle("PUT /app/phd/{id}/reports/{reportId}/review", authz.Professor, s.run(authz.Update, s.reviewReport))
 	reg.Handle("GET /app/phd/{id}/reports/files/{fileId}/download", authz.Professor, s.run(authz.Read, s.downloadReportFile))
+	reg.Handle("GET /app/phd/{id}/deliverables", authz.Professor, s.run(authz.Read, s.listDeliverables))
+	reg.Handle("POST /app/phd/{id}/deliverables", authz.Professor, s.run(authz.Create, s.createDeliverable))
+	reg.Handle("PATCH /app/phd/{id}/deliverables/{deliverableId}", authz.Professor, s.run(authz.Update, s.patchDeliverable))
+	reg.Handle("DELETE /app/phd/{id}/deliverables/{deliverableId}", authz.Professor, s.run(authz.Delete, s.deleteDeliverable))
 
 	reg.Handle("GET /app/me/phd", authz.Student, s.run(authz.Read, s.listMine))
 	reg.Handle("GET /app/me/phd/{id}", authz.Student, s.run(authz.Read, s.getMine))
@@ -106,6 +110,10 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("POST /app/me/phd/{id}/reports", authz.Student, s.submitMyReport)
 	reg.Handle("PATCH /app/me/phd/{id}/reports/{reportId}", authz.Student, s.patchMyReport)
 	reg.Handle("GET /app/me/phd/{id}/reports/files/{fileId}/download", authz.Student, s.run(authz.Read, s.downloadMyReportFile))
+	reg.Handle("GET /app/me/phd/{id}/deliverables", authz.Student, s.run(authz.Read, s.listMyDeliverables))
+	reg.Handle("POST /app/me/phd/{id}/deliverables", authz.Student, s.run(authz.Create, s.createMyDeliverable))
+	reg.Handle("PATCH /app/me/phd/{id}/deliverables/{deliverableId}", authz.Student, s.run(authz.Update, s.patchMyDeliverable))
+	reg.Handle("DELETE /app/me/phd/{id}/deliverables/{deliverableId}", authz.Student, s.run(authz.Delete, s.deleteMyDeliverable))
 }
 
 // StudentSummary is the PhD candidate on a PhD record. Email, InstitutionalID,
