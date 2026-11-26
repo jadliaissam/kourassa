@@ -25,6 +25,7 @@ export const PHD_QUERY_MIN = 2
 export const MAX_PHD_REPORTS = 20
 export const MAX_PHD_REPORT_FILES = 5
 export const MAX_PHD_REPORT_TEXT = 10000
+export const MAX_PHD_DELIVERABLES = 100
 
 export interface PhdStudentSummary {
   id: string
@@ -169,6 +170,7 @@ export const phdKeys = {
   stages: (id: string) => ['phd', 'stages', id] as const,
   comments: (id: string) => ['phd', 'comments', id] as const,
   reports: (id: string) => ['phd', 'reports', id] as const,
+  deliverables: (id: string) => ['phd', 'deliverables', id] as const,
   students: (q: string) => ['phd', 'students', q] as const,
   professors: (q: string) => ['phd', 'professors', q] as const,
 }
@@ -180,6 +182,7 @@ export const myPhdKeys = {
   stages: (id: string) => ['me', 'phd', 'stages', id] as const,
   comments: (id: string) => ['me', 'phd', 'comments', id] as const,
   reports: (id: string) => ['me', 'phd', 'reports', id] as const,
+  deliverables: (id: string) => ['me', 'phd', 'deliverables', id] as const,
 }
 
 function buildListQuery(filters: PhdFilters, cursor: string): string {
@@ -561,4 +564,112 @@ export function phdReportError(err: unknown): { field: PhdReportField | null; ke
     if (f) return f
   }
   return { field: null, key: errorMessageKey(err, REPORT_GENERAL_ERRORS) }
+}
+
+// Publications and conferences (M13-T04b; docs/specs/phd.md).
+export const PHD_DELIVERABLE_KINDS = ['journal', 'conference', 'book_chapter', 'patent'] as const
+export type PhdDeliverableKind = (typeof PHD_DELIVERABLE_KINDS)[number]
+
+export const PHD_DELIVERABLE_STATUSES = ['draft', 'submitted', 'accepted', 'published'] as const
+export type PhdDeliverableStatus = (typeof PHD_DELIVERABLE_STATUSES)[number]
+
+/** The party that added an entry, and the only one that may delete it. */
+export type PhdParty = 'supervisor' | 'student'
+
+export interface PhdDeliverable {
+  id: string
+  phd_id: string
+  kind: PhdDeliverableKind
+  title: string
+  venue: string
+  year: number | null
+  status: PhdDeliverableStatus
+  doi_or_url: string
+  authors_text: string
+  notes_md: string
+  created_by_role: PhdParty
+  created_at: string
+  updated_at: string
+}
+
+export type PhdDeliverableInput = Pick<
+  PhdDeliverable,
+  'kind' | 'title' | 'venue' | 'year' | 'status' | 'doi_or_url' | 'authors_text' | 'notes_md'
+>
+
+export type PhdDeliverableField = keyof PhdDeliverableInput
+
+/**
+ * The only hrefs an entry may produce: doi.org for a stored DOI, or the stored
+ * value when it is an http(s) URL. Anything else is shown as plain text.
+ */
+export function phdDeliverableHref(value: string): string | null {
+  if (/^10\.\d{4,9}\/\S+$/.test(value)) return `https://doi.org/${encodeURI(value).replace(/#/g, '%23').replace(/\?/g, '%3F')}`
+  return /^https?:\/\//i.test(value) ? value : null
+}
+
+const deliverablesPath = (side: PhdParty, phdId: string): string =>
+  `/app${side === 'student' ? '/me' : ''}/phd/${encodeURIComponent(phdId)}/deliverables`
+
+const deliverablesKey = (side: PhdParty, phdId: string) =>
+  side === 'student' ? myPhdKeys.deliverables(phdId) : phdKeys.deliverables(phdId)
+
+export const phdDeliverablesQuery = (side: PhdParty, phdId: string) =>
+  queryOptions({
+    queryKey: deliverablesKey(side, phdId),
+    queryFn: async ({ signal }) =>
+      (await api.get<{ deliverables: PhdDeliverable[] }>(deliverablesPath(side, phdId), { signal })).deliverables,
+  })
+
+export async function createPhdDeliverable(
+  qc: QueryClient,
+  side: PhdParty,
+  phdId: string,
+  input: PhdDeliverableInput,
+): Promise<void> {
+  await api.post(deliverablesPath(side, phdId), input)
+  await qc.invalidateQueries({ queryKey: deliverablesKey(side, phdId) })
+}
+
+export async function updatePhdDeliverable(
+  qc: QueryClient,
+  side: PhdParty,
+  phdId: string,
+  id: string,
+  input: Partial<PhdDeliverableInput>,
+): Promise<void> {
+  await request('PATCH', `${deliverablesPath(side, phdId)}/${encodeURIComponent(id)}`, { body: input })
+  await qc.invalidateQueries({ queryKey: deliverablesKey(side, phdId) })
+}
+
+export async function deletePhdDeliverable(qc: QueryClient, side: PhdParty, phdId: string, id: string): Promise<void> {
+  await api.delete(`${deliverablesPath(side, phdId)}/${encodeURIComponent(id)}`)
+  await qc.invalidateQueries({ queryKey: deliverablesKey(side, phdId) })
+}
+
+const DELIVERABLE_FIELD_ERRORS: Record<string, { field: PhdDeliverableField; key: MessageKey }> = {
+  invalid_kind: { field: 'kind', key: 'phd.deliverables.error.kind' },
+  invalid_title: { field: 'title', key: 'phd.deliverables.error.title' },
+  invalid_venue: { field: 'venue', key: 'phd.deliverables.error.venue' },
+  invalid_year: { field: 'year', key: 'phd.deliverables.error.year' },
+  invalid_status: { field: 'status', key: 'phd.deliverables.error.status' },
+  invalid_doi_or_url: { field: 'doi_or_url', key: 'phd.deliverables.error.link' },
+  invalid_authors: { field: 'authors_text', key: 'phd.deliverables.error.authors' },
+  invalid_notes: { field: 'notes_md', key: 'phd.deliverables.error.notes' },
+}
+
+const DELIVERABLE_GENERAL_ERRORS: Partial<Record<string, MessageKey>> = {
+  not_author: 'phd.deliverables.error.notAuthor',
+  deliverable_limit: 'phd.deliverables.error.limit',
+  phd_archived: 'phd.error.archived',
+  org_archived: 'phd.error.orgArchived',
+  supervisor_inactive: 'phd.error.supervisorInactive',
+}
+
+export function phdDeliverableError(err: unknown): { field: PhdDeliverableField | null; key: MessageKey } {
+  if (isApiError(err)) {
+    const f = DELIVERABLE_FIELD_ERRORS[err.code]
+    if (f) return f
+  }
+  return { field: null, key: errorMessageKey(err, DELIVERABLE_GENERAL_ERRORS) }
 }
