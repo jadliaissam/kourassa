@@ -334,7 +334,8 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 		"chat_reports.reporter_id": cascade, "chat_reactions.account_id": cascade, "email_verifications.account_id": cascade, "identity_reviews.account_id": cascade,
 		"institutional_email_codes.account_id": cascade, "notification_prefs.account_id": cascade, "notifications.account_id": cascade,
 		"password_resets.account_id": cascade, "sessions.account_id": cascade, "student_profiles.account_id": cascade,
-		"ws_dedupe.account_id": cascade,
+		"ws_dedupe.account_id":             cascade,
+		"student_data_requests.student_id": cascade, // DR-T01s: the staff requests about her go with her (reason and note)
 		// Professors' and the admin's (feedback: professors only, M1-T24).
 		"feedback.account_id":               notStudent,
 		"absence_justifications.decided_by": notStudent, "ai_generations.owner_id": notStudent,
@@ -356,6 +357,7 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 		"participation_marks.created_by": notStudent, "password_resets.requested_by": notStudent,
 		"professor_ai_keys.owner_id": notStudent, "phd_cosupervisors.professor_id": notStudent, "phd_records.supervisor_id": notStudent, "phd_stages.created_by": notStudent, "phd_yearly_reports.reviewed_by": notStudent, "project_meetings.created_by": notStudent, "project_milestones.created_by": notStudent, "project_report_feedback.author_id": notStudent, "projects.supervisor_id": notStudent, "questions.owner_id": notStudent, "roster_imports.created_by": notStudent, "roster_invites.sent_by": notStudent, "student_reminders.sent_by": notStudent,
 		"rubrics.owner_id": notStudent, "sessions.impersonator_id": notStudent,
+		"student_data_requests.requested_by": notStudent, "student_data_requests.decided_by": notStudent, // DR-T01s: the professor, the admin
 		"audit_log.actor_id": history, "audit_log.target_id": history,
 		"ai_generations.item_ids": notAccount, "ai_generations.example_ids": notAccount, "grade_publications.assessment_ids": notAccount, "roster_entries.group_ids": notAccount,
 	}

@@ -88,6 +88,7 @@ func (s *Service) loginStudent(ctx context.Context, email, password string, org 
 		return Session{}, Actor{}, ErrInvalidCredentials
 	}
 	var match []dbq.StudentLoginsRow
+	var frozen *dbq.StudentLoginsRow
 	checked := 0
 	for _, r := range rows {
 		if org != uuid.Nil && r.OrgID != org {
@@ -107,6 +108,10 @@ func (s *Service) loginStudent(ctx context.Context, email, password string, org 
 		// A student who asked for deletion (M1-T23b) signs in to cancel it.
 		if ok && (r.Status == "active" || r.Status == "pending_deletion") {
 			match = append(match, r)
+		} else if ok && r.Status == "deletion_scheduled" && frozen == nil {
+			// A deletion the staff scheduled (DR-T01s): no sign-in during it,
+			// and signing in never cancels it; it fails like a wrong password.
+			frozen = &r
 		}
 	}
 	if checked == 0 {
@@ -118,7 +123,11 @@ func (s *Service) loginStudent(ctx context.Context, email, password string, org 
 	}
 	switch len(match) {
 	case 0:
-		if !fallback {
+		switch {
+		case fallback:
+		case frozen != nil:
+			s.auditLoginFailure(ctx, &dbq.Account{ID: frozen.ID}, "deletion_scheduled")
+		default:
 			s.auditLoginFailure(ctx, &dbq.Account{ID: rows[0].ID}, "bad_password")
 		}
 		return Session{}, Actor{}, ErrInvalidCredentials

@@ -242,6 +242,7 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		"email_verifications.account_id": goesWithAccount, "password_resets.account_id": goesWithAccount,
 		"notification_prefs.account_id": goesWithAccount, "calendar_feeds.account_id": goesWithAccount,
 		"ws_dedupe.account_id": goesWithAccount, "impersonations.account_id": goesWithAccount,
+		"student_data_requests.student_id": goesWithAccount, // DR-T01s: a request about a duplicate never moves onto the kept account
 		// Professors' and the admin's.
 		"absence_justifications.decided_by": notStudent, "ai_generations.owner_id": notStudent,
 		"ai_question_drafts.owner_id": notStudent, "ai_requests.owner_id": notStudent, "ai_suggestions.owner_id": notStudent,
@@ -262,6 +263,7 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		"participation_marks.created_by": notStudent, "password_resets.requested_by": notStudent,
 		"professor_ai_keys.owner_id": notStudent, "phd_cosupervisors.professor_id": notStudent, "phd_records.supervisor_id": notStudent, "phd_stages.created_by": notStudent, "phd_yearly_reports.reviewed_by": notStudent, "project_meetings.created_by": notStudent, "project_milestones.created_by": notStudent, "project_report_feedback.author_id": notStudent, "projects.supervisor_id": notStudent, "questions.owner_id": notStudent, "roster_imports.created_by": notStudent, "roster_invites.sent_by": notStudent, "student_reminders.sent_by": notStudent,
 		"rubrics.owner_id": notStudent, "sessions.impersonator_id": notStudent,
+		"student_data_requests.requested_by": notStudent, "student_data_requests.decided_by": notStudent, // DR-T01s: the professor, the admin
 		// History.
 		"audit_log.actor_id": history, "audit_log.target_id": history,
 		// uuid[] columns: none holds an account.

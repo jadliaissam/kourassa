@@ -137,13 +137,15 @@ func (s *Service) HandleForgot(w http.ResponseWriter, r *http.Request) error {
 const DeletionGrace = 7 * 24 * time.Hour
 
 // resettable reports whether acct may reset its password: active, or a
-// student frozen for deletion within DeletionGrace (the reset cancels it).
+// student frozen for her own deletion within DeletionGrace (the reset
+// cancels it). A deletion the staff scheduled (DR-T01s) is never cancelled
+// by a reset: no link, and an earlier one no longer works.
 func resettable(acct dbq.Account, now time.Time) bool {
 	switch acct.Status {
 	case "active":
 		return true
 	case "pending_deletion":
-		return acct.Kind == db.RoleStudent && acct.DeletionRequestedAt != nil && now.Sub(*acct.DeletionRequestedAt) < DeletionGrace
+		return acct.Kind == db.RoleStudent && acct.DeletionSource == nil && acct.DeletionRequestedAt != nil && now.Sub(*acct.DeletionRequestedAt) < DeletionGrace
 	}
 	return false
 }

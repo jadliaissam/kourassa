@@ -1,0 +1,11 @@
+{{define "title"}}{{if .Data.date}}Demande de suppression retirée{{else}}Suppression annulée{{end}}{{end}}
+{{define "content" -}}
+<p style="margin:0 0 16px;">Bonjour,</p>
+{{if .Data.date}}<p style="margin:0 0 16px;">Votre établissement (<bdi>{{.Data.org}}</bdi>) a retiré sa demande de suppression de votre compte Kourassa. La suppression que vous avez vous-même demandée reste prévue le <strong>{{.Data.date}}</strong> : connectez-vous avant cette date (ou réinitialisez votre mot de passe) pour l'annuler.</p>
+{{else}}<p style="margin:0 0 16px;">Votre établissement (<bdi>{{.Data.org}}</bdi>) a annulé la suppression de votre compte Kourassa. Votre compte est de nouveau actif : connectez-vous avec votre mot de passe habituel.</p>
+{{end}}<p style="margin:0 0 24px;">Pour toute question, contactez votre établissement (<bdi>{{.Data.org}}</bdi>).</p>
+<p style="margin:0;"><a href="{{.Data.url}}" style="color:#5b4ee6;">Se connecter</a></p>
+{{- end}}
+{{define "footer" -}}
+Vous recevez ce message parce que la suppression de ce compte a été annulée par votre établissement.
+{{- end}}
