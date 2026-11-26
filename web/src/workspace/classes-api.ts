@@ -5,6 +5,7 @@ import type { Year } from '../admin/years-api'
 import { api, isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import type { MessageKey } from '../i18n/messages'
+import { refreshOverview } from './overview-refresh'
 
 export interface ClassSettings {
   title: string
@@ -17,6 +18,10 @@ export interface ClassSettings {
   default_late_after_minutes: number
   qr_step_seconds: number
   grade_release: 'manual' | 'auto'
+  /** The teaching minutes allocated per type to the whole class (H-T02s), 0 to 60000; null: none. */
+  allocated_cours_minutes?: number | null
+  allocated_td_minutes?: number | null
+  allocated_tp_minutes?: number | null
 }
 
 /** The student categories a class's email switches cover, in display order (M7-T01d4). */
@@ -79,6 +84,9 @@ export const settingsOf = (c: ClassSettings): ClassSettings => ({
   default_late_after_minutes: c.default_late_after_minutes,
   qr_step_seconds: c.qr_step_seconds,
   grade_release: c.grade_release,
+  allocated_cours_minutes: c.allocated_cours_minutes ?? null,
+  allocated_td_minutes: c.allocated_td_minutes ?? null,
+  allocated_tp_minutes: c.allocated_tp_minutes ?? null,
 })
 
 // Under the org: switching org drops these (switchOrg keeps only 'me' queries).
@@ -119,8 +127,12 @@ async function saved(qc: QueryClient, c: SchoolClass): Promise<SchoolClass> {
 export const createClass = async (qc: QueryClient, input: ClassSettings) =>
   saved(qc, (await api.post<{ class: SchoolClass }>('/app/classes', input)).class)
 
-export const updateClass = async (qc: QueryClient, id: string, input: ClassSettings) =>
-  saved(qc, (await api.put<{ class: SchoolClass }>(`/app/classes/${encodeURIComponent(id)}`, input)).class)
+export const updateClass = async (qc: QueryClient, id: string, input: ClassSettings) => {
+  const c = (await api.put<{ class: SchoolClass }>(`/app/classes/${encodeURIComponent(id)}`, input)).class
+  // The overview's hours are counted against the allocation (H-T04).
+  refreshOverview(qc, id)
+  return saved(qc, c)
+}
 
 /**
  * The link a student opens to join the class, with the code built in: the
@@ -172,6 +184,9 @@ const FIELD_ERRORS: Record<string, { key: MessageKey; field: keyof ClassSettings
   invalid_session_minutes: { key: 'class.error.sessionMinutes', field: 'default_session_minutes' },
   invalid_late_after_minutes: { key: 'class.error.lateAfter', field: 'default_late_after_minutes' },
   invalid_qr_step_seconds: { key: 'class.error.qrStep', field: 'qr_step_seconds' },
+  invalid_allocated_cours_minutes: { key: 'class.error.hours', field: 'allocated_cours_minutes' },
+  invalid_allocated_td_minutes: { key: 'class.error.hours', field: 'allocated_td_minutes' },
+  invalid_allocated_tp_minutes: { key: 'class.error.hours', field: 'allocated_tp_minutes' },
 }
 
 /** The message for a failed save, with the field it belongs to (null: the whole form). */

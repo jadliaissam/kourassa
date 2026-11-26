@@ -13,6 +13,7 @@ export function overviewFixture(over: Partial<Omit<ClassOverview, 'counts' | 'jo
     kpis: { attendance: { rate: null, sessions: 0 }, to_grade: { count: 0, assessment: null }, last_quiz: null },
     attendance: { sessions: [], late_last: 0, under_rate: 0, threshold: 70 },
     todo: [],
+    hours: [{ type: 'cours', allocated_minutes: null, done_minutes: 0, remaining_minutes: null, over_minutes: null, sessions: 0, to_verify: 0, to_verify_minutes: 0, cancelled: 0 }],
     join: { code: 'ABCD2345', enabled: true, auto_approve: false, created_at: '2026-09-02T08:00:00Z', uses: 0, ...join },
     ...rest,
   }

@@ -35,9 +35,11 @@ import {
   type SchoolClass,
 } from '../workspace/classes-api'
 import { coursesQuery } from '../workspace/courses-api'
+import { useHoursInputs } from '../workspace/use-hours-inputs'
 import { AttendanceTab, StartSessionButton } from './ClassAttendance'
 import { ClassAbsenceLimit, ClassEmailSettings } from './ClassEmailSettings'
 import { ClassAiSettings } from './ClassAiSettings'
+import { HoursFields } from './ClassHoursFields'
 import { ClassEngagement } from './ClassEngagement'
 import { ClassRisk } from './ClassRisk'
 import { StudentsTab } from './ClassStudents'
@@ -248,16 +250,18 @@ function CreateClassModal({ orgId, open, onClose }: { orgId: string; open: boole
     },
   })
   const err = classError(create.error)
+  const hours = useHoursInputs(setDraft)
 
   function close() {
     setDraft(blank())
+    hours.reset()
     create.reset()
     onClose()
   }
 
-  const submit = (e: FormEvent) => {
+  const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    if (!create.isPending) create.mutate()
+    if (hours.submit(e.currentTarget) && !create.isPending) create.mutate()
   }
 
   return (
@@ -280,6 +284,7 @@ function CreateClassModal({ orgId, open, onClose }: { orgId: string; open: boole
     >
       <form id="class-create-form" data-testid="class-create-form" onSubmit={submit} className="flex flex-col gap-4">
         <LinkFields testId="class-new" value={draft} onChange={setDraft} error={err} />
+        <HoursFields testId="class-new" value={draft} hours={hours} serverError={err} />
         <p data-testid="class-create-hint" className="text-sm text-fg-muted">
           {t('class.createHint')}
         </p>
@@ -509,13 +514,16 @@ function SettingsForm({ cls }: { cls: SchoolClass }) {
   const toast = useToast()
   const saved = settingsOf(cls)
   const [draft, setDraft] = useState(saved)
-  const dirty = JSON.stringify(draft) !== JSON.stringify(saved)
+  const hours = useHoursInputs(setDraft)
+  // Text that is not an allocation counts as a change, so that saving says why.
+  const dirty = JSON.stringify(draft) !== JSON.stringify(saved) || hours.invalid
   // Owner rule: after an edit, the item's detail page (this one).
   const save = useMutation({
     mutationFn: () => updateClass(queryClient, cls.id, draft),
     onSuccess: (c) => {
       setDraft(settingsOf(c))
       setNumText({})
+      hours.reset()
       toast.push({ kind: 'success', message: t('class.saved') })
     },
   })
@@ -545,13 +553,14 @@ function SettingsForm({ cls }: { cls: SchoolClass }) {
     />
   )
 
-  const submit = (e: FormEvent) => {
+  const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const bad = (Object.keys(NUM_FIELDS) as NumField[]).find((f) => {
       const text = numText[f]
       return text !== undefined && (!/^\d+$/.test(text) || Number(text) < NUM_FIELDS[f].min || Number(text) > NUM_FIELDS[f].max)
     })
     if (bad) return setNumError(bad)
+    if (!hours.submit(e.currentTarget)) return
     if (dirty && !save.isPending && cls.archived_at === null) save.mutate()
   }
 
@@ -590,6 +599,7 @@ function SettingsForm({ cls }: { cls: SchoolClass }) {
           onChange={(e) => setDraft({ ...draft, projector_show_names: e.target.checked })}
         />
       </fieldset>
+      <HoursFields testId="class" value={draft} hours={hours} serverError={err} disabled={cls.archived_at !== null} />
       <Select
         testId="class-grade-release"
         label={t('class.field.grade_release')}
@@ -610,6 +620,7 @@ function SettingsForm({ cls }: { cls: SchoolClass }) {
             setDraft(saved)
             setNumText({})
             setNumError(null)
+            hours.reset()
           }}
         >
           {t('common.cancel')}

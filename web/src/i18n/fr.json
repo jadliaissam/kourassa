@@ -783,6 +783,12 @@
   "class.error.semester": "Choisissez un semestre de cet établissement.",
   "class.error.sessionMinutes": "Entre 10 et 480 minutes.",
   "class.error.title": "Un nom de 1 à 200 caractères est requis.",
+  "class.error.hours": "De 0 à 1000 heures, en minutes entières (par exemple 1,5).",
+  "class.field.allocated_cours_minutes": "Cours (heures)",
+  "class.field.allocated_td_minutes": "TD (heures)",
+  "class.field.allocated_tp_minutes": "TP (heures)",
+  "class.hours.title": "Heures prévues (facultatif)",
+  "class.hours.hint": "Un total par type pour toute la classe, tous groupes réunis. Laissez vide si rien n’est fixé.",
   "class.field.course": "Cours",
   "class.field.coursePick": "Choisir un cours",
   "class.field.default_late_after_minutes": "Retard après (minutes)",
@@ -2448,6 +2454,28 @@
   "overview.kpi.quiz": "Moyenne dernier quiz",
   "overview.kpi.quizNote": "{title} · {submitted} / {enrolled} rendus",
   "overview.kpi.quizNone": "Aucun quiz clos",
+  "overview.hours.title": "Heures d’enseignement",
+  "overview.hours.allocated": "Prévu",
+  "overview.hours.done": "Réalisé",
+  "overview.hours.remaining": "Restant",
+  "overview.hours.over": "Dépassement",
+  "overview.hours.overBadge": "Dépassement de {time}",
+  "overview.hours.none": "Aucune heure prévue",
+  "overview.hours.bar": "Heures réalisées : {type}",
+  "overview.hours.barText": "{done} sur {allocated}",
+  "overview.hours.barOver": "{done} sur {allocated}, dépassement",
+  "overview.hours.sessions": {
+    "one": "{count} séance comptée",
+    "other": "{count} séances comptées"
+  },
+  "overview.hours.toVerify": {
+    "one": "{count} séance à confirmer ({time})",
+    "other": "{count} séances à confirmer ({time})"
+  },
+  "overview.hours.cancelled": {
+    "one": "{count} séance annulée",
+    "other": "{count} séances annulées"
+  },
   "overview.attendance.title": "Présence par séance",
   "overview.attendance.details": "Détails",
   "overview.attendance.chart": "Présence par séance, en pourcentage",
