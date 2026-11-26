@@ -100,6 +100,8 @@ type Export struct {
 	Projects        []Project        `json:"projects"`
 	ProjectMeetings []ProjectMeeting `json:"project_meetings"`
 	ProjectReports  []ProjectReport  `json:"project_reports"`
+	// Project milestones (PX-T01s): the plan of her linked projects.
+	ProjectMilestones []ProjectMilestone `json:"project_milestones"`
 	// PhD supervision (M13-T06a): her records, their stages, yearly reports,
 	// publications and conferences, and the comments she wrote.
 	PhdRecords       []PhdRecord       `json:"phd_records"`
@@ -359,9 +361,12 @@ type AbsenceAlert struct {
 // title, the channel's kind (class or dm), when sent, the body and the
 // attached file's name. A deleted message keeps its row with the body and
 // file cleared, when and by whom as a kind (author or professor). Never
-// another person's message, name or id.
+// another person's message, name or id. A project channel's message
+// (PX-T01s, channel "project") names its project, its class empty; a class
+// or DM message has an empty project.
 type ChatMessage struct {
 	Class     string     `json:"class"`
+	Project   string     `json:"project"`
 	Channel   string     `json:"channel"`
 	SentAt    time.Time  `json:"sent_at"`
 	Body      string     `json:"body"`
@@ -373,8 +378,11 @@ type ChatMessage struct {
 // ChatReaction is an emoji the student reacted to a message with (UX3-T01s):
 // the class's title, the channel's kind (class or dm), the emoji, when. Never
 // the message, its author or an id (the message is another person's).
+// Project is the project's title for a project channel (PX-T01s; none
+// today: project messages take no reaction).
 type ChatReaction struct {
 	Class   string    `json:"class"`
+	Project string    `json:"project"`
 	Channel string    `json:"channel"`
 	Emoji   string    `json:"emoji"`
 	At      time.Time `json:"at"`
@@ -433,6 +441,18 @@ type ProjectReport struct {
 	Files         string    `json:"files"`
 	Feedback      string    `json:"feedback"`
 	CreatedAt     time.Time `json:"created_at"`
+}
+
+// ProjectMilestone is a milestone of a project the student is linked to
+// (PX-T01s), as PhdStage for a thesis: never who created it.
+type ProjectMilestone struct {
+	Project     string     `json:"project"`
+	Position    int32      `json:"position"` // 1-based, as in the CSV
+	Title       string     `json:"title"`
+	Description string     `json:"description"`
+	Status      string     `json:"status"`
+	DueAt       *time.Time `json:"due_at"`
+	CompletedAt *time.Time `json:"completed_at"`
 }
 
 // PhdRecord is a PhD record the student is linked to (M13-T06a): the
@@ -542,7 +562,8 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 			"notifications": len(out.Notifications), "notification_prefs": len(out.NotificationPrefs), "absence_alerts": len(out.AbsenceAlerts),
 			"chat_messages": len(out.ChatMessages), "chat_reactions": len(out.ChatReactions), "item_progress": len(out.ItemProgress), "badges": len(out.Badges),
 			"projects": len(out.Projects), "project_meetings": len(out.ProjectMeetings), "project_reports": len(out.ProjectReports),
-			"phd_records": len(out.PhdRecords), "phd_stages": len(out.PhdStages), "phd_yearly_reports": len(out.PhdYearlyReports),
+			"project_milestones": len(out.ProjectMilestones),
+			"phd_records":        len(out.PhdRecords), "phd_stages": len(out.PhdStages), "phd_yearly_reports": len(out.PhdYearlyReports),
 			"phd_deliverables": len(out.PhdDeliverables), "phd_comments": len(out.PhdComments), "truncated": len(out.Truncated) > 0,
 		})
 	})
@@ -838,7 +859,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 	}
 	out.ChatMessages = make([]ChatMessage, 0, len(cms))
 	for _, x := range cms {
-		out.ChatMessages = append(out.ChatMessages, ChatMessage{x.ClassTitle, x.ChannelKind, x.CreatedAt, x.Body, x.FileName, x.DeletedAt, x.DeletedBy})
+		out.ChatMessages = append(out.ChatMessages, ChatMessage{x.ClassTitle, x.ProjectTitle, x.ChannelKind, x.CreatedAt, x.Body, x.FileName, x.DeletedAt, x.DeletedBy})
 	}
 
 	// Chat reactions (UX3-T01s): hers only; never the message.
@@ -851,7 +872,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 	}
 	out.ChatReactions = make([]ChatReaction, 0, len(crs))
 	for _, x := range crs {
-		out.ChatReactions = append(out.ChatReactions, ChatReaction{x.ClassTitle, x.ChannelKind, x.Emoji, x.CreatedAt})
+		out.ChatReactions = append(out.ChatReactions, ChatReaction{x.ClassTitle, x.ProjectTitle, x.ChannelKind, x.Emoji, x.CreatedAt})
 	}
 
 	// Item progress (M10-T08a): the items she marked done, through a
@@ -916,6 +937,19 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 	out.ProjectReports = make([]ProjectReport, 0, len(prps))
 	for _, x := range prps {
 		out.ProjectReports = append(out.ProjectReports, ProjectReport{x.ProjectTitle, x.Rev, x.SubmittedByMe, x.NoteMd, x.Files, x.Feedback, x.CreatedAt})
+	}
+
+	// Project milestones (PX-T01s): the plan of her linked projects.
+	pmls, err := q.ExportProjectMilestones(ctx, dbq.ExportProjectMilestonesParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	if err != nil {
+		return out, err
+	}
+	if cut("project_milestones", len(pmls)) {
+		pmls = pmls[:rowLimit]
+	}
+	out.ProjectMilestones = make([]ProjectMilestone, 0, len(pmls))
+	for _, x := range pmls {
+		out.ProjectMilestones = append(out.ProjectMilestones, ProjectMilestone{x.ProjectTitle, x.Position + 1, x.Title, x.DescriptionMd, x.Status, x.DueAt, x.CompletedAt})
 	}
 
 	// PhD supervision (M13-T06a): her records (student_id) and what hangs
@@ -1036,14 +1070,15 @@ commentaires de l’enseignant, les prolongations ; vos notifications
 (classe, type, élément, dates d’envoi et de lecture ; gardées 90 jours),
 vos choix d’e-mails par catégorie (une catégorie absente est désactivée,
 le choix par défaut), les alertes d’absences atteintes et vos messages de
-discussion (les vôtres seulement : classe, canal « class » ou message privé
-« dm », date, texte, nom du fichier joint ; un message supprimé y figure
+discussion (les vôtres seulement : classe ou projet, canal « class »,
+message privé « dm » ou discussion de projet « project », date, texte, nom du fichier joint ; un message supprimé y figure
 sans son texte ni son fichier, avec la date et l’auteur de la suppression,
-« author » vous-même ou « professor » l’enseignant), les émojis dont vous avez réagi à des messages (classe, canal, émoji, date ; jamais le message) et les éléments de
+« author » vous-même ou « professor » l’enseignant), les émojis dont vous avez réagi à des messages (classe ou projet, canal, émoji, date ; jamais le message) et les éléments de
 cours que vous avez marqués comme terminés (classe, élément, date), vos
 badges (classe, badge, date) et, par classe, votre choix de figurer au
 classement (leaderboard_optin) ; projets et stages : projets auxquels vous
-êtes rattaché, réunions (ordre du jour et compte rendu), versions de
+êtes rattaché, jalons (titre, description, état, échéance, date de fin),
+réunions (ordre du jour et compte rendu), versions de
 rapports (fichiers et retours de l’encadrant) ; doctorat : vos dossiers de
 thèse (encadrant et co-encadrants nommés), étapes, rapports annuels
 d’avancement (noms des fichiers, pas leur contenu, et avis de l’encadrant),
@@ -1058,7 +1093,7 @@ ou de code y figurent une fois les notes du quiz publiées et le quiz fermé
 pour tous. Le détail de la grille (critères, niveaux, commentaires) n’y est
 que si l’enseignant le montre (« Montrer la grille »).
 
-data.json: بياناتك في هذه المؤسسة: الحساب والملف الشخصي (بما فيه وجود اشتراكك في التقويم، دون عنوانه)، الأقسام، الحضور، المبررات؛ الاختبارات: المحاولات وإجاباتك (بما فيها الإجابات المحررة والشيفرة) والنتائج؛ النقط المنشورة؛ الأعمال التطبيقية: إجاباتك بنسخها وملاحظات الأستاذ وإعادات الفتح؛ الفروض: ما سلمته بنسخه وملفاته (الاسم والنوع والحجم والتاريخ، دون المحتوى: حمّلها من التطبيق) وتعليقات الأستاذ والتمديدات؛ إشعاراتك (القسم والنوع والعنصر وتاريخا الإرسال والقراءة؛ تُحفظ 90 يومًا)، واختياراتك للبريد الإلكتروني حسب الفئة (الفئة غير المذكورة معطلة، وهو الاختيار الافتراضي)، وتنبيهات الغياب التي بلغتها، ورسائلك في المحادثة (رسائلك أنت فقط: القسم، والقناة «class» أو الرسالة الخاصة «dm»، والتاريخ، والنص، واسم الملف المرفق؛ الرسالة المحذوفة تظهر دون نصها ولا ملفها، مع تاريخ الحذف ومن حذفها: «author» أنت أو «professor» الأستاذ)، والرموز التعبيرية التي تفاعلت بها مع الرسائل (القسم والقناة والرمز والتاريخ؛ دون الرسالة)، وعناصر الدروس التي أشرت إلى إتمامها (القسم والعنصر والتاريخ)، وشاراتك (القسم والشارة والتاريخ)، واختيارك الظهور في الترتيب لكل قسم (leaderboard_optin)؛ المشاريع والتداريب: المشاريع المرتبط بها، والاجتماعات (جدول الأعمال والمحضر)، ونسخ التقارير (الملفات وملاحظات المشرف)؛ الدكتوراه: ملفات أطروحتك (مع اسم المشرف والمشرفين المشاركين)، والمراحل، والتقارير السنوية للتقدم (أسماء الملفات دون محتواها، ورأي المشرف)، والمنشورات والمؤتمرات، والتعليقات التي كتبتها. النقاط لا تُخزَّن: تُحسب من الحضور والاختبارات والتسليمات المذكورة أعلاه. ملفات CSV تتضمن القوائم نفسها (UTF-8). التواريخ بتوقيت UTC.
+data.json: بياناتك في هذه المؤسسة: الحساب والملف الشخصي (بما فيه وجود اشتراكك في التقويم، دون عنوانه)، الأقسام، الحضور، المبررات؛ الاختبارات: المحاولات وإجاباتك (بما فيها الإجابات المحررة والشيفرة) والنتائج؛ النقط المنشورة؛ الأعمال التطبيقية: إجاباتك بنسخها وملاحظات الأستاذ وإعادات الفتح؛ الفروض: ما سلمته بنسخه وملفاته (الاسم والنوع والحجم والتاريخ، دون المحتوى: حمّلها من التطبيق) وتعليقات الأستاذ والتمديدات؛ إشعاراتك (القسم والنوع والعنصر وتاريخا الإرسال والقراءة؛ تُحفظ 90 يومًا)، واختياراتك للبريد الإلكتروني حسب الفئة (الفئة غير المذكورة معطلة، وهو الاختيار الافتراضي)، وتنبيهات الغياب التي بلغتها، ورسائلك في المحادثة (رسائلك أنت فقط: القسم أو المشروع، والقناة «class» أو الرسالة الخاصة «dm» أو محادثة المشروع «project»، والتاريخ، والنص، واسم الملف المرفق؛ الرسالة المحذوفة تظهر دون نصها ولا ملفها، مع تاريخ الحذف ومن حذفها: «author» أنت أو «professor» الأستاذ)، والرموز التعبيرية التي تفاعلت بها مع الرسائل (القسم أو المشروع والقناة والرمز والتاريخ؛ دون الرسالة)، وعناصر الدروس التي أشرت إلى إتمامها (القسم والعنصر والتاريخ)، وشاراتك (القسم والشارة والتاريخ)، واختيارك الظهور في الترتيب لكل قسم (leaderboard_optin)؛ المشاريع والتداريب: المشاريع المرتبط بها، والمراحل الرئيسية (العنوان والوصف والحالة والأجل وتاريخ الإنجاز)، والاجتماعات (جدول الأعمال والمحضر)، ونسخ التقارير (الملفات وملاحظات المشرف)؛ الدكتوراه: ملفات أطروحتك (مع اسم المشرف والمشرفين المشاركين)، والمراحل، والتقارير السنوية للتقدم (أسماء الملفات دون محتواها، ورأي المشرف)، والمنشورات والمؤتمرات، والتعليقات التي كتبتها. النقاط لا تُخزَّن: تُحسب من الحضور والاختبارات والتسليمات المذكورة أعلاه. ملفات CSV تتضمن القوائم نفسها (UTF-8). التواريخ بتوقيت UTC.
 
 لا تظهر النقطة أو النتيجة أو تعليق الأستاذ على الفرض إلا بعد نشرها. تظهر نقطة الإجابة المحررة أو الشيفرة وتعليقها بعد نشر نقط الاختبار وإغلاقه للجميع. لا يظهر تفصيل شبكة التقييم (المعايير والمستويات والتعليقات) إلا إذا أظهره الأستاذ.
 `
@@ -1271,16 +1306,16 @@ func writeZip(w http.ResponseWriter, e Export) error {
 	}
 	rows = make([][]string, 0, len(e.ChatMessages))
 	for _, x := range e.ChatMessages {
-		rows = append(rows, []string{cell(x.Class), x.Channel, at(&x.SentAt), cell(x.Body), cell(x.File), at(x.DeletedAt), x.DeletedBy})
+		rows = append(rows, []string{cell(x.Class), cell(x.Project), x.Channel, at(&x.SentAt), cell(x.Body), cell(x.File), at(x.DeletedAt), x.DeletedBy})
 	}
-	if err := table("chat_messages.csv", []string{"class", "channel", "sent_at", "body", "file", "deleted_at", "deleted_by"}, rows); err != nil {
+	if err := table("chat_messages.csv", []string{"class", "project", "channel", "sent_at", "body", "file", "deleted_at", "deleted_by"}, rows); err != nil {
 		return err
 	}
 	rows = make([][]string, 0, len(e.ChatReactions))
 	for _, x := range e.ChatReactions {
-		rows = append(rows, []string{cell(x.Class), x.Channel, x.Emoji, at(&x.At)})
+		rows = append(rows, []string{cell(x.Class), cell(x.Project), x.Channel, x.Emoji, at(&x.At)})
 	}
-	if err := table("chat_reactions.csv", []string{"class", "channel", "emoji", "reacted_at"}, rows); err != nil {
+	if err := table("chat_reactions.csv", []string{"class", "project", "channel", "emoji", "reacted_at"}, rows); err != nil {
 		return err
 	}
 	rows = make([][]string, 0, len(e.ItemProgress))
@@ -1316,6 +1351,13 @@ func writeZip(w http.ResponseWriter, e Export) error {
 		rows = append(rows, []string{cell(x.Project), strconv.Itoa(int(x.Revision)), strconv.FormatBool(x.SubmittedByMe), cell(x.Note), cell(x.Files), cell(x.Feedback), at(&x.CreatedAt)})
 	}
 	if err := table("project_reports.csv", []string{"project", "revision", "submitted_by_me", "note", "files", "feedback", "created_at"}, rows); err != nil {
+		return err
+	}
+	rows = make([][]string, 0, len(e.ProjectMilestones))
+	for _, x := range e.ProjectMilestones {
+		rows = append(rows, []string{cell(x.Project), strconv.Itoa(int(x.Position)), cell(x.Title), cell(x.Description), x.Status, at(x.DueAt), at(x.CompletedAt)})
+	}
+	if err := table("project_milestones.csv", []string{"project", "position", "title", "description", "status", "due_at", "completed_at"}, rows); err != nil {
 		return err
 	}
 	rows = make([][]string, 0, len(e.PhdRecords))

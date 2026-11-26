@@ -77,6 +77,7 @@ Code: `backend/internal/projects/milestones.go`, migration `00140_project_milest
   - `created_by`: `uuid NOT NULL REFERENCES accounts (id)` (`NO ACTION`, professor account; `not_student` in student purge/merge coverage).
   - `kourassa_app`: `SELECT, INSERT, DELETE` and column `UPDATE (title, description_md, due_at, position, status, completed_at, updated_at)`.
 - Bounded to at most 100 milestones per project (`409 milestone_limit`).
+- **Data rights:** a linked student's export holds her projects' milestones (`project_milestones.csv`, PX-T01s; never `created_by`); no account column of hers, so purge and merge need no change. `data-rights.md` "Projects fixes (PX-T01s)".
 
 ### Access and notifications
 - **Professor routes** (`authz.Professor`): owner-only (`supervisor_id = a.AccountID`) in `a.ActiveOrgID`; colleague or other org gets `404`. Writes require an active org membership, active org (`409 org_archived`), and non-archived project (`409 project_archived`).
@@ -239,6 +240,7 @@ Code: `backend/internal/projects/chat.go`, `backend/internal/chat`, migration `0
   - One channel per project, created on project creation (and backfilled for existing projects, or lazily ensured on non-read-only access).
   - Deleting a project cascades to its `chat_channels` row, its `chat_messages` (releasing any attached files via `chat_messages_release_file_on_delete`), and its `chat_reads`.
   - Student purge (`app_purge_student`) and student merge (`app_merge_students`) already handle `chat_messages`, `chat_reads`, and `project_students` across all channel kinds.
+  - Student data export (PX-T01s): her own project messages are in `chat_messages.csv` (channel `project`, a `project` column with the project's title, the class empty), under the class chat's rules; this resolves the v2.0 known limit (the export used to inner-join `classes`). Detail and the survey of other class-only assumptions: `data-rights.md` "Projects fixes (PX-T01s)".
 
 ### Access, validation, and realtime
 - **Professor routes** (`authz.Professor`): owner-only (`supervisor_id = a.AccountID`) in `a.ActiveOrgID`; colleague, switched active org, or other org gets `404`.
