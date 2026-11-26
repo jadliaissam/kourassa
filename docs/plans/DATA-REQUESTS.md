@@ -30,6 +30,10 @@ features stay). Staff get the actions instead.
 - A reason is required (1 to 500 characters), seen by the admin, not by the
   student.
 - Impersonation can do none of this.
+- (delegated decision, 2026-11-26) A staff deletion that takes over the
+  student's own pending one keeps her date; if the admin then cancels, her own
+  deletion is pending again on that date, cancellable by her as before. Staff
+  never undo her request.
 
 ## Tasks
 - **DR-T01s** (server): requests table (migration), professor and admin routes,
