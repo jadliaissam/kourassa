@@ -183,7 +183,7 @@ export default function PdfPane(p: PdfPaneProps) {
           {p.loadingLabel}
         </p>
       )}
-      <div data-testid={`${p.testId}-sheet`} className="relative mx-auto bg-white shadow-md" style={size ? { width: size.w, height: size.h } : { display: 'none' }}>
+      <div data-testid={`${p.testId}-sheet`} className="relative mx-auto bg-paper shadow-md" style={size ? { width: size.w, height: size.h } : { display: 'none' }}>
         <canvas ref={canvas} data-testid={`${p.testId}-canvas`} role="img" aria-label={p.pageLabel} className="block size-full" />
         {/* Page fractions are physical (top-left origin): the layer stays left to right in any language. */}
         <div

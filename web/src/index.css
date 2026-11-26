@@ -643,6 +643,9 @@
   --category-tp: var(--color-teal-600);
   --category-exam: var(--color-zinc-900);
 
+  /* A rendered document page: white paper in both themes. */
+  --paper: var(--color-white);
+
   /* Projection mode: dark in both themes. */
   --projection-bg: var(--color-indigo-975);
   --projection-surface: var(--color-indigo-950);
@@ -768,6 +771,7 @@
   --category-tp: var(--color-teal-300);
   --category-exam: var(--color-zinc-50);
 
+  --paper: var(--color-white);
   --projection-bg: var(--color-indigo-975);
   --projection-surface: var(--color-indigo-950);
   --projection-fg: var(--color-white);
@@ -880,6 +884,7 @@
   --color-category-cc: var(--category-cc);
   --color-category-tp: var(--category-tp);
   --color-category-exam: var(--category-exam);
+  --color-paper: var(--paper);
   --color-projection-bg: var(--projection-bg);
   --color-projection-surface: var(--projection-surface);
   --color-projection-fg: var(--projection-fg);
