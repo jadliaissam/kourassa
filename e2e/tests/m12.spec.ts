@@ -67,7 +67,7 @@ test('M12 journey: project, milestones, meetings, reports, feedback, chat, data 
   await expect(prof.getByTestId('project-header-title')).toHaveText('PFE Vision M12')
   const listJson = (await (await prof.request.get('/app/projects')).json()) as { projects: { id: string; title: string }[] }
   const projectId = listJson.projects.find((p) => p.title === 'PFE Vision M12')!.id
-  await expect(prof.getByTestId(`project-student-unlink-${studentId}`)).toBeVisible()
+  await expect(prof.getByTestId(`project-header-student-${studentId}`)).toHaveText('Amina Benali')
 
   // Student sees the project in /home/projects.
   await student.goto('/home/projects')
@@ -76,6 +76,7 @@ test('M12 journey: project, milestones, meetings, reports, feedback, chat, data 
   await expect(student.getByTestId('student-project-supervisor-value')).toHaveText('E2E M12 Prof')
 
   // 2. Professor adds a milestone; student marks it done.
+  await prof.getByTestId('project-tabs-tab-plan').click()
   await prof.getByTestId('project-milestone-add-toggle').click()
   await prof.getByTestId('project-milestone-create-title').fill('Cahier des charges')
   await prof.getByTestId('project-milestone-create-due').fill('2026-12-15T14:00')
@@ -90,7 +91,8 @@ test('M12 journey: project, milestones, meetings, reports, feedback, chat, data 
   await student.getByTestId(`student-project-milestone-status-select-${milestoneId}`).selectOption('done')
   await expect(student.getByTestId(`student-project-milestone-status-select-${milestoneId}`)).toHaveValue('done')
 
-  // 3. Professor schedules a meeting, marks it held with minutes; student reads them.
+  // 3. Professor schedules a meeting, closes it with its minutes; student reads them.
+  await prof.getByTestId('project-tabs-tab-meetings').click()
   await prof.getByTestId('project-meeting-add-toggle').click()
   await prof.getByTestId('project-meeting-create-title').fill('Lancement PFE')
   await prof.getByTestId('project-meeting-create-scheduled').fill('2026-12-01T10:00')
@@ -101,10 +103,9 @@ test('M12 journey: project, milestones, meetings, reports, feedback, chat, data 
     meetings: { id: string }[]
   }
   const meetingId = meetingsJson.meetings[0]!.id
-  await prof.getByTestId(`project-meeting-edit-${meetingId}`).click()
-  await prof.getByTestId(`project-meeting-edit-state-${meetingId}`).selectOption('held')
-  await prof.getByTestId(`project-meeting-edit-minutes-${meetingId}`).fill('Périmètre validé.')
-  await prof.getByTestId(`project-meeting-edit-save-${meetingId}`).click()
+  await prof.getByTestId(`project-meeting-close-${meetingId}`).click()
+  await prof.getByTestId(`project-meeting-close-minutes-${meetingId}`).fill('Périmètre validé.')
+  await prof.getByTestId(`project-meeting-close-submit-${meetingId}`).click()
   await expect(prof.getByTestId(`project-meeting-state-${meetingId}`)).toHaveText('Tenue')
 
   await student.reload()
@@ -126,6 +127,7 @@ test('M12 journey: project, milestones, meetings, reports, feedback, chat, data 
   await expect(student.getByTestId(`student-project-report-note-${reportId}`)).toHaveText('Première version')
 
   await prof.reload()
+  await prof.getByTestId('project-tabs-tab-reports').click()
   await prof.getByTestId(`project-report-feedback-open-${reportId}`).click()
   await prof.getByTestId(`project-report-feedback-status-select-${reportId}`).selectOption('needs_revision')
   await prof.getByTestId(`project-report-feedback-comment-input-${reportId}`).fill('Détailler la section 2.')
@@ -140,6 +142,7 @@ test('M12 journey: project, milestones, meetings, reports, feedback, chat, data 
   await expect(student.getByTestId(`student-project-report-feedback-comment-${reportId}-${fbId}`)).toHaveText('Détailler la section 2.')
 
   // 5. Project chat: professor and student exchange messages.
+  await prof.getByTestId('project-tabs-tab-discussion').click()
   await prof.getByTestId('project-chat-input').fill('Bonjour Amina, bon démarrage !')
   await prof.getByTestId('project-chat-send').click()
   await expect(prof.getByTestId('project-chat-list')).toContainText('Bonjour Amina, bon démarrage !')

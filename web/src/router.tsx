@@ -17,7 +17,7 @@ import type { InviteFilter } from './admin/invites-api'
 import type { OrgStatus } from './admin/orgs-api'
 import type { ProfessorFilter } from './admin/professors-api'
 import type { QuestionKind } from './workspace/questions-api'
-import { PROJECT_KINDS, PROJECT_STATES, type ProjectKind, type ProjectState } from './workspace/projects-api'
+import { PROJECT_KINDS, PROJECT_STATES, PROJECT_TABS, type ProjectKind, type ProjectState, type ProjectTab } from './workspace/projects-api'
 import { PHD_STATES, type PhdState } from './workspace/phd-api'
 import { parseMonth } from './app/calendar-api'
 import { RootLayout } from './app/ImpersonationBanner'
@@ -666,7 +666,11 @@ const workspaceProjectsListRoute = createRoute({
 const workspaceProjectRoute = createRoute({
   getParentRoute: () => workspaceProjectsRoute,
   path: '$projectId',
-  component: lazyRouteComponent(() => import('./pages/ProjectsPages'), 'ProjectPage'),
+  // PX-T03: the page's tab, kept in the URL (the overview has none).
+  validateSearch: (search: Record<string, unknown>): { tab?: ProjectTab } => ({
+    tab: PROJECT_TABS.includes(search.tab as ProjectTab) && search.tab !== 'overview' ? (search.tab as ProjectTab) : undefined,
+  }),
+  component: lazyRouteComponent(() => import('./workspace/projects/ProjectPage'), 'ProjectPage'),
 })
 
 // PhD supervision (M13-T01b): the list and one PhD record's workspace.

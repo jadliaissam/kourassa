@@ -13,6 +13,10 @@ export type ProjectKind = (typeof PROJECT_KINDS)[number]
 export const PROJECT_STATES = ['active', 'completed', 'archived'] as const
 export type ProjectState = (typeof PROJECT_STATES)[number]
 
+/** The tabs of a project's page, kept in the URL. */
+export const PROJECT_TABS = ['overview', 'plan', 'meetings', 'reports', 'discussion', 'details'] as const
+export type ProjectTab = (typeof PROJECT_TABS)[number]
+
 export const MAX_PROJECT_STUDENTS = 6
 export const PROJECT_STUDENT_QUERY_MIN = 2
 export const MAX_PROJECT_MILESTONES = 100
