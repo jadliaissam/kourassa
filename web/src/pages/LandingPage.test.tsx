@@ -13,6 +13,9 @@ test('a visitor at / sees the landing page, each audience with its calls to acti
   expect(app.router.state.location.pathname).toBe('/')
   expect(screen.getByTestId('landing-professors-ask')).toBeInTheDocument()
   expect(screen.getByTestId('landing-students-join')).toHaveAttribute('href', '/join')
+  // Students are not offered their data export or deletion.
+  expect(screen.getByTestId('landing-students-feature-history')).toBeInTheDocument()
+  expect(screen.queryByTestId('landing-students-feature-data')).not.toBeInTheDocument()
   expect(screen.getByTestId('landing-login')).toHaveAttribute('href', '/login')
   expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
   expectEveryElementHasTestId(container)

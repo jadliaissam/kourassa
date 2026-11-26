@@ -11,6 +11,17 @@ vi.mock('../api/resize-image', () => ({
   resizeImage: vi.fn(async () => new File(['small'], 'photo.webp', { type: 'image/webp' })),
 }))
 
+// The data cards are hidden from students; their code is still tested with the switch on.
+const dataActions = vi.hoisted(() => ({ shown: false }))
+vi.mock('../app/student-data-actions', () => ({
+  get STUDENT_DATA_ACTIONS() {
+    return dataActions.shown
+  },
+}))
+afterEach(() => {
+  dataActions.shown = false
+})
+
 // The Me tab's profile (M1-T07a).
 
 const STUDENT: Account = { ...PROFESSOR, id: 's1', kind: 'student', email: 'amina@gmail.test', display_name: 'Amina Benali', active_org_id: 'org-a', email_verified: true }
@@ -83,9 +94,9 @@ test('name, phone and photo', async () => {
   // The profile sits above the devices, in the student shell.
   expect(screen.getByTestId('account-devices')).toBeInTheDocument()
   expect(screen.getByTestId('account-shell-tabbar-item-me')).toHaveAttribute('aria-current', 'page')
-  // The data export (M1-T23a): a plain download of the zip.
-  expect(screen.getByTestId('profile-data-export')).toHaveAttribute('href', '/app/me/export')
-  expect(screen.getByTestId('profile-data-export')).toHaveAttribute('download')
+  // Students are not offered the data export nor the deletion.
+  expect(screen.queryByTestId('profile-data')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('profile-delete')).not.toBeInTheDocument()
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
 
@@ -154,7 +165,18 @@ test('the institutional email: a code, a wrong one, then verified; cancelling a 
   expect(await screen.findByTestId('profile-email-input')).toBeInTheDocument()
 })
 
+test('with the data actions on: the export is a plain download of the zip', async () => {
+  dataActions.shown = true
+  backend()
+  const { container } = renderApp('/account')
+  expect(await screen.findByTestId('profile-data-export')).toHaveAttribute('href', '/app/me/export')
+  expect(screen.getByTestId('profile-data-export')).toHaveAttribute('download')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+})
+
 test('deleting the account: the password, the email typed, then the login page says how to cancel', async () => {
+  dataActions.shown = true
   const { calls } = backend()
   const { app, container } = renderApp('/account')
   fireEvent.click(await screen.findByTestId('profile-delete-open'))

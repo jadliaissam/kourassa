@@ -9,6 +9,7 @@ import { FormError } from '../admin/period-ui'
 import { api } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import { Preferences } from '../app/Preferences'
+import { STUDENT_DATA_ACTIONS } from '../app/student-data-actions'
 import { useI18n } from '../i18n/i18n-context'
 import type { MessageKey } from '../i18n/messages'
 import { buttonClasses } from '../ui/button-styles'
@@ -30,7 +31,7 @@ const STUDENT_FEATURES: { id: string; icon: IconName }[] = [
   { id: 'join', icon: 'plus' },
   { id: 'checkin', icon: 'scan' },
   { id: 'history', icon: 'check' },
-  { id: 'data', icon: 'me' },
+  ...(STUDENT_DATA_ACTIONS ? [{ id: 'data', icon: 'me' } as const] : []),
 ]
 
 export function LandingPage() {
@@ -128,7 +129,7 @@ function Audience({ id, features, actions }: { id: 'professors' | 'students'; fe
           {t(k('lead'))}
         </p>
       </div>
-      <ul data-testid={`landing-${id}-features`} className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <ul data-testid={`landing-${id}-features`} className={`grid gap-4 ${features.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2 xl:grid-cols-4'}`}>
         {features.map((f) => (
           <li
             key={f.id}

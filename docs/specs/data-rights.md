@@ -2,6 +2,8 @@
 
 Code: `backend/internal/datarights` (`export.go`), queries `internal/db/queries/datarights.sql`; web `web/src/pages/StudentProfile.tsx` ("Mes données" card). M1-T23b (account deletion) and M3-T19a (quiz and grade data, below) extend it.
 
+**Hidden from students (owner, 2026-11-26):** the web app does not offer students the export or the deletion: the "Mes données" and "Supprimer mon compte" cards and the landing page's data tile show only when `STUDENT_DATA_ACTIONS` (`web/src/app/student-data-actions.ts`, now `false`) is `true`. Routes, API client and behaviour below are unchanged. A pending deletion has no screen of its own (the request ends every session): signing in or resetting the password still cancels it.
+
 ## Export (M1-T23a)
 - `GET /app/me/export` (Student): `200 application/zip`, `Content-Disposition: attachment; filename="kourassa-export-YYYY-MM-DD.zip"`, `Cache-Control: no-store`. Streamed at once: one student's data in one org is small and bounded, so there is no job, no stored file and no 24 h link (ROADMAP deviation, Round 102).
 - The archive: `README.txt` (fr, ar), `data.json` (everything below, `generated_at`, `truncated`), and `account.csv`, `classes.csv`, `attendance.csv`, `justifications.csv` (UTF-8 with a BOM; dates in UTC, RFC 3339).
