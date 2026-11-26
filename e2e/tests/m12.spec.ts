@@ -69,10 +69,11 @@ test('M12 journey: project, milestones, meetings, reports, feedback, chat, data 
   const projectId = listJson.projects.find((p) => p.title === 'PFE Vision M12')!.id
   await expect(prof.getByTestId(`project-header-student-${studentId}`)).toHaveText('Amina Benali')
 
-  // Student sees the project in /home/projects.
+  // Her only project opens in place of the list.
   await student.goto('/home/projects')
-  await expect(student.getByTestId(`student-projects-link-${projectId}`)).toBeVisible()
-  await student.getByTestId(`student-projects-link-${projectId}`).click()
+  await expect(student).toHaveURL(new RegExp(`/home/projects/${projectId}$`))
+  await expect(student.getByTestId('student-project-header-title')).toHaveText('PFE Vision M12')
+  await student.getByTestId('student-project-tabs-tab-details').click()
   await expect(student.getByTestId('student-project-supervisor-value')).toHaveText('E2E M12 Prof')
 
   // 2. Professor adds a milestone; student marks it done.
@@ -87,7 +88,7 @@ test('M12 journey: project, milestones, meetings, reports, feedback, chat, data 
   const milestoneId = milestonesJson.milestones[0]!.id
   await expect(prof.getByTestId(`project-milestone-title-${milestoneId}`)).toHaveText('Cahier des charges')
 
-  await student.reload()
+  await student.goto(`/home/projects/${projectId}?tab=plan`)
   await student.getByTestId(`student-project-milestone-status-select-${milestoneId}`).selectOption('done')
   await expect(student.getByTestId(`student-project-milestone-status-select-${milestoneId}`)).toHaveValue('done')
 
@@ -108,11 +109,13 @@ test('M12 journey: project, milestones, meetings, reports, feedback, chat, data 
   await prof.getByTestId(`project-meeting-close-submit-${meetingId}`).click()
   await expect(prof.getByTestId(`project-meeting-state-${meetingId}`)).toHaveText('Tenue')
 
-  await student.reload()
+  await student.goto(`/home/projects/${projectId}?tab=meetings`)
   await expect(student.getByTestId(`student-project-meeting-state-${meetingId}`)).toHaveText('Tenue')
   await expect(student.getByTestId(`student-project-meeting-minutes-${meetingId}`)).toHaveText('Périmètre validé.')
 
   // 4. Student uploads report v1; professor posts needs_revision feedback; student sees it.
+  await student.getByTestId('student-project-tabs-tab-reports').click()
+  await student.getByTestId('student-project-report-open').click()
   await student.getByTestId('student-project-report-file-input').setInputFiles({
     name: 'rapport-v1.pdf',
     mimeType: 'application/pdf',
@@ -120,6 +123,8 @@ test('M12 journey: project, milestones, meetings, reports, feedback, chat, data 
   })
   await student.getByTestId('student-project-report-note').fill('Première version')
   await student.getByTestId('student-project-report-submit').click()
+  // The form closes once the version is saved.
+  await expect(student.getByTestId('student-project-report-form')).toHaveCount(0)
   const reportsJson = (await (await student.request.get(`/app/me/projects/${projectId}/reports`)).json()) as {
     reports: { id: string }[]
   }
@@ -147,6 +152,7 @@ test('M12 journey: project, milestones, meetings, reports, feedback, chat, data 
   await prof.getByTestId('project-chat-send').click()
   await expect(prof.getByTestId('project-chat-list')).toContainText('Bonjour Amina, bon démarrage !')
 
+  await student.getByTestId('student-project-tabs-tab-discussion').click()
   await student.getByTestId('student-project-chat-input').fill('Merci professeur !')
   await student.getByTestId('student-project-chat-send').click()
   await expect(student.getByTestId('student-project-chat-list')).toContainText('Merci professeur !')

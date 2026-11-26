@@ -5,7 +5,7 @@ import { FakeXhr, installFakeXhr } from '../test/fakeXhr'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import type { ChatMessage } from '../app/chat-api'
-import type { MilestoneStatus, Project, ProjectMeeting, ProjectMilestone, ProjectReport } from '../workspace/projects-api'
+import type { MilestoneStatus, Project, ProjectMeeting, ProjectMilestone, ProjectReport, ReportFeedbackStatus } from '../workspace/projects-api'
 
 const STUDENT: Account = {
   ...PROFESSOR,
@@ -90,8 +90,10 @@ test('student projects list: shows linked projects, pagination, and navigates to
 
   fireEvent.click(screen.getByTestId('student-projects-link-p1'))
   expect(await screen.findByTestId('student-project-header-title')).toHaveTextContent('PFE Vision')
-  expect(screen.getByTestId('student-project-supervisor-value')).toHaveTextContent('Nadia Prof')
-  expect(screen.getByTestId('student-project-description')).toHaveTextContent('Détection d’objets par caméra.')
+  expect(screen.getByTestId('student-project-back')).toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('student-project-tabs-tab-details'))
+  expect(await screen.findByTestId('student-project-supervisor-value')).toHaveTextContent('Nadia Prof')
+  expect(await screen.findByTestId('student-project-description')).toHaveTextContent('Détection d’objets par caméra.')
   expect(screen.getByTestId('student-project-teammate-stu-2')).toHaveTextContent('Youssef Alami')
   expect(screen.queryByTestId('student-project-readonly-banner')).not.toBeInTheDocument()
   expectEveryElementHasTestId(container)
@@ -135,7 +137,7 @@ test('student meetings: upcoming soonest first, then past, with a lapsed one mar
         }),
     },
   })
-  const { container } = renderApp('/home/projects/p1')
+  const { container } = renderApp('/home/projects/p1?tab=meetings')
   const ids = (list: string) => Array.from(screen.getByTestId(list).children, (li) => li.getAttribute('data-testid'))
 
   expect(await screen.findByTestId('student-project-meetings-list-upcoming-title')).toHaveTextContent('À venir')
@@ -181,7 +183,7 @@ test('student project detail: shows read-only notice when read_only is true', as
     },
   })
 
-  const { container } = renderApp('/home/projects/p2')
+  const { container } = renderApp('/home/projects/p2?tab=plan')
   expect(await screen.findByTestId('student-project-readonly-banner')).toHaveTextContent('Ce projet est en lecture seule.')
   expect(await screen.findByTestId('student-project-milestone-title-m1')).toHaveTextContent('Rapport final')
   expect(screen.queryByTestId('student-project-milestone-status-select-m1')).not.toBeInTheDocument()
@@ -232,17 +234,19 @@ test('student project detail: lists milestones in order, formats due date, and t
     },
   })
 
-  const { container } = renderApp('/home/projects/p1')
+  const { container } = renderApp('/home/projects/p1?tab=plan')
   expect(await screen.findByTestId('student-project-milestone-title-m1')).toHaveTextContent('État de l’art')
-  expect(screen.getByTestId('student-project-milestone-description-m1')).toHaveTextContent('Synthèse biblio')
+  expect(screen.queryByTestId('student-project-milestone-description-m1')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('student-project-milestone-toggle-m1'))
+  expect(await screen.findByTestId('student-project-milestone-description-m1')).toHaveTextContent('Synthèse biblio')
   expect(screen.getByTestId('student-project-milestone-due-m1')).toBeInTheDocument()
   expect(screen.getByTestId('student-project-milestone-overdue-m1')).toHaveTextContent('En retard')
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
 
   fireEvent.change(screen.getByTestId('student-project-milestone-status-select-m1'), { target: { value: 'done' } })
-  expect(await screen.findByTestId('student-project-milestone-status-m1')).toHaveTextContent('Terminé')
-  expect(screen.queryByTestId('student-project-milestone-overdue-m1')).not.toBeInTheDocument()
+  await waitFor(() => expect(screen.queryByTestId('student-project-milestone-overdue-m1')).not.toBeInTheDocument())
+  expect(screen.getByTestId('student-project-milestone-status-select-m1')).toHaveValue('done')
 })
 
 test('student projects list: empty state when no linked projects', async () => {
@@ -305,7 +309,7 @@ test('student project detail: lists meetings with date/time, location, state, ag
     },
   })
 
-  const { container } = renderApp('/home/projects/p1')
+  const { container } = renderApp('/home/projects/p1?tab=meetings')
   expect(await screen.findByTestId('student-project-meeting-title-mt1')).toHaveTextContent('Lancement PFE')
   expect(screen.getByTestId('student-project-meeting-state-mt1')).toHaveTextContent('Tenue')
   expect(screen.getByTestId('student-project-meeting-scheduled-mt1')).toBeInTheDocument()
@@ -364,8 +368,11 @@ test('student project detail: upload project_report files, submit version, and v
     },
   })
 
-  const { container } = renderApp('/home/projects/p1')
+  const { container } = renderApp('/home/projects/p1?tab=reports')
   expect(await screen.findByTestId('student-project-reports-empty')).toBeInTheDocument()
+  expect(screen.queryByTestId('student-project-report-form')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('student-project-report-open'))
+  expect(screen.getByTestId('student-project-report-file-input')).toHaveAttribute('multiple')
   expect(screen.getByTestId('student-project-report-submit')).toBeDisabled()
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
@@ -392,7 +399,9 @@ test('student project detail: upload project_report files, submit version, and v
 
   expect(await screen.findByTestId('student-project-report-rev-rep-1')).toHaveTextContent('v1')
   expect(screen.getByTestId('student-project-report-meta-rep-1')).toHaveTextContent('Amina Bennani')
-  expect(screen.getByTestId('student-project-report-note-rep-1')).toHaveTextContent('Première version complète')
+  expect(await screen.findByTestId('student-project-report-note-rep-1')).toHaveTextContent('Première version complète')
+  expect(screen.queryByTestId('student-project-report-form')).not.toBeInTheDocument()
+  expect(screen.getByTestId('student-project-report-open')).toHaveFocus()
   const link = screen.getByTestId('student-project-report-file-link-rep-1-rf-1')
   expect(link).toHaveAttribute('href', '/app/me/projects/p1/reports/files/rf-1/download')
   expect(link).toHaveTextContent('rapport-v1.pdf')
@@ -439,9 +448,9 @@ test('student project detail: read-only project hides report submission form whi
     },
   })
 
-  const { container } = renderApp('/home/projects/p2')
+  const { container } = renderApp('/home/projects/p2?tab=reports')
   expect(await screen.findByTestId('student-project-report-rev-rep-1')).toHaveTextContent('v1')
-  expect(screen.queryByTestId('student-project-report-form')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('student-project-report-open')).not.toBeInTheDocument()
   expect(screen.getByTestId('student-project-report-file-link-rep-1-rf-1')).toHaveAttribute(
     'href',
     '/app/me/projects/p2/reports/files/rf-1/download',
@@ -499,7 +508,7 @@ test('student project detail: renders chat messages, sends message, and updates 
     },
   })
 
-  const { container, sockets } = renderApp('/home/projects/p1')
+  const { container, sockets } = renderApp('/home/projects/p1?tab=discussion')
   expect(await screen.findByTestId('student-project-chat-msg-body-msg-1')).toHaveTextContent('Pensez à déposer le rapport vendredi.')
   expect(screen.queryByTestId('student-project-chat-msg-delete-msg-1')).not.toBeInTheDocument()
 
@@ -551,11 +560,205 @@ test('student project detail: read-only chat disables composer with notice', asy
     },
   })
 
-  const { container } = renderApp('/home/projects/p2')
+  const { container } = renderApp('/home/projects/p2?tab=discussion')
   expect(await screen.findByTestId('student-project-chat-readonly')).toHaveTextContent(
     'Le projet est archivé : la discussion est en lecture seule.',
   )
   expect(screen.queryByTestId('student-project-chat-form')).not.toBeInTheDocument()
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
+})
+
+const chatOf = (unread = 0) => ({
+  channel: { id: 'ch-p1', kind: 'project', project_id: 'p1', enabled: true, can_send: true, read_only: '', unread, last_read_id: null },
+  messages: unread
+    ? [{ id: 'msg-9', channel_id: 'ch-p1', sender: { id: 'prof-1', name: 'Nadia Prof', role: 'professor' }, mine: false, body: 'Bonjour', file: null, created_at: '2026-11-22T09:00:00Z', deleted: null }]
+    : [],
+  more: false,
+})
+
+const p1Routes = (extra: { milestones?: ProjectMilestone[]; reports?: ProjectReport[]; project?: Project; unread?: number } = {}) => ({
+  'GET /app/me/projects': () => json(200, { projects: [extra.project ?? P1], next: '' }),
+  'GET /app/me/projects/p1': () => json(200, { project: extra.project ?? P1 }),
+  'GET /app/me/projects/p1/milestones': () => json(200, { milestones: extra.milestones ?? [] }),
+  'GET /app/me/projects/p1/meetings': () => json(200, { meetings: [] }),
+  'GET /app/me/projects/p1/reports': () => json(200, { reports: extra.reports ?? [] }),
+  'GET /app/me/projects/p1/chat': () => json(200, chatOf(extra.unread)),
+})
+
+const report = (rev: number, statuses: ReportFeedbackStatus[] = []): ProjectReport => ({
+  id: `rep-${rev}`,
+  project_id: 'p1',
+  rev,
+  note_md: `Note ${rev}`,
+  submitted_by: STUDENT.id,
+  submitted_by_name: STUDENT.display_name,
+  files: [],
+  feedback: statuses.map((status, i) => ({ id: `fb-${rev}-${i}`, status, comment_md: '', author_name: 'Nadia Prof', created_at: '2026-11-16T09:30:00Z' })),
+  created_at: '2026-11-15T10:00:00Z',
+})
+
+test('student projects: the only project opens in place of the list, without a way back', async () => {
+  fakeApi({ account: STUDENT, routes: p1Routes() })
+  const { app, container } = renderApp('/home/projects')
+  expect(await screen.findByTestId('student-project-header-title')).toHaveTextContent('PFE Vision')
+  await waitFor(() => expect(app.router.state.location.pathname).toBe('/home/projects/p1'))
+  expect(app.router.history.length).toBe(1)
+  expect(screen.queryByTestId('student-project-back')).not.toBeInTheDocument()
+  // The navigation's entry leads back here, not into a loop.
+  await act(() => app.router.navigate({ to: '/home/projects' }))
+  await waitFor(() => expect(app.router.state.location.pathname).toBe('/home/projects/p1'))
+  expect(await screen.findByTestId('student-project-header-title')).toBeInTheDocument()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+})
+
+test('student projects: one project on a page that has a next one stays a list', async () => {
+  fakeApi({ account: STUDENT, routes: { 'GET /app/me/projects': () => json(200, { projects: [P1], next: 'c2' }) } })
+  const { app } = renderApp('/home/projects')
+  expect(await screen.findByTestId('student-projects-link-p1')).toBeInTheDocument()
+  expect(screen.getByTestId('student-projects-load-more')).toBeInTheDocument()
+  expect(app.router.state.location.pathname).toBe('/home/projects')
+})
+
+test('student overview: revision asked, overdue milestone, and the way to each tab', async () => {
+  const overdue: ProjectMilestone = {
+    id: 'm1',
+    org_id: 'org-a',
+    project_id: 'p1',
+    title: 'Maquette',
+    description_md: '',
+    due_at: '2020-02-01T15:00:00Z',
+    position: 0,
+    status: 'todo',
+    completed_at: null,
+    created_by: 'prof-1',
+    created_at: '2026-11-10T10:00:00Z',
+    updated_at: '2026-11-10T10:00:00Z',
+  }
+  // A comment after the revision request does not lift it.
+  fakeApi({ account: STUDENT, routes: p1Routes({ milestones: [overdue], reports: [report(2, ['commented', 'needs_revision']), report(1)] }) })
+  const { app, container } = renderApp('/home/projects/p1')
+  expect(await screen.findByTestId('student-project-overview-todo-revision-rep-2')).toHaveTextContent('v2')
+  expect(screen.getByTestId('student-project-overview-todo-milestone-m1')).toHaveTextContent('Maquette')
+  expect(screen.queryByTestId('student-project-overview-todo-first-report')).not.toBeInTheDocument()
+  expect(screen.getByTestId('student-project-overview-progress-value')).toBeInTheDocument()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  fireEvent.click(screen.getByTestId('student-project-overview-todo-revision-rep-2'))
+  await waitFor(() => expect(app.router.state.location.search).toEqual({ tab: 'reports' }))
+  expect(screen.getByTestId('student-project-tabs-tab-reports')).toHaveFocus()
+  // The latest version is open, the older one collapsed.
+  expect(await screen.findByTestId('student-project-report-note-rep-2')).toBeInTheDocument()
+  expect(screen.queryByTestId('student-project-report-note-rep-1')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('student-project-report-toggle-rep-1'))
+  expect(await screen.findByTestId('student-project-report-note-rep-1')).toHaveTextContent('Note 1')
+})
+
+test('student overview: an approved version asks nothing; no report yet is a to-do', async () => {
+  fakeApi({ account: STUDENT, routes: p1Routes({ reports: [report(1, ['approved', 'needs_revision'])] }) })
+  renderApp('/home/projects/p1')
+  expect(await screen.findByTestId('student-project-overview-todo-empty')).toBeInTheDocument()
+})
+
+test('student overview: first report to submit', async () => {
+  fakeApi({ account: STUDENT, routes: p1Routes() })
+  renderApp('/home/projects/p1')
+  expect(await screen.findByTestId('student-project-overview-todo-first-report')).toBeInTheDocument()
+})
+
+test('student discussion: unread count on the tab, nothing marked read while another tab shows', async () => {
+  const { calls } = fakeApi({
+    account: STUDENT,
+    routes: { ...p1Routes({ unread: 3 }), 'PUT /app/chat/channels/ch-p1/read': () => new Response(null, { status: 204 }) },
+  })
+  renderApp('/home/projects/p1')
+  expect(await screen.findByTestId('student-project-tabs-tab-discussion-badge')).toHaveTextContent('3')
+  fireEvent.click(screen.getByTestId('student-project-tabs-tab-discussion'))
+  await waitFor(() => expect(calls('PUT /app/chat/channels/ch-p1/read')).toHaveLength(1), { timeout: 3000 })
+})
+
+test('student discussion: a visit to another tab marks nothing', async () => {
+  const { calls } = fakeApi({ account: STUDENT, routes: p1Routes({ unread: 2 }) })
+  renderApp('/home/projects/p1?tab=plan')
+  expect(await screen.findByTestId('student-project-tabs-tab-discussion-badge')).toHaveTextContent('2')
+  expect(await screen.findByTestId('student-project-milestones-empty')).toBeInTheDocument()
+  // Longer than the read mark's delay.
+  await act(() => new Promise((resolve) => setTimeout(resolve, 1200)))
+  expect(calls('PUT /app/chat/channels/ch-p1/read')).toHaveLength(0)
+})
+
+test('student reports: several files at once up to the limit, a refused one reported, draft kept across tabs', async () => {
+  installFakeXhr()
+  let seq = 0
+  const { calls } = fakeApi({
+    account: STUDENT,
+    routes: {
+      ...p1Routes(),
+      'POST /app/files': (init) => {
+        const b = JSON.parse(String(init!.body)) as { purpose: string; name: string; size: number }
+        const id = `rf-${++seq}`
+        if (b.name === 'f2.pdf') return json(400, { error: { code: 'invalid_file', message: 'no' } })
+        return json(201, {
+          file: { id, purpose: b.purpose, name: b.name, mime: 'application/pdf', size: b.size, url: `/app/files/${id}`, created_at: '' },
+          upload: { method: 'PUT', url: `https://bucket.example/kourassa-files/orgs/org-a/${id}`, headers: {}, expires_at: '' },
+        })
+      },
+    },
+  })
+  const { container } = renderApp('/home/projects/p1?tab=reports')
+  fireEvent.click(await screen.findByTestId('student-project-report-open'))
+  const files = [1, 2, 3, 4, 5, 6].map((n) => new File(['x'], `f${n}.pdf`, { type: 'application/pdf' }))
+  fireEvent.change(screen.getByTestId('student-project-report-file-input'), { target: { files } })
+  expect(screen.getByTestId('student-project-report-too-many')).toBeInTheDocument()
+  // f2 is refused: f1, f3, f4 and f5 go up, one after the other.
+  for (let i = 0; i < 4; i++) {
+    await waitFor(() => expect(FakeXhr.instances).toHaveLength(i + 1))
+    act(() => FakeXhr.instances[i]!.respond(200))
+  }
+  expect(await screen.findByTestId('student-project-report-staged-file-rf-5')).toHaveTextContent('f5.pdf')
+  await waitFor(() => expect(screen.queryByTestId('student-project-report-upload-progress')).not.toBeInTheDocument())
+  expect(calls('POST /app/files')).toHaveLength(5)
+  expect(screen.getByTestId('student-project-report-upload-error-0')).toHaveTextContent('f2.pdf')
+
+  fireEvent.change(screen.getByTestId('student-project-report-note'), { target: { value: 'Brouillon' } })
+  fireEvent.click(screen.getByTestId('student-project-tabs-tab-plan'))
+  await screen.findByTestId('student-project-milestones-empty')
+  fireEvent.click(screen.getByTestId('student-project-tabs-tab-reports'))
+  expect(screen.getByTestId('student-project-report-note')).toHaveValue('Brouillon')
+  expect(screen.getByTestId('student-project-report-staged-file-rf-1')).toBeInTheDocument()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  // Cancel drops the draft.
+  fireEvent.click(screen.getByTestId('student-project-report-cancel'))
+  fireEvent.click(screen.getByTestId('student-project-report-open'))
+  expect(screen.getByTestId('student-project-report-note')).toHaveValue('')
+  expect(screen.queryByTestId('student-project-report-staged-files')).not.toBeInTheDocument()
+})
+
+test('student project: impersonation shows the banner and offers no write', async () => {
+  const milestone: ProjectMilestone = {
+    id: 'm1',
+    org_id: 'org-a',
+    project_id: 'p1',
+    title: 'Maquette',
+    description_md: '',
+    due_at: null,
+    position: 0,
+    status: 'todo',
+    completed_at: null,
+    created_by: 'prof-1',
+    created_at: '2026-11-10T10:00:00Z',
+    updated_at: '2026-11-10T10:00:00Z',
+  }
+  fakeApi({ account: { ...STUDENT, impersonator_id: 'admin-1' }, routes: p1Routes({ milestones: [milestone] }) })
+  renderApp('/home/projects/p1?tab=plan')
+  expect(await screen.findByTestId('student-project-readonly-banner')).toBeInTheDocument()
+  expect(await screen.findByTestId('student-project-milestone-status-m1')).toHaveTextContent('À faire')
+  expect(screen.queryByTestId('student-project-milestone-status-select-m1')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('student-project-tabs-tab-reports'))
+  expect(await screen.findByTestId('student-project-reports-empty')).toBeInTheDocument()
+  expect(screen.queryByTestId('student-project-report-open')).not.toBeInTheDocument()
 })
