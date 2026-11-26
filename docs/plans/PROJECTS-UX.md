@@ -2,7 +2,7 @@
 
 Follows a review of the M12 screens. Owner: apply all the fixes; **keep
 Projects and PhD separate** (no merged navigation entry, PhD screens
-unchanged). Local only: no push or deploy until the owner says so.
+unchanged). One release once every task is merged (owner, 2026-11-26).
 Spec: `docs/specs/projects.md`. Rules: `AGENTS.md`, ROADMAP §2.9.
 
 ## Tasks (one at a time, in order)
