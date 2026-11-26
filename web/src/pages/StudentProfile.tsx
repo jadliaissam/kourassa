@@ -5,6 +5,7 @@ import { FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { fileUrl } from '../api/files'
 import { errorMessageKey } from '../api/messages'
+import { STUDENT_DATA_ACTIONS } from '../app/student-data-actions'
 import { PHOTO_ACCEPT } from '../api/resize-image'
 import {
   cancelInstitutionalCode,
@@ -65,8 +66,12 @@ export function StudentProfile() {
     <div data-testid="profile" className="mb-4 grid gap-4 xl:grid-cols-2">
       <ContactCard p={profile.data} />
       <IdentityCard p={profile.data} />
-      <DataCard />
-      <DeletionCard email={profile.data.email} />
+      {STUDENT_DATA_ACTIONS && (
+        <>
+          <DataCard />
+          <DeletionCard email={profile.data.email} />
+        </>
+      )}
     </div>
   )
 }
