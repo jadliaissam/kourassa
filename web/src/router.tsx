@@ -244,10 +244,13 @@ const studentProjectsRoute = createRoute({
 const studentProjectRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/home/projects/$projectId',
+  validateSearch: (search: Record<string, unknown>): { tab?: ProjectTab } => ({
+    tab: PROJECT_TABS.includes(search.tab as ProjectTab) && search.tab !== 'overview' ? (search.tab as ProjectTab) : undefined,
+  }),
   beforeLoad: async ({ context, location }) => ({
     account: await requireAccount(context.queryClient, location, ['student']),
   }),
-  component: lazyRouteComponent(() => import('./pages/StudentProjectsPages'), 'StudentProjectPage'),
+  component: lazyRouteComponent(() => import('./workspace/projects/student/StudentProjectPage'), 'StudentProjectPage'),
 })
 
 // Student PhD supervision (M13-T01b).

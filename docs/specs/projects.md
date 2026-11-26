@@ -288,3 +288,17 @@ Code: `web/src/workspace/projects/` (one file per tab; `ProjectHeader`, `Project
 - Limits (students, milestones, meetings, report versions, feedback) are shown only when reached.
 - Descriptions, agendas, minutes, notes and comments are rendered as Markdown (lazy renderer, `markdown.md`).
 - Read-only (archived project, impersonation): a banner; no add, edit or close controls.
+
+## Student screens (PX-T04)
+
+Code: `web/src/pages/StudentProjectsPages.tsx` (list), `web/src/workspace/projects/student/` (page, one file per tab). Routes `/home/projects` and `/home/projects/$projectId`.
+
+- **One project:** when the list holds exactly one project and no further page, `/home/projects` replaces itself with that project, and the project page has no "back to the list" link. While the list is unknown the link is not shown.
+- **Page:** the professor page's header, tabs and rules (`tab` search parameter, panels mounted on first visit, only the visible discussion marks messages read).
+- **Overview:** to do (a revision asked on the latest report version, that is, its latest feedback other than a comment is `needs_revision`; overdue milestones; no report yet on an active project), the next meeting, milestone progress. The to-do list is hidden on a read-only project.
+- **Plan:** compact rows; the status is changed in place; the description opens on demand.
+- **Meetings:** upcoming, then past; read only.
+- **Reports:** the latest version open, the older ones collapsed. "Submit a version" opens the form; several files can be chosen at once (up to 5 per version, extra ones are left out with a notice; a refused file does not stop the others). The note and uploaded files survive a change of tab; cancel drops them and stops the upload. The limit of 50 is shown only when reached.
+- **Details:** the project's facts, description and teammates; read only.
+- Descriptions, agendas, minutes, notes and comments are rendered as Markdown.
+- Read-only (archived project or organisation, inactive supervisor, impersonation): a banner; no status change or submission.

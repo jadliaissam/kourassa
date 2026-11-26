@@ -3,10 +3,9 @@
 import { useQuery } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { FormError } from '../../admin/period-ui'
-import { formatBytes } from '../../i18n/format'
 import { useI18n } from '../../i18n/i18n-context'
 import { useFormat } from '../../i18n/time-zone'
-import { Badge, StatusPill } from '../../ui/Badge'
+import { Badge } from '../../ui/Badge'
 import { Button } from '../../ui/Button'
 import { Card, CardHeader } from '../../ui/Card'
 import { InfoBanner } from '../../ui/InfoBanner'
@@ -16,12 +15,11 @@ import {
   MAX_REPORT_FEEDBACK,
   projectReportFileUrl,
   projectReportsQuery,
-  REPORT_FEEDBACK_TONES,
   reportError,
 } from '../projects-api'
 import { ExpandButton } from './ExpandButton'
 import { EMPTY_FEEDBACK, type FeedbackDraft } from './feedback-draft'
-import { MarkdownText } from './MarkdownText'
+import { ReportContent } from './ReportContent'
 import { ReportFeedbackForm } from './ReportFeedbackForm'
 
 export function ReportsTab({ projectId, readOnly }: { projectId: string; readOnly: boolean }) {
@@ -93,50 +91,7 @@ export function ReportsTab({ projectId, readOnly }: { projectId: string; readOnl
                 </div>
                 {expanded && (
                   <div data-testid={`project-report-body-${r.id}`} className="space-y-2">
-                    {r.note_md && <MarkdownText testId={`project-report-note-${r.id}`} source={r.note_md} />}
-                    <ul data-testid={`project-report-files-${r.id}`} className="flex flex-wrap gap-2">
-                      {r.files.map((f) => (
-                        <li key={f.id} data-testid={`project-report-file-${r.id}-${f.id}`}>
-                          <a
-                            data-testid={`project-report-file-link-${r.id}-${f.id}`}
-                            href={projectReportFileUrl(projectId, f.id)}
-                            target="_blank"
-                            rel="noreferrer"
-                            dir="auto"
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface-muted px-2.5 py-1 text-caption font-medium text-link hover:border-border-strong hover:text-link-hover"
-                          >
-                            <span data-testid={`project-report-file-name-${r.id}-${f.id}`}>{f.name}</span>
-                            <span data-testid={`project-report-file-size-${r.id}-${f.id}`} className="text-fg-muted tabular-nums">
-                              ({formatBytes(fmt, f.size)})
-                            </span>
-                          </a>
-                        </li>
-                      ))}
-                    </ul>
-                    {r.feedback.length > 0 && (
-                      <ul data-testid={`project-report-feedback-list-${r.id}`} className="mt-2 space-y-2 border-s-2 border-border ps-3">
-                        {r.feedback.map((fb) => (
-                          <li key={fb.id} data-testid={`project-report-feedback-${r.id}-${fb.id}`} className="space-y-1">
-                            <div data-testid={`project-report-feedback-head-${r.id}-${fb.id}`} className="flex flex-wrap items-center gap-2">
-                              <StatusPill testId={`project-report-feedback-status-${r.id}-${fb.id}`} tone={REPORT_FEEDBACK_TONES[fb.status]}>
-                                {t(`projects.reports.feedback.status.${fb.status}`)}
-                              </StatusPill>
-                              <span
-                                data-testid={`project-report-feedback-meta-${r.id}-${fb.id}`}
-                                dir="auto"
-                                className="text-caption text-fg-muted tabular-nums"
-                              >
-                                {t('projects.reports.feedback.by', {
-                                  name: fb.author_name,
-                                  date: fmt.dateTime(fb.created_at, 'short'),
-                                })}
-                              </span>
-                            </div>
-                            {fb.comment_md && <MarkdownText testId={`project-report-feedback-comment-${r.id}-${fb.id}`} source={fb.comment_md} />}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
+                    <ReportContent prefix="project-report" report={r} fileUrl={(fileId) => projectReportFileUrl(projectId, fileId)} />
                     {!readOnly &&
                       (r.feedback.length >= MAX_REPORT_FEEDBACK ? (
                         <div data-testid={`project-report-feedback-limit-wrap-${r.id}`} className="pt-1">
