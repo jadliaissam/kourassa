@@ -142,6 +142,11 @@ const (
 	// report, year_label, event} with event submitted | updated | reviewed.
 	// Bell only: no email category.
 	PhdReport = "phd.report"
+	// PhdDeliverable: the supervisor or the PhD student added a publication
+	// or conference entry, or changed its status (M13-T04a). {phd,
+	// phd_title, deliverable, deliverable_title, kind, status, event} with
+	// event created | status_changed. Bell only: no email category.
+	PhdDeliverable = "phd.deliverable"
 )
 
 const (

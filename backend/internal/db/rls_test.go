@@ -1800,6 +1800,46 @@ func TestCrossTenant(t *testing.T) {
 				return tag.RowsAffected(), err
 			},
 		},
+		{
+			Name: "phd_deliverables",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				st, err := seedStudent(ctx, q, b, "phd-dl-"+b.Org.ID.String()+"@test")
+				if err != nil {
+					return nil, err
+				}
+				rec, err := q.CreatePhdRecord(ctx, dbq.CreatePhdRecordParams{
+					ID: db.NewID(), OrgID: b.Org.ID, SupervisorID: b.Professor.ID, StudentID: st.ID,
+					Title: "Thesis Dl", EnrollmentYear: 2025,
+				})
+				if err != nil {
+					return nil, err
+				}
+				return q.CreatePhdDeliverable(ctx, dbq.CreatePhdDeliverableParams{
+					ID: db.NewID(), OrgID: b.Org.ID, PhdID: rec.ID, Kind: "journal", Title: "Paper",
+					Status: "draft", CreatedByRole: "supervisor",
+				})
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				d := h.(dbq.PhdDeliverable)
+				rows, err := dbq.New(tx).ListPhdDeliverables(ctx, dbq.ListPhdDeliverablesParams{
+					PhdID: d.PhdID, OrgID: d.OrgID, Lim: 100,
+				})
+				return len(rows) > 0, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO phd_deliverables (id, org_id, phd_id, kind, title, created_by_role) VALUES ($1, $2, $3, 'journal', 'x', 'student')`,
+					db.NewID(), b.Org.ID, db.NewID())
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE phd_deliverables SET title = 'hijack' WHERE id = $1", h.(dbq.PhdDeliverable).ID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM phd_deliverables WHERE id = $1", h.(dbq.PhdDeliverable).ID)
+				return tag.RowsAffected(), err
+			},
+		},
 	})
 }
 

@@ -153,6 +153,19 @@ func (s *Service) postComment(
 			return Comment{}, httpx.BadRequest("invalid_target_id", "target_id must name a yearly report of this PhD record")
 		}
 	}
+	// A publication comment must name a deliverable of this PhD record (M13-T04a).
+	if targetKind == "publication" {
+		if targetID == nil {
+			return Comment{}, httpx.BadRequest("invalid_target_id", "target_id must name a publication of this PhD record")
+		}
+		ok, err := q.PhdDeliverableExists(ctx, dbq.PhdDeliverableExistsParams{ID: *targetID, PhdID: phdID, OrgID: orgID})
+		if err != nil {
+			return Comment{}, err
+		}
+		if !ok {
+			return Comment{}, httpx.BadRequest("invalid_target_id", "target_id must name a publication of this PhD record")
+		}
+	}
 	c, err := q.CreatePhdComment(ctx, dbq.CreatePhdCommentParams{
 		ID:         db.NewID(),
 		OrgID:      orgID,
