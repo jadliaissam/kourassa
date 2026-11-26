@@ -383,7 +383,7 @@ A cancelled session is outside `planned`, `open` and `closed`. Its records are k
 | Search | — | Sessions are not searched. |
 | Data export (student) | `ExportAttendance`, `ExportJustifications`, `ExportNotifications` | Her records of it **are** exported (data held about her) with `session_cancelled` true (new column, last); never the reason. Her justifications as before. The bell's `item` is empty. |
 | Account deletion, merge, member delete, class purge | `app_purge_student`, `app_merge_students`, `app_delete_class_member`, `app_purge_class` | Unchanged: records are anonymised, moved or deleted by member or class whatever the session's status; the class purge deletes the sessions. `cancelled_by` is a professor's account (`notStudent` in the coverage tests). |
-| Hours done (H-T02s) | — | A cancelled session never counts as done (only closed ones do); H-T02s counts the cancelled ones apart. |
+| Hours done (H-T02s) | `OverviewHours` | A cancelled session never counts as done (only closed ones do); counted apart, per type (`class-overview.md` "hours"). |
 
 ### Data rights
 `cancel_reason` is the professor's free text about a session (not about a student) and stays on the session: never in a student's export or notification. `cancelled_by` names the professor, as `closed_by`. A student's export marks her records of a cancelled session (`session_cancelled`), so a reader does not take them for counted absences. Deletion, merge, member delete and purge are unchanged (above).

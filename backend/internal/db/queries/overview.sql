@@ -141,3 +141,31 @@ FROM labs l
 WHERE l.class_id = @class_id AND l.org_id = @org_id AND l.state = 'draft'
 ORDER BY l.updated_at DESC, l.id
 LIMIT 2;
+
+-- The teaching time per activity type (H-T02s, class-overview.md "hours"):
+-- always three rows, cours, td, tp. A session's type is its group's kind, a
+-- whole-class one cours. Done: closed sessions, except those to verify and
+-- not confirmed (counted apart); each its actual time capped at its planned
+-- length (least(closed_at, ends_at) - opened_at, never negative), summed in
+-- seconds and rounded to the nearest minute. Cancelled ones: a count only.
+-- has_group: the class has a group of that kind.
+-- name: OverviewHours :many
+WITH x AS (
+  SELECT coalesce(g.kind, 'cours') AS kind, s.status,
+         (s.status = 'closed' AND s.to_verify_at IS NOT NULL AND s.verified_at IS NULL) AS to_verify,
+         extract(epoch FROM greatest(least(s.closed_at, s.ends_at) - s.opened_at, interval '0')) AS secs
+  FROM attendance_sessions s
+  LEFT JOIN class_groups g ON g.id = s.group_id AND g.class_id = @class_id AND g.org_id = s.org_id
+  WHERE s.class_id = @class_id AND s.org_id = @org_id AND s.status IN ('closed', 'cancelled')
+)
+SELECT k.kind::text AS kind,
+       EXISTS (SELECT 1 FROM class_groups cg WHERE cg.class_id = @class_id AND cg.org_id = @org_id AND cg.kind = k.kind)::boolean AS has_group,
+       count(x.kind) FILTER (WHERE x.status = 'closed' AND NOT x.to_verify)::int AS sessions,
+       round(coalesce(sum(x.secs) FILTER (WHERE x.status = 'closed' AND NOT x.to_verify), 0) / 60)::int AS done_minutes,
+       count(x.kind) FILTER (WHERE x.to_verify)::int AS to_verify,
+       round(coalesce(sum(x.secs) FILTER (WHERE x.to_verify), 0) / 60)::int AS to_verify_minutes,
+       count(x.kind) FILTER (WHERE x.status = 'cancelled')::int AS cancelled
+FROM unnest('{cours,td,tp}'::text[]) AS k (kind)
+LEFT JOIN x ON x.kind = k.kind
+GROUP BY k.kind
+ORDER BY array_position('{cours,td,tp}'::text[], k.kind);

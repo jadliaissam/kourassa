@@ -2,9 +2,11 @@
 
 -- name: CreateClass :one
 INSERT INTO classes (id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve,
-                     projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release)
+                     projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release,
+                     allocated_cours_minutes, allocated_td_minutes, allocated_tp_minutes)
 VALUES (@id, @org_id, @course_id, @semester_id, @owner_id, @title, @join_code, @join_enabled, @join_auto_approve,
-        @projector_show_names, @default_session_minutes, @default_late_after_minutes, @qr_step_seconds, @grade_release)
+        @projector_show_names, @default_session_minutes, @default_late_after_minutes, @qr_step_seconds, @grade_release,
+        sqlc.narg(allocated_cours_minutes)::integer, sqlc.narg(allocated_td_minutes)::integer, sqlc.narg(allocated_tp_minutes)::integer)
 RETURNING *;
 
 -- name: GetClass :one
@@ -29,7 +31,9 @@ LIMIT @lim;
 UPDATE classes SET course_id = @course_id, semester_id = @semester_id, title = @title, join_enabled = @join_enabled,
   join_auto_approve = @join_auto_approve, projector_show_names = @projector_show_names,
   default_session_minutes = @default_session_minutes, default_late_after_minutes = @default_late_after_minutes,
-  qr_step_seconds = @qr_step_seconds, grade_release = @grade_release, updated_at = now()
+  qr_step_seconds = @qr_step_seconds, grade_release = @grade_release,
+  allocated_cours_minutes = sqlc.narg(allocated_cours_minutes)::integer, allocated_td_minutes = sqlc.narg(allocated_td_minutes)::integer,
+  allocated_tp_minutes = sqlc.narg(allocated_tp_minutes)::integer, updated_at = now()
 WHERE id = @id AND org_id = @org_id AND owner_id = @owner_id
 RETURNING *;
 

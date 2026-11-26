@@ -371,3 +371,116 @@ func TestJoinCodes(t *testing.T) {
 		t.Errorf("only %d distinct codes in 2000", len(seen))
 	}
 }
+
+// The teaching minutes allocated per type (H-T02s, classes.md "Allocated
+// hours").
+func TestClassAllocatedHours(t *testing.T) {
+	f := newFixture(t)
+	w := f.world
+	a := w.ProfA
+	algo := f.course(t, a, "Algo")
+	eq := func(p *int32, want int32) bool { return p != nil && *p == want }
+
+	// Bounds, per type, on create.
+	for _, c := range []struct{ extra, code string }{
+		{`,"allocated_cours_minutes":-1`, "invalid_allocated_cours_minutes"},
+		{`,"allocated_td_minutes":60001`, "invalid_allocated_td_minutes"},
+		{`,"allocated_tp_minutes":-60`, "invalid_allocated_tp_minutes"},
+		{`,"allocated_cours_minutes":90.5`, "bad_request"},
+		{`,"allocated_cours_minutes":"90"`, "bad_request"},
+		{`,"allocated_cours_minutes":99999999999`, "bad_request"},
+	} {
+		if rec := f.do("POST", "/app/classes", body("L3", algo, f.semA, c.extra), a); rec.Code != http.StatusBadRequest || errCode(rec) != c.code {
+			t.Errorf("%s: %d %s", c.extra, rec.Code, rec.Body)
+		}
+	}
+	// Without them: none. With them: kept, 0 and 60000 included.
+	none := f.create(t, a, body("Sans", algo, f.semA, ""))
+	if none.AllocatedCoursMinutes != nil || none.AllocatedTdMinutes != nil || none.AllocatedTpMinutes != nil {
+		t.Errorf("no allocation: %+v", none)
+	}
+	c := f.create(t, a, body("L3", algo, f.semA, `,"allocated_cours_minutes":1800,"allocated_td_minutes":0,"allocated_tp_minutes":60000`))
+	if !eq(c.AllocatedCoursMinutes, 1800) || !eq(c.AllocatedTdMinutes, 0) || !eq(c.AllocatedTpMinutes, 60000) {
+		t.Errorf("created: %v %v %v", c.AllocatedCoursMinutes, c.AllocatedTdMinutes, c.AllocatedTpMinutes)
+	}
+	// The raw answer has the keys, null when none.
+	rec := f.do("GET", "/app/classes/"+none.ID.String(), "", a)
+	for _, k := range []string{`"allocated_cours_minutes":null`, `"allocated_td_minutes":null`, `"allocated_tp_minutes":null`} {
+		if !strings.Contains(rec.Body.String(), k) {
+			t.Errorf("get without allocation lacks %s: %s", k, rec.Body)
+		}
+	}
+	path := "/app/classes/" + c.ID.String()
+	if g := decode[one](t, f.do("GET", path, "", a)).Class; !eq(g.AllocatedCoursMinutes, 1800) || !eq(g.AllocatedTpMinutes, 60000) {
+		t.Errorf("get: %+v", g)
+	}
+	var listed *classes.View
+	for _, x := range decode[page](t, f.do("GET", "/app/classes", "", a)).Classes {
+		if x.ID == c.ID {
+			listed = &x
+		}
+	}
+	if listed == nil || !eq(listed.AllocatedCoursMinutes, 1800) || !eq(listed.AllocatedTdMinutes, 0) || !eq(listed.AllocatedTpMinutes, 60000) {
+		t.Errorf("list: %+v", listed)
+	}
+
+	before := len(f.audits(t, "class.updated"))
+	// An unchanged save (same values, others absent) writes nothing.
+	if rec := f.do("PUT", path, `{"allocated_cours_minutes":1800,"allocated_td_minutes":0}`, a); rec.Code != http.StatusOK {
+		t.Fatalf("unchanged: %d %s", rec.Code, rec.Body)
+	}
+	if n := len(f.audits(t, "class.updated")); n != before {
+		t.Errorf("an unchanged save was audited")
+	}
+	// A bound on update; nothing changed.
+	if rec := f.do("PUT", path, `{"allocated_td_minutes":60001}`, a); rec.Code != http.StatusBadRequest || errCode(rec) != "invalid_allocated_td_minutes" {
+		t.Errorf("update bound: %d %s", rec.Code, rec.Body)
+	}
+	// null clears one, an absent key keeps it, a value changes one.
+	rec = f.do("PUT", path, `{"allocated_cours_minutes":null,"allocated_td_minutes":1200}`, a)
+	u := decode[one](t, rec).Class
+	if rec.Code != http.StatusOK || u.AllocatedCoursMinutes != nil || !eq(u.AllocatedTdMinutes, 1200) || !eq(u.AllocatedTpMinutes, 60000) || u.Title != "L3" {
+		t.Errorf("update: %d %+v", rec.Code, u)
+	}
+	got := f.audits(t, "class.updated")
+	if len(got) != before+1 || got[len(got)-1] != `{"fields": ["allocated_cours_minutes", "allocated_td_minutes"]}` {
+		t.Errorf("class.updated: %v", got)
+	}
+	if g := decode[one](t, f.do("GET", path, "", a)).Class; g.AllocatedCoursMinutes != nil || !eq(g.AllocatedTdMinutes, 1200) {
+		t.Errorf("after update: %+v", g)
+	}
+	// Another setting saved alone keeps the allocations.
+	if u := decode[one](t, f.do("PUT", path, `{"title":"L3 bis"}`, a)).Class; !eq(u.AllocatedTdMinutes, 1200) || !eq(u.AllocatedTpMinutes, 60000) {
+		t.Errorf("title save: %+v", u)
+	}
+
+	// Impersonation reads and is refused the write; another professor 404.
+	if rec := f.do("PUT", path, `{"allocated_tp_minutes":10}`, w.ImpersonatingA); rec.Code != http.StatusForbidden || errCode(rec) != authz.CodeReadOnlyImpersonation {
+		t.Errorf("impersonation: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do("PUT", path, `{"allocated_tp_minutes":10}`, w.ProfB); rec.Code != http.StatusNotFound {
+		t.Errorf("another org's professor: %d", rec.Code)
+	}
+	// A read-only (archived) class refuses the change.
+	if rec := f.do("POST", path+"/archive", "", a); rec.Code != http.StatusOK {
+		t.Fatalf("archive: %d", rec.Code)
+	}
+	if rec := f.do("PUT", path, `{"allocated_tp_minutes":10}`, a); rec.Code != http.StatusConflict || errCode(rec) != "class_read_only" {
+		t.Errorf("archived: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do("POST", path+"/unarchive", "", a); rec.Code != http.StatusOK {
+		t.Fatalf("unarchive: %d", rec.Code)
+	}
+
+	// A student of the class never reads them.
+	if _, err := f.owner.Exec(context.Background(), `INSERT INTO class_members (id, org_id, class_id, account_id, status) VALUES ($1, $2, $3, $4, 'active')`,
+		db.NewID(), w.A.Org.ID, c.ID, w.StudentA.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"/app/me/classes/" + c.ID.String(), "/app/me/classes"} {
+		rec := f.do("GET", p, "", w.StudentAC)
+		if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "allocated") || strings.Contains(rec.Body.String(), "60000") {
+			t.Errorf("student %s: %d %s", p, rec.Code, rec.Body)
+		}
+	}
+}

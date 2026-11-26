@@ -14,6 +14,7 @@ package overview_test
 //   TestOverviewAccess         the callers matrix, collaborators, impersonation, archived
 //   TestOverviewPrivacy        the field allow-list, no grades, no chat bodies, no emails
 //   TestOverviewLargeClass     statements independent of the data, timing at 300 members
+// The hours per type: hours_test.go.
 // The join counter's tests are classes.TestJoinCodeUses.
 
 import (
@@ -1008,7 +1009,8 @@ func TestOverviewPrivacy(t *testing.T) {
 		rate sessions count assessment title mean submitted enrolled closes_at
 		at present late absent excused late_last under_rate threshold
 		type requesters code member_id updated_at
-		enabled auto_approve created_at uses last_quiz`) {
+		enabled auto_approve created_at uses last_quiz
+		hours allocated_minutes done_minutes remaining_minutes over_minutes to_verify to_verify_minutes cancelled`) {
 		allowed[k] = true
 	}
 	var walk func(path string, v any)

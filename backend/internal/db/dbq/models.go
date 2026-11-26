@@ -553,6 +553,9 @@ type Class struct {
 	LatePenaltyAmount       pgtype.Numeric
 	LatePenaltyPeriod       *string
 	LatePenaltyCap          pgtype.Numeric
+	AllocatedCoursMinutes   *int32
+	AllocatedTdMinutes      *int32
+	AllocatedTpMinutes      *int32
 }
 
 type ClassEngagement struct {

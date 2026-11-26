@@ -231,6 +231,32 @@ type Overview struct {
 	Attendance  Attendance   `json:"attendance"`
 	Todo        []Item       `json:"todo"`
 	Join        Join         `json:"join"`
+	// Hours: the teaching time per activity type against the allocation
+	// (H-T02s), cours then td then tp; a td or tp line only when it has an
+	// allocation, a group or a session.
+	Hours []Hours `json:"hours"`
+}
+
+// Hours is one activity type's teaching time (class-overview.md "hours").
+type Hours struct {
+	// Type: cours, td or tp (a session's group's kind; whole-class is cours).
+	Type string `json:"type"`
+	// AllocatedMinutes: the class's allocation, null without one; then
+	// RemainingMinutes and OverMinutes are null too.
+	AllocatedMinutes *int `json:"allocated_minutes"`
+	// DoneMinutes: the counted sessions' time, each capped at its planned
+	// length, summed in seconds and rounded to the minute.
+	DoneMinutes      int  `json:"done_minutes"`
+	RemainingMinutes *int `json:"remaining_minutes"`
+	OverMinutes      *int `json:"over_minutes"`
+	// Sessions: the closed sessions counted.
+	Sessions int `json:"sessions"`
+	// ToVerify: closed sessions to verify and not confirmed, and their
+	// minutes; not counted until confirmed.
+	ToVerify        int `json:"to_verify"`
+	ToVerifyMinutes int `json:"to_verify_minutes"`
+	// Cancelled: the cancelled sessions; they count nowhere.
+	Cancelled int `json:"cancelled"`
 }
 
 // get answers GET /app/classes/{id}/overview: an Overview. The class's owner
@@ -282,6 +308,7 @@ func (s *Service) load(ctx context.Context, q *dbq.Queries, a auth.Actor, id uui
 		ServerTime: now,
 		ReadOnly:   classes.ReadOnlyReason(c, org, "active"),
 		Todo:       []Item{},
+		Hours:      []Hours{},
 		Join:       Join{Code: c.JoinCode, Enabled: c.JoinEnabled, AutoApprove: c.JoinAutoApprove, CreatedAt: c.JoinCodeCreatedAt, Uses: int(c.JoinCodeUses)},
 	}
 
@@ -367,7 +394,36 @@ func (s *Service) load(ctx context.Context, q *dbq.Queries, a auth.Actor, id uui
 		return ov, err
 	}
 	ov.Todo = todoOf(ov.Counts, c.JoinCode, requesters, closing, drafts)
+
+	// The teaching hours per type.
+	hours, err := q.OverviewHours(ctx, dbq.OverviewHoursParams{ClassID: cid, OrgID: oid})
+	if err != nil {
+		return ov, err
+	}
+	ov.Hours = hoursOf(c, hours)
 	return ov, nil
+}
+
+// hoursOf lists the types to show, cours always, td and tp when they have an
+// allocation, a group or a closed or cancelled session, with the remaining or
+// over time against the allocation.
+func hoursOf(c dbq.Class, rows []dbq.OverviewHoursRow) []Hours {
+	allocated := map[string]*int32{"cours": c.AllocatedCoursMinutes, "td": c.AllocatedTdMinutes, "tp": c.AllocatedTpMinutes}
+	out := []Hours{}
+	for _, x := range rows {
+		a := allocated[x.Kind]
+		if x.Kind != "cours" && a == nil && !x.HasGroup && x.Sessions+x.ToVerify+x.Cancelled == 0 {
+			continue
+		}
+		h := Hours{Type: x.Kind, DoneMinutes: int(x.DoneMinutes), Sessions: int(x.Sessions), ToVerify: int(x.ToVerify),
+			ToVerifyMinutes: int(x.ToVerifyMinutes), Cancelled: int(x.Cancelled)}
+		if a != nil {
+			alloc, left, over := int(*a), max(0, int(*a)-h.DoneMinutes), max(0, h.DoneMinutes-int(*a))
+			h.AllocatedMinutes, h.RemainingMinutes, h.OverMinutes = &alloc, &left, &over
+		}
+		out = append(out, h)
+	}
+	return out
 }
 
 // round1 rounds to one decimal.
