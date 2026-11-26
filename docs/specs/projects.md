@@ -64,7 +64,7 @@ Audit (org set, IDs/codes/field names only):
 
 ### Screens
 - Creating a project: the dialog also takes up to 6 students (optional, same search as the project page; sent as `student_ids`) and opens the new project on success.
-- Archiving a project and unlinking a student ask for confirmation. Delete is not in the header's action row; it is in the header's "more actions" menu (absent when the project is read-only).
+- Archiving a project and unlinking a student ask for confirmation. Delete is not in the action row of the Details tab; it is in its "more actions" menu (absent when the project is read-only). The professor's project page is described in "Professor project page (PX-T03)".
 
 ## Milestones (M12-T02a)
 
@@ -271,3 +271,20 @@ Code: `backend/internal/projects/chat.go`, `backend/internal/chat`, migration `0
 
 ### Tests
 - `internal/projects/chat_test.go`, `internal/projects/plans_test.go`, `internal/chat/*_test.go`, `internal/server/server_test.go`.
+
+## Professor project page (PX-T03)
+
+Code: `web/src/workspace/projects/` (one file per tab; `ProjectHeader`, `ProjectTabs`, `ProjectOverview`, `ExpandButton`, `RowMenu` and `MarkdownText` are shared with the student page). Route `/workspace/$orgId/projects/$projectId`.
+
+- **Header:** title, kind, state, linked students' names; "add students" opens Details (hidden when read-only or at 6).
+- **Tabs** in the `tab` search parameter: overview (default, no parameter), `plan`, `meetings`, `reports`, `discussion`, `details`; an unknown value shows the overview. Links without a parameter (notifications) open the overview. A tab change replaces the history entry. On phones the tab row scrolls sideways.
+- A tab is mounted on its first visit and stays mounted, hidden: unsaved text survives a change of tab. Leaving the page drops it.
+- **Overview:** to do (the latest report version without feedback, overdue milestones, scheduled meetings whose time has passed), the next meeting, milestones done out of the total; each item opens its tab. The to-do list is hidden on a read-only project, and "nothing to do" is only said when all three lists were read.
+- **Plan:** compact rows; the status is changed in place; edit, move up/down and delete in the row's menu; the description opens on demand.
+- **Meetings:** upcoming, then past. A scheduled meeting has "close meeting": one form with the minutes, which saves them and sets the state `held`. Full edit and delete in the row's menu.
+- **Reports:** the latest version is open, the older ones collapsed.
+- **Discussion:** the project chat; the tab shows the unread count. Only the visible tab marks messages read.
+- **Details:** the information is read, with "Edit"; students; complete, reactivate, archive, unarchive, delete (delete in a menu).
+- Limits (students, milestones, meetings, report versions, feedback) are shown only when reached.
+- Descriptions, agendas, minutes, notes and comments are rendered as Markdown (lazy renderer, `markdown.md`).
+- Read-only (archived project, impersonation): a banner; no add, edit or close controls.

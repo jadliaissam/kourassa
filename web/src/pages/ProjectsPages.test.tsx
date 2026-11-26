@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import type { Account } from '../auth/session'
 import type { ChatMessage } from '../app/chat-api'
 import { PROFESSOR, apiError, fakeApi, json, wallToInstant } from '../test/fakeApi'
@@ -59,6 +59,9 @@ function projectsBackend(
     chatMessages?: ChatMessage[]
     chatCanSend?: boolean
     chatReadOnly?: string
+    chatUnread?: number
+    account?: Account
+    failReports?: boolean
   },
 ) {
   const projects = structuredClone(initial)
@@ -71,9 +74,10 @@ function projectsBackend(
   let mSeq = 0
   let mtSeq = 0
   let msgSeq = 0
+  let chatUnread = opts?.chatUnread ?? 0
 
   const { calls } = fakeApi({
-    account: PROF,
+    account: opts?.account ?? PROF,
     routes: {
       'GET /app/me/orgs': () => json(200, { orgs: ORGS }),
       'GET /app/years': () => json(200, { years: [{ id: 'y1', label: '2026-2027', starts_on: '2026-09-01', ends_on: '2027-07-01', semesters: [{ id: 'sem-1', label: 'S1', starts_on: '2026-09-01', ends_on: '2027-01-31' }] }] }),
@@ -317,6 +321,7 @@ function projectsBackend(
         return new Response(null, { status: 204 })
       },
       'GET /app/projects/*/reports': (_init, url) => {
+        if (opts?.failReports) return apiError(500, 'internal')
         const id = url.pathname.split('/')[3]
         return json(200, {
           reports: reports.filter((r) => r.project_id === id).sort((a, b) => b.rev - a.rev),
@@ -335,7 +340,7 @@ function projectsBackend(
             enabled: true,
             can_send: canSend,
             read_only: ro,
-            unread: 0,
+            unread: chatUnread,
             last_read_id: null,
           },
           messages: chatMessages.filter((m) => m.channel_id === `ch-${id}`),
@@ -367,7 +372,10 @@ function projectsBackend(
         m.deleted = { at: '2026-11-22T10:10:00Z', by: m.mine ? 'author' : 'professor' }
         return new Response(null, { status: 204 })
       },
-      'PUT /app/chat/channels/*/read': () => new Response(null, { status: 204 }),
+      'PUT /app/chat/channels/*/read': () => {
+        chatUnread = 0
+        return new Response(null, { status: 204 })
+      },
       'POST /app/projects/*/reports/*/feedback': (init, url) => {
         const parts = url.pathname.split('/')
         const id = parts[3]
@@ -395,9 +403,24 @@ function projectsBackend(
   return { projects, milestones, meetings, reports, calls }
 }
 
-async function archiveProject() {
-  fireEvent.click(screen.getByTestId('project-archive'))
+async function openTab(id: string) {
+  fireEvent.click(screen.getByTestId(`project-tabs-tab-${id}`))
+  await waitFor(() => expect(screen.getByTestId(`project-tabs-tab-${id}`)).toHaveAttribute('aria-selected', 'true'))
+}
+
+/** Archives from the details tab, then comes back to `back`. */
+async function archiveProject(back = 'details') {
+  await openTab('details')
+  fireEvent.click(await screen.findByTestId('project-archive'))
   fireEvent.click(await screen.findByTestId('project-archive-modal-submit'))
+  expect(await screen.findByTestId('project-readonly-banner')).toBeInTheDocument()
+  if (back !== 'details') await openTab(back)
+}
+
+/** Opens a row's menu and chooses one of its actions. */
+function rowAction(menu: string, item: string) {
+  fireEvent.click(screen.getByTestId(menu))
+  fireEvent.click(screen.getByTestId(item))
 }
 
 test('professor projects list: filters by state and kind, paginates with Afficher plus, and has unique testids', async () => {
@@ -466,7 +489,7 @@ test('professor creates a project with students from the modal and lands on it',
   fireEvent.click(screen.getByTestId('project-create-submit'))
 
   expect(await screen.findByTestId('project-header-title')).toHaveTextContent('Stage DevOps')
-  expect(screen.getByTestId('project-student-name-stu-1')).toHaveTextContent('Amina Bennani')
+  expect(screen.getByTestId('project-header-student-stu-1')).toHaveTextContent('Amina Bennani')
   const body = JSON.parse(String(calls('POST /app/projects')[0]![1]!.body)) as ProjectCreateInput
   expect(body.student_ids).toEqual(['stu-1'])
   expect(body.company_name).toBe('Inwi')
@@ -493,7 +516,7 @@ test('unlink and archive ask for confirmation, and delete sits in the menu', asy
   const { calls } = projectsBackend([
     makeProject({ id: 'p1', title: 'PFE Cloud', students: [{ account_id: 'stu-1', display_name: 'Amina Bennani', linked_at: '2026-11-12T10:00:00Z' }] }),
   ])
-  const { container } = renderApp('/workspace/org-a/projects/p1')
+  const { container } = renderApp('/workspace/org-a/projects/p1?tab=details')
 
   fireEvent.click(await screen.findByTestId('project-student-unlink-stu-1'))
   expect(screen.getByTestId('project-unlink-modal-message')).toHaveTextContent('Amina Bennani')
@@ -517,11 +540,15 @@ test('unlink and archive ask for confirmation, and delete sits in the menu', asy
 
 test('professor project detail: edit, link/unlink students, state transitions, read-only when archived, and delete', async () => {
   projectsBackend([makeProject({ id: 'p1', title: 'PFE Cloud', kind: 'pfe', state: 'active' })])
-  const { container } = renderApp('/workspace/org-a/projects/p1')
+  const { container } = renderApp('/workspace/org-a/projects/p1?tab=details')
 
   expect(await screen.findByTestId('project-header-title')).toHaveTextContent('PFE Cloud')
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
+
+  // The information is read until "Edit".
+  expect(screen.queryByTestId('project-edit-title')).not.toBeInTheDocument()
+  expect(screen.getByTestId('project-details-kind-value')).toHaveTextContent('PFE')
 
   // Link student via search
   fireEvent.change(screen.getByTestId('project-student-search'), { target: { value: 'am' } })
@@ -534,23 +561,34 @@ test('professor project detail: edit, link/unlink students, state transitions, r
   fireEvent.click(screen.getByTestId('project-unlink-modal-submit'))
   await waitFor(() => expect(screen.queryByTestId('project-student-stu-1')).not.toBeInTheDocument())
 
+  // Edit then cancel changes nothing.
+  fireEvent.click(screen.getByTestId('project-edit-open'))
+  fireEvent.change(screen.getByTestId('project-edit-title'), { target: { value: 'Abandon' } })
+  fireEvent.click(screen.getByTestId('project-edit-cancel'))
+  expect(screen.queryByTestId('project-edit-title')).not.toBeInTheDocument()
+
   // Edit title and save
+  fireEvent.click(screen.getByTestId('project-edit-open'))
+  expect(screen.getByTestId('project-edit-title')).toHaveValue('PFE Cloud')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
   fireEvent.change(screen.getByTestId('project-edit-title'), { target: { value: 'PFE Cloud v2' } })
   fireEvent.click(screen.getByTestId('project-save'))
-  expect(await screen.findByTestId('project-header-title')).toHaveTextContent('PFE Cloud v2')
+  await waitFor(() => expect(screen.getByTestId('project-header-title')).toHaveTextContent('PFE Cloud v2'))
 
   // Archive -> read-only, only unarchive allowed
+  await waitFor(() => expect(screen.queryByTestId('project-edit-form')).not.toBeInTheDocument())
   await archiveProject()
-  expect(await screen.findByTestId('project-readonly-banner')).toBeInTheDocument()
-  expect(screen.getByTestId('project-save')).toBeDisabled()
-  expect(screen.getByTestId('project-edit-title')).toBeDisabled()
+  expect(screen.queryByTestId('project-edit-open')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('project-student-add')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('project-header-add-student')).not.toBeInTheDocument()
   expect(screen.queryByTestId('project-more')).not.toBeInTheDocument()
   expect(screen.getByTestId('project-unarchive')).toBeEnabled()
 
   // Unarchive -> editable and deletable again
   fireEvent.click(screen.getByTestId('project-unarchive'))
   await waitFor(() => expect(screen.queryByTestId('project-readonly-banner')).not.toBeInTheDocument())
-  expect(screen.getByTestId('project-save')).toBeEnabled()
+  expect(screen.getByTestId('project-edit-open')).toBeEnabled()
 
   // Delete with confirmation
   fireEvent.click(screen.getByTestId('project-more'))
@@ -561,8 +599,8 @@ test('professor project detail: edit, link/unlink students, state transitions, r
 })
 
 test('professor project detail: create, edit, reorder, delete milestones and respect read-only', async () => {
-  projectsBackend([makeProject({ id: 'p1', title: 'PFE IA', kind: 'pfe', state: 'active' })])
-  const { container } = renderApp('/workspace/org-a/projects/p1')
+  const { calls } = projectsBackend([makeProject({ id: 'p1', title: 'PFE IA', kind: 'pfe', state: 'active' })])
+  const { container } = renderApp('/workspace/org-a/projects/p1?tab=plan')
 
   expect(await screen.findByTestId('project-milestones-empty')).toBeInTheDocument()
   expectEveryElementHasTestId(container)
@@ -578,7 +616,11 @@ test('professor project detail: create, edit, reorder, delete milestones and res
   expect(await screen.findByTestId('project-milestone-title-m-1')).toHaveTextContent('Cahier des charges')
   expect(screen.getByTestId('project-milestone-overdue-m-1')).toHaveTextContent('En retard')
   expect(screen.getByTestId('project-milestone-due-m-1')).toBeInTheDocument()
-  expect(screen.getByTestId('project-milestone-description-m-1')).toHaveTextContent('Valider le périmètre')
+  // The description opens on demand.
+  expect(screen.queryByTestId('project-milestone-description-m-1')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('project-milestone-toggle-m-1'))
+  expect(screen.getByTestId('project-milestone-toggle-m-1')).toHaveAttribute('aria-expanded', 'true')
+  expect(await screen.findByTestId('project-milestone-description-m-1')).toHaveTextContent('Valider le périmètre')
 
   // Create second milestone
   fireEvent.click(screen.getByTestId('project-milestone-add-toggle'))
@@ -590,8 +632,13 @@ test('professor project detail: create, edit, reorder, delete milestones and res
   expectNoDuplicateTestIds(container)
 
   // Reorder: move m-2 up
-  expect(screen.getByTestId('project-milestone-up-m-1')).toBeDisabled()
-  expect(screen.getByTestId('project-milestone-down-m-2')).toBeDisabled()
+  fireEvent.click(screen.getByTestId('project-milestone-more-m-1'))
+  expect(screen.queryByTestId('project-milestone-up-m-1')).not.toBeInTheDocument()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+  fireEvent.click(screen.getByTestId('project-milestone-more-m-1'))
+  fireEvent.click(screen.getByTestId('project-milestone-more-m-2'))
+  expect(screen.queryByTestId('project-milestone-down-m-2')).not.toBeInTheDocument()
   fireEvent.click(screen.getByTestId('project-milestone-up-m-2'))
   await waitFor(() => {
     const items = screen.getByTestId('project-milestones-list').querySelectorAll('li')
@@ -600,24 +647,31 @@ test('professor project detail: create, edit, reorder, delete milestones and res
   })
 
   // Edit m-1: mark done (clears overdue badge) and update title
-  fireEvent.click(screen.getByTestId('project-milestone-edit-m-1'))
+  rowAction('project-milestone-more-m-1', 'project-milestone-edit-m-1')
   fireEvent.change(screen.getByTestId('project-milestone-edit-title-m-1'), { target: { value: 'Cahier validé' } })
   fireEvent.change(screen.getByTestId('project-milestone-edit-status-m-1'), { target: { value: 'done' } })
   fireEvent.click(screen.getByTestId('project-milestone-edit-save-m-1'))
 
   expect(await screen.findByTestId('project-milestone-title-m-1')).toHaveTextContent('Cahier validé')
-  expect(screen.getByTestId('project-milestone-status-m-1')).toHaveTextContent('Terminé')
+  expect(screen.getByTestId('project-milestone-status-select-m-1')).toHaveValue('done')
   expect(screen.queryByTestId('project-milestone-overdue-m-1')).not.toBeInTheDocument()
 
+  // The status changes in place.
+  fireEvent.change(screen.getByTestId('project-milestone-status-select-m-2'), { target: { value: 'in_progress' } })
+  await waitFor(() => expect(screen.getByTestId('project-milestone-status-select-m-2')).toHaveValue('in_progress'))
+  expect(JSON.parse(String(calls('PATCH /app/projects/p1/milestones/m-2')[0]![1]!.body))).toEqual({ status: 'in_progress' })
+
   // Delete m-2 with confirm
-  fireEvent.click(screen.getByTestId('project-milestone-delete-m-2'))
+  rowAction('project-milestone-more-m-2', 'project-milestone-delete-m-2')
   expect(await screen.findByTestId('project-milestone-delete-modal')).toBeInTheDocument()
   fireEvent.click(screen.getByTestId('project-milestone-delete-modal-submit'))
   await waitFor(() => expect(screen.queryByTestId('project-milestone-m-2')).not.toBeInTheDocument())
 
   // Archive -> milestone mutations hidden
-  await archiveProject()
-  expect(await screen.findByTestId('project-readonly-banner')).toBeInTheDocument()
+  await archiveProject('plan')
+  expect(screen.getByTestId('project-milestone-status-m-1')).toHaveTextContent('Terminé')
+  expect(screen.queryByTestId('project-milestone-status-select-m-1')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('project-milestone-more-m-1')).not.toBeInTheDocument()
   expect(screen.queryByTestId('project-milestone-add-toggle')).not.toBeInTheDocument()
   expect(screen.queryByTestId('project-milestone-edit-m-1')).not.toBeInTheDocument()
   expect(screen.queryByTestId('project-milestone-delete-m-1')).not.toBeInTheDocument()
@@ -625,7 +679,7 @@ test('professor project detail: create, edit, reorder, delete milestones and res
 
 test('professor project detail: create, edit (agenda/minutes/state), delete meetings and respect read-only', async () => {
   projectsBackend([makeProject({ id: 'p1', title: 'PFE IA', kind: 'pfe', state: 'active' })])
-  const { container } = renderApp('/workspace/org-a/projects/p1')
+  const { container } = renderApp('/workspace/org-a/projects/p1?tab=meetings')
 
   expect(await screen.findByTestId('project-meetings-empty')).toBeInTheDocument()
   expectEveryElementHasTestId(container)
@@ -662,7 +716,7 @@ test('professor project detail: create, edit (agenda/minutes/state), delete meet
   expectNoDuplicateTestIds(container)
 
   // Edit mt-1: mark held, add minutes, update agenda
-  fireEvent.click(screen.getByTestId('project-meeting-edit-mt-1'))
+  rowAction('project-meeting-more-mt-1', 'project-meeting-edit-mt-1')
   fireEvent.change(screen.getByTestId('project-meeting-edit-state-mt-1'), { target: { value: 'held' } })
   fireEvent.change(screen.getByTestId('project-meeting-edit-agenda-mt-1'), { target: { value: 'Revue validée' } })
   fireEvent.change(screen.getByTestId('project-meeting-edit-minutes-mt-1'), { target: { value: 'Périmètre approuvé.' } })
@@ -676,14 +730,15 @@ test('professor project detail: create, edit (agenda/minutes/state), delete meet
   expect(screen.getByTestId('project-meetings-list-past-list')).toContainElement(screen.getByTestId('project-meeting-mt-1'))
 
   // Delete mt-2 with confirm
-  fireEvent.click(screen.getByTestId('project-meeting-delete-mt-2'))
+  rowAction('project-meeting-more-mt-2', 'project-meeting-delete-mt-2')
   expect(await screen.findByTestId('project-meeting-delete-modal')).toBeInTheDocument()
   fireEvent.click(screen.getByTestId('project-meeting-delete-modal-submit'))
   await waitFor(() => expect(screen.queryByTestId('project-meeting-mt-2')).not.toBeInTheDocument())
 
   // Archive -> meeting mutations hidden
-  await archiveProject()
-  expect(await screen.findByTestId('project-readonly-banner')).toBeInTheDocument()
+  await archiveProject('meetings')
+  expect(screen.queryByTestId('project-meeting-more-mt-1')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('project-meeting-close-mt-1')).not.toBeInTheDocument()
   expect(screen.queryByTestId('project-meeting-add-toggle')).not.toBeInTheDocument()
   expect(screen.queryByTestId('project-meeting-edit-mt-1')).not.toBeInTheDocument()
   expect(screen.queryByTestId('project-meeting-delete-mt-1')).not.toBeInTheDocument()
@@ -720,7 +775,7 @@ test('professor project detail: lists versioned reports newest first with downlo
     ],
   })
 
-  const { container } = renderApp('/workspace/org-a/projects/p1')
+  const { container } = renderApp('/workspace/org-a/projects/p1?tab=reports')
   expect(await screen.findByTestId('project-report-rev-rep-2')).toHaveTextContent('v2')
   const items = screen.getByTestId('project-reports-list').querySelectorAll(':scope > li')
   expect(items[0]).toHaveAttribute('data-testid', 'project-report-rep-2')
@@ -735,6 +790,14 @@ test('professor project detail: lists versioned reports newest first with downlo
     'href',
     '/app/projects/p1/reports/files/rf-3/download',
   )
+  // The latest version is open, the older one collapsed.
+  expect(screen.getByTestId('project-report-toggle-rep-2')).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByTestId('project-report-toggle-rep-1')).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.queryByTestId('project-report-note-rep-1')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('project-report-toggle-rep-1'))
+  expect(await screen.findByTestId('project-report-note-rep-1')).toHaveTextContent('Brouillon initial')
+  fireEvent.click(screen.getByTestId('project-report-toggle-rep-2'))
+  expect(screen.queryByTestId('project-report-body-rep-2')).not.toBeInTheDocument()
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
 })
@@ -764,7 +827,7 @@ test('professor project detail: posts report feedback, validates commented requi
     ],
   })
 
-  const { container } = renderApp('/workspace/org-a/projects/p1')
+  const { container } = renderApp('/workspace/org-a/projects/p1?tab=reports')
   expect(await screen.findByTestId('project-report-feedback-status-rep-1-fb-0')).toHaveTextContent('Révision demandée')
   expect(screen.getByTestId('project-report-feedback-comment-rep-1-fb-0')).toHaveTextContent('Merci de détailler la section 2.')
   expect(screen.getByTestId('project-report-feedback-meta-rep-1-fb-0')).toHaveTextContent('Prof. Nadia')
@@ -818,9 +881,10 @@ test('professor report feedback: one form open at a time, drafts kept until canc
     created_at: '2026-11-20T10:00:00Z',
   })
   projectsBackend([makeProject({ id: 'p1', title: 'PFE IA' })], { reports: [report('rep-1', 1), report('rep-2', 2)] })
-  renderApp('/workspace/org-a/projects/p1')
+  renderApp('/workspace/org-a/projects/p1?tab=reports')
 
-  fireEvent.click(await screen.findByTestId('project-report-feedback-open-rep-1'))
+  fireEvent.click(await screen.findByTestId('project-report-toggle-rep-1'))
+  fireEvent.click(screen.getByTestId('project-report-feedback-open-rep-1'))
   fireEvent.change(screen.getByTestId('project-report-feedback-comment-input-rep-1'), { target: { value: 'Brouillon' } })
   fireEvent.click(screen.getByTestId('project-report-feedback-open-rep-2'))
   expect(screen.getByTestId('project-report-feedback-form-rep-2')).toBeInTheDocument()
@@ -857,7 +921,7 @@ test('professor meetings: upcoming soonest first, then past latest first, with a
       meeting('held', '2020-02-01T10:00:00Z', 'held'),
     ],
   })
-  const { container } = renderApp('/workspace/org-a/projects/p1')
+  const { container } = renderApp('/workspace/org-a/projects/p1?tab=meetings')
   const ids = (list: string) => Array.from(screen.getByTestId(list).children, (li) => li.getAttribute('data-testid'))
 
   expect(await screen.findByTestId('project-meetings-list-upcoming-title')).toHaveTextContent('À venir')
@@ -895,13 +959,14 @@ test('professor project detail: read-only project hides feedback form and limit 
     ],
   })
 
-  const { container } = renderApp('/workspace/org-a/projects/p2')
+  const { container } = renderApp('/workspace/org-a/projects/p2?tab=reports')
   expect(await screen.findByTestId('project-report-feedback-status-rep-2-fb-0')).toBeInTheDocument()
   expect(screen.queryByTestId('project-report-feedback-form-rep-2')).not.toBeInTheDocument()
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
 
   // Writable project at 50 entries shows limit banner instead of form.
+  cleanup()
   projectsBackend([makeProject({ id: 'p1', title: 'PFE IA', kind: 'pfe', state: 'active' })], {
     reports: [
       {
@@ -917,7 +982,7 @@ test('professor project detail: read-only project hides feedback form and limit 
       },
     ],
   })
-  renderApp('/workspace/org-a/projects/p1')
+  renderApp('/workspace/org-a/projects/p1?tab=reports')
   expect(await screen.findByTestId('project-report-feedback-limit-rep-1')).toHaveTextContent(
     'La limite de 50 retours pour cette version est atteinte.',
   )
@@ -941,7 +1006,7 @@ test('professor project detail: renders chat messages, sends with client_id, del
     chatMessages: initialMessages,
   })
 
-  const { container, sockets } = renderApp('/workspace/org-a/projects/p1')
+  const { container, sockets } = renderApp('/workspace/org-a/projects/p1?tab=discussion')
   expect(await screen.findByTestId('project-chat-msg-body-msg-0')).toHaveTextContent('Bonjour professeure, voici le plan.')
   expect(screen.getByTestId('project-chat-msg-sender-msg-0')).toHaveTextContent('Amina Bennani')
   expect(screen.getByTestId('project-chat-msg-file-msg-0')).toHaveAttribute('href', '/app/files/cf-1')
@@ -989,9 +1054,258 @@ test('professor project detail: renders chat messages, sends with client_id, del
 
 test('professor project detail: read-only chat disables composer with archived notice', async () => {
   projectsBackend([makeProject({ id: 'p2', title: 'PFE Archivé', kind: 'pfe', state: 'archived', read_only: true })])
-  const { container } = renderApp('/workspace/org-a/projects/p2')
+  const { container } = renderApp('/workspace/org-a/projects/p2?tab=discussion')
   expect(await screen.findByTestId('project-chat-readonly')).toHaveTextContent('Le projet est archivé : la discussion est en lecture seule.')
   expect(screen.queryByTestId('project-chat-form')).not.toBeInTheDocument()
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
+})
+
+const meetingAt = (id: string, scheduled_at: string, state: ProjectMeeting['state'] = 'scheduled'): ProjectMeeting => ({
+  id,
+  org_id: 'org-a',
+  project_id: 'p1',
+  title: `Réunion ${id}`,
+  scheduled_at,
+  location: '',
+  agenda_md: '',
+  minutes_md: '',
+  state,
+  created_by: PROF.id,
+  created_at: '2026-11-01T10:00:00Z',
+  updated_at: '2026-11-01T10:00:00Z',
+})
+
+const milestoneAt = (id: string, position: number, status: ProjectMilestone['status'], due_at: string | null): ProjectMilestone => ({
+  id,
+  org_id: 'org-a',
+  project_id: 'p1',
+  title: `Jalon ${id}`,
+  description_md: '',
+  due_at,
+  position,
+  status,
+  completed_at: null,
+  created_by: PROF.id,
+  created_at: '2026-11-01T10:00:00Z',
+  updated_at: '2026-11-01T10:00:00Z',
+})
+
+const reportOf = (id: string, rev: number): ProjectReport => ({
+  id,
+  project_id: 'p1',
+  rev,
+  note_md: '',
+  submitted_by: 'stu-1',
+  submitted_by_name: 'Amina Bennani',
+  files: [],
+  feedback: [],
+  created_at: '2026-11-20T10:00:00Z',
+})
+
+const search = (app: ReturnType<typeof renderApp>['app']) => app.router.state.location.search as { tab?: string }
+
+test('project tabs: the overview by default, the tab kept in the URL, an unknown one ignored', async () => {
+  projectsBackend([makeProject({ id: 'p1', title: 'PFE IA' })])
+  const { app, container } = renderApp('/workspace/org-a/projects/p1?tab=nope')
+  expect(await screen.findByTestId('project-tabs-tab-overview')).toHaveAttribute('aria-selected', 'true')
+  expect(search(app).tab).toBeUndefined()
+  expect(await screen.findByTestId('project-overview-todo-empty')).toBeInTheDocument()
+  expect(screen.getByTestId('project-overview-next-empty')).toBeInTheDocument()
+  expect(screen.getByTestId('project-overview-progress-empty')).toBeInTheDocument()
+  // A tab not visited is not mounted.
+  expect(screen.queryByTestId('project-chat')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('project-milestones-card')).not.toBeInTheDocument()
+
+  await openTab('plan')
+  expect(search(app).tab).toBe('plan')
+  await openTab('overview')
+  expect(search(app).tab).toBeUndefined()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  // The header leads to the details tab to add students.
+  fireEvent.click(screen.getByTestId('project-header-add-student'))
+  expect(await screen.findByTestId('project-student-search')).toBeInTheDocument()
+  expect(search(app).tab).toBe('details')
+  expect(screen.getByTestId('project-tabs-tab-details')).toHaveFocus()
+})
+
+test('project overview: lists what to do, the next meeting and the progress, each leading to its tab', async () => {
+  projectsBackend([makeProject({ id: 'p1', title: 'PFE IA' })], {
+    reports: [reportOf('rep-1', 1), reportOf('rep-2', 2)],
+    milestones: [milestoneAt('late', 0, 'todo', '2020-01-01T10:00:00Z'), milestoneAt('done', 1, 'done', '2020-01-01T10:00:00Z')],
+    meetings: [meetingAt('next', '2099-01-01T10:00:00Z'), meetingAt('lapsed', '2020-05-01T10:00:00Z'), meetingAt('held', '2020-02-01T10:00:00Z', 'held')],
+  })
+  const { app, container } = renderApp('/workspace/org-a/projects/p1')
+
+  expect(await screen.findByTestId('project-overview-todo-report-rep-2')).toHaveTextContent('v2')
+  // Only the latest report counts.
+  expect(screen.queryByTestId('project-overview-todo-report-rep-1')).not.toBeInTheDocument()
+  expect(screen.getByTestId('project-overview-todo-milestone-late')).toHaveTextContent('Jalon late')
+  expect(screen.queryByTestId('project-overview-todo-milestone-done')).not.toBeInTheDocument()
+  expect(screen.getByTestId('project-overview-todo-meeting-lapsed')).toHaveTextContent('Réunion lapsed')
+  expect(screen.queryByTestId('project-overview-todo-meeting-held')).not.toBeInTheDocument()
+  expect(screen.getByTestId('project-overview-next-title')).toHaveTextContent('Réunion next')
+  expect(screen.getByTestId('project-overview-progress-value')).toHaveTextContent('1 sur 2')
+  expect(screen.getByTestId('project-overview-progress-bar')).toHaveAttribute('aria-valuenow', '50')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  fireEvent.click(screen.getByTestId('project-overview-todo-report-rep-2'))
+  expect(await screen.findByTestId('project-reports-list')).toBeInTheDocument()
+  expect(search(app).tab).toBe('reports')
+})
+
+test('project overview: an unreadable source is said, never "nothing to do"; an archived project lists nothing to do', async () => {
+  projectsBackend([makeProject({ id: 'p1', title: 'PFE IA' })], { failReports: true })
+  renderApp('/workspace/org-a/projects/p1')
+  expect(await screen.findByTestId('project-overview-reports-error')).toBeInTheDocument()
+  expect(screen.queryByTestId('project-overview-todo')).not.toBeInTheDocument()
+  cleanup()
+
+  projectsBackend([makeProject({ id: 'p1', title: 'PFE IA', state: 'archived', read_only: true })], { reports: [reportOf('rep-1', 1)] })
+  renderApp('/workspace/org-a/projects/p1')
+  expect(await screen.findByTestId('project-overview-progress')).toBeInTheDocument()
+  expect(screen.queryByTestId('project-overview-todo')).not.toBeInTheDocument()
+})
+
+test('unsaved text survives a change of tab', async () => {
+  projectsBackend([makeProject({ id: 'p1', title: 'PFE IA' })], { reports: [reportOf('rep-1', 1)] })
+  renderApp('/workspace/org-a/projects/p1?tab=plan')
+  fireEvent.click(await screen.findByTestId('project-milestone-add-toggle'))
+  fireEvent.change(screen.getByTestId('project-milestone-create-title'), { target: { value: 'Brouillon de jalon' } })
+  await openTab('reports')
+  fireEvent.click(await screen.findByTestId('project-report-feedback-open-rep-1'))
+  fireEvent.change(screen.getByTestId('project-report-feedback-comment-input-rep-1'), { target: { value: 'Retour en cours' } })
+  await openTab('discussion')
+  fireEvent.change(await screen.findByTestId('project-chat-input'), { target: { value: 'Message en cours' } })
+  await openTab('details')
+  fireEvent.click(screen.getByTestId('project-edit-open'))
+  fireEvent.change(screen.getByTestId('project-edit-title'), { target: { value: 'Titre en cours' } })
+
+  await openTab('plan')
+  expect(screen.getByTestId('project-milestone-create-title')).toHaveValue('Brouillon de jalon')
+  await openTab('reports')
+  expect(screen.getByTestId('project-report-feedback-comment-input-rep-1')).toHaveValue('Retour en cours')
+  await openTab('discussion')
+  expect(screen.getByTestId('project-chat-input')).toHaveValue('Message en cours')
+  await openTab('details')
+  expect(screen.getByTestId('project-edit-title')).toHaveValue('Titre en cours')
+})
+
+test('discussion: the tab counts unread messages and only its opening marks them read', async () => {
+  const { calls } = projectsBackend([makeProject({ id: 'p1', title: 'PFE IA' })], {
+    chatUnread: 2,
+    chatMessages: [
+      {
+        id: 'msg-0',
+        channel_id: 'ch-p1',
+        sender: { id: 'stu-1', name: 'Amina Bennani', role: 'student' },
+        mine: false,
+        body: 'Bonjour',
+        file: null,
+        created_at: '2026-11-22T09:00:00Z',
+        deleted: null,
+      },
+    ],
+  })
+  renderApp('/workspace/org-a/projects/p1')
+  expect(await screen.findByTestId('project-tabs-tab-discussion-badge')).toHaveTextContent('2')
+  // Longer than the read mark's delay.
+  await act(() => new Promise((resolve) => setTimeout(resolve, 1200)))
+  expect(calls('PUT /app/chat/channels/ch-p1/read')).toHaveLength(0)
+
+  await openTab('discussion')
+  await waitFor(() => expect(calls('PUT /app/chat/channels/ch-p1/read')).toHaveLength(1), { timeout: 3000 })
+  await waitFor(() => expect(screen.queryByTestId('project-tabs-tab-discussion-badge')).not.toBeInTheDocument())
+})
+
+test('close a meeting: the minutes are recorded and it is held; a draft stays until cancelled', async () => {
+  const { calls } = projectsBackend([makeProject({ id: 'p1', title: 'PFE IA' })], {
+    meetings: [meetingAt('m1', '2020-05-01T10:00:00Z'), meetingAt('m2', '2020-04-01T10:00:00Z', 'held')],
+  })
+  const { container } = renderApp('/workspace/org-a/projects/p1?tab=meetings')
+  expect(await screen.findByTestId('project-meeting-close-m1')).toBeInTheDocument()
+  expect(screen.queryByTestId('project-meeting-close-m2')).not.toBeInTheDocument()
+
+  fireEvent.click(screen.getByTestId('project-meeting-close-m1'))
+  expect(screen.getByTestId('project-meeting-close-minutes-m1')).toHaveFocus()
+  fireEvent.change(screen.getByTestId('project-meeting-close-minutes-m1'), { target: { value: 'Abandonné' } })
+  fireEvent.click(screen.getByTestId('project-meeting-close-cancel-m1'))
+  fireEvent.click(screen.getByTestId('project-meeting-close-m1'))
+  expect(screen.getByTestId('project-meeting-close-minutes-m1')).toHaveValue('')
+  fireEvent.change(screen.getByTestId('project-meeting-close-minutes-m1'), { target: { value: 'Périmètre validé.' } })
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+  fireEvent.click(screen.getByTestId('project-meeting-close-submit-m1'))
+
+  expect(await screen.findByTestId('project-meeting-minutes-m1')).toHaveTextContent('Périmètre validé.')
+  expect(screen.getByTestId('project-meeting-state-m1')).toHaveTextContent('Tenue')
+  expect(screen.queryByTestId('project-meeting-close-m1')).not.toBeInTheDocument()
+  expect(JSON.parse(String(calls('PATCH /app/projects/p1/meetings/m1')[0]![1]!.body))).toEqual({
+    minutes_md: 'Périmètre validé.',
+    state: 'held',
+  })
+})
+
+test('limits show only when reached', async () => {
+  const students = Array.from({ length: 6 }, (_, i) => ({ account_id: `s${i}`, display_name: `Student ${i}`, linked_at: '2026-11-12T10:00:00Z' }))
+  projectsBackend([makeProject({ id: 'p1', title: 'PFE IA', students })], {
+    milestones: Array.from({ length: 100 }, (_, i) => milestoneAt(`x${i}`, i, 'todo', null)),
+  })
+  renderApp('/workspace/org-a/projects/p1?tab=details')
+  expect(await screen.findByTestId('project-students-limit')).toBeInTheDocument()
+  expect(screen.queryByTestId('project-header-add-student')).not.toBeInTheDocument()
+  await openTab('plan')
+  expect(await screen.findByTestId('project-milestones-limit')).toBeInTheDocument()
+  expect(screen.queryByTestId('project-milestone-add-toggle')).not.toBeInTheDocument()
+  await openTab('meetings')
+  expect(await screen.findByTestId('project-meetings-empty')).toBeInTheDocument()
+  expect(screen.queryByTestId('project-meetings-limit')).not.toBeInTheDocument()
+})
+
+test('project page under impersonation: every tab reads, none writes', async () => {
+  const { calls } = projectsBackend([makeProject({ id: 'p1', title: 'PFE IA' })], {
+    account: { ...PROF, impersonator_id: 'adm-1' },
+    chatCanSend: false,
+    chatReadOnly: '',
+    chatUnread: 1,
+    reports: [reportOf('rep-1', 1)],
+    milestones: [milestoneAt('a', 0, 'todo', null)],
+    meetings: [meetingAt('m1', '2020-05-01T10:00:00Z')],
+  })
+  const { container } = renderApp('/workspace/org-a/projects/p1')
+  expect(await screen.findByTestId('project-readonly-banner')).toBeInTheDocument()
+  expect(screen.queryByTestId('project-header-add-student')).not.toBeInTheDocument()
+  await openTab('plan')
+  expect(await screen.findByTestId('project-milestone-status-a')).toBeInTheDocument()
+  expect(screen.queryByTestId('project-milestone-more-a')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('project-milestone-add-toggle')).not.toBeInTheDocument()
+  await openTab('meetings')
+  expect(await screen.findByTestId('project-meeting-state-m1')).toBeInTheDocument()
+  expect(screen.queryByTestId('project-meeting-close-m1')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('project-meeting-more-m1')).not.toBeInTheDocument()
+  await openTab('reports')
+  expect(await screen.findByTestId('project-report-rev-rep-1')).toBeInTheDocument()
+  expect(screen.queryByTestId('project-report-feedback-open-rep-1')).not.toBeInTheDocument()
+  await openTab('discussion')
+  expect(await screen.findByTestId('project-chat-readonly')).toBeInTheDocument()
+  await openTab('details')
+  expect(screen.queryByTestId('project-edit-open')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('project-student-add')).not.toBeInTheDocument()
+  expect(screen.getByTestId('project-complete')).toBeDisabled()
+  expect(screen.getByTestId('project-archive')).toBeDisabled()
+  expect(screen.queryByTestId('project-more')).not.toBeInTheDocument()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+  await act(() => new Promise((resolve) => setTimeout(resolve, 1200)))
+  expect(calls('PUT /app/chat/channels/ch-p1/read')).toHaveLength(0)
+})
+
+test('project page: a project that cannot be read shows its error', async () => {
+  projectsBackend([])
+  renderApp('/workspace/org-a/projects/missing?tab=plan')
+  expect(await screen.findByTestId('project-error')).toBeInTheDocument()
+  expect(screen.queryByTestId('project-tabs')).not.toBeInTheDocument()
 })

@@ -1034,6 +1034,12 @@ export function scheduleChatCounts(qc: QueryClient) {
 
 /** The badge of a channel this tab just marked read: 0 at once in the lists that hold it (the refetch confirms). */
 function clearChannelBadge(qc: QueryClient, channelId: string) {
+  // A project's discussion (the unread count on its page's tab, PX-T03).
+  for (const queryKey of [['projects', 'chat'], ['me', 'projects', 'chat']]) {
+    qc.setQueriesData<{ channel: { id: string; unread: number } }>({ queryKey }, (old) =>
+      old?.channel.id === channelId && old.channel.unread > 0 ? { ...old, channel: { ...old.channel, unread: 0 } } : old,
+    )
+  }
   const patchChat = (old: ClassChat | undefined) =>
     old && old.channels.some((c) => c.id === channelId && c.unread)
       ? { ...old, channels: old.channels.map((c) => (c.id === channelId ? { ...c, unread: 0 } : c)) }

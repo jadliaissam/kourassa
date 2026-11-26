@@ -34,6 +34,8 @@ interface ProjectChatCardProps {
   projectId: string
   role: 'professor' | 'student'
   testIdPrefix: string
+  /** False while the card is mounted but hidden (another tab): it then marks nothing read. */
+  active?: boolean
 }
 
 function readOnlyKey(reason: string): MessageKey {
@@ -64,7 +66,7 @@ function deletedTextKey(by: NonNullable<ChatMessage['deleted']>['by']): MessageK
   }
 }
 
-export function ProjectChatCard({ projectId, role, testIdPrefix }: ProjectChatCardProps) {
+export function ProjectChatCard({ projectId, role, testIdPrefix, active = true }: ProjectChatCardProps) {
   const { t } = useI18n()
   const fmt = useFormat()
   const qc = useQueryClient()
@@ -83,7 +85,7 @@ export function ProjectChatCard({ projectId, role, testIdPrefix }: ProjectChatCa
 
   const visible = useDocumentVisible()
   const onScreen = useOnScreen(cardRef)
-  useReadMark(channelId, newest ? { id: newest.id, mine: newest.mine } : undefined, Boolean(channelId) && visible && onScreen)
+  useReadMark(channelId, newest ? { id: newest.id, mine: newest.mine } : undefined, active && Boolean(channelId) && visible && onScreen)
 
   const [body, setBody] = useState('')
   const [clientId, setClientId] = useState<string | null>(null)
