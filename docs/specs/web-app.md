@@ -64,13 +64,31 @@ Code: `web/src/{api,auth,app,pages}`, routes in `web/src/router.tsx`.
 - `app/StudentShell`: `SignedInShell` with the student's entries Classes · Grades · Calendrier (M7-T05a) · Projects · PhD (both only for a student who has one, PX-T07: [`projects.md`](projects.md), [`phd.md`](phd.md)) · Me: the icon rail from 768 px, the bottom nav (`-tabbar`, `-tabbar-item-<id>`) on phones, a flow-column grid, so RTL mirrors it. `--bottom-bar-height` (toasts) is published by the bottom nav while it shows. The header keeps the language, theme, bell and account menu.
 - Tabs: Classes `/home`, Grades `/home/grades`, Me `/account` (the account page renders the student shell for students until M1-T07 adds the profile there).
 - Classes (`pages/HomePage.tsx`, eager): class cards (title, status, professor, the student's group chips with the kind as title) that open the class page; "+ Rejoindre une classe" in the header, or the empty state's action.
-- Class page (`pages/StudentAppPages.tsx`, lazy, with Grades): back link, header (title, professor, status), groups, then the sections Présence, Supports and Notes (M1-T13, M2; the grades since M3-T17). A pending request shows only the header and a note. Not theirs (`404`): "Classe introuvable"; a removal while on the page turns it into that live (`membership.changed` refetches the `['me', 'classes']` prefix).
+- Class page (`pages/StudentAppPages.tsx`, lazy, with Grades): back link, header (title, professor, status), groups, then its content in tabs (below). A pending request shows only the header and a note. Not theirs (`404`): "Classe introuvable"; a removal while on the page turns it into that live (`membership.changed` refetches the `['me', 'classes']` prefix).
 - Grades: the published grades of each enrolled class (M3-T17, `docs/specs/gradebook.md`, Student grades); an empty state without a class.
 - Data: `GET /app/me/classes` and `GET /app/me/classes/{id}` (`docs/specs/class-members.md`).
 - **Language and theme follow the account (M1-T07b):** `PreferencesSync` (in the root layout; it reads the account from the cache only, so a public page asks nothing). When an account signs in to the page: its saved values apply, or, if it never saved any (`prefs_saved` false: every account before M1-T07b, a new one), this device's are saved. Afterwards a change on this device saves the changed field only, and a newer value from the server (another device or tab, on a refetch of the account) applies here instead of being overwritten. It compares with the values last in sync, so StrictMode's double effect saves nothing stale. Signed out, the cookie and `localStorage` stay the source; an impersonation neither applies nor saves.
 - **Password change (M1-T07b)** on `/account` for every account (hidden during an impersonation): current, new (10+), confirm, and a hidden username field for password managers; a success says how many other devices were signed out (or just "changed") and refreshes the devices list; an error clears on the next edit.
-- The class page's Présence section is the student's check-in (M1-T13, `docs/specs/attendance.md`); the QR deep link `/c/<session>#t=` is a public page.
-- Tests: `layouts.test.tsx` (phone tab bar), `StudentAppPages.test.tsx`; e2e `students.spec.ts` walks the class page, Grades and Me, and with `E2E_SHOTS=<dir>` saves phone and laptop screenshots in fr and ar.
+- The class page's Présence tab is the student's check-in (M1-T13, `docs/specs/attendance.md`); the QR deep link `/c/<session>#t=` is a public page.
+- Tests: `layouts.test.tsx` (phone tab bar), `StudentAppPages.test.tsx`, `StudentClassTabs.test.tsx`; e2e `students.spec.ts` walks the class page, Grades and Me, and with `E2E_SHOTS=<dir>` saves phone and laptop screenshots in fr and ar.
+
+## Student class page tabs (UI-T02)
+- The same components as the professor's class page: `ui/Tabs` (`student-class-tabs`, manual activation) from 768 px; below it the section bar (`student-class-section-nav`) with "Plus" and its sheet (`student-class-sections-sheet`). The bar shows every tab when there are at most five, else the first four the class has of Aperçu, Présence, Discussion, Devoirs, Quiz, Cours, TP, Notes, then "Plus". The student cannot choose the four.
+- URL: `?tab=` (`discussion`, `course`, `quizzes`, `assignments`, `labs`, `attendance`, `grades`); the overview is the default and is not written. An unknown value, or a tab the class does not have now, shows the overview (the URL is kept, so a tab that appears live is then shown). A tab change replaces the history entry and drops the anchor.
+- Anchors, when there is no `?tab=`: `#announcements` (overview), `#discussion` and `#private`, `#materials`, `#syllabus` (course), `#quizzes`, `#assignments`, `#labs`, `#attendance`, `#grades`; an element with that id is scrolled to. The bell's links use them: quiz → `#quizzes`, a lab without its id → `#labs`, released content → `#materials`, assignment extension → `#assignments`, absence alerts and a cancelled session → `#attendance`. The calendar's entries and the "back" links of the quiz, review, lab, item and check-in screens name their tab.
+- Tabs and when they show:
+  - Aperçu (always): announcements, "Ouvert maintenant", points, badges, leaderboard.
+  - Discussion: the class channel is on, or the private conversation has its card (messages on, and either the conversation exists or one can be opened: not read-only, not an impersonation).
+  - Cours (always): syllabus and materials.
+  - Quiz: a quiz open or scheduled, or a result (or the list failed to load).
+  - Devoirs: at least one assignment.
+  - TP: at least one lab (or the list failed to load).
+  - Présence (always): check-in, absence count, absences and justifications.
+  - Notes (always).
+- Badges: Discussion, the unread messages of the class channel and the private conversation. Quiz: open quizzes with an attempt in progress or none made. Devoirs: no submission and the due date (or the student's extension) not passed. TP: open or reopened for the student. Présence: open sessions without the student's record. A read-only class has nothing to do. "Ouvert maintenant" lists the same items, each leading to its tab (a lab to its page), and is absent when there is none.
+- The AI notice, the read-only note and the header stay above the tabs on every tab.
+- Loading: what decides the tabs, the badges and the overview is read before any of them is drawn (one skeleton, no layout shift). Grades, absences and the leaderboard load in their own tab.
+- A panel is mounted only while its tab shows, so the discussion is marked read only while visible. Devoirs and Présence, once opened, stay mounted (hidden) so a typed submission or check-in code is not lost.
 
 ## Not done yet
 - A student's class card and page do not update live when the professor moves them to another group (no event on moves); they refresh on the next load.

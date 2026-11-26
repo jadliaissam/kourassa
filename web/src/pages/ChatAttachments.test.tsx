@@ -97,7 +97,7 @@ test('a photo with text: previewed locally, uploaded with progress, then shown i
       },
     },
   })
-  const { container } = renderApp('/home/classes/k1')
+  const { container } = renderApp('/home/classes/k1?tab=discussion')
   await screen.findByTestId(`${P}-empty`)
   expect(screen.getByTestId(`${P}-composer-attach`)).toHaveAccessibleName('Joindre un fichier')
   // The org's limit, visible and the button's description; the org's types as the input's accept.
@@ -145,7 +145,7 @@ test('a photo with text: previewed locally, uploaded with progress, then shown i
 
 test('the browser refuses, with the org’s types and limit, a type it does not allow, a file over its limit and an empty one before anything is sent', async () => {
   const { calls } = student({ chat: { ...CHAT, upload: { max_bytes: 1000, types: ['pdf'] } } })
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=discussion')
   await screen.findByTestId(`${P}-empty`)
   expect(screen.getByTestId(`${P}-composer-attach-hint`)).toHaveTextContent(/1000\s?o|1\s?Ko/)
   expect(screen.getByTestId(`${P}-composer-file-input`)).toHaveAttribute('accept', '.pdf')
@@ -171,7 +171,7 @@ test('the browser refuses, with the org’s types and limit, a type it does not 
 
 test('without file storage (no upload limits) there is no attach button', async () => {
   student({ chat: { ...CHAT, upload: null } })
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=discussion')
   await screen.findByTestId(`${P}-empty`)
   expect(screen.queryByTestId(`${P}-composer-attach`)).not.toBeInTheDocument()
   expect(screen.queryByTestId(`${P}-composer-file-input`)).not.toBeInTheDocument()
@@ -181,7 +181,7 @@ test('without file storage (no upload limits) there is no attach button', async 
 test('a cancel during the upload aborts it and removes the pending row', async () => {
   installFakeXhr()
   const { calls } = student({ extra: { 'POST /app/files': () => signed('f1', 'tableau.png', 'image/png', 2048) } })
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=discussion')
   await screen.findByTestId(`${P}-empty`)
   pick(photo())
   fireEvent.click(screen.getByTestId(`${P}-composer-send`))
@@ -205,7 +205,7 @@ const failedRow = async () => {
 
 test('a type the server refuses (the org changed it since the list was read) fails with its reason and no retry: only discard', async () => {
   const { calls } = student({ extra: { 'POST /app/files': () => apiError(400, 'type_not_allowed') } })
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=discussion')
   await screen.findByTestId(`${P}-empty`)
   pick(new File(['0123456789'], 'notes.zip'))
   fireEvent.click(screen.getByTestId(`${P}-composer-send`))
@@ -228,7 +228,7 @@ test('the storage refusing the upload offers a retry, which signs and uploads ag
       'POST /app/chat/channels/ch1/messages': () => json(201, { message: msg('m01', { mine: true, file: { id: 'f2', name: 'notes.zip', mime: 'application/zip', size: 10 } }) }),
     },
   })
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=discussion')
   await screen.findByTestId(`${P}-empty`)
   pick(new File(['0123456789'], 'notes.zip'))
   fireEvent.click(screen.getByTestId(`${P}-composer-send`))
@@ -252,7 +252,7 @@ test('others’ files: a PDF as a download chip, an image inline; an image that 
       msg('m03', { file: { id: 'f3', name: 'schema.svg', mime: 'image/svg+xml', size: 100 } }),
     ],
   })
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=discussion')
   const chip = await screen.findByTestId(`${P}-m-m01-file-chip`)
   expect(chip).toHaveAttribute('href', '/app/files/f1')
   expect(chip).toHaveAttribute('target', '_blank')
@@ -270,7 +270,7 @@ test('others’ files: a PDF as a download chip, an image inline; an image that 
 
 test('in Arabic the attach button and the chip are translated', async () => {
   student({ messages: [msg('m01', { file: { id: 'f1', name: 'sujet.pdf', mime: 'application/pdf', size: 10 } })], account: { ...STUDENT, locale: 'ar', prefs_saved: true } })
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=discussion')
   expect(await screen.findByTestId(`${P}-m-m01-file-chip`)).toHaveAccessibleName('تنزيل sujet.pdf')
   expect(screen.getByTestId(`${P}-composer-attach`)).toHaveAccessibleName('إرفاق ملف')
   expect(screen.getByTestId(`${P}-composer-attach-hint`)).toHaveTextContent(/^مرفق: .+ على الأكثر\.$/)

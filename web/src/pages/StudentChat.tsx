@@ -1,5 +1,5 @@
 // The class's discussion on the student's class page (M8-T01b): a card
-// (anchor #discussion) under the announcements, shown only while the class
+// (anchor #discussion) in the page's Discussion tab, shown only while the class
 // channel is on (chat.settings hides or shows it live). The conversation has
 // a fixed height, so its messages loading never moves the cards below.
 // Read only (no composer) on a read-only class and under impersonation.

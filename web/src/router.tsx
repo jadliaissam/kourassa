@@ -20,6 +20,7 @@ import type { QuestionKind } from './workspace/questions-api'
 import { PROJECT_KINDS, PROJECT_TABS, projectSearchTerm, type ProjectKind, type ProjectListState, type ProjectTab } from './workspace/projects-api'
 import { PHD_STATES, type PhdState } from './workspace/phd-api'
 import { parseMonth } from './app/calendar-api'
+import { studentClassTabParam, type StudentClassTab } from './pages/student-class-tabs'
 import { RootLayout } from './app/ImpersonationBanner'
 import { AdminHomePage } from './pages/AdminHomePage'
 import { ErrorPage, NotFoundPage } from './pages/ErrorPages'
@@ -275,6 +276,8 @@ const studentPhdDetailRoute = createRoute({
 const studentClassRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/home/classes/$classId',
+  // The page's tabs (docs/specs/web-app.md); an unknown or default value is dropped.
+  validateSearch: (search: Record<string, unknown>): { tab?: StudentClassTab } => ({ tab: studentClassTabParam(search.tab) }),
   beforeLoad: async ({ context, location }) => ({
     account: await requireAccount(context.queryClient, location, ['student']),
   }),

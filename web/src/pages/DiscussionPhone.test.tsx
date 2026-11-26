@@ -399,7 +399,7 @@ test('a student reports from a sheet: the kind (the first is chosen), details wi
       'POST /app/chat/messages/m01/report': () => json(201, { report: { id: 'r1', created_at: '' } }),
     },
   })
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=discussion')
   fireEvent.click(await screen.findByTestId('student-chat-conversation-m-m01-report'))
   const sheet = await screen.findByTestId('student-chat-conversation-report')
   expect(within(sheet).getByTestId('student-chat-conversation-report-description')).toHaveTextContent('Seul l’enseignant reçoit votre signalement')

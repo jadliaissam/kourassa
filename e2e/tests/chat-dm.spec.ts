@@ -67,7 +67,7 @@ test('private messages: on, a student writes, the professor answers live, a clas
 
   // Off by default: no entry for the students.
   for (const s of [amina, youssef]) {
-    await s.goto(`/home/classes/${cls.id}`)
+    await s.goto(`/home/classes/${cls.id}?tab=discussion`)
     await expect(s.getByTestId('student-announcements')).toBeVisible()
     await expect(s.getByTestId('student-dm')).toHaveCount(0)
   }

@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from '@playwright/test'
-import { ensureOrg, ensureSemester, findMail, invite, mailDir, requireAdminEnv, signIn } from './helpers'
+import { ensureOrg, ensureSemester, findMail, invite, mailDir, requireAdminEnv, signIn, openClassTab } from './helpers'
 
 test.beforeAll(requireAdminEnv)
 
@@ -206,6 +206,7 @@ test('matching and ordering: written in the bank, answered on a phone in French 
       await expect(s.locator('html')).toHaveAttribute('dir', 'rtl')
     }
     await s.getByTestId(`home-class-link-${cls.id}`).click()
+    await openClassTab(s, 'quizzes')
     await s.getByTestId(`student-quiz-${quiz}-start`).click()
     await expect(s.getByTestId('attempt-question-title')).toBeVisible()
     await answerAll(s)
@@ -245,7 +246,7 @@ test('matching and ordering: written in the bank, answered on a phone in French 
   await post(`${root}/gradebook/publish`, { assessment_ids: [quiz] })
   for (const { email, lang } of done) {
     const s = await (await browser.newContext(PHONE)).newPage()
-    await s.goto(`/login?returnTo=${encodeURIComponent(`/home/classes/${cls.id}`)}`)
+    await s.goto(`/login?returnTo=${encodeURIComponent(`/home/classes/${cls.id}?tab=quizzes`)}`)
     await s.getByTestId('login-email').fill(email)
     await s.getByTestId('login-password').fill('e2e-student-password')
     await s.getByTestId('login-submit').click()

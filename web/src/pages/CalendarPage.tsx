@@ -212,6 +212,8 @@ function CalendarIn({ role, orgId, month: chosen, go, zone }: CalendarProps & { 
 }
 
 const TONES = { quiz: 'brand', assignment: 'warning', lab: 'success', session: 'neutral' } as const
+// The student class page's tab of an item (a lab has its own page).
+const STUDENT_TAB_OF = { quiz: 'quizzes', assignment: 'assignments', lab: 'labs', session: 'attendance' } as const
 
 /** One entry: its time, kind, title and class, linking to its place. */
 function EntryLink({ testId, entry, role, orgId, zone, compact = false }: { testId: string; entry: Entry; role: CalendarRole; orgId?: string; zone: string; compact?: boolean }) {
@@ -267,7 +269,7 @@ function EntryLink({ testId, entry, role, orgId, zone, compact = false }: { test
         {body}
       </Link>
     ) : (
-      <Link data-testid={testId} to="/home/classes/$classId" params={{ classId }} title={label} className={className}>
+      <Link data-testid={testId} to="/home/classes/$classId" params={{ classId }} search={{ tab: STUDENT_TAB_OF[item.kind] }} title={label} className={className}>
         {body}
       </Link>
     )

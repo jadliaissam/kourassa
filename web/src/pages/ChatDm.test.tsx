@@ -309,7 +309,7 @@ function student({ chat = studentChat(), account = STUDENT, messages = [] as Cha
 
 test('the student writes to the teacher: the DM is made on the first open, then the conversation', async () => {
   const { calls } = student()
-  const { container } = renderApp('/home/classes/k1')
+  const { container } = renderApp('/home/classes/k1?tab=discussion')
   const open = await screen.findByTestId('student-dm-open')
   expect(open).toHaveTextContent('Écrire à l’enseignant')
   expect(screen.queryByTestId('student-dm-conversation')).not.toBeInTheDocument()
@@ -329,7 +329,7 @@ test('the student writes to the teacher: the DM is made on the first open, then 
 
 test('an existing DM opens from the list without a request; a professor message arrives live', async () => {
   const { st, calls } = student({ chat: studentChat({ channels: [DM] }), messages: [msg('a1', 'dm1', { mine: true })] })
-  const r = renderApp('/home/classes/k1')
+  const r = renderApp('/home/classes/k1?tab=discussion')
   fireEvent.click(await screen.findByTestId('student-dm-open'))
   await screen.findByTestId('student-dm-conversation-m-a1')
   expect(calls('POST /app/classes/k1/chat/dms')).toHaveLength(0)
@@ -341,7 +341,7 @@ test('an existing DM opens from the list without a request; a professor message 
 
 test('a DM the professor opened first: its event reads the student’s list again', async () => {
   const { st, calls } = student()
-  const r = renderApp('/home/classes/k1')
+  const r = renderApp('/home/classes/k1?tab=discussion')
   await screen.findByTestId('student-dm-open')
   const before = calls('GET /app/classes/k1/chat').length
   st.chat = studentChat({ channels: [DM] })
@@ -355,7 +355,7 @@ test('a DM the professor opened first: its event reads the student’s list agai
 
 test('the student: hidden while off, shown and hidden live by chat.settings', async () => {
   const { st } = student({ chat: studentChat({ dm_enabled: false }) })
-  const r = renderApp('/home/classes/k1')
+  const r = renderApp('/home/classes/k1?tab=discussion')
   await screen.findByTestId('student-announcements')
   expect(screen.queryByTestId('student-dm')).not.toBeInTheDocument()
   st.chat = studentChat()
@@ -368,13 +368,13 @@ test('the student: hidden while off, shown and hidden live by chat.settings', as
 
 test('the student under impersonation: no DM is opened; an existing one is read without a composer', async () => {
   student({ account: { ...STUDENT, impersonator_id: 'admin-1' } })
-  const first = renderApp('/home/classes/k1')
+  const first = renderApp('/home/classes/k1?tab=discussion')
   await screen.findByTestId('student-announcements')
   expect(screen.queryByTestId('student-dm')).not.toBeInTheDocument()
   first.unmount()
 
   student({ account: { ...STUDENT, impersonator_id: 'admin-1' }, chat: studentChat({ channels: [{ ...DM, can_send: false }] }), messages: [msg('a1', 'dm1', { mine: true })] })
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=discussion')
   fireEvent.click(await screen.findByTestId('student-dm-open'))
   await screen.findByTestId('student-dm-conversation-m-a1')
   expect(screen.queryByTestId('student-dm-conversation-composer')).not.toBeInTheDocument()
@@ -383,7 +383,7 @@ test('the student under impersonation: no DM is opened; an existing one is read 
 
 test('the student’s DM card in Arabic, right to left', async () => {
   student({ chat: studentChat({ channels: [DM] }) })
-  const { container } = renderApp('/home/classes/k1')
+  const { container } = renderApp('/home/classes/k1?tab=discussion')
   fireEvent.click(await screen.findByTestId('student-dm-open'))
   await screen.findByTestId('student-dm-conversation-empty')
   fireEvent.click(await screen.findByTestId('student-class-shell-topbar-language'))
@@ -440,7 +440,7 @@ test('the student’s open refused 403 chat_disabled: the list is read again and
       },
     },
   })
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=discussion')
   const open = await screen.findByTestId('student-dm-open')
   const before = calls('GET /app/classes/k1/chat').length
   fireEvent.click(open)
@@ -451,7 +451,7 @@ test('the student’s open refused 403 chat_disabled: the list is read again and
 
 test('the student’s open refused for another reason shows the error and keeps the card', async () => {
   student({ extra: { 'POST /app/classes/k1/chat/dms': () => apiError(429, 'rate_limited', { 'Retry-After': '7' }) } })
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=discussion')
   fireEvent.click(await screen.findByTestId('student-dm-open'))
   expect(await screen.findByTestId('student-dm-error')).toHaveTextContent('7 s')
   expect(screen.getByTestId('student-dm-open')).toBeInTheDocument()

@@ -140,7 +140,7 @@ test('a student signs up from a join link, verifies the address and logs in agai
   // Check-in (M1-T13), on the phone. A session for the whole class: the
   // class page shows it live, and the typed code checks in.
   const sessions = `/app/classes/${created.id}/attendance/sessions`
-  await student.goto(`/home/classes/${created.id}`)
+  await student.goto(`/home/classes/${created.id}?tab=attendance`)
   await expect(student.getByTestId('student-attendance-none')).toBeVisible()
   const whole = ((await (await prof.request.post(sessions, { data: {} })).json()) as { session: { id: string } }).session.id
   const card = `student-attendance-session-${whole}`

@@ -74,7 +74,7 @@ beforeEach(() => sessionStorage.clear())
 
 test('the class page lists the open and coming quizzes; starting one opens the quiz screen', async () => {
   const { calls } = backend(attemptOf('free'))
-  const { container } = renderApp('/home/classes/k1')
+  const { container } = renderApp('/home/classes/k1?tab=quizzes')
   expect(await screen.findByTestId('student-quiz-z1-title')).toHaveTextContent('Quiz 1 : tris')
   expect(screen.getByTestId('student-quiz-z1-state')).toHaveTextContent('Ouvert')
   expect(screen.getByTestId('student-quiz-z1-facts')).toHaveTextContent('6 questions · 20 min · Tentatives restantes : 2/2')
@@ -97,7 +97,7 @@ test('an attempt in progress is resumed; a refused start says why', async () => 
     { ...OPEN, attempt_id: 'a1', attempt_deadline_at: '2026-04-06T09:50:00Z', attempts_used: 1 },
     { ...OPEN, id: 'z9', title: 'Quiz 9', attempts_used: 2 },
   ])
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=quizzes')
   expect(await screen.findByTestId('student-quiz-z1-start')).toHaveTextContent('Reprendre')
   expect(screen.getByTestId('student-quiz-z1-state')).toHaveTextContent('En cours')
   // No attempt left: the button is off (the server would refuse it too).
@@ -235,7 +235,7 @@ test('results: the score on 20 once released, a note otherwise; refreshed when a
       'GET /app/me/sessions': () => json(200, { sessions: [] }),
     },
   })
-  const r = renderApp('/home/classes/k1')
+  const r = renderApp('/home/classes/k1?tab=quizzes')
   expect(await screen.findByTestId('student-result-z1-pending')).toHaveTextContent('Note pas encore publiée')
   expect(screen.getByTestId('student-result-z1-attempts')).toHaveTextContent('2 tentatives')
   expect(screen.queryByTestId('student-result-z1-score')).not.toBeInTheDocument()

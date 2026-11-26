@@ -377,7 +377,7 @@ test('an impersonation: the owner’s view has no action in the thread and no de
   r.unmount()
 
   student({ chat: on(), messages: [msg('m01')], account: { ...STUDENT, impersonator_id: 'admin-1' } })
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=discussion')
   await screen.findByTestId('student-chat-conversation-m-m01-body')
   expect(screen.queryByTestId('student-chat-conversation-m-m01-report')).not.toBeInTheDocument()
 })
@@ -407,7 +407,7 @@ test('the owner deletes a student’s message in her DM', async () => {
 
 test('a muted student: the class channel says so in place of the composer, her DM keeps its composer; lifted live by chat.mute', async () => {
   const { st } = student({ chat: muted(), messages: [msg('m01'), msg('m02', { mine: true, sender: { id: 's1', name: 'Amina Alaoui', role: 'student' } })] })
-  const r = renderApp('/home/classes/k1')
+  const r = renderApp('/home/classes/k1?tab=discussion')
   expect(await screen.findByTestId('student-chat-conversation-notice')).toHaveTextContent('Vous ne pouvez plus écrire dans ce canal. Vous pouvez toujours le lire et écrire en privé')
   expect(screen.queryByTestId('student-chat-conversation-composer')).not.toBeInTheDocument()
   // Her own delete stays (the server allows it).
@@ -433,7 +433,7 @@ test('a student reports a classmate’s message: optional reason with its counte
       msg('m04', { sender: { id: 'p1', name: 'Nadia Prof', role: 'professor' } }),
     ],
   })
-  const { container } = renderApp('/home/classes/k1')
+  const { container } = renderApp('/home/classes/k1?tab=discussion')
   await screen.findByTestId('student-chat-conversation-m-m01-body')
   expect(screen.getByTestId('student-chat-conversation-m-m01-report')).toBeInTheDocument()
   expect(screen.getByTestId('student-chat-conversation-m-m04-report')).toBeInTheDocument()
@@ -463,7 +463,7 @@ test('a student reports a classmate’s message: optional reason with its counte
 
 test('a second report of the same message is told plainly (409 already_reported)', async () => {
   student({ chat: on(), messages: [msg('m01')], reportAnswer: () => apiError(409, 'already_reported') })
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=discussion')
   fireEvent.click(await screen.findByTestId('student-chat-conversation-m-m01-report'))
   fireEvent.click(screen.getByTestId('student-chat-conversation-report-submit'))
   expect(await screen.findByTestId('student-chat-conversation-report-error')).toHaveTextContent('Vous avez déjà signalé ce message.')
@@ -494,7 +494,7 @@ test('a student’s private result is labelled with the professor, never with he
     if (url.pathname === '/app/chat/channels/dm1/around/d1') return json(200, { messages: [msg('d1', { channel_id: DM, body: 'Texte privé' })], more: false, more_after: false, target: 'd1' })
     return base(input, init)
   })
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=discussion')
   fireEvent.click(await screen.findByTestId('student-chat-search-open'))
   fireEvent.change(await screen.findByTestId('discussion-search-input'), { target: { value: 'texte' } })
   expect(await screen.findByTestId('discussion-search-hit-d1-channel')).toHaveTextContent('Privé · Enseignant')
@@ -509,14 +509,14 @@ test('a student’s private result is labelled with the professor, never with he
 
 test('in Arabic the muted notice and the report are translated', async () => {
   student({ chat: muted(), messages: [msg('m01')], account: { ...STUDENT, locale: 'ar', prefs_saved: true } })
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=discussion')
   expect(await screen.findByTestId('student-chat-conversation-notice')).toHaveTextContent('لم يعد بإمكانك الكتابة في هذه القناة')
   expect(await screen.findByTestId('student-chat-conversation-m-m01-report')).toHaveAttribute('aria-label', 'الإبلاغ عن هذه الرسالة')
 })
 
 test('a student searches what she can read in the same panel, in her card', async () => {
   const { calls } = student({ chat: on(), messages: [msg('m01')] })
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=discussion')
   fireEvent.click(await screen.findByTestId('student-chat-search-open'))
   fireEvent.change(await screen.findByTestId('discussion-search-input'), { target: { value: 'texte' } })
   expect(await screen.findByTestId('discussion-search-hit-m01-excerpt-mark-0')).toHaveTextContent('Texte')

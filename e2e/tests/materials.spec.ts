@@ -130,7 +130,7 @@ test('a course released differently in two classes is read on a phone and its pr
 
   // The syllabus is always there, folded on the phone (M2-T10a); nothing
   // else is released yet.
-  await student.goto(`/home/classes/${clsA.id}`)
+  await student.goto(`/home/classes/${clsA.id}?tab=course`)
   await expect(student.getByTestId('student-class-syllabus')).not.toHaveAttribute('open')
   await student.getByTestId('student-class-syllabus-title').click()
   await expect(student.getByTestId('student-class-syllabus-content')).toContainText('Tris, puis graphes.')
@@ -204,7 +204,7 @@ test('a course released differently in two classes is read on a phone and its pr
   await release(prof, intro, 'visible', 'Visible')
   // A released chapter stays hidden while its section is.
   await release(prof, rapide, 'visible', 'Masqué (section masquée)')
-  await student.goto(`/home/classes/${clsB.id}`)
+  await student.goto(`/home/classes/${clsB.id}?tab=course`)
   await expect(student.getByTestId(`student-materials-section-${intro}-title`)).toHaveText('Introduction')
   await expect(student.getByTestId(`student-materials-section-${tris}`)).toHaveCount(0)
   // Chapter 2 opens next year here; the section opens now, live for the student.

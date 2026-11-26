@@ -263,7 +263,7 @@ test('the open channel is marked read a second after its newest message is in vi
 test('a hidden tab marks nothing; becoming visible marks the newest', async () => {
   setVisibility('hidden')
   const { calls } = student()
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=discussion')
   await screen.findByTestId('student-chat-conversation-m-m02')
   await sleep(1300)
   expect(readBodies(calls)).toEqual([])
@@ -274,7 +274,7 @@ test('a hidden tab marks nothing; becoming visible marks the newest', async () =
 
 test('an impersonation never marks anything read nor sends a typing frame', async () => {
   const { calls } = student({ account: { ...STUDENT, impersonator_id: 'admin-1' } })
-  const r = renderApp('/home/classes/k1')
+  const r = renderApp('/home/classes/k1?tab=discussion')
   await online(r, ['user:s1', 'class:k1'])
   await screen.findByTestId('student-chat-conversation-m-m02')
   expect(screen.getByTestId('student-chat-unread-count')).toHaveTextContent('2')
@@ -287,7 +287,7 @@ test('an impersonation never marks anything read nor sends a typing frame', asyn
 test('the student: the cards carry their badges and the professor’s presence; chat.read from another tab clears the badge', async () => {
   setVisibility('hidden')
   const { st } = student({ unread: 2, dmUnread: 1 })
-  const r = renderApp('/home/classes/k1')
+  const r = renderApp('/home/classes/k1?tab=discussion')
   await online(r, ['user:s1', 'class:k1'])
   expect(await screen.findByTestId('student-chat-unread-count')).toHaveTextContent('2')
   expect(screen.getByTestId('student-chat-unread-label')).toHaveTextContent('2 messages non lus')
@@ -308,7 +308,7 @@ test('the student: the cards carry their badges and the professor’s presence; 
 test('a message for a channel not on screen reads the counts again (coalesced); a reconnect reads them again', async () => {
   setVisibility('hidden')
   const { calls, st } = student({ unread: 0, dmUnread: 0 })
-  const r = renderApp('/home/classes/k1')
+  const r = renderApp('/home/classes/k1?tab=discussion')
   await online(r, ['user:s1', 'class:k1'])
   await screen.findByTestId('student-chat-conversation-m-m02')
   await waitFor(() => expect(calls('GET /app/chat/unread').length).toBeGreaterThan(0))
@@ -332,7 +332,7 @@ test('a message for a channel not on screen reads the counts again (coalesced); 
 test('typing: one frame per 3 s from the composer; the line names others, never the viewer, and goes after 5 s', async () => {
   setVisibility('hidden')
   student()
-  const r = renderApp('/home/classes/k1')
+  const r = renderApp('/home/classes/k1?tab=discussion')
   await online(r, ['user:s1', 'class:k1'])
   const input = await screen.findByTestId('student-chat-conversation-composer-input')
   await screen.findByTestId('student-chat-conversation-m-m02')
@@ -375,7 +375,7 @@ test('typing: one frame per 3 s from the composer; the line names others, never 
 test('the professor offline for the student; the card in Arabic', async () => {
   setVisibility('hidden')
   student({ professorOnline: false, unread: 4 })
-  const { container } = renderApp('/home/classes/k1')
+  const { container } = renderApp('/home/classes/k1?tab=discussion')
   expect(await screen.findByTestId('student-chat-presence-text')).toHaveTextContent('Enseignant hors ligne')
   expect(screen.getByTestId('student-chat-presence')).toHaveAttribute('data-online', 'false')
   await screen.findByTestId('student-chat-conversation-m-m02')

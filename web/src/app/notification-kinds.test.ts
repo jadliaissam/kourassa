@@ -20,13 +20,13 @@ const classPage = { to: '/home/classes/$classId', params: { classId: 'k1' } }
 const labPage = { to: '/home/classes/$classId/labs/$labId', params: { classId: 'k1', labId: 'l1' } }
 
 test.each([
-  ['quiz.opened', { quiz: 'q1', quiz_title: 'Quiz 1' }, 'Le quiz « Quiz 1 » est ouvert en L3 Info', 'الاختبار «Quiz 1» مفتوح في L3 Info', classPage],
-  ['quiz.extension', { quiz: 'q1', quiz_title: 'Quiz 1', minutes: 10 }, 'Temps supplémentaire pour le quiz « Quiz 1 » en L3 Info', 'وقت إضافي للاختبار «Quiz 1» في L3 Info', classPage],
+  ['quiz.opened', { quiz: 'q1', quiz_title: 'Quiz 1' }, 'Le quiz « Quiz 1 » est ouvert en L3 Info', 'الاختبار «Quiz 1» مفتوح في L3 Info', { ...classPage, hash: 'quizzes' }],
+  ['quiz.extension', { quiz: 'q1', quiz_title: 'Quiz 1', minutes: 10 }, 'Temps supplémentaire pour le quiz « Quiz 1 » en L3 Info', 'وقت إضافي للاختبار «Quiz 1» في L3 Info', { ...classPage, hash: 'quizzes' }],
   ['lab.opened', { lab: 'l1', lab_title: 'TP 2' }, 'Le TP « TP 2 » est ouvert en L3 Info', 'العمل التطبيقي «TP 2» مفتوح في L3 Info', labPage],
   ['lab.extension', { lab: 'l1', lab_title: 'TP 2', until: '2026-11-20T10:00:00Z' }, 'Le TP « TP 2 » est rouvert pour vous en L3 Info', 'أُعيد فتح العمل التطبيقي «TP 2» لك في L3 Info', labPage],
   ['lab.feedback', { lab: 'l1', lab_title: 'TP 2', exercise: 'e1', exercise_title: 'Ex 1' }, 'Nouveau retour sur le TP « TP 2 » en L3 Info', 'ملاحظة جديدة على العمل التطبيقي «TP 2» في L3 Info', labPage],
-  ['content.released', { section: 's1', section_title: 'Chapitre 3' }, 'Nouveau contenu « Chapitre 3 » en L3 Info', 'محتوى جديد «Chapitre 3» في L3 Info', classPage],
-  ['assignment.extension', { assignment: 'a1', assignment_title: 'Devoir 1', until: '2026-11-20T10:00:00Z' }, 'Délai prolongé pour le devoir « Devoir 1 » en L3 Info', 'تمديد أجل الواجب «Devoir 1» في L3 Info', classPage],
+  ['content.released', { section: 's1', section_title: 'Chapitre 3' }, 'Nouveau contenu « Chapitre 3 » en L3 Info', 'محتوى جديد «Chapitre 3» في L3 Info', { ...classPage, hash: 'materials' }],
+  ['assignment.extension', { assignment: 'a1', assignment_title: 'Devoir 1', until: '2026-11-20T10:00:00Z' }, 'Délai prolongé pour le devoir « Devoir 1 » en L3 Info', 'تمديد أجل الواجب «Devoir 1» في L3 Info', { ...classPage, hash: 'assignments' }],
   // M7-T02b: the class page at its announcements.
   ['announcement.published', { announcement: 'a1', announcement_title: 'Partiel reporté' }, 'Nouvelle annonce « Partiel reporté » en L3 Info', 'إعلان جديد «Partiel reporté» في L3 Info', { ...classPage, hash: 'announcements' }],
 ])('%s: sentence, link', (kind, payload, fr, ar, target) => {
@@ -46,14 +46,14 @@ test('content.released with several sections: a title-less sentence with the cou
   expect(translate('fr', shown.key, params)).toBe('Nouveaux contenus (3) en L3 Info')
   expect(translate('ar', shown.key, params)).toBe('محتويات جديدة (3) في L3 Info')
   expect(translate('fr', shown.key, params)).not.toContain('«')
-  expect(shown.target).toEqual(classPage)
+  expect(shown.target).toEqual({ ...classPage, hash: 'materials' })
   expect(shownOf(n('content.released', { sections: 3 }), PROFESSOR).target).toBeNull()
   // One section, or a title, keeps the single sentence.
   expect(shownOf(n('content.released', { sections: 1, section_title: 'Chapitre 3' }), STUDENT).key).toBe('notifications.kind.contentReleased')
 })
 
-test('a lab notification without its lab id leads to the class', () => {
-  expect(shownOf(n('lab.opened', { lab_title: 'TP 2' }), STUDENT).target).toEqual(classPage)
+test('a lab notification without its lab id leads to the class’s labs', () => {
+  expect(shownOf(n('lab.opened', { lab_title: 'TP 2' }), STUDENT).target).toEqual({ ...classPage, hash: 'labs' })
 })
 
 // M7-T07: the absence alerts. The student's lead to the class page at its
@@ -334,6 +334,6 @@ test('attendance.session_cancelled: the sentence fr/ar, the start and the class 
   expect(translate('fr', shown.key, params)).toBe('La séance du 27/11 en L3 Info est annulée')
   expect(translate('ar', shown.key, params)).toBe('أُلغيت حصة 27/11 في L3 Info')
   expect(shown.date).toBe('2026-11-27T09:00:00Z')
-  expect(shown.target).toEqual(classPage)
+  expect(shown.target).toEqual({ ...classPage, hash: 'attendance' })
   expect(shownOf(x, PROFESSOR).target).toBeNull()
 })

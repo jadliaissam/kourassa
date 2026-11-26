@@ -34,7 +34,7 @@ function classBackend(sessions: () => unknown[], extra: Routes = {}, absence: ()
 test('the class page: no open session, then one opens live; the typed code checks in over the socket', async () => {
   let sessions: unknown[] = []
   classBackend(() => sessions)
-  const r = renderApp('/home/classes/k1')
+  const r = renderApp('/home/classes/k1?tab=attendance')
   expect(await screen.findByTestId('student-attendance-none')).toHaveTextContent('Aucune séance en cours')
   await waitFor(() => expect(r.sockets.sockets).toHaveLength(1))
   act(() => r.sockets.last.accept(['user:s1', 'class:k1']))
@@ -90,7 +90,7 @@ test('without a socket the check-in goes over REST; a late one is orange', async
       return json(200, { check_in: { ...DONE, status: 'late', checked_in_at: '2026-01-15T09:15:00Z' } })
     },
   })
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=attendance')
   const card = `student-attendance-session-${SID}`
   fireEvent.click(await screen.findByTestId(`${card}-check-in`))
   fireEvent.change(screen.getByTestId(`${card}-panel-code`), { target: { value: 'K7P-2QX' } })
@@ -110,7 +110,7 @@ test('errors: a wrong code, an expired one, the throttle with its wait, and no c
   ]
   let n = 0
   classBackend(() => [OPEN], { 'POST /app/attendance/check-in': () => answers[n++]!() })
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=attendance')
   const panel = `student-attendance-session-${SID}-panel`
   fireEvent.click(await screen.findByTestId(`student-attendance-session-${SID}-check-in`))
   fireEvent.change(screen.getByTestId(`${panel}-code`), { target: { value: 'K7P2QX' } })
@@ -131,7 +131,7 @@ test('errors: a wrong code, an expired one, the throttle with its wait, and no c
 
 test("the socket's throttle answer shows the wait, and is not resent", async () => {
   classBackend(() => [OPEN])
-  const r = renderApp('/home/classes/k1')
+  const r = renderApp('/home/classes/k1?tab=attendance')
   await waitFor(() => expect(r.sockets.sockets).toHaveLength(1))
   act(() => r.sockets.last.accept(['user:s1', 'class:k1']))
   const panel = `student-attendance-session-${SID}-panel`
@@ -221,7 +221,7 @@ test('scanned links and typed codes', () => {
 test('the confirmation stays when the session closes meanwhile, and Esc dismisses it', async () => {
   let sessions: unknown[] = [OPEN]
   classBackend(() => sessions, { 'POST /app/attendance/check-in': () => json(200, { check_in: DONE }) })
-  const r = renderApp('/home/classes/k1')
+  const r = renderApp('/home/classes/k1?tab=attendance')
   await waitFor(() => expect(r.sockets.sockets).toHaveLength(1))
   act(() => r.sockets.last.accept(['user:s1', 'class:k1']))
   const card = `student-attendance-session-${SID}`
@@ -249,7 +249,7 @@ test('the confirmation stays when the session closes meanwhile, and Esc dismisse
 
 test('a record the professor already set (excused) is shown as it stands, not "Présent"', async () => {
   classBackend(() => [OPEN], { 'POST /app/attendance/check-in': () => json(200, { check_in: { ...DONE, status: 'excused', source: 'manual' } }) })
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=attendance')
   const card = `student-attendance-session-${SID}`
   fireEvent.click(await screen.findByTestId(`${card}-check-in`))
   fireEvent.change(screen.getByTestId(`${card}-panel-code`), { target: { value: 'K7P2QX' } })
@@ -263,7 +263,7 @@ test('a record the professor already set (excused) is shown as it stands, not "P
 test('the absence count against the limit: nothing without a limit, a warning at limit − 1, stronger at the limit', async () => {
   let absence: unknown = null
   classBackend(() => [], {}, () => absence)
-  const r = renderApp('/home/classes/k1')
+  const r = renderApp('/home/classes/k1?tab=attendance')
   await screen.findByTestId('student-attendance-none')
   expect(screen.queryByTestId('student-absence')).not.toBeInTheDocument()
   await waitFor(() => expect(r.sockets.sockets).toHaveLength(1))
@@ -313,7 +313,7 @@ test('the absence count against the limit: nothing without a limit, a warning at
 test('a new absence alert in the bell refreshes the count (an excuse or a limit change tells nothing: stale until a reload or a session event)', async () => {
   let absence: unknown = { count: 3, limit: 4 }
   const api = classBackend(() => [], {}, () => absence)
-  const r = renderApp('/home/classes/k1')
+  const r = renderApp('/home/classes/k1?tab=attendance')
   expect(await screen.findByTestId('student-absence-count')).toHaveTextContent('3 / 4')
   await waitFor(() => expect(r.sockets.sockets).toHaveLength(1))
   act(() => r.sockets.last.accept(['user:s1', 'class:k1']))
@@ -329,7 +329,7 @@ test('a new absence alert in the bell refreshes the count (an excuse or a limit 
 
 test('a check-in keeps the absence count', async () => {
   classBackend(() => [OPEN], { 'POST /app/attendance/check-in': () => json(200, { check_in: DONE }) }, () => ({ count: 1, limit: 3 }))
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=attendance')
   expect(await screen.findByTestId('student-absence-count')).toHaveTextContent('1 / 3')
   const card = `student-attendance-session-${SID}`
   fireEvent.click(await screen.findByTestId(`${card}-check-in`))
@@ -343,7 +343,7 @@ test('a check-in keeps the absence count', async () => {
 test('a session cancelled while open: the card goes, the page and the confirmation say it is cancelled', async () => {
   let sessions: unknown[] = [OPEN]
   classBackend(() => sessions, { 'POST /app/attendance/check-in': () => json(200, { check_in: DONE }) })
-  const r = renderApp('/home/classes/k1')
+  const r = renderApp('/home/classes/k1?tab=attendance')
   const card = `student-attendance-session-${SID}`
   await screen.findByTestId(`${card}-check-in`)
   fireEvent.click(screen.getByTestId(`${card}-check-in`))
@@ -367,7 +367,7 @@ test('a session cancelled while open: the card goes, the page and the confirmati
 
 test("a cancel of a session this student never had listed (another group's) says nothing", async () => {
   classBackend(() => [])
-  const r = renderApp('/home/classes/k1')
+  const r = renderApp('/home/classes/k1?tab=attendance')
   expect(await screen.findByTestId('student-attendance-none')).toBeInTheDocument()
   await waitFor(() => expect(r.sockets.sockets).toHaveLength(1))
   act(() => r.sockets.last.accept(['user:s1', 'class:k1']))
@@ -378,7 +378,7 @@ test("a cancel of a session this student never had listed (another group's) says
 
 test('checking in to a cancelled session says so', async () => {
   classBackend(() => [OPEN], { 'POST /app/attendance/check-in': () => apiError(409, 'session_cancelled') })
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=attendance')
   const card = `student-attendance-session-${SID}`
   fireEvent.click(await screen.findByTestId(`${card}-check-in`))
   fireEvent.change(screen.getByTestId(`${card}-panel-code`), { target: { value: 'K7P2QX' } })

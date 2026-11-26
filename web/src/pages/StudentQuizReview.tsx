@@ -51,7 +51,7 @@ function QuizReviewPageIn() {
   return (
     <StudentShell testId="quiz-review-shell" activeId="classes">
       <div data-testid="quiz-review-top" className="mb-2">
-        <Link data-testid="quiz-review-back" to="/home/classes/$classId" params={{ classId }} className="inline-flex min-h-11 items-center gap-1 text-sm text-fg-muted hover:text-fg">
+        <Link data-testid="quiz-review-back" to="/home/classes/$classId" params={{ classId }} search={{ tab: 'quizzes' }} className="inline-flex min-h-11 items-center gap-1 text-sm text-fg-muted hover:text-fg">
           <Icon testId="quiz-review-back-icon" name="arrowBack" className="size-4 rtl:-scale-x-100" />
           {cls.data?.title ?? t('nav.classes')}
         </Link>

@@ -134,12 +134,12 @@ test('the class channel live, a private conversation, a photo and a PDF; another
 
   // Karim's own class has its channel on: his page holds a live conversation while the exchange below happens.
   expect((await prof.request.put(`/app/classes/${other.id}/chat-settings`, { data: { class_enabled: true } })).status()).toBe(200)
-  await karim.goto(`/home/classes/${other.id}`)
+  await karim.goto(`/home/classes/${other.id}?tab=discussion`)
   await expect(karim.getByTestId('student-chat-conversation-empty')).toBeVisible()
 
   // Off by default; the professor turns both switches on and the students' pages show them live.
   for (const s of [amina, youssef]) {
-    await s.goto(`/home/classes/${cls.id}`)
+    await s.goto(`/home/classes/${cls.id}?tab=discussion`)
     await expect(s.getByTestId('student-announcements')).toBeVisible()
     await expect(s.getByTestId('student-chat')).toHaveCount(0)
   }
@@ -229,7 +229,7 @@ test('unread in two tabs, typing, delete, a report from the bell, mute, chat off
   const youssef = await joinAs(browser, cls.join_code, 'Youssef Alami', `m8-y-${unique()}@e2e.test`)
   const youssefId = await memberId(prof, cls.id, 'Youssef Alami')
   for (const s of [amina, youssef]) {
-    await s.goto(`/home/classes/${cls.id}`)
+    await s.goto(`/home/classes/${cls.id}?tab=discussion`)
     await expect(s.getByTestId('student-chat-conversation-empty')).toBeVisible()
   }
 

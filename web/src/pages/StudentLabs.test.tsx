@@ -43,7 +43,7 @@ function backend(lab: MyLab | null = LAB) {
 
 test('the class page lists the open lab; its page shows the instructions, documents and exercises', async () => {
   backend()
-  const r = renderApp('/home/classes/k1')
+  const r = renderApp('/home/classes/k1?tab=labs')
   expect(await screen.findByTestId('student-lab-l1-open')).toHaveTextContent('TP Index')
   expect(screen.getByTestId('student-lab-l1-state')).toHaveTextContent('Ouvert')
   expect(screen.getByTestId('student-lab-l1-meta')).toHaveTextContent('2 exercices')
@@ -75,7 +75,7 @@ test('a lab the student does not see answers missing', async () => {
 
 test('a class without labs shows no TP card', async () => {
   backend(null)
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=labs')
   expect(await screen.findByTestId('student-class-sections')).toBeInTheDocument()
   expect(screen.queryByTestId('student-labs')).not.toBeInTheDocument()
 })
@@ -93,7 +93,7 @@ test('the list failing shows an error in place of the card', async () => {
       'GET /app/me/classes/k1/labs': () => apiError(500, 'internal'),
     },
   })
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=labs')
   expect(await screen.findByTestId('student-labs-error')).toBeInTheDocument()
 })
 
@@ -196,7 +196,7 @@ const LIVE: MyLab = { ...LAB, kind: 'live', present: true, closes_at: null, exer
 
 test('a live lab: listed as live; a present student answers the released exercises', async () => {
   backend(LIVE)
-  const r = renderApp('/home/classes/k1')
+  const r = renderApp('/home/classes/k1?tab=labs')
   expect(await screen.findByTestId('student-lab-l1-kind')).toHaveTextContent('En direct')
   expect(screen.getByTestId('student-lab-l1-meta')).toHaveTextContent('1 exercice')
   fireEvent.click(screen.getByTestId('student-lab-l1-open'))

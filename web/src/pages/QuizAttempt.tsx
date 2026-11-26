@@ -179,7 +179,7 @@ function AttemptScreen({ attempt, receivedAt }: { attempt: Attempt; receivedAt: 
       save.forget()
       await qc.invalidateQueries({ queryKey: myQuizzesQuery(attempt.class_id).queryKey })
       toast.push({ kind: 'success', message: t('take.done') })
-      void navigate({ to: '/home/classes/$classId', params: { classId: attempt.class_id } })
+      void navigate({ to: '/home/classes/$classId', params: { classId: attempt.class_id }, search: { tab: 'quizzes' } })
     },
   })
   const saveState = save.unsaved === 0 ? 'saved' : status === 'offline' ? 'offline' : 'saving'
@@ -305,6 +305,7 @@ function AttemptScreen({ attempt, receivedAt }: { attempt: Attempt; receivedAt: 
         data-testid="attempt-back"
         to="/home/classes/$classId"
         params={{ classId: attempt.class_id }}
+        search={{ tab: 'quizzes' }}
         className="inline-flex items-center gap-1 self-start text-sm text-fg-muted hover:text-fg"
       >
         <Icon testId="attempt-back-icon" name="arrowBack" className="size-4 rtl:-scale-x-100" />

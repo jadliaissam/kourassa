@@ -67,7 +67,7 @@ test('attachments: a photo and a PDF sent and seen by a classmate; a removed stu
   await prof.getByTestId('class-chat-switch').check()
   await expect(prof.getByTestId('class-chat-conversation-empty')).toBeVisible()
   for (const s of [amina, youssef]) {
-    await s.goto(`/home/classes/${cls.id}`)
+    await s.goto(`/home/classes/${cls.id}?tab=discussion`)
     await expect(s.getByTestId('student-chat-conversation-empty')).toBeVisible()
   }
 

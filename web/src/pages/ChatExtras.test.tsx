@@ -257,7 +257,7 @@ test('the student reacts, replies and sees the pinned banner in her card; a mute
       },
     })
   make(true)
-  const { unmount } = renderApp('/home/classes/k1')
+  const { unmount } = renderApp('/home/classes/k1?tab=discussion')
   await screen.findByTestId('student-chat-conversation-m-m01')
   expect(await screen.findByTestId('student-chat-pinned-text')).toHaveTextContent('Épinglé · Rendu demain')
   expect(screen.getByTestId('student-chat-conversation-m-m01-react')).toBeInTheDocument()
@@ -265,7 +265,7 @@ test('the student reacts, replies and sees the pinned banner in her card; a mute
   expect(screen.queryByTestId('student-chat-conversation-m-m01-actions')).not.toBeInTheDocument()
   unmount()
   make(false)
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=discussion')
   await screen.findByTestId('student-chat-conversation-m-m01')
   expect(screen.queryByTestId('student-chat-conversation-m-m01-react')).not.toBeInTheDocument()
   expect(screen.queryByTestId('student-chat-conversation-m-m01-reply')).not.toBeInTheDocument()

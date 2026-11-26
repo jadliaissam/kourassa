@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from '@playwright/test'
-import { ensureOrg, ensureSemester, findMail, invite, mailDir, requireAdminEnv, signIn } from './helpers'
+import { ensureOrg, ensureSemester, findMail, invite, mailDir, requireAdminEnv, signIn, openClassTab } from './helpers'
 
 test.beforeAll(requireAdminEnv)
 
@@ -130,11 +130,13 @@ test('a professor builds a draw, two students get different draws of the right s
   const attempts: Started[] = []
   const sA = await student(browser, cls.join_code, 'Amina Benali')
   await sA.getByTestId(`home-class-link-${cls.id}`).click()
+  await openClassTab(sA, 'quizzes')
   attempts.push(await takeQuiz(sA, quiz.id))
   const sB = await student(browser, cls.join_code, 'Youssef Alami')
   await sB.getByTestId('home-shell-topbar-language').click()
   await expect(sB.locator('html')).toHaveAttribute('dir', 'rtl')
   await sB.getByTestId(`home-class-link-${cls.id}`).click()
+  await openClassTab(sB, 'quizzes')
   attempts.push(await takeQuiz(sB, quiz.id))
   const drawn = (a: Started) => a.questions.map((q) => q.question_id).filter((id) => !fixed.includes(id)).sort().join()
   // Two draws of 3 among 6 are the same one time in 20: the first student tries again until they differ.

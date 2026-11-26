@@ -174,7 +174,7 @@ test('the student submits text; a save from another device keeps the draft and s
     if (n === 2) return json(409, { error: { code: 'submission_changed', message: 'changed' }, submission: { id: 'x1', rev: 2, text_md: 'Depuis le téléphone.', files: [], updated_at: '' } })
     return json(200, { submission: { id: 'x1', rev: n === 1 ? 1 : 3, text_md: (b as { text_md: string }).text_md, files: [], updated_at: '' } })
   })
-  const r = renderApp('/home/classes/k1')
+  const r = renderApp('/home/classes/k1?tab=assignments')
   fireEvent.click(await screen.findByTestId('student-assignment-a1-toggle'))
   expect(screen.getByTestId('student-assignment-a1-todo')).toHaveTextContent('À rendre')
   expect(await screen.findByTestId('student-assignment-a1-body')).toHaveTextContent('Rendez un PDF.')
@@ -194,7 +194,7 @@ test('the conflict: the draft stays, the stored submission shows, the next save 
     if (n === 1) return json(409, { error: { code: 'submission_changed', message: 'changed' }, submission: { id: 'x1', rev: 2, text_md: 'Depuis le téléphone.', files: [], updated_at: '' } })
     return json(200, { submission: { id: 'x1', rev: 3, text_md: 'Mon brouillon.', files: [], updated_at: '' } })
   })
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=assignments')
   fireEvent.click(await screen.findByTestId('student-assignment-a1-toggle'))
   const text = await screen.findByTestId('student-assignment-a1-form-text')
   expect(text).toHaveValue('Premier.')
@@ -209,7 +209,7 @@ test('the conflict: the draft stays, the stored submission shows, the next save 
 
 test('past the due date the submission is read only', async () => {
   studentBackend([{ ...MINE, closes_at: '2026-01-01T00:00:00Z', submission: { id: 'x1', rev: 1, text_md: 'Rendu.', files: [], updated_at: '' } }], () => json(500, {}))
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=assignments')
   fireEvent.click(await screen.findByTestId('student-assignment-a1-toggle'))
   expect(await screen.findByTestId('student-assignment-a1-form-readonly-text')).toHaveTextContent('Rendu.')
   expect(screen.queryByTestId('student-assignment-a1-form-save')).not.toBeInTheDocument()
@@ -293,7 +293,7 @@ test('an extended student submits past the due date; an extension arrives live; 
       'GET /app/me/sessions': () => json(200, { sessions: [] }),
     },
   })
-  const r = renderApp('/home/classes/k1')
+  const r = renderApp('/home/classes/k1?tab=assignments')
   // Past the due date and extended: the notice, the form open.
   expect(await screen.findByTestId('student-assignment-a1-extension')).toHaveTextContent(/^Prolongé pour vous jusqu’au /)
   fireEvent.click(screen.getByTestId('student-assignment-a1-toggle'))

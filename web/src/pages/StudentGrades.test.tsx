@@ -141,7 +141,7 @@ test('a failed final is marked; a final without a counted grade says so', async 
 
 test('the class page shows the same grades in its section; the Grades tab is empty without a class', async () => {
   setup(SOME)
-  const r = renderApp('/home/classes/k1')
+  const r = renderApp('/home/classes/k1?tab=grades')
   expect(await screen.findByTestId('student-class-grades-col-q1-value')).toHaveTextContent('14 / 20')
   expect(screen.getByTestId('student-class-section-grades-title')).toHaveTextContent('Notes')
   expect(screen.getByTestId('student-class-grades-col-q2-stats-hidden')).toBeInTheDocument()

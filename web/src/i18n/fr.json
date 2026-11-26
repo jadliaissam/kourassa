@@ -3651,11 +3651,17 @@
   "studentClass.aiNotice": "Votre enseignant peut utiliser un assistant IA pour préparer des questions et l’aider à corriger. La note finale est toujours décidée par votre enseignant.",
   "studentClass.missing": "Classe introuvable",
   "studentClass.missingHint": "Vous ne faites pas partie de cette classe, ou le professeur vous en a retiré.",
+  "studentClass.openNow.title": "Ouvert maintenant",
   "studentClass.pending": "Votre demande attend la validation du professeur. Vous verrez la classe dès qu’elle sera acceptée.",
   "studentClass.readOnly": "Cette classe est en lecture seule : vous pouvez consulter votre historique, mais plus pointer ni envoyer de justificatif.",
   "studentClass.section.attendance": "Présence",
   "studentClass.section.grades": "Notes",
   "studentClass.section.materials": "Supports",
+  "studentClass.tab.course": "Cours",
+  "studentClass.tabCount.todo": {
+    "one": "{count} à faire",
+    "other": "{count} à faire"
+  },
   "students.all": "Tous les étudiants",
   "students.apply": "Appliquer",
   "students.chatMuted": "Muet dans la discussion",

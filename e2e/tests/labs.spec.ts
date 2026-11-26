@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { ensureOrg, ensureSemester, findMail, invite, mailDir, requireAdminEnv, signIn } from './helpers'
+import { ensureOrg, ensureSemester, findMail, invite, mailDir, requireAdminEnv, signIn, openClassTab } from './helpers'
 
 test.beforeAll(requireAdminEnv)
 
@@ -72,6 +72,7 @@ test('a lab from opening to grade and import', async ({ page, browser }) => {
 
   // The student answers with text and a screenshot.
   await s.getByTestId(`home-class-link-${cls.id}`).click()
+  await openClassTab(s, 'labs')
   await s.getByTestId(`student-lab-${lab.id}-open`).click()
   const answer = `student-lab-exercise-${ex}-answer`
   await s.getByTestId(`${answer}-text`).fill('SELECT * FROM etudiants JOIN notes USING (id);')
@@ -112,7 +113,7 @@ test('a lab from opening to grade and import', async ({ page, browser }) => {
     .toBe(15.5)
   // Published (the gradebook's publication): the student sees it.
   expect((await prof.request.post(`/app/classes/${cls.id}/gradebook/publish`, { data: { assessment_ids: [column] } })).status()).toBe(200)
-  await s.goto(`/home/classes/${cls.id}`)
+  await s.goto(`/home/classes/${cls.id}?tab=grades`)
   await expect(s.getByTestId(`student-class-grades-col-${column}-grade`)).toContainText('15,5')
 
   // Imported into the other class: a draft, no dates, no grade.

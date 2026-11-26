@@ -43,7 +43,7 @@ test('the student justifies an absence with a file and a note', async () => {
       },
     },
   })
-  const { container } = renderApp('/home/classes/k1')
+  const { container } = renderApp('/home/classes/k1?tab=attendance')
   fireEvent.click(await screen.findByTestId('my-absence-s1-justify'))
   // Empty: the submit says what is missing on the explanation and focuses it (M8-T07).
   fireEvent.click(screen.getByTestId('justify-submit'))
@@ -73,7 +73,7 @@ test('a read-only class (archived): the student reads, with no "Justifier"', asy
         json(200, { records: [{ session_id: 's1', opened_at: '2026-01-15T09:00:00Z', group_name: 'TD1', status: 'absent', justification: null }] }),
     },
   })
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=attendance')
   expect(await screen.findByTestId('my-absence-s1')).toBeInTheDocument()
   expect(screen.getByTestId('student-class-read-only')).toHaveTextContent('lecture seule')
   expect(screen.queryByTestId('my-absence-s1-justify')).not.toBeInTheDocument()
