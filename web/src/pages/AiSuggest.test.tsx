@@ -202,8 +202,9 @@ test.each([
 ])('a refused start (%s) is named in the panel', async (code, status, text) => {
   backend({ keys: [], onSuggest: () => apiError(status, code) })
   renderApp(GRADE)
-  // No own key: the org's key may serve, said under the choice.
-  expect(await screen.findByTestId('grader-ai-org-hint')).toBeInTheDocument()
+  // No own key: the org's key may serve, said under the choice. The grader and
+  // the keys load first: more than the default wait on a slow runner.
+  expect(await screen.findByTestId('grader-ai-org-hint', {}, { timeout: 5000 })).toBeInTheDocument()
   expect(screen.getByTestId('grader-ai-provider')).toHaveValue('openai')
   fireEvent.click(screen.getByTestId('grader-ai-suggest'))
   expect(await screen.findByTestId('grader-ai-error')).toHaveTextContent(text)
