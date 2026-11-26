@@ -21,7 +21,7 @@ web/node_modules: web/package.json web/package-lock.json
 # API). Ctrl-C stops both.
 dev: web/node_modules
 	@trap 'kill 0' INT TERM; \
-	(cd backend && REVISION=$(REVISION) COOKIE_SECURE=false DATABASE_URL='$(DEV_DB)' $(DEV_S3) $(DEV_AI) go run ./cmd/kourassa) & \
+	(cd backend && REVISION=$(REVISION) LISTEN_HOST=127.0.0.1 COOKIE_SECURE=false DATABASE_URL='$(DEV_DB)' $(DEV_S3) $(DEV_AI) go run ./cmd/kourassa) & \
 	(cd backend && go run ./cmd/aifake) & \
 	(cd web && npm run dev) & \
 	wait
@@ -49,7 +49,7 @@ ux-compare:
 	scripts/ux-compare.sh '$(SCREEN)' '$(ROUTE)' $(VARIANT)
 
 backend-dev:
-	cd backend && REVISION=$(REVISION) COOKIE_SECURE=false DATABASE_URL='$(DEV_DB)' $(DEV_S3) $(DEV_AI) go run ./cmd/kourassa
+	cd backend && REVISION=$(REVISION) LISTEN_HOST=127.0.0.1 COOKIE_SECURE=false DATABASE_URL='$(DEV_DB)' $(DEV_S3) $(DEV_AI) go run ./cmd/kourassa
 
 web-dev: web/node_modules
 	cd web && npm run dev

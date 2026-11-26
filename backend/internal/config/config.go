@@ -34,6 +34,7 @@ const MinDBMaxConns = 7
 // Config holds every tunable of the service. Build it with Load.
 type Config struct {
 	Port        int    // PORT: TCP port to listen on
+	ListenHost  string // LISTEN_HOST: address to listen on; empty: every interface
 	Revision    string // git sha served at /revision.txt
 	DatabaseURL string // DATABASE_URL: Postgres connection string (required)
 	DBMaxConns  int    // DB_MAX_CONNS: connection pool size (MinDBMaxConns..1000)
@@ -157,7 +158,7 @@ const (
 )
 
 // Addr is the listen address for net/http.
-func (c Config) Addr() string { return ":" + strconv.Itoa(c.Port) }
+func (c Config) Addr() string { return net.JoinHostPort(c.ListenHost, strconv.Itoa(c.Port)) }
 
 // Default returns the configuration used when no variable is set.
 func Default() Config {
@@ -199,6 +200,7 @@ type loader struct {
 func (l *loader) config() (Config, error) {
 	c := Default()
 	c.Port = l.port("PORT", c.Port)
+	c.ListenHost = l.str("LISTEN_HOST", c.ListenHost)
 	c.Revision = l.str("REVISION", c.Revision)
 	c.DatabaseURL = l.required("DATABASE_URL", "a Postgres URL such as postgres://user:pass@host:5432/db")
 	// At least MinDBMaxConns: the job worker (2 claims) and the sweepers (3 tasks)
