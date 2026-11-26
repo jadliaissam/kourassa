@@ -102,6 +102,10 @@ function projectsBackend(
           starts_on: b.starts_on ?? null,
           ends_on: b.ends_on ?? null,
         })
+        p.students = (b.student_ids ?? []).map((sid) => {
+          const st = STUDENTS_POOL.find((s) => s.id === sid)!
+          return { account_id: st.id, display_name: st.display_name, linked_at: '2026-11-12T10:00:00Z' }
+        })
         projects.unshift(p)
         return json(201, { project: p })
       },
@@ -391,6 +395,11 @@ function projectsBackend(
   return { projects, milestones, meetings, reports, calls }
 }
 
+async function archiveProject() {
+  fireEvent.click(screen.getByTestId('project-archive'))
+  fireEvent.click(await screen.findByTestId('project-archive-modal-submit'))
+}
+
 test('professor projects list: filters by state and kind, paginates with Afficher plus, and has unique testids', async () => {
   projectsBackend(
     [
@@ -426,8 +435,8 @@ test('professor projects list: filters by state and kind, paginates with Affiche
   })
 })
 
-test('professor creates a project from modal and sees it in the unfiltered list', async () => {
-  projectsBackend([])
+test('professor creates a project with students from the modal and lands on it', async () => {
+  const { calls } = projectsBackend([])
   const { container } = renderApp('/workspace/org-a/projects')
   expect(await screen.findByTestId('projects-empty')).toBeInTheDocument()
 
@@ -441,10 +450,69 @@ test('professor creates a project from modal and sees it in the unfiltered list'
   fireEvent.change(screen.getByTestId('project-create-company'), { target: { value: 'Inwi' } })
   fireEvent.change(screen.getByTestId('project-create-starts'), { target: { value: '2026-02-01' } })
   fireEvent.change(screen.getByTestId('project-create-ends'), { target: { value: '2026-06-30' } })
+
+  // Enter in the student search does not submit the form.
+  expect(fireEvent.keyDown(screen.getByTestId('project-create-student-search'), { key: 'Enter' })).toBe(false)
+
+  fireEvent.click(await screen.findByTestId('project-create-student-link-stu-1'))
+  fireEvent.click(await screen.findByTestId('project-create-student-link-stu-2'))
+  expect(screen.getByTestId('project-create-student-name-stu-1')).toHaveTextContent('Amina Bennani')
+  // A picked student leaves the results, and can be removed.
+  expect(screen.queryByTestId('project-create-student-link-stu-1')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('project-create-student-remove-stu-2'))
+  expect(screen.queryByTestId('project-create-student-stu-2')).not.toBeInTheDocument()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
   fireEvent.click(screen.getByTestId('project-create-submit'))
 
-  expect(await screen.findByTestId('projects-link-p-1')).toHaveTextContent('Stage DevOps')
-  expect(screen.getByTestId('projects-item-company-p-1')).toHaveTextContent('Inwi')
+  expect(await screen.findByTestId('project-header-title')).toHaveTextContent('Stage DevOps')
+  expect(screen.getByTestId('project-student-name-stu-1')).toHaveTextContent('Amina Bennani')
+  const body = JSON.parse(String(calls('POST /app/projects')[0]![1]!.body)) as ProjectCreateInput
+  expect(body.student_ids).toEqual(['stu-1'])
+  expect(body.company_name).toBe('Inwi')
+})
+
+test('create dialog stops at 6 students', async () => {
+  const pool = Array.from({ length: 7 }, (_, i) => ({ id: `s${i}`, display_name: `Student ${i}`, email: `s${i}@etu.test`, institutional_id: null }))
+  const original = STUDENTS_POOL.splice(0, STUDENTS_POOL.length, ...pool)
+  try {
+    projectsBackend([])
+    renderApp('/workspace/org-a/projects')
+    fireEvent.click(await screen.findByTestId('projects-new'))
+    for (let i = 0; i < 6; i++) fireEvent.click(await screen.findByTestId(`project-create-student-link-s${i}`))
+    expect(screen.getByTestId('project-create-students-limit')).toBeInTheDocument()
+    expect(screen.queryByTestId('project-create-student-search')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('project-create-student-remove-s0'))
+    expect(screen.getByTestId('project-create-student-search')).toBeInTheDocument()
+  } finally {
+    STUDENTS_POOL.splice(0, STUDENTS_POOL.length, ...original)
+  }
+})
+
+test('unlink and archive ask for confirmation, and delete sits in the menu', async () => {
+  const { calls } = projectsBackend([
+    makeProject({ id: 'p1', title: 'PFE Cloud', students: [{ account_id: 'stu-1', display_name: 'Amina Bennani', linked_at: '2026-11-12T10:00:00Z' }] }),
+  ])
+  const { container } = renderApp('/workspace/org-a/projects/p1')
+
+  fireEvent.click(await screen.findByTestId('project-student-unlink-stu-1'))
+  expect(screen.getByTestId('project-unlink-modal-message')).toHaveTextContent('Amina Bennani')
+  fireEvent.click(screen.getByTestId('project-unlink-modal-cancel'))
+  expect(screen.queryByTestId('project-unlink-modal-message')).not.toBeInTheDocument()
+  expect(calls('DELETE /app/projects/p1/students/stu-1')).toHaveLength(0)
+
+  fireEvent.click(screen.getByTestId('project-archive'))
+  expect(screen.getByTestId('project-archive-modal-message')).toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('project-archive-modal-cancel'))
+  expect(screen.queryByTestId('project-archive-modal-message')).not.toBeInTheDocument()
+  expect(calls('PATCH /app/projects/p1')).toHaveLength(0)
+
+  // Delete is not in the header's action row: only the menu offers it.
+  expect(screen.queryByTestId('project-delete')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('project-more'))
+  expect(screen.getByTestId('project-delete')).toHaveAttribute('role', 'menuitem')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
 })
 
 test('professor project detail: edit, link/unlink students, state transitions, read-only when archived, and delete', async () => {
@@ -463,6 +531,7 @@ test('professor project detail: edit, link/unlink students, state transitions, r
 
   // Unlink student
   fireEvent.click(screen.getByTestId('project-student-unlink-stu-1'))
+  fireEvent.click(screen.getByTestId('project-unlink-modal-submit'))
   await waitFor(() => expect(screen.queryByTestId('project-student-stu-1')).not.toBeInTheDocument())
 
   // Edit title and save
@@ -471,11 +540,11 @@ test('professor project detail: edit, link/unlink students, state transitions, r
   expect(await screen.findByTestId('project-header-title')).toHaveTextContent('PFE Cloud v2')
 
   // Archive -> read-only, only unarchive allowed
-  fireEvent.click(screen.getByTestId('project-archive'))
+  await archiveProject()
   expect(await screen.findByTestId('project-readonly-banner')).toBeInTheDocument()
   expect(screen.getByTestId('project-save')).toBeDisabled()
   expect(screen.getByTestId('project-edit-title')).toBeDisabled()
-  expect(screen.queryByTestId('project-delete')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('project-more')).not.toBeInTheDocument()
   expect(screen.getByTestId('project-unarchive')).toBeEnabled()
 
   // Unarchive -> editable and deletable again
@@ -484,6 +553,7 @@ test('professor project detail: edit, link/unlink students, state transitions, r
   expect(screen.getByTestId('project-save')).toBeEnabled()
 
   // Delete with confirmation
+  fireEvent.click(screen.getByTestId('project-more'))
   fireEvent.click(screen.getByTestId('project-delete'))
   expect(await screen.findByTestId('project-delete-modal')).toBeInTheDocument()
   fireEvent.click(screen.getByTestId('project-delete-modal-submit'))
@@ -546,7 +616,7 @@ test('professor project detail: create, edit, reorder, delete milestones and res
   await waitFor(() => expect(screen.queryByTestId('project-milestone-m-2')).not.toBeInTheDocument())
 
   // Archive -> milestone mutations hidden
-  fireEvent.click(screen.getByTestId('project-archive'))
+  await archiveProject()
   expect(await screen.findByTestId('project-readonly-banner')).toBeInTheDocument()
   expect(screen.queryByTestId('project-milestone-add-toggle')).not.toBeInTheDocument()
   expect(screen.queryByTestId('project-milestone-edit-m-1')).not.toBeInTheDocument()
@@ -564,7 +634,7 @@ test('professor project detail: create, edit (agenda/minutes/state), delete meet
   // Create meeting 1
   fireEvent.click(screen.getByTestId('project-meeting-add-toggle'))
   fireEvent.change(screen.getByTestId('project-meeting-create-title'), { target: { value: 'Lancement PFE' } })
-  fireEvent.change(screen.getByTestId('project-meeting-create-scheduled'), { target: { value: '2026-11-26T10:00' } })
+  fireEvent.change(screen.getByTestId('project-meeting-create-scheduled'), { target: { value: '2099-11-26T10:00' } })
   fireEvent.change(screen.getByTestId('project-meeting-create-location'), { target: { value: 'Salle B12' } })
   fireEvent.change(screen.getByTestId('project-meeting-create-agenda'), { target: { value: 'Revue du sujet' } })
   fireEvent.click(screen.getByTestId('project-meeting-create-submit'))
@@ -575,17 +645,17 @@ test('professor project detail: create, edit (agenda/minutes/state), delete meet
   expect(screen.getByTestId('project-meeting-location-mt-1')).toHaveTextContent('Salle B12')
   expect(screen.getByTestId('project-meeting-agenda-mt-1')).toHaveTextContent('Revue du sujet')
 
-  // Create meeting 2 (later date -> ordered first by scheduled_at DESC)
+  // Create meeting 2 (later date -> upcoming lists the soonest first)
   fireEvent.click(screen.getByTestId('project-meeting-add-toggle'))
   fireEvent.change(screen.getByTestId('project-meeting-create-title'), { target: { value: 'Point hebdo' } })
-  fireEvent.change(screen.getByTestId('project-meeting-create-scheduled'), { target: { value: '2026-12-03T14:30' } })
+  fireEvent.change(screen.getByTestId('project-meeting-create-scheduled'), { target: { value: '2099-12-03T14:30' } })
   fireEvent.click(screen.getByTestId('project-meeting-create-submit'))
 
   expect(await screen.findByTestId('project-meeting-title-mt-2')).toHaveTextContent('Point hebdo')
   await waitFor(() => {
-    const items = screen.getByTestId('project-meetings-list').querySelectorAll('li')
-    expect(items[0]).toHaveAttribute('data-testid', 'project-meeting-mt-2')
-    expect(items[1]).toHaveAttribute('data-testid', 'project-meeting-mt-1')
+    const items = screen.getByTestId('project-meetings-list-upcoming-list').querySelectorAll('li')
+    expect(items[0]).toHaveAttribute('data-testid', 'project-meeting-mt-1')
+    expect(items[1]).toHaveAttribute('data-testid', 'project-meeting-mt-2')
   })
 
   expectEveryElementHasTestId(container)
@@ -602,6 +672,9 @@ test('professor project detail: create, edit (agenda/minutes/state), delete meet
   expect(screen.getByTestId('project-meeting-agenda-mt-1')).toHaveTextContent('Revue validée')
   expect(screen.getByTestId('project-meeting-minutes-mt-1')).toHaveTextContent('Périmètre approuvé.')
 
+  // A held meeting is past, even with a date ahead.
+  expect(screen.getByTestId('project-meetings-list-past-list')).toContainElement(screen.getByTestId('project-meeting-mt-1'))
+
   // Delete mt-2 with confirm
   fireEvent.click(screen.getByTestId('project-meeting-delete-mt-2'))
   expect(await screen.findByTestId('project-meeting-delete-modal')).toBeInTheDocument()
@@ -609,7 +682,7 @@ test('professor project detail: create, edit (agenda/minutes/state), delete meet
   await waitFor(() => expect(screen.queryByTestId('project-meeting-mt-2')).not.toBeInTheDocument())
 
   // Archive -> meeting mutations hidden
-  fireEvent.click(screen.getByTestId('project-archive'))
+  await archiveProject()
   expect(await screen.findByTestId('project-readonly-banner')).toBeInTheDocument()
   expect(screen.queryByTestId('project-meeting-add-toggle')).not.toBeInTheDocument()
   expect(screen.queryByTestId('project-meeting-edit-mt-1')).not.toBeInTheDocument()
@@ -696,6 +769,17 @@ test('professor project detail: posts report feedback, validates commented requi
   expect(screen.getByTestId('project-report-feedback-comment-rep-1-fb-0')).toHaveTextContent('Merci de détailler la section 2.')
   expect(screen.getByTestId('project-report-feedback-meta-rep-1-fb-0')).toHaveTextContent('Prof. Nadia')
 
+  // The form is closed until asked for, and no verdict is preselected.
+  expect(screen.queryByTestId('project-report-feedback-form-rep-1')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('project-report-feedback-open-rep-1'))
+  expect(screen.getByTestId('project-report-feedback-status-select-rep-1')).toHaveValue('')
+  expect(screen.getByTestId('project-report-feedback-status-select-rep-1')).toHaveFocus()
+  fireEvent.click(screen.getByTestId('project-report-feedback-submit-rep-1'))
+  expect(screen.getByTestId('project-report-feedback-status-select-rep-1-error')).toHaveTextContent('Choisissez une décision.')
+  expect(calls('POST /app/projects/p1/reports/rep-1/feedback')).toHaveLength(0)
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
   // Choosing "commented" without a comment fails client-side validation and does not POST.
   fireEvent.change(screen.getByTestId('project-report-feedback-status-select-rep-1'), { target: { value: 'commented' } })
   fireEvent.click(screen.getByTestId('project-report-feedback-submit-rep-1'))
@@ -714,6 +798,75 @@ test('professor project detail: posts report feedback, validates commented requi
   const items = screen.getByTestId('project-report-feedback-list-rep-1').querySelectorAll(':scope > li')
   expect(items[0]).toHaveAttribute('data-testid', 'project-report-feedback-rep-1-fb-2')
   expect(items[1]).toHaveAttribute('data-testid', 'project-report-feedback-rep-1-fb-0')
+  // The form closes after saving, and its button takes the focus back.
+  await waitFor(() => expect(screen.queryByTestId('project-report-feedback-form-rep-1')).not.toBeInTheDocument())
+  expect(screen.getByTestId('project-report-feedback-open-rep-1')).toHaveFocus()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+})
+
+test('professor report feedback: one form open at a time, drafts kept until cancelled', async () => {
+  const report = (id: string, rev: number): ProjectReport => ({
+    id,
+    project_id: 'p1',
+    rev,
+    note_md: '',
+    submitted_by: 'stu-1',
+    submitted_by_name: 'Amina Bennani',
+    files: [],
+    feedback: [],
+    created_at: '2026-11-20T10:00:00Z',
+  })
+  projectsBackend([makeProject({ id: 'p1', title: 'PFE IA' })], { reports: [report('rep-1', 1), report('rep-2', 2)] })
+  renderApp('/workspace/org-a/projects/p1')
+
+  fireEvent.click(await screen.findByTestId('project-report-feedback-open-rep-1'))
+  fireEvent.change(screen.getByTestId('project-report-feedback-comment-input-rep-1'), { target: { value: 'Brouillon' } })
+  fireEvent.click(screen.getByTestId('project-report-feedback-open-rep-2'))
+  expect(screen.getByTestId('project-report-feedback-form-rep-2')).toBeInTheDocument()
+  expect(screen.queryByTestId('project-report-feedback-form-rep-1')).not.toBeInTheDocument()
+
+  fireEvent.click(screen.getByTestId('project-report-feedback-open-rep-1'))
+  expect(screen.getByTestId('project-report-feedback-comment-input-rep-1')).toHaveValue('Brouillon')
+  fireEvent.click(screen.getByTestId('project-report-feedback-cancel-rep-1'))
+  fireEvent.click(screen.getByTestId('project-report-feedback-open-rep-1'))
+  expect(screen.getByTestId('project-report-feedback-comment-input-rep-1')).toHaveValue('')
+})
+
+test('professor meetings: upcoming soonest first, then past latest first, with a lapsed one marked', async () => {
+  const meeting = (id: string, scheduled_at: string, state: ProjectMeeting['state'] = 'scheduled'): ProjectMeeting => ({
+    id,
+    org_id: 'org-a',
+    project_id: 'p1',
+    title: id,
+    scheduled_at,
+    location: '',
+    agenda_md: '',
+    minutes_md: '',
+    state,
+    created_by: PROF.id,
+    created_at: '2026-11-01T10:00:00Z',
+    updated_at: '2026-11-01T10:00:00Z',
+  })
+  projectsBackend([makeProject({ id: 'p1', title: 'PFE IA' })], {
+    meetings: [
+      meeting('far', '2099-06-01T10:00:00Z'),
+      meeting('soon', '2099-01-01T10:00:00Z'),
+      meeting('cancelled', '2099-03-01T10:00:00Z', 'cancelled'),
+      meeting('lapsed', '2020-05-01T10:00:00Z'),
+      meeting('held', '2020-02-01T10:00:00Z', 'held'),
+    ],
+  })
+  const { container } = renderApp('/workspace/org-a/projects/p1')
+  const ids = (list: string) => Array.from(screen.getByTestId(list).children, (li) => li.getAttribute('data-testid'))
+
+  expect(await screen.findByTestId('project-meetings-list-upcoming-title')).toHaveTextContent('À venir')
+  expect(screen.getByTestId('project-meetings-list-past-title')).toHaveTextContent('Passées et annulées')
+  expect(ids('project-meetings-list-upcoming-list')).toEqual(['project-meeting-soon', 'project-meeting-far'])
+  expect(ids('project-meetings-list-past-list')).toEqual(['project-meeting-cancelled', 'project-meeting-lapsed', 'project-meeting-held'])
+  expect(screen.getByTestId('project-meeting-lapsed-lapsed')).toHaveTextContent('Date passée')
+  expect(screen.queryByTestId('project-meeting-lapsed-held')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('project-meeting-lapsed-soon')).not.toBeInTheDocument()
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
 })

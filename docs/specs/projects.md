@@ -62,6 +62,10 @@ Audit (org set, IDs/codes/field names only):
 - `internal/projects/plans_test.go`: `EXPLAIN ANALYZE` as `kourassa_app` under RLS with noise data.
 - `internal/server/server_test.go`: route access matrix coverage for all 10 routes.
 
+### Screens
+- Creating a project: the dialog also takes up to 6 students (optional, same search as the project page; sent as `student_ids`) and opens the new project on success.
+- Archiving a project and unlinking a student ask for confirmation. Delete is not in the header's action row; it is in the header's "more actions" menu (absent when the project is read-only).
+
 ## Milestones (M12-T02a)
 
 Code: `backend/internal/projects/milestones.go`, migration `00140_project_milestones.sql`, queries `internal/db/queries/projects.sql`.
@@ -152,6 +156,10 @@ Audit (org set, IDs/codes/field names only):
 - `internal/projects/meetings_test.go`: CRUD, validation (wall-clock & RFC3339 `scheduled_at`, location, agenda/minutes, state), limit (200), ordering (`scheduled_at DESC, id DESC`), partial patch & no-op saves, student reads, IDOR/colleague/org/impersonation/archived refusals, bell notifications & realtime events, audit assertions, project delete cascade.
 - `internal/projects/plans_test.go`, `internal/db/rls_test.go`, `internal/attendance/m10_data_test.go`, `internal/studentmerge/studentmerge_test.go`, `internal/server/server_test.go`, `internal/server/impersonation_test.go`.
 
+### Screens
+- Professor and student see two sections with headings: **upcoming** (`state = 'scheduled'` and `scheduled_at` in the future, soonest first), then **past and cancelled** (everything else, latest first). A section with no meeting is not shown.
+- A meeting still `scheduled` whose time has passed is listed under past, keeps its "scheduled" status and carries a "date passed" tag. A meeting moves there on time without a reload. The API order and the 200 cap are unchanged.
+
 ## Versioned reports (M12-T04a)
 
 Code: `backend/internal/projects/reports.go`, migration `00142_project_reports.sql`, queries `internal/db/queries/projects.sql`.
@@ -228,6 +236,10 @@ Audit (org set, IDs/codes/field names only):
 
 ### Tests
 - `internal/projects/feedback_test.go`, `internal/projects/plans_test.go`, `internal/db/rls_test.go`, `internal/attendance/m10_data_test.go`, `internal/studentmerge/studentmerge_test.go`, `internal/server/server_test.go`.
+
+### Screens
+- Each report version has a button that opens its feedback form; one form is open at a time (an unsent draft is kept while another version is open, and cleared on cancel).
+- No verdict is preselected: submitting without one is refused with an error on the verdict field.
 
 ## Project messaging (M12-T06a)
 
