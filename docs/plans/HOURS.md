@@ -47,6 +47,8 @@ cancelled, with a reason. Local only: no deploy until the owner says so.
   session pickers (`ClassLabs`, `LabPage`, `ImportLabsDialog`) and
   `LiveRosterPage` (status label, correction button); the bell sentence
   `attendance.session_cancelled`. Must ship together with H-T01s.
-- **H-T04** (screens): hours inputs at class creation and in settings; the
+- **H-T04** (screens): also coalesce the overview refresh on
+  `attendance.session` events (`session-event.ts` invalidates once per event)
+  and test it. Hours inputs at class creation and in settings; the
   breakdown on the class overview.
 - **H-T05**: e2e journey, release note.
