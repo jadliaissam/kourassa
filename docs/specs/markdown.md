@@ -23,7 +23,9 @@ Code: `web/src/markdown/` — `render.ts` (Markdown to safe HTML), `Markdown.tsx
 
 ## Editor
 - A textarea (`dir="auto"`, monospace) with a toolbar: bold, list, link, code (a multi-line selection becomes a fenced block). The edits are pure functions (`edit.ts`), and the selection is restored after each.
-- A live preview: side by side on large screens; on small ones a "Aperçu / Écrire" switch shows one pane at a time.
+- A live preview. Two layouts (the `layout` prop):
+  - `split` (default: questions, announcements, assignments, labs): side by side on large screens; on small ones a "Aperçu / Écrire" switch shows one pane at a time.
+  - `stacked` (the course's content: a chapter's page, a page item, the syllabus): the textarea, then the preview under it, both at the full content width and at every screen width (no switch). Each is half the viewport high (at least 16rem) and scrolls inside; the textarea cannot be resized. The preview pane is focusable, for keyboard scrolling, and named "Aperçu · <field label>".
 
 ## Tests
 - `web/src/markdown/render.test.ts`: an XSS corpus of 30 payloads (script, handlers, `javascript:`/`data:`/`vbscript:` URLs with case and whitespace tricks, SVG/MathML, frames, forms, styles, base/meta, template/noscript mutation, payloads in tables, code and task lists, outside images, protocol-relative links, image paths climbing out of `/app/files/`). Every corpus link is checked against its origin. Positive cases show a stored image and local links survive. Also raw HTML as text, `dir="auto"` on mixed fr/ar blocks, tables, links, task lists, highlighted and unknown-language code, and the toolbar edits.

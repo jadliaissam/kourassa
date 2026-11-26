@@ -124,6 +124,8 @@ test("a page's editor: the title and the Markdown with its preview, saved in pla
   const body = await screen.findByTestId('item-i1-body')
   fireEvent.change(body, { target: { value: '## Principe\n\nDiviser pour régner.' } })
   expect(screen.getByTestId('item-i1-body-preview').querySelector('h2')).toHaveTextContent('Principe')
+  expect(screen.getByTestId('item-i1-body-preview-pane')).toHaveAttribute('tabindex', '0')
+  expect(screen.queryByTestId('item-i1-body-toggle')).not.toBeInTheDocument()
   expect(screen.getByTestId('item-i1-reading')).toHaveTextContent('≈ 1 min de lecture')
   // Saved by itself: on leaving the editor (or after a pause).
   expect(screen.getByTestId('item-i1-autosave')).toHaveAttribute('data-status', 'dirty')
