@@ -63,8 +63,10 @@ export function describe(n: Notification, account: Account): Shown {
   const p = n.payload
   // The student's class page, or one of its labs (M7-T01c).
   const classPage: Target | null = student && classId ? { to: '/home/classes/$classId', params: { classId } } : null
+  // The class page at one of its tabs, by the anchor (docs/specs/web-app.md, "Student class page tabs").
+  const classAt = (hash: string): Target | null => (classPage ? { ...classPage, hash } : null)
   const labPage = (): Target | null =>
-    student && classId && str(p.lab) ? { to: '/home/classes/$classId/labs/$labId', params: { classId, labId: str(p.lab) } } : classPage
+    student && classId && str(p.lab) ? { to: '/home/classes/$classId/labs/$labId', params: { classId, labId: str(p.lab) } } : classAt('labs')
   switch (n.kind) {
     case 'grades.published':
       // The class's grades on the Grades tab, never one column (a withdrawn
@@ -85,9 +87,9 @@ export function describe(n: Notification, account: Account): Shown {
     case 'join.rejected':
       return { icon: 'close', key: 'notifications.kind.joinRejected', item: '', target: null }
     case 'quiz.opened':
-      return { icon: 'play', key: 'notifications.kind.quizOpened', item: str(p.quiz_title), target: classPage }
+      return { icon: 'play', key: 'notifications.kind.quizOpened', item: str(p.quiz_title), target: classAt('quizzes') }
     case 'quiz.extension':
-      return { icon: 'clock', key: 'notifications.kind.quizExtension', item: str(p.quiz_title), target: classPage }
+      return { icon: 'clock', key: 'notifications.kind.quizExtension', item: str(p.quiz_title), target: classAt('quizzes') }
     case 'lab.opened':
       return { icon: 'play', key: 'notifications.kind.labOpened', item: str(p.lab_title), target: labPage() }
     case 'lab.extension':
@@ -97,9 +99,9 @@ export function describe(n: Notification, account: Account): Shown {
     case 'content.released':
       // A bulk release of several sections (UX6-T01s) names none: "Nouveaux contenus (3) en L3".
       if (!str(p.section_title) && num(p.sections) > 1) {
-        return { icon: 'classes', key: 'notifications.kind.contentReleasedMany', item: '', target: classPage, numbers: { count: num(p.sections) } }
+        return { icon: 'classes', key: 'notifications.kind.contentReleasedMany', item: '', target: classAt('materials'), numbers: { count: num(p.sections) } }
       }
-      return { icon: 'classes', key: 'notifications.kind.contentReleased', item: str(p.section_title), target: classPage }
+      return { icon: 'classes', key: 'notifications.kind.contentReleased', item: str(p.section_title), target: classAt('materials') }
     case 'announcement.published':
       // The class page at its announcements (M7-T02b).
       return {
@@ -109,7 +111,7 @@ export function describe(n: Notification, account: Account): Shown {
         target: student && classId ? { to: '/home/classes/$classId', params: { classId }, hash: 'announcements' } : null,
       }
     case 'assignment.extension':
-      return { icon: 'clock', key: 'notifications.kind.assignmentExtension', item: str(p.assignment_title), target: classPage }
+      return { icon: 'clock', key: 'notifications.kind.assignmentExtension', item: str(p.assignment_title), target: classAt('assignments') }
     // The absence alerts (M7-T07): the student's class page at its
     // attendance; the professor's, that student's page in the class.
     case 'absence.warning':
@@ -140,7 +142,7 @@ export function describe(n: Notification, account: Account): Shown {
     }
     case 'attendance.session_cancelled':
       // A session cancelled (H-T01s; bell only). The reason is never sent to students.
-      return { icon: 'calendar', key: 'notifications.kind.sessionCancelled', item: '', date: str(p.starts_at) || undefined, target: classPage }
+      return { icon: 'calendar', key: 'notifications.kind.sessionCancelled', item: '', date: str(p.starts_at) || undefined, target: classAt('attendance') }
     case 'badge.earned': {
       // A badge earned (M11-T02a; bell only, never emailed): the student's class page. The badge's name is in the sentence's own key.
       const known = BADGE_KEYS[str(p.badge)]

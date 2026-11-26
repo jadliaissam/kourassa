@@ -9,12 +9,12 @@ import { useFormat } from '../i18n/time-zone'
 import { BottomSheet } from '../ui/BottomSheet'
 import { Button } from '../ui/Button'
 import { Checkbox } from '../ui/Checkbox'
-import { cn } from '../ui/cn'
 import { Icon } from '../ui/Icon'
 import { MobileBottomNav, type MobileNavItem } from '../ui/MobileBottomNav'
 import { useToast } from '../ui/toast-context'
 import { CLASS_SECTIONS, PINNED_COUNT, resolvePinned, SECTION_ICONS, sectionSummary, type ClassSection } from '../workspace/class-sections'
 import type { ClassOverviewCounts } from '../workspace/overview-api'
+import { SectionTile } from './SectionTile'
 
 // The phone's class section nav (UX2-T04, Mobile and MobileSections): the four
 // sections the professor pinned and "Plus", which opens the "Sections de la
@@ -147,41 +147,15 @@ function SectionsSheet({ open, onClose, active, counts, pinned, onSelect }: { op
               const badge = counts && (id === 'discussion' ? unreadBadge(t, counts.unread) : id === 'assignments' && counts.to_grade > 0 ? { text: fmt.number(counts.to_grade), label: t('class.tabCount.toGrade', { count: counts.to_grade }) } : undefined)
               return (
                 <li key={id} data-testid={`class-sections-item-${id}`} className="min-w-0">
-                  <button
-                    type="button"
-                    data-testid={`class-sections-tile-${id}`}
-                    aria-current={current ? 'page' : undefined}
+                  <SectionTile
+                    testId={`class-sections-tile-${id}`}
+                    icon={SECTION_ICONS[id]}
+                    label={t(`class.tab.${id}`)}
+                    summary={sum ? t(sum.key as 'class.sections.sum.overview', { count: sum.count }) : undefined}
+                    current={current}
+                    badge={badge ? { ...badge, alert: id === 'assignments' } : undefined}
                     onClick={() => onSelect(id)}
-                    className={cn(
-                      'relative flex min-h-25 w-full min-w-0 flex-col items-start justify-between gap-2 rounded-2xl p-3 text-start',
-                      current ? 'bg-accent-subtle text-accent-fg-strong' : 'bg-surface-muted text-fg',
-                    )}
-                  >
-                    <Icon testId={`class-sections-tile-${id}-icon`} name={SECTION_ICONS[id]} size={22} />
-                    <span data-testid={`class-sections-tile-${id}-text`} className="flex min-w-0 flex-col">
-                      <span data-testid={`class-sections-tile-${id}-label`} className="text-body font-semibold">
-                        {t(`class.tab.${id}`)}
-                      </span>
-                      {sum && (
-                        <span data-testid={`class-sections-tile-${id}-summary`} className="truncate text-caption font-normal text-fg-muted">
-                          {t(sum.key as 'class.sections.sum.overview', { count: sum.count })}
-                        </span>
-                      )}
-                    </span>
-                    {badge && (
-                      <span
-                        data-testid={`class-sections-tile-${id}-badge`}
-                        role="img"
-                        aria-label={badge.label}
-                        className={cn(
-                          'absolute end-2.5 top-2.5 flex h-5 min-w-5 items-center justify-center rounded-pill px-1.25 text-micro font-semibold tabular-nums text-brand-fg',
-                          id === 'assignments' ? 'bg-count-alert' : 'bg-brand',
-                        )}
-                      >
-                        {badge.text}
-                      </span>
-                    )}
-                  </button>
+                  />
                 </li>
               )
             })}

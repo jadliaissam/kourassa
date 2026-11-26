@@ -71,7 +71,7 @@ test('limit 4: the third absence warns, the fourth tells the student and the pro
     return id
   }
 
-  await amina.goto(`/home/classes/${cls.id}`)
+  await amina.goto(`/home/classes/${cls.id}?tab=attendance`)
   await absent()
   await absent()
   await expect(amina.getByTestId('student-absence-count')).toHaveText('Absences non justifiées : 2 / 4')

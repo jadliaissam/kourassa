@@ -53,7 +53,7 @@ async function professor(browser: Browser, admin: Page, orgId: string, name: str
 
 /** Starts the quiz from the class page and returns the attempt as the server sent it. */
 async function start(s: Page, classId: string, quizId: string): Promise<{ id: string; questions: { question_id: string; points: number }[] }> {
-  await s.goto(`/home/classes/${classId}`)
+  await s.goto(`/home/classes/${classId}?tab=quizzes`)
   const started = s.waitForResponse((r) => r.request().method() === 'POST' && /\/quizzes\/[^/]+\/attempts$/.test(r.url()))
   await s.getByTestId(`student-quiz-${quizId}-start`).click()
   const attempt = ((await (await started).json()) as { attempt: { id: string; questions: { question_id: string; points: number }[] } }).attempt
@@ -273,7 +273,7 @@ test('M10 journey: draws, new question kinds, drop-lowest, prerequisite release,
   }
 
   // 3. The review in the "key" mode, in French: the right pair and the right order beside the answer given.
-  await sA.goto(`/home/classes/${cls.id}`)
+  await sA.goto(`/home/classes/${cls.id}?tab=quizzes`)
   await sA.getByTestId(`student-result-${kindsQuiz}-review`).click()
   const alger = sA.locator('[data-testid$="-matches"] > li').filter({ hasText: 'Alger' })
   await expect(alger.locator('[data-testid$="-given"]')).toContainText('Libye')

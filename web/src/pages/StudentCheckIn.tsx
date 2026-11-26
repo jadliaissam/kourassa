@@ -224,7 +224,7 @@ function SignedIn({ sessionId, token }: { sessionId: string; token: string | nul
     return (
       <CheckInConfirmation
         result={run.data}
-        onDismiss={() => void navigate({ to: '/home/classes/$classId', params: { classId: run.data.class_id } })}
+        onDismiss={() => void navigate({ to: '/home/classes/$classId', params: { classId: run.data.class_id }, search: { tab: 'attendance' } })}
       />
     )
   }

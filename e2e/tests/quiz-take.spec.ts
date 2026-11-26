@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from '@playwright/test'
-import { ensureOrg, ensureSemester, findMail, invite, mailDir, requireAdminEnv, signIn } from './helpers'
+import { ensureOrg, ensureSemester, findMail, invite, mailDir, requireAdminEnv, signIn, openClassTab } from './helpers'
 
 test.beforeAll(requireAdminEnv)
 
@@ -129,6 +129,7 @@ test('students take a quiz on a phone, in French and in Arabic, without layout s
       await expect(s.locator('html')).toHaveAttribute('dir', 'rtl')
     }
     await s.getByTestId(`home-class-link-${cls.id}`).click()
+    await openClassTab(s, 'quizzes')
     const row = s.getByTestId(`student-quiz-${quiz.id}`)
     await expect(row).toBeVisible()
     await expect(s.getByTestId(`student-quiz-${quiz.id}-state`)).toHaveText(lang === 'fr' ? 'Ouvert' : 'مفتوح')

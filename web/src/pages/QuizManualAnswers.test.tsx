@@ -93,7 +93,7 @@ test('code is typed left to right without spelling, previewed highlighted, saved
 
 test('the class page: a quiz waiting for its grading says so, never a score', async () => {
   backend([{ quiz_id: 'z1', title: 'Quiz 1', attempts: 0, grading: 1, released: true, score: null, override: null, excused: false, scale: 20, scoring_policy: 'best', submitted_at: NOW }])
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=quizzes')
   expect(await screen.findByTestId('student-result-z1-grading')).toHaveTextContent('En attente de correction')
   expect(screen.queryByTestId('student-result-z1-score')).not.toBeInTheDocument()
 })

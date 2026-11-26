@@ -75,12 +75,11 @@ test('the classes home: cards with group and status open the class page; the tab
   expect(await screen.findByTestId('student-class-header-title')).toHaveTextContent('L3 Info')
   expect(screen.getByTestId('student-class-header-description')).toHaveTextContent('Nadia Prof')
   expect(screen.getByTestId('student-class-groups-g1')).toHaveTextContent('TD2')
-  // Attendance and grades are mounted at once, not after the syllabus and the materials (M2-T10a).
-  expect(screen.getByTestId('student-class-section-attendance')).toBeInTheDocument()
-  // One heading per section; no nested empty-state headings.
-  await screen.findByTestId('student-materials-title')
-  expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Annonces', 'Supports', 'Présence', 'Notes'])
-  expect(screen.getByTestId('student-class-section-attendance-title')).toHaveTextContent('Présence')
+  // The overview first; one heading per section of the tab on show; no nested empty-state headings.
+  await screen.findByTestId('student-announcements-title')
+  expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Annonces'])
+  fireEvent.click(screen.getByTestId('student-class-section-nav-item-attendance'))
+  expect(await screen.findByTestId('student-class-section-attendance-title')).toHaveTextContent('Présence')
   expect(screen.getByTestId('student-class-shell-tabbar-item-classes')).toHaveAttribute('aria-current', 'page')
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
@@ -186,7 +185,7 @@ test('the class page shows the course syllabus, folded, rendered when opened (M2
       'GET /app/me/classes/k1/justifications': () => json(200, { records: [] }),
     },
   })
-  const { container } = renderApp('/home/classes/k1')
+  const { container } = renderApp('/home/classes/k1?tab=course')
   // Folded by default: the materials list stays near the top on a phone.
   expect(await screen.findByTestId('student-class-syllabus')).not.toHaveAttribute('open')
   expect(screen.queryByTestId('student-class-syllabus-body')).toBeNull()
@@ -225,7 +224,7 @@ test('materials (M2-T07): released sections with their items; done toggles; a pa
       'GET /app/me/classes/k1/items/i1': () => json(200, { item: { ...page, section: 'Introduction', body_md: '# Bonjour' } }),
     },
   })
-  const { container, app } = renderApp('/home/classes/k1')
+  const { container, app } = renderApp('/home/classes/k1?tab=course')
   expect(await screen.findByTestId('student-materials-section-s1-title')).toHaveTextContent('Introduction')
   expect(screen.getByTestId('student-materials-section-s1-progress')).toHaveTextContent('1/3')
   expect(screen.getByTestId('student-materials-chapter-c1-title')).toHaveTextContent('Histoire')
@@ -279,7 +278,7 @@ test('materials (M10-T06b): the prerequisite shows a hint; a user-topic event wi
       },
     },
   })
-  const { container, app } = renderApp('/home/classes/k1')
+  const { container, app } = renderApp('/home/classes/k1?tab=course')
   expect(await screen.findByTestId('student-item-i1-unlocks')).toHaveTextContent('Terminer cet élément ouvre la suite du cours.')
   // Nothing of the hidden section: no title, no date, no lock line.
   expect(screen.queryByTestId('student-materials-section-s2')).not.toBeInTheDocument()

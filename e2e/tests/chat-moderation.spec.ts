@@ -68,7 +68,7 @@ test('moderation: delete, mute (DM still open), report through the bell, a stude
   await expect(prof.getByTestId('class-chat-conversation-empty')).toBeVisible()
   await prof.getByTestId('class-dm-switch').check()
   for (const s of [amina, youssef]) {
-    await s.goto(`/home/classes/${cls.id}`)
+    await s.goto(`/home/classes/${cls.id}?tab=discussion`)
     await expect(s.getByTestId('student-chat-conversation-empty')).toBeVisible()
   }
 

@@ -195,7 +195,7 @@ test.each([
 
 test('the student sends over the socket: pending at once, the ack puts the stored message in its place; Shift+Enter is a new line', async () => {
   const { calls } = student({ messages: [msg('m01')] })
-  const r = renderApp('/home/classes/k1')
+  const r = renderApp('/home/classes/k1?tab=discussion')
   await online(r)
   expect(await screen.findByTestId('student-chat')).toHaveAttribute('id', 'discussion')
   await screen.findByTestId('student-chat-conversation-m-m01')
@@ -233,7 +233,7 @@ test('the student sends over the socket: pending at once, the ack puts the store
 
 test('a refused send fails with its reason; the retry sends the same client_id', async () => {
   student()
-  const r = renderApp('/home/classes/k1')
+  const r = renderApp('/home/classes/k1?tab=discussion')
   await online(r)
   await screen.findByTestId('student-chat-conversation-empty')
   type('Salut')
@@ -270,7 +270,7 @@ test.each([
       },
     },
   })
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=discussion')
   await screen.findByTestId('student-chat-conversation-empty')
   type('Salut')
   enter()
@@ -286,7 +286,7 @@ test.each([
 
 test('the composer counts 2,000 characters and refuses more', async () => {
   student()
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=discussion')
   await screen.findByTestId('student-chat-conversation-empty')
   type('é'.repeat(2000))
   expect(screen.getByTestId('student-chat-conversation-composer-send')).toBeEnabled()
@@ -306,7 +306,7 @@ test('tombstones, the professor marked, and links rendered as anchors with the H
       msg('m04', { sender: { id: 'p1', name: 'Nadia Prof', role: 'professor' }, body: 'Voir <b>ici</b> <img src=x onerror=alert(1)> https://ex.test/a?b=1. et (http://ex.test/x_(y)) javascript:alert(1)' }),
     ],
   })
-  const { container } = renderApp('/home/classes/k1')
+  const { container } = renderApp('/home/classes/k1?tab=discussion')
   expect(await screen.findByTestId('student-chat-conversation-m-m01-tombstone')).toHaveTextContent('Message supprimé par l’auteur')
   expect(screen.getByTestId('student-chat-conversation-m-m02-tombstone')).toHaveTextContent('Message supprimé par l’enseignant')
   expect(screen.getByTestId('student-chat-conversation-m-m03-tombstone')).toHaveTextContent('Message d’un compte supprimé')
@@ -331,7 +331,7 @@ test('day separators and times are in the org zone (Pacific/Honolulu, UTC−10)'
     zone: 'Pacific/Honolulu',
     messages: [msg('m01', { created_at: '2026-11-16T09:00:00Z' }), msg('m02', { created_at: '2026-11-16T11:00:00Z' })],
   })
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=discussion')
   await screen.findByTestId('student-chat-conversation-m-m02')
   // 09:00 UTC is 23:00 on the 15th in Honolulu; 11:00 UTC is 01:00 on the 16th.
   expect(screen.getByTestId('student-chat-conversation-day-2026-11-15-label')).toHaveTextContent('15 novembre 2026')
@@ -342,7 +342,7 @@ test('day separators and times are in the org zone (Pacific/Honolulu, UTC−10)'
 
 test('live: a new message is read with after=, a deletion becomes a tombstone; own delete asks in a dialog', async () => {
   const { ch, calls } = student({ messages: [msg('m01'), msg('m02', { mine: true, body: 'À moi' })], extra: { 'DELETE /app/chat/messages/m02': () => new Response(null, { status: 204 }) } })
-  const r = renderApp('/home/classes/k1')
+  const r = renderApp('/home/classes/k1?tab=discussion')
   await screen.findByTestId('student-chat-conversation-m-m02')
   ch.state.messages = [...ch.state.messages, msg('m03', { body: 'Nouveau' })]
   act(() => events.apply({ type: 'chat.message', topic: 'class:k1', seq: 1, ts: '', data: { channel: CH, id: 'm03' } }, r.app.queryClient))
@@ -367,7 +367,7 @@ test('live: a new message is read with after=, a deletion becomes a tombstone; o
 test('older messages are read with before= on demand', async () => {
   const all = Array.from({ length: 55 }, (_, i) => msg(`m${String(i).padStart(3, '0')}`))
   student({ messages: all })
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=discussion')
   await screen.findByTestId('student-chat-conversation-m-m054')
   expect(screen.queryByTestId('student-chat-conversation-m-m004')).not.toBeInTheDocument()
   fireEvent.click(screen.getByTestId('student-chat-conversation-older'))
@@ -377,7 +377,7 @@ test('older messages are read with before= on demand', async () => {
 
 test('the student: hidden while off, shown live by chat.settings; read only under impersonation', async () => {
   const { st } = student({ chat: { class_enabled: false, dm_enabled: false, read_only: '', channels: [] } })
-  const r = renderApp('/home/classes/k1')
+  const r = renderApp('/home/classes/k1?tab=discussion')
   await screen.findByTestId('student-announcements')
   expect(screen.queryByTestId('student-chat')).not.toBeInTheDocument()
   st.chat = on()
@@ -390,7 +390,7 @@ test('the student: hidden while off, shown live by chat.settings; read only unde
 
 test('the student under impersonation reads with no composer', async () => {
   student({ account: { ...STUDENT, impersonator_id: 'admin-1' }, chat: on({}, false), messages: [msg('m01', { mine: true })] })
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=discussion')
   await screen.findByTestId('student-chat-conversation-m-m01')
   expect(screen.queryByTestId('student-chat-conversation-composer')).not.toBeInTheDocument()
   expect(screen.queryByTestId('student-chat-conversation-m-m01-delete')).not.toBeInTheDocument()
@@ -399,7 +399,7 @@ test('the student under impersonation reads with no composer', async () => {
 
 test('the student card in Arabic, right to left', async () => {
   student({ messages: [msg('m01'), msg('m02', { mine: true })] })
-  const { container } = renderApp('/home/classes/k1')
+  const { container } = renderApp('/home/classes/k1?tab=discussion')
   await screen.findByTestId('student-chat-conversation-m-m02')
   fireEvent.click(await screen.findByTestId('student-class-shell-topbar-language'))
   await waitFor(() => expect(document.documentElement).toHaveAttribute('dir', 'rtl'))
@@ -418,7 +418,7 @@ test('the student card in Arabic, right to left', async () => {
 
 test('one’s own message listed before its ack shows once', async () => {
   const { ch } = student({ messages: [msg('m01')] })
-  const r = renderApp('/home/classes/k1')
+  const r = renderApp('/home/classes/k1?tab=discussion')
   await online(r)
   await screen.findByTestId('student-chat-conversation-m-m01')
   type('Salut')
@@ -445,7 +445,7 @@ test('the composer keeps its place, disabled, while the messages load', async ()
         }),
     },
   })
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=discussion')
   expect(await screen.findByTestId('student-chat-conversation-composer-input')).toBeDisabled()
   expect(screen.getByTestId('student-chat-conversation-loading')).toBeInTheDocument()
   await waitFor(() => expect(gate.open).toBeDefined())

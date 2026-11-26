@@ -185,7 +185,7 @@ function studentBackend(get: () => MyLab) {
 
 test('the student sees a closed lab reopened for them: the notice, the form, and the card open for them', async () => {
   const b = studentBackend(() => closedLab(LATER))
-  const r = renderApp('/home/classes/k1')
+  const r = renderApp('/home/classes/k1?tab=labs')
   expect(await screen.findByTestId('student-lab-l1-state')).toHaveTextContent('Ouvert pour vous')
   expect(screen.getByTestId('student-lab-l1-meta')).toHaveTextContent('Rouvert jusqu’au')
   fireEvent.click(screen.getByTestId('student-lab-l1-open'))

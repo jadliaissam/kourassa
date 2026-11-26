@@ -70,7 +70,7 @@ function backend(review: () => Response, results: QuizResult[] = [RESULT(true)])
 
 test('the results link to the review only once it is open', async () => {
   backend(() => json(200, { review: KEYED }), [RESULT(true), { ...RESULT(false), quiz_id: 'z2', title: 'Quiz 2' }])
-  renderApp('/home/classes/k1')
+  renderApp('/home/classes/k1?tab=quizzes')
   const link = await screen.findByTestId('student-result-z1-review')
   expect(link).toHaveTextContent('Revoir mes réponses')
   expect(link).toHaveAttribute('href', '/home/classes/k1/quizzes/z1/review')

@@ -131,7 +131,7 @@ function StudentLabPageIn() {
   return (
     <StudentShell testId="student-lab-shell" activeId="classes">
       <div data-testid="student-lab-top" className="mb-2">
-        <Link data-testid="student-lab-back" to="/home/classes/$classId" params={{ classId }} className="inline-flex items-center gap-1 text-sm text-fg-muted hover:text-fg">
+        <Link data-testid="student-lab-back" to="/home/classes/$classId" params={{ classId }} search={{ tab: 'labs' }} className="inline-flex items-center gap-1 text-sm text-fg-muted hover:text-fg">
           <Icon testId="student-lab-back-icon" name="arrowBack" className="size-4 rtl:-scale-x-100" />
           {cls.data?.title ?? t('nav.classes')}
         </Link>

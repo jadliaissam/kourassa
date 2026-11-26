@@ -66,7 +66,7 @@ test('the class discussion: on, live between two students and the professor, pri
 
   // Off by default: the students' pages have no discussion.
   for (const s of [amina, youssef]) {
-    await s.goto(`/home/classes/${cls.id}`)
+    await s.goto(`/home/classes/${cls.id}?tab=discussion`)
     await expect(s.getByTestId('student-announcements')).toBeVisible()
     await expect(s.getByTestId('student-chat')).toHaveCount(0)
   }
@@ -94,7 +94,7 @@ test('the class discussion: on, live between two students and the professor, pri
   // Another class's student sees none of it, on the page or through the API.
   const chat = ((await (await prof.request.get(`/app/classes/${cls.id}/chat`)).json()) as { chat: { channels: { id: string }[] } }).chat
   const channelId = chat.channels[0]!.id
-  await karim.goto(`/home/classes/${other.id}`)
+  await karim.goto(`/home/classes/${other.id}?tab=discussion`)
   await expect(karim.getByTestId('student-announcements')).toBeVisible()
   await expect(karim.getByTestId('student-chat')).toHaveCount(0)
   expect((await karim.request.get(`/app/chat/channels/${channelId}/messages`)).status()).toBe(404)

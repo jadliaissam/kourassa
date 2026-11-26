@@ -252,6 +252,7 @@ function StudentItemPageIn() {
           data-testid="student-item-back"
           to="/home/classes/$classId"
           params={{ classId }}
+          search={{ tab: 'course' }}
           className="inline-flex items-center gap-1 text-sm text-fg-muted hover:text-fg"
         >
           <Icon testId="student-item-back-icon" name="arrowBack" className="size-4 rtl:-scale-x-100" />

@@ -67,7 +67,7 @@ test('phone discussion: list → thread → back, the composer on screen, a repo
   await prof.getByTestId('class-chat-switch').check()
   await prof.getByTestId('class-dm-switch').check()
   await prof.getByTestId('class-phone-discussion-settings-sheet-close').click()
-  for (const s of [amina, youssef]) await s.goto(`/home/classes/${cls.id}`)
+  for (const s of [amina, youssef]) await s.goto(`/home/classes/${cls.id}?tab=discussion`)
   await send(amina, 'student-chat-conversation', 'Bonjour la classe')
   // A student cannot report her own message: Youssef writes the one Amina reports.
   await send(youssef, 'student-chat-conversation', 'Propos à signaler')

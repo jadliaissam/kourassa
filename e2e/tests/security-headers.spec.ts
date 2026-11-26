@@ -1,5 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
-import { ensureOrg, ensureSemester, findMail, invite, mailDir, requireAdminEnv, signIn } from './helpers'
+import { ensureOrg, ensureSemester, findMail, invite, mailDir, requireAdminEnv, signIn, openClassTab } from './helpers'
 
 test.beforeAll(requireAdminEnv)
 
@@ -145,11 +145,13 @@ test('Markdown, the editor and the quiz word bag render with no Trusted Types vi
   await s.getByTestId('join-home').click()
   await expectEnforced(s, '/home')
   await s.getByTestId(`home-class-link-${cls.id}`).click()
+  await openClassTab(s, 'course')
   await s.getByTestId('student-class-syllabus-title').click()
   const syllabus = s.getByTestId('student-class-syllabus-content')
   await expect(syllabus.locator('strong')).toHaveText('tri fusion')
   await expect(syllabus.locator('code.hljs')).toContainText('const tri')
 
+  await openClassTab(s, 'quizzes')
   await s.getByTestId(`student-quiz-${quiz.id}-start`).click()
   await expect(s.getByTestId('attempt-question-title')).toBeVisible()
   await expect(s.getByTestId('attempt-question').locator('strong')).toHaveText('tri fusion')

@@ -124,7 +124,7 @@ test('an assignment graded with a rubric, and a quiz essay reviewed with its key
   await expect(prof.locator('[data-testid^="assignment-rubric-c"][data-testid$="-levels"]')).toHaveCount(3)
 
   // The student submits text and a PDF before the due date.
-  await s.goto(`/home/classes/${cls.id}`)
+  await s.goto(`/home/classes/${cls.id}?tab=assignments`)
   const item = `student-assignment-${report}`
   await s.getByTestId(`${item}-toggle`).click()
   await s.getByTestId(`${item}-form-text`).fill('Voici mon rapport : architecture hexagonale, tests et CI.')
@@ -182,7 +182,7 @@ test('an assignment graded with a rubric, and a quiz essay reviewed with its key
   await post(`${root}/gradebook/publish`, { assessment_ids: [report] })
 
   // The student reads the total, the comment and the criteria.
-  await s.goto(`/home/classes/${cls.id}`)
+  await s.goto(`/home/classes/${cls.id}?tab=grades`)
   const col = `student-class-grades-col-${report}`
   await expect(s.getByTestId(`${col}-grade`)).toContainText('18')
   await expect(s.getByTestId(`${col}-feedback-comment-text`)).toHaveText('Bon rapport, soignez la mise en page.')
@@ -199,6 +199,7 @@ test('an assignment graded with a rubric, and a quiz essay reviewed with its key
   await expect.poll(async () => ((await (await prof.request.get(`${quizzes}/${quiz}`)).json()) as { quiz: { review_mode: string } }).quiz.review_mode).toBe('key')
 
   // The student answers the essay and the true/false on the phone, and submits.
+  await s.goto(`/home/classes/${cls.id}?tab=quizzes`)
   await s.getByTestId(`student-quiz-${quiz}-start`).click()
   await expect(s.getByTestId('attempt-question-title')).toHaveText('Question 1 / 2')
   await s.getByTestId('attempt-answer-essay-text').fill('Une classe est ouverte à l’extension et fermée à la modification.')
@@ -225,7 +226,7 @@ test('an assignment graded with a rubric, and a quiz essay reviewed with its key
   await expect(prof.getByTestId('grader-status')).toHaveText('Enregistré')
 
   // Scored, not published: still no review, the route says 404.
-  await s.goto(`/home/classes/${cls.id}`)
+  await s.goto(`/home/classes/${cls.id}?tab=quizzes`)
   await expect(s.getByTestId(`student-result-${quiz}-pending`)).toBeVisible()
   await expect(s.getByTestId(`student-result-${quiz}-review`)).toHaveCount(0)
   // Closed for everyone but not published: still nothing.

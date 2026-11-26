@@ -121,7 +121,7 @@ describe('the student', () => {
     const quiz = await screen.findByTestId('calendar-agenda-quiz-q1-single')
     expect(within(screen.getByTestId('calendar-agenda-2026-12-01')).getByTestId('calendar-agenda-quiz-q1-single')).toBe(quiz)
     expect(screen.getByTestId('calendar-agenda-quiz-q1-single-link-when')).toHaveTextContent('19:00–21:00')
-    expect(screen.getByTestId('calendar-agenda-quiz-q1-single-link')).toHaveAttribute('href', '/home/classes/k')
+    expect(screen.getByTestId('calendar-agenda-quiz-q1-single-link')).toHaveAttribute('href', '/home/classes/k?tab=quizzes')
     expect(screen.getByTestId('calendar-agenda-lab-l1-start-link')).toHaveAttribute('href', '/home/classes/k/labs/l1')
     expect(screen.getByTestId('calendar-agenda-assignment-a1-single-link-extended')).toHaveTextContent('Prolongé pour vous')
     expect(screen.getByTestId('calendar-grid-session-s1-single-link-when')).toHaveTextContent('08:00–10:00')

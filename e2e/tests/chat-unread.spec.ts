@@ -97,7 +97,7 @@ test('unread badges, read marks across tabs, reconnect, typing and presence', as
     .poll(async () => ((await (await amina.request.get(`/app/classes/${cls.id}/chat/presence`)).json()) as { professor_online: boolean }).professor_online)
     .toBe(true)
   for (const s of [amina, youssef]) {
-    await s.goto(`/home/classes/${cls.id}`)
+    await s.goto(`/home/classes/${cls.id}?tab=discussion`)
     await expect(s.getByTestId('student-chat-conversation-empty')).toBeVisible()
     await expect(s.getByTestId('student-chat-presence')).toHaveAttribute('data-online', 'true')
     await expect(s.getByTestId('student-chat-presence-text')).toHaveText('Enseignant en ligne')
