@@ -340,6 +340,7 @@ Code: `web/src/pages/ProjectsPages.tsx`, `web/src/pages/StudentProjectsPages.tsx
 
 Code: `web/src/pages/StudentProjectsPages.tsx` (list), `web/src/workspace/projects/student/` (page, one file per tab). Routes `/home/projects` and `/home/projects/$projectId`.
 
+- **Navigation (PX-T07):** the student's "Projects" tab shows only with at least one linked project (any state), and always on the project pages; direct URLs work either way. It reads the list's first page (cached 5 minutes; hidden while unknown or after a failed read) and reads it again on a `project.*` notification. The professor's navigation is unchanged.
 - **One project:** when the list holds exactly one project and no further page, `/home/projects` replaces itself with that project, and the project page has no "back to the list" link. While the list is unknown the link is not shown.
 - **Page:** the professor page's header, tabs and rules (`tab` search parameter, panels mounted on first visit, only the visible discussion marks messages read).
 - **Overview:** to do (a revision asked on the latest report version, that is, its latest feedback other than a comment is `needs_revision`; overdue milestones; no report yet on an active project), the next meeting, milestone progress. The to-do list is hidden on a read-only project.

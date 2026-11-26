@@ -70,6 +70,10 @@ const off = ['notification.created', 'notification.read'].map((type) =>
     if (type === 'notification.created' && typeof kind === 'string' && kind.startsWith('absence.')) {
       void queryClient.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'me' && q.queryKey[1] === 'classes' && q.queryKey[3] === 'attendance' })
     }
+    // A student's first project or PhD record (PX-T07): the lists behind the
+    // navigation's tabs (projects-api's and phd-api's own list keys) are read again.
+    if (type === 'notification.created' && typeof kind === 'string' && kind.startsWith('project.')) void queryClient.invalidateQueries({ queryKey: ['me', 'projects', 'list'] })
+    if (type === 'notification.created' && typeof kind === 'string' && kind.startsWith('phd.')) void queryClient.invalidateQueries({ queryKey: ['me', 'phd', 'list'] })
     // A new report (M8-T04b): the owner's reports lists (chat-api's chatReportsKey) are read again.
     if (type === 'notification.created' && kind === 'chat.reported') void queryClient.invalidateQueries({ queryKey: ['classes', 'chat-reports'] })
   }),

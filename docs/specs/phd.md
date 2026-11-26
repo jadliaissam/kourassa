@@ -75,6 +75,8 @@ Audit (org set, IDs/codes/field names only):
 - `internal/phd/plans_test.go`: `EXPLAIN ANALYZE` as `kourassa_app` under RLS with noise data.
 - `internal/server/server_test.go`: route access matrix coverage for all 15 routes.
 
+Student navigation (PX-T07): the "PhD" tab shows only with at least one PhD record, and always on the PhD pages; direct URLs work either way. It reads `GET /app/me/phd` (cached 5 minutes; hidden while unknown or after a failed read) and reads it again on a `phd.*` notification. The professor's navigation is unchanged.
+
 ## Thesis stages (M13-T02a)
 
 Code: `backend/internal/phd/stages.go`, migration `00147_phd_stages.sql`, queries `internal/db/queries/phd.sql`.
