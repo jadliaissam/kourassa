@@ -469,3 +469,68 @@ RETURNING *;
 -- name: DeletePhdDeliverable :execrows
 DELETE FROM phd_deliverables
 WHERE id = @id AND phd_id = @phd_id AND org_id = @org_id AND created_by_role = @created_by_role;
+
+-- Timeline (M13-T05a): a derived, newest-first history of one PhD record (no
+-- table of its own). Each event is (event_type, at, source_id); `rank` breaks
+-- ties between events at the same instant so the order (at DESC, rank DESC,
+-- source_id DESC) is total and the keyset cursor is stable. Every branch is
+-- filtered by phd_id (its phd_id index), applies the same keyset and is
+-- limited to @lim rows, so the union reads at most 6 * @lim rows.
+-- Ranks: 0 record_created, 1 report_submitted, 2 deliverable_added,
+-- 3 stage_completed, 4 report_reviewed, 5 comment_posted.
+-- name: ListPhdTimeline :many
+-- scope-exempt: every branch is filtered by org_id; comment authors and reviewers may be global professor accounts (org_id NULL)
+(SELECT 'comment_posted'::text AS event_type, c.created_at AS at, 5::int AS rank, c.id AS source_id,
+        ''::text AS title, c.target_kind::text AS kind, ''::text AS status, c.target_id AS target_id,
+        left(c.body_md, 280)::text AS excerpt, a.display_name::text AS actor_name,
+        (CASE WHEN a.kind = 'student' THEN 'student'
+              WHEN c.author_id = @supervisor_id::uuid THEN 'supervisor'
+              ELSE 'cosupervisor' END)::text AS actor_role
+ FROM phd_comments c
+ JOIN accounts a ON a.id = c.author_id
+ WHERE c.phd_id = @phd_id AND c.org_id = @org_id
+   AND (sqlc.narg(before_at)::timestamptz IS NULL
+        OR (c.created_at, 5, c.id) < (sqlc.narg(before_at)::timestamptz, sqlc.narg(before_rank)::int, sqlc.narg(before_id)::uuid))
+ ORDER BY c.created_at DESC, c.id DESC
+ LIMIT @lim)
+UNION ALL
+(SELECT 'record_created', p.created_at, 0, p.id, p.title, '', '', NULL::uuid, '', '', 'supervisor'
+ FROM phd_records p
+ WHERE p.id = @phd_id AND p.org_id = @org_id
+   AND (sqlc.narg(before_at)::timestamptz IS NULL
+        OR (p.created_at, 0, p.id) < (sqlc.narg(before_at)::timestamptz, sqlc.narg(before_rank)::int, sqlc.narg(before_id)::uuid)))
+UNION ALL
+(SELECT 'stage_completed', s.completed_at, 3, s.id, s.title, '', '', NULL::uuid, '', '', 'supervisor'
+ FROM phd_stages s
+ WHERE s.phd_id = @phd_id AND s.org_id = @org_id AND s.status = 'done' AND s.completed_at IS NOT NULL
+   AND (sqlc.narg(before_at)::timestamptz IS NULL
+        OR (s.completed_at, 3, s.id) < (sqlc.narg(before_at)::timestamptz, sqlc.narg(before_rank)::int, sqlc.narg(before_id)::uuid))
+ ORDER BY s.completed_at DESC, s.id DESC
+ LIMIT @lim)
+UNION ALL
+(SELECT 'report_submitted', r.created_at, 1, r.id, r.year_label, '', '', NULL::uuid, '', '', 'student'
+ FROM phd_yearly_reports r
+ WHERE r.phd_id = @phd_id AND r.org_id = @org_id
+   AND (sqlc.narg(before_at)::timestamptz IS NULL
+        OR (r.created_at, 1, r.id) < (sqlc.narg(before_at)::timestamptz, sqlc.narg(before_rank)::int, sqlc.narg(before_id)::uuid))
+ ORDER BY r.created_at DESC, r.id DESC
+ LIMIT @lim)
+UNION ALL
+(SELECT 'report_reviewed', rr.reviewed_at, 4, rr.id, rr.year_label, '', '', NULL::uuid, '', coalesce(rv.display_name, ''), 'supervisor'
+ FROM phd_yearly_reports rr
+ LEFT JOIN accounts rv ON rv.id = rr.reviewed_by
+ WHERE rr.phd_id = @phd_id AND rr.org_id = @org_id AND rr.state = 'reviewed' AND rr.reviewed_at IS NOT NULL
+   AND (sqlc.narg(before_at)::timestamptz IS NULL
+        OR (rr.reviewed_at, 4, rr.id) < (sqlc.narg(before_at)::timestamptz, sqlc.narg(before_rank)::int, sqlc.narg(before_id)::uuid))
+ ORDER BY rr.reviewed_at DESC, rr.id DESC
+ LIMIT @lim)
+UNION ALL
+(SELECT 'deliverable_added', d.created_at, 2, d.id, d.title, d.kind, d.status, NULL::uuid, '', '', d.created_by_role
+ FROM phd_deliverables d
+ WHERE d.phd_id = @phd_id AND d.org_id = @org_id
+   AND (sqlc.narg(before_at)::timestamptz IS NULL
+        OR (d.created_at, 2, d.id) < (sqlc.narg(before_at)::timestamptz, sqlc.narg(before_rank)::int, sqlc.narg(before_id)::uuid))
+ ORDER BY d.created_at DESC, d.id DESC
+ LIMIT @lim)
+ORDER BY at DESC, rank DESC, source_id DESC
+LIMIT @lim;
