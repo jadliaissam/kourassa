@@ -122,3 +122,72 @@ Audit (org set, IDs/codes/field names only):
 ### Tests
 - `internal/phd/phd_test.go`: stage CRUD, validation, limit (100), partial patch & null-clearing, no-op saves, `completed_at` lifecycle, reorder permutation & gap compaction, co-supervisor read vs `403` on mutations, student reads, IDOR/cross-PhD/colleague/org/impersonation/archived/inactive-member refusals, bell notifications (`phd.stage`) & realtime events, audit assertions, PhD record delete cascade.
 - `internal/phd/plans_test.go`, `internal/db/rls_test.go`, `internal/attendance/m10_data_test.go`, `internal/studentmerge/studentmerge_test.go`, `internal/server/server_test.go`.
+
+## Yearly progress reports (M13-T03a)
+
+Code: `backend/internal/phd/reports.go`, migration `00148_phd_yearly_reports.sql`, queries `internal/db/queries/phd.sql`, file purpose `files.PurposePhdReport`.
+
+### Data
+- `phd_yearly_reports(id, org_id, phd_id, year_label, summary_md, state, reviewer_note_md, reviewed_at, reviewed_by, created_at, updated_at)`:
+  - Org-scoped with **org RLS** (`app_enable_org_rls`), composite FK `(phd_id, org_id)` to `phd_records (id, org_id)` `ON DELETE CASCADE`, `UNIQUE (phd_id, year_label)` (one report per academic year; also the list index).
+  - `year_label`: academic year `YYYY-YYYY` whose second year follows the first (`1990-1991` .. `2099-2100`; trimmed; also a table `CHECK`).
+  - `summary_md`: required Markdown, 1–10,000 characters (CRLF/CR normalized to LF, trimmed, no control characters other than `\n` and `\t`).
+  - `state`: `'submitted' | 'reviewed'` (default `'submitted'`). `reviewed_at` and `reviewed_by` are non-null iff `state = 'reviewed'`.
+  - `reviewer_note_md`: optional Markdown up to 10,000 characters (same normalization).
+  - `reviewed_by`: `uuid REFERENCES accounts (id)` (`NO ACTION`, the supervisor professor; `not_student` in student purge/merge coverage).
+  - No `submitted_by` column: only the record's linked student submits, so the submitter is `phd_records.student_id` (already moved by student merge/purge).
+  - `kourassa_app`: `SELECT, INSERT` and column `UPDATE (summary_md, state, reviewer_note_md, reviewed_at, reviewed_by, updated_at)`; no `DELETE` (reports go with their PhD record).
+- `phd_yearly_report_files(report_id, file_id, org_id, phd_id, position)`:
+  - PK `(report_id, file_id)`, composite FK `(report_id, phd_id, org_id)` to `phd_yearly_reports (id, phd_id, org_id)` `ON DELETE CASCADE`, `file_id` referencing `files (id)`, index on `file_id`, org RLS, `kourassa_app` `SELECT, INSERT, DELETE` (a revision replaces the set).
+  - 0–5 ordered attachments per report.
+  - The same own file may be attached to several reports, of one PhD record or of several (one link per report). Detaching it from one report (a revision) leaves the other links; the file is unreferenced, and swept, only once no link is left.
+- Bounded to at most 20 reports per PhD record (`409 report_limit`); lists return at most 20.
+- **Files:** `purpose = 'phd_report'`: uploaded by a student in the active org via `POST /app/files`, **PDF or DOCX only** (`400 type_not_allowed`), at most 10 MB (`400 file_too_large`), professors refused (`403 forbidden`). The generic `GET /app/files/{id}` serves it to its uploader only; the supervisor and co-supervisors read it only through the PhD report download routes (file attached to a report of that record, else `404`).
+- **Data rights & privacy:**
+  - `app_purge_student` deletes the purged student's `phd_yearly_report_files` links before deleting the student's files; the reports (summary, review) stay on the record, which now points at the tombstone account (as project reports do).
+  - `app_merge_students` needs no change: files move to the kept account (`files.owner_id`) and the record's `student_id` moves, so the kept student reads the reports and downloads the files.
+  - `app_unreferenced_org_files`, `app_delete_unreferenced_file`, `app_member_delete_files` and `app_delete_class_member` treat `phd_yearly_report_files.file_id` as a reference (attached files are never swept, nor deleted by a class member delete). Files detached by a revision or by a PhD record delete become unreferenced and are swept by the hourly cleanup.
+  - Student data export of reports is M13-T06a.
+
+### Access and notifications
+- **Student routes** (`authz.Student`): linked PhD student (`student_id = a.AccountID`) in `a.ActiveOrgID`; unlinked or other-org students get `404 not_found`. Writes (`POST`, `PATCH`) are refused with `409 phd_archived`, `org_archived` or `supervisor_inactive` (`ReadOnlyReason`, as for student comments).
+  - A revision (`PATCH`) is allowed only while `state = 'submitted'` (`409 report_reviewed` after a review). No student delete.
+  - Order of checks: a read-only pre-check (record access `404`, `ReadOnlyReason` `409`, for `PATCH` the report `404` / `409 report_reviewed`) runs before any attached file is checked in the bucket (`409 upload_missing` / `upload_mismatch`); the write transaction repeats every check under its locks.
+- **Professor routes** (`authz.Professor`): scoped to `a.ActiveOrgID` (verified active in `org_memberships`).
+  - Supervisor and linked co-supervisors read reports and download their files.
+  - Only the supervisor reviews (`PUT .../review`); a co-supervisor gets `403 forbidden` (checked before payload validation), an unlinked colleague or another org `404 not_found`. Review writes are refused with `409 phd_archived` / `org_archived`.
+  - Co-supervisors comment on a report through `POST /app/phd/{id}/comments` with `target_kind = 'report'`.
+- **Report comments:** `target_kind = 'report'` requires a `target_id` naming a yearly report of the same PhD record (`400 invalid_target_id` otherwise), on both professor and student comment routes.
+- **Impersonation:** `GET` (lists, downloads) allowed; all writes refused (`403 read_only_impersonation`).
+- **Bell notifications (`internal/notify`):** `phd.report` (`{phd, phd_title, report, year_label, event}`), bell + `notification.created` realtime push on `user:{id}`, never emailed:
+  - `event = "submitted"` (new report) and `"updated"` (a revision that changes something): to the active supervisor and active co-supervisors.
+  - `event = "reviewed"` (first review or a changed note): to the active linked student and active co-supervisors.
+  - The actor is never notified; no-op saves notify nothing.
+
+### API
+| Route | Access | Behaviour |
+|---|---|---|
+| `GET /app/phd/{id}/reports` | Professor | Supervisor or linked co-supervisor. Reports newest academic year first (`year_label DESC`, max 20), each with `files` and `reviewer_name`. Returns `200 {reports}`. |
+| `PUT /app/phd/{id}/reports/{reportId}/review` | Professor | Supervisor only. Body `{reviewer_note_md?}`. Sets `state = 'reviewed'`, `reviewed_at`, `reviewed_by`. Reviewing again replaces the note (new `reviewed_at`); the same note on a reviewed report writes nothing. Returns `200 {report}`. |
+| `GET /app/phd/{id}/reports/files/{fileId}/download` | Professor | Supervisor or linked co-supervisor. `302` to a presigned download of a file attached to a report of this record, else `404`. |
+| `GET /app/me/phd/{id}/reports` | Student | Linked PhD student. Same list as the professor route (reviewer note included). Returns `200 {reports}`. |
+| `POST /app/me/phd/{id}/reports` | Student | Body `{year_label, summary_md, file_ids?}` (0–5 distinct own `phd_report` files, checked in the bucket). Returns `201 {report}`. |
+| `PATCH /app/me/phd/{id}/reports/{reportId}` | Student | While `submitted`. Partial `{summary_md?, file_ids?}`; `file_ids` replaces the attached set in the given order. Unchanged save writes nothing. Returns `200 {report}`. |
+| `GET /app/me/phd/{id}/reports/files/{fileId}/download` | Student | Linked PhD student. `302` to a presigned download, else `404`. |
+
+Report shape: `{id, phd_id, year_label, summary_md, state, reviewer_note_md, reviewed_at, reviewed_by, reviewer_name, files: [{id, name, mime, size}], created_at, updated_at}`.
+
+Errors: `400 invalid_year_label`, `invalid_summary`, `invalid_files`, `invalid_file_id`, `invalid_note`, `invalid_target_id`, `type_not_allowed`, `file_too_large`; `403 forbidden`, `read_only_impersonation`; `404 not_found`; `409 report_exists`, `report_limit`, `report_reviewed`, `upload_missing`, `upload_mismatch`, `phd_archived`, `org_archived`, `supervisor_inactive`.
+
+Audit (org set, target `phd`, IDs/codes/field names only):
+- `phd.report_submitted` (`{report, year_label, files}`)
+- `phd.report_updated` (`{report, fields, files?}`)
+- `phd.report_reviewed` (`{report, year_label, first, has_note}`)
+
+Choices where the plan is silent (safest option): one report per academic year; the student may revise until it is reviewed and never deletes; a review is final for the student (no reopen) but the supervisor may update the note; attachments are optional (0–5), PDF/DOCX, 10 MB; at most 20 reports per record; report comments must target an existing report of the record.
+
+### Tests
+- `internal/phd/reports_test.go`: upload type/size/role rules, submit validation, duplicate year, `upload_missing`, list/download access matrix (supervisor, co-supervisor, student, colleague, other org, other student, admin, cross-record file IDOR, generic file route owner-only), report comment target validation, revision (no-op, file replacement), supervisor-only review (no-op, re-review), `report_reviewed`, impersonation, archived record/org, 20-report cap, bell notifications (`phd.report`) and no email, audit assertions, cleanup protection, PhD record delete cascade, student merge and purge; one file shared by several reports and records; refusals (`report_reviewed`, `phd_archived`, `org_archived`, `supervisor_inactive` on `POST` and `PATCH`) answered before the bucket check.
+- `internal/classes/member_delete_phd_test.go`: a member's file also attached to a PhD report is not chosen by `app_member_delete_files`, and `app_delete_class_member`'s delete-time re-check keeps it under a stale choice (both clauses mutation-checked).
+- `internal/phd/plans_test.go`: `EXPLAIN ANALYZE` of the report queries as `kourassa_app` under RLS with noise data.
+- `internal/db/rls_test.go` (`phd_yearly_reports`, `phd_yearly_report_files` in `TestCrossTenant`), `internal/files/cleanup_test.go` (file references), `internal/attendance/m10_data_test.go`, `internal/studentmerge/studentmerge_test.go`, `internal/server/server_test.go` (7 new routes).

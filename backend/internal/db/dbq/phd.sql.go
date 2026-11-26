@@ -36,6 +36,30 @@ func (q *Queries) AddPhdCosupervisor(ctx context.Context, arg AddPhdCosupervisor
 	return i, err
 }
 
+const addPhdYearlyReportFile = `-- name: AddPhdYearlyReportFile :exec
+INSERT INTO phd_yearly_report_files (report_id, file_id, org_id, phd_id, position)
+VALUES ($1, $2, $3, $4, $5)
+`
+
+type AddPhdYearlyReportFileParams struct {
+	ReportID uuid.UUID
+	FileID   uuid.UUID
+	OrgID    uuid.UUID
+	PhdID    uuid.UUID
+	Position int32
+}
+
+func (q *Queries) AddPhdYearlyReportFile(ctx context.Context, arg AddPhdYearlyReportFileParams) error {
+	_, err := q.db.Exec(ctx, addPhdYearlyReportFile,
+		arg.ReportID,
+		arg.FileID,
+		arg.OrgID,
+		arg.PhdID,
+		arg.Position,
+	)
+	return err
+}
+
 const closePhdStageGap = `-- name: ClosePhdStageGap :exec
 UPDATE phd_stages SET position = position - 1
 WHERE phd_id = $1 AND org_id = $2 AND position > $3
@@ -81,6 +105,23 @@ type CountPhdStagesParams struct {
 
 func (q *Queries) CountPhdStages(ctx context.Context, arg CountPhdStagesParams) (int32, error) {
 	row := q.db.QueryRow(ctx, countPhdStages, arg.PhdID, arg.OrgID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countPhdYearlyReports = `-- name: CountPhdYearlyReports :one
+SELECT count(*)::integer FROM phd_yearly_reports
+WHERE phd_id = $1 AND org_id = $2
+`
+
+type CountPhdYearlyReportsParams struct {
+	PhdID uuid.UUID
+	OrgID uuid.UUID
+}
+
+func (q *Queries) CountPhdYearlyReports(ctx context.Context, arg CountPhdYearlyReportsParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countPhdYearlyReports, arg.PhdID, arg.OrgID)
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -236,6 +277,46 @@ func (q *Queries) CreatePhdStage(ctx context.Context, arg CreatePhdStageParams) 
 	return i, err
 }
 
+const createPhdYearlyReport = `-- name: CreatePhdYearlyReport :one
+INSERT INTO phd_yearly_reports (id, org_id, phd_id, year_label, summary_md)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (phd_id, year_label) DO NOTHING
+RETURNING id, org_id, phd_id, year_label, summary_md, state, reviewer_note_md, reviewed_at, reviewed_by, created_at, updated_at
+`
+
+type CreatePhdYearlyReportParams struct {
+	ID        uuid.UUID
+	OrgID     uuid.UUID
+	PhdID     uuid.UUID
+	YearLabel string
+	SummaryMd string
+}
+
+func (q *Queries) CreatePhdYearlyReport(ctx context.Context, arg CreatePhdYearlyReportParams) (PhdYearlyReport, error) {
+	row := q.db.QueryRow(ctx, createPhdYearlyReport,
+		arg.ID,
+		arg.OrgID,
+		arg.PhdID,
+		arg.YearLabel,
+		arg.SummaryMd,
+	)
+	var i PhdYearlyReport
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.PhdID,
+		&i.YearLabel,
+		&i.SummaryMd,
+		&i.State,
+		&i.ReviewerNoteMd,
+		&i.ReviewedAt,
+		&i.ReviewedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const deletePhdRecord = `-- name: DeletePhdRecord :execrows
 DELETE FROM phd_records
 WHERE id = $1 AND org_id = $2 AND supervisor_id = $3
@@ -272,6 +353,22 @@ func (q *Queries) DeletePhdStage(ctx context.Context, arg DeletePhdStageParams) 
 	var position int32
 	err := row.Scan(&position)
 	return position, err
+}
+
+const deletePhdYearlyReportFiles = `-- name: DeletePhdYearlyReportFiles :exec
+DELETE FROM phd_yearly_report_files
+WHERE report_id = $1 AND phd_id = $2 AND org_id = $3
+`
+
+type DeletePhdYearlyReportFilesParams struct {
+	ReportID uuid.UUID
+	PhdID    uuid.UUID
+	OrgID    uuid.UUID
+}
+
+func (q *Queries) DeletePhdYearlyReportFiles(ctx context.Context, arg DeletePhdYearlyReportFilesParams) error {
+	_, err := q.db.Exec(ctx, deletePhdYearlyReportFiles, arg.ReportID, arg.PhdID, arg.OrgID)
+	return err
 }
 
 const getMyPhdRecord = `-- name: GetMyPhdRecord :one
@@ -725,6 +822,90 @@ func (q *Queries) GetPhdStageForUpdate(ctx context.Context, arg GetPhdStageForUp
 	return i, err
 }
 
+const getPhdYearlyReportFile = `-- name: GetPhdYearlyReportFile :one
+SELECT f.id, f.owner_kind, f.org_id, f.owner_id, f.purpose, f.object_key, f.name, f.mime, f.size, f.sha256, f.ref_count, f.uploaded_at, f.created_at
+FROM phd_yearly_report_files rf
+JOIN files f ON f.id = rf.file_id AND f.org_id = rf.org_id
+WHERE rf.phd_id = $1 AND rf.org_id = $2 AND rf.file_id = $3
+LIMIT 1
+`
+
+type GetPhdYearlyReportFileParams struct {
+	PhdID  uuid.UUID
+	OrgID  uuid.UUID
+	FileID uuid.UUID
+}
+
+func (q *Queries) GetPhdYearlyReportFile(ctx context.Context, arg GetPhdYearlyReportFileParams) (File, error) {
+	row := q.db.QueryRow(ctx, getPhdYearlyReportFile, arg.PhdID, arg.OrgID, arg.FileID)
+	var i File
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerKind,
+		&i.OrgID,
+		&i.OwnerID,
+		&i.Purpose,
+		&i.ObjectKey,
+		&i.Name,
+		&i.Mime,
+		&i.Size,
+		&i.Sha256,
+		&i.RefCount,
+		&i.UploadedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getPhdYearlyReportForUpdate = `-- name: GetPhdYearlyReportForUpdate :one
+SELECT id, org_id, phd_id, year_label, summary_md, state, reviewer_note_md, reviewed_at, reviewed_by, created_at, updated_at FROM phd_yearly_reports
+WHERE id = $1 AND phd_id = $2 AND org_id = $3
+FOR NO KEY UPDATE
+`
+
+type GetPhdYearlyReportForUpdateParams struct {
+	ID    uuid.UUID
+	PhdID uuid.UUID
+	OrgID uuid.UUID
+}
+
+func (q *Queries) GetPhdYearlyReportForUpdate(ctx context.Context, arg GetPhdYearlyReportForUpdateParams) (PhdYearlyReport, error) {
+	row := q.db.QueryRow(ctx, getPhdYearlyReportForUpdate, arg.ID, arg.PhdID, arg.OrgID)
+	var i PhdYearlyReport
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.PhdID,
+		&i.YearLabel,
+		&i.SummaryMd,
+		&i.State,
+		&i.ReviewerNoteMd,
+		&i.ReviewedAt,
+		&i.ReviewedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getPhdYearlyReportState = `-- name: GetPhdYearlyReportState :one
+SELECT state FROM phd_yearly_reports
+WHERE id = $1 AND phd_id = $2 AND org_id = $3
+`
+
+type GetPhdYearlyReportStateParams struct {
+	ID    uuid.UUID
+	PhdID uuid.UUID
+	OrgID uuid.UUID
+}
+
+func (q *Queries) GetPhdYearlyReportState(ctx context.Context, arg GetPhdYearlyReportStateParams) (string, error) {
+	row := q.db.QueryRow(ctx, getPhdYearlyReportState, arg.ID, arg.PhdID, arg.OrgID)
+	var state string
+	err := row.Scan(&state)
+	return state, err
+}
+
 const isPhdCosupervisor = `-- name: IsPhdCosupervisor :one
 SELECT EXISTS (
   SELECT 1 FROM phd_cosupervisors
@@ -1060,6 +1241,120 @@ func (q *Queries) ListPhdStages(ctx context.Context, arg ListPhdStagesParams) ([
 	return items, nil
 }
 
+const listPhdYearlyReportFilesBatch = `-- name: ListPhdYearlyReportFilesBatch :many
+SELECT rf.report_id, f.id, f.name, f.mime, f.size
+FROM phd_yearly_report_files rf
+JOIN files f ON f.id = rf.file_id AND f.org_id = rf.org_id
+WHERE rf.org_id = $1 AND rf.report_id = ANY($2::uuid[])
+ORDER BY rf.report_id, rf.position ASC, f.id ASC
+`
+
+type ListPhdYearlyReportFilesBatchParams struct {
+	OrgID     uuid.UUID
+	ReportIds []uuid.UUID
+}
+
+type ListPhdYearlyReportFilesBatchRow struct {
+	ReportID uuid.UUID
+	ID       uuid.UUID
+	Name     string
+	Mime     string
+	Size     int64
+}
+
+func (q *Queries) ListPhdYearlyReportFilesBatch(ctx context.Context, arg ListPhdYearlyReportFilesBatchParams) ([]ListPhdYearlyReportFilesBatchRow, error) {
+	rows, err := q.db.Query(ctx, listPhdYearlyReportFilesBatch, arg.OrgID, arg.ReportIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPhdYearlyReportFilesBatchRow
+	for rows.Next() {
+		var i ListPhdYearlyReportFilesBatchRow
+		if err := rows.Scan(
+			&i.ReportID,
+			&i.ID,
+			&i.Name,
+			&i.Mime,
+			&i.Size,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPhdYearlyReports = `-- name: ListPhdYearlyReports :many
+SELECT r.id, r.org_id, r.phd_id, r.year_label, r.summary_md, r.state, r.reviewer_note_md,
+       r.reviewed_at, r.reviewed_by, coalesce(rv.display_name, '')::text AS reviewer_name,
+       r.created_at, r.updated_at
+FROM phd_yearly_reports r
+LEFT JOIN accounts rv ON rv.id = r.reviewed_by
+WHERE r.phd_id = $1 AND r.org_id = $2
+ORDER BY r.year_label DESC, r.id DESC
+LIMIT $3
+`
+
+type ListPhdYearlyReportsParams struct {
+	PhdID uuid.UUID
+	OrgID uuid.UUID
+	Lim   int32
+}
+
+type ListPhdYearlyReportsRow struct {
+	ID             uuid.UUID
+	OrgID          uuid.UUID
+	PhdID          uuid.UUID
+	YearLabel      string
+	SummaryMd      string
+	State          string
+	ReviewerNoteMd string
+	ReviewedAt     *time.Time
+	ReviewedBy     *uuid.UUID
+	ReviewerName   string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
+// Yearly progress reports (M13-T03a; newest academic year first, capped at 20 per PhD record).
+// scope-exempt: phd_yearly_reports is filtered by org_id; reviewed_by is a global professor account (org_id NULL)
+func (q *Queries) ListPhdYearlyReports(ctx context.Context, arg ListPhdYearlyReportsParams) ([]ListPhdYearlyReportsRow, error) {
+	rows, err := q.db.Query(ctx, listPhdYearlyReports, arg.PhdID, arg.OrgID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPhdYearlyReportsRow
+	for rows.Next() {
+		var i ListPhdYearlyReportsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrgID,
+			&i.PhdID,
+			&i.YearLabel,
+			&i.SummaryMd,
+			&i.State,
+			&i.ReviewerNoteMd,
+			&i.ReviewedAt,
+			&i.ReviewedBy,
+			&i.ReviewerName,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProfessorPhdRecords = `-- name: ListProfessorPhdRecords :many
 SELECT p.id, p.org_id, p.supervisor_id, p.student_id, p.title, p.abstract_md, p.laboratory, p.specialty, p.enrollment_year, p.state, p.started_on, p.defended_on, p.created_at, p.updated_at,
        sup.display_name AS supervisor_name,
@@ -1210,6 +1505,26 @@ func (q *Queries) PhdStageIDs(ctx context.Context, arg PhdStageIDsParams) ([]uui
 	return items, nil
 }
 
+const phdYearlyReportExists = `-- name: PhdYearlyReportExists :one
+SELECT EXISTS (
+  SELECT 1 FROM phd_yearly_reports
+  WHERE id = $1 AND phd_id = $2 AND org_id = $3
+)::boolean
+`
+
+type PhdYearlyReportExistsParams struct {
+	ID    uuid.UUID
+	PhdID uuid.UUID
+	OrgID uuid.UUID
+}
+
+func (q *Queries) PhdYearlyReportExists(ctx context.Context, arg PhdYearlyReportExistsParams) (bool, error) {
+	row := q.db.QueryRow(ctx, phdYearlyReportExists, arg.ID, arg.PhdID, arg.OrgID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const removePhdCosupervisor = `-- name: RemovePhdCosupervisor :execrows
 DELETE FROM phd_cosupervisors
 WHERE phd_id = $1 AND org_id = $2 AND professor_id = $3
@@ -1247,6 +1562,52 @@ func (q *Queries) ReorderPhdStages(ctx context.Context, arg ReorderPhdStagesPara
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const reviewPhdYearlyReport = `-- name: ReviewPhdYearlyReport :one
+UPDATE phd_yearly_reports
+SET state = 'reviewed',
+    reviewer_note_md = $1,
+    reviewed_at = $2,
+    reviewed_by = $3,
+    updated_at = now()
+WHERE id = $4 AND phd_id = $5 AND org_id = $6
+RETURNING id, org_id, phd_id, year_label, summary_md, state, reviewer_note_md, reviewed_at, reviewed_by, created_at, updated_at
+`
+
+type ReviewPhdYearlyReportParams struct {
+	ReviewerNoteMd string
+	ReviewedAt     *time.Time
+	ReviewedBy     *uuid.UUID
+	ID             uuid.UUID
+	PhdID          uuid.UUID
+	OrgID          uuid.UUID
+}
+
+func (q *Queries) ReviewPhdYearlyReport(ctx context.Context, arg ReviewPhdYearlyReportParams) (PhdYearlyReport, error) {
+	row := q.db.QueryRow(ctx, reviewPhdYearlyReport,
+		arg.ReviewerNoteMd,
+		arg.ReviewedAt,
+		arg.ReviewedBy,
+		arg.ID,
+		arg.PhdID,
+		arg.OrgID,
+	)
+	var i PhdYearlyReport
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.PhdID,
+		&i.YearLabel,
+		&i.SummaryMd,
+		&i.State,
+		&i.ReviewerNoteMd,
+		&i.ReviewedAt,
+		&i.ReviewedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const searchOrgActiveProfessors = `-- name: SearchOrgActiveProfessors :many
@@ -1368,6 +1729,22 @@ func (q *Queries) TouchPhdRecordUpdated(ctx context.Context, arg TouchPhdRecordU
 	return err
 }
 
+const touchPhdYearlyReport = `-- name: TouchPhdYearlyReport :exec
+UPDATE phd_yearly_reports SET updated_at = now()
+WHERE id = $1 AND phd_id = $2 AND org_id = $3
+`
+
+type TouchPhdYearlyReportParams struct {
+	ID    uuid.UUID
+	PhdID uuid.UUID
+	OrgID uuid.UUID
+}
+
+func (q *Queries) TouchPhdYearlyReport(ctx context.Context, arg TouchPhdYearlyReportParams) error {
+	_, err := q.db.Exec(ctx, touchPhdYearlyReport, arg.ID, arg.PhdID, arg.OrgID)
+	return err
+}
+
 const updatePhdRecord = `-- name: UpdatePhdRecord :one
 UPDATE phd_records
 SET title = $1,
@@ -1477,6 +1854,44 @@ func (q *Queries) UpdatePhdStage(ctx context.Context, arg UpdatePhdStageParams) 
 		&i.Position,
 		&i.CompletedAt,
 		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const updatePhdYearlyReportSummary = `-- name: UpdatePhdYearlyReportSummary :one
+UPDATE phd_yearly_reports
+SET summary_md = $1, updated_at = now()
+WHERE id = $2 AND phd_id = $3 AND org_id = $4 AND state = 'submitted'
+RETURNING id, org_id, phd_id, year_label, summary_md, state, reviewer_note_md, reviewed_at, reviewed_by, created_at, updated_at
+`
+
+type UpdatePhdYearlyReportSummaryParams struct {
+	SummaryMd string
+	ID        uuid.UUID
+	PhdID     uuid.UUID
+	OrgID     uuid.UUID
+}
+
+func (q *Queries) UpdatePhdYearlyReportSummary(ctx context.Context, arg UpdatePhdYearlyReportSummaryParams) (PhdYearlyReport, error) {
+	row := q.db.QueryRow(ctx, updatePhdYearlyReportSummary,
+		arg.SummaryMd,
+		arg.ID,
+		arg.PhdID,
+		arg.OrgID,
+	)
+	var i PhdYearlyReport
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.PhdID,
+		&i.YearLabel,
+		&i.SummaryMd,
+		&i.State,
+		&i.ReviewerNoteMd,
+		&i.ReviewedAt,
+		&i.ReviewedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)

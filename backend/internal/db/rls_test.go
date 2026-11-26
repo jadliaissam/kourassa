@@ -1709,6 +1709,97 @@ func TestCrossTenant(t *testing.T) {
 				return tag.RowsAffected(), err
 			},
 		},
+		{
+			Name: "phd_yearly_reports",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				st, err := seedStudent(ctx, q, b, "phd-yr-"+b.Org.ID.String()+"@test")
+				if err != nil {
+					return nil, err
+				}
+				rec, err := q.CreatePhdRecord(ctx, dbq.CreatePhdRecordParams{
+					ID: db.NewID(), OrgID: b.Org.ID, SupervisorID: b.Professor.ID, StudentID: st.ID,
+					Title: "Thesis Yr", EnrollmentYear: 2025,
+				})
+				if err != nil {
+					return nil, err
+				}
+				return q.CreatePhdYearlyReport(ctx, dbq.CreatePhdYearlyReportParams{
+					ID: db.NewID(), OrgID: b.Org.ID, PhdID: rec.ID, YearLabel: "2025-2026", SummaryMd: "progress",
+				})
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				r := h.(dbq.PhdYearlyReport)
+				rows, err := dbq.New(tx).ListPhdYearlyReports(ctx, dbq.ListPhdYearlyReportsParams{
+					PhdID: r.PhdID, OrgID: r.OrgID, Lim: 20,
+				})
+				return len(rows) > 0, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO phd_yearly_reports (id, org_id, phd_id, year_label, summary_md) VALUES ($1, $2, $3, '2025-2026', 'x')`,
+					db.NewID(), b.Org.ID, db.NewID())
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE phd_yearly_reports SET summary_md = 'hijack' WHERE id = $1", h.(dbq.PhdYearlyReport).ID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				// No DELETE grant for kourassa_app: reports go with their PhD record.
+				return 0, nil
+			},
+		},
+		{
+			Name: "phd_yearly_report_files",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				st, err := seedStudent(ctx, q, b, "phd-yrf-"+b.Org.ID.String()+"@test")
+				if err != nil {
+					return nil, err
+				}
+				rec, err := q.CreatePhdRecord(ctx, dbq.CreatePhdRecordParams{
+					ID: db.NewID(), OrgID: b.Org.ID, SupervisorID: b.Professor.ID, StudentID: st.ID,
+					Title: "Thesis Yrf", EnrollmentYear: 2025,
+				})
+				if err != nil {
+					return nil, err
+				}
+				rep, err := q.CreatePhdYearlyReport(ctx, dbq.CreatePhdYearlyReportParams{
+					ID: db.NewID(), OrgID: b.Org.ID, PhdID: rec.ID, YearLabel: "2025-2026", SummaryMd: "progress",
+				})
+				if err != nil {
+					return nil, err
+				}
+				f, err := seedOrgFile(ctx, q, b)
+				if err != nil {
+					return nil, err
+				}
+				if err := q.AddPhdYearlyReportFile(ctx, dbq.AddPhdYearlyReportFileParams{
+					ReportID: rep.ID, FileID: f.ID, OrgID: b.Org.ID, PhdID: rec.ID, Position: 0,
+				}); err != nil {
+					return nil, err
+				}
+				return rep, nil
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				r := h.(dbq.PhdYearlyReport)
+				rows, err := dbq.New(tx).ListPhdYearlyReportFilesBatch(ctx, dbq.ListPhdYearlyReportFilesBatchParams{
+					OrgID: r.OrgID, ReportIds: []uuid.UUID{r.ID},
+				})
+				return len(rows) > 0, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO phd_yearly_report_files (report_id, file_id, org_id, phd_id, position) VALUES ($1, $2, $3, $4, 0)`,
+					db.NewID(), db.NewID(), b.Org.ID, db.NewID())
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				// No UPDATE grant: a revision deletes and re-adds the links.
+				return 0, nil
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM phd_yearly_report_files WHERE report_id = $1", h.(dbq.PhdYearlyReport).ID)
+				return tag.RowsAffected(), err
+			},
+		},
 	})
 }
 
