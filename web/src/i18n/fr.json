@@ -5292,5 +5292,17 @@
   "phd.deliverables.error.authors": "La liste des auteurs est limitée à 2 000 caractères, sur une ligne.",
   "phd.deliverables.error.notes": "Les notes dépassent 10 000 caractères ou contiennent des caractères non autorisés.",
   "phd.deliverables.error.notAuthor": "Seule la partie qui a ajouté cette entrée peut la supprimer.",
-  "phd.deliverables.error.limit": "Un dossier compte au maximum 100 publications et conférences."
+  "phd.deliverables.error.limit": "Un dossier compte au maximum 100 publications et conférences.",
+  "phd.timeline.title": "Historique",
+  "phd.timeline.empty": "Aucun événement pour le moment.",
+  "phd.timeline.event.record_created": "Dossier de thèse créé",
+  "phd.timeline.event.report_submitted": "Rapport annuel déposé",
+  "phd.timeline.event.deliverable_added": "Publication ou conférence ajoutée",
+  "phd.timeline.event.stage_completed": "Étape terminée",
+  "phd.timeline.event.report_reviewed": "Rapport annuel évalué",
+  "phd.timeline.event.comment_posted": "Commentaire publié",
+  "phd.timeline.target.record": "Sur le dossier",
+  "phd.timeline.target.stage": "Sur une étape",
+  "phd.timeline.target.report": "Sur un rapport",
+  "phd.timeline.target.publication": "Sur une publication"
 }

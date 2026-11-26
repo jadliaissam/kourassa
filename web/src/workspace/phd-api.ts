@@ -171,6 +171,7 @@ export const phdKeys = {
   comments: (id: string) => ['phd', 'comments', id] as const,
   reports: (id: string) => ['phd', 'reports', id] as const,
   deliverables: (id: string) => ['phd', 'deliverables', id] as const,
+  timeline: (id: string) => ['phd', 'timeline', id] as const,
   students: (q: string) => ['phd', 'students', q] as const,
   professors: (q: string) => ['phd', 'professors', q] as const,
 }
@@ -183,6 +184,12 @@ export const myPhdKeys = {
   comments: (id: string) => ['me', 'phd', 'comments', id] as const,
   reports: (id: string) => ['me', 'phd', 'reports', id] as const,
   deliverables: (id: string) => ['me', 'phd', 'deliverables', id] as const,
+  timeline: (id: string) => ['me', 'phd', 'timeline', id] as const,
+}
+
+/** After the viewer's own write; not awaited, so the write does not wait for the timeline. */
+function staleTimeline(qc: QueryClient, side: 'student' | 'supervisor', id: string): void {
+  void qc.invalidateQueries({ queryKey: side === 'student' ? myPhdKeys.timeline(id) : phdKeys.timeline(id) })
 }
 
 function buildListQuery(filters: PhdFilters, cursor: string): string {
@@ -282,8 +289,11 @@ async function saved(qc: QueryClient, phd: PhdRecord): Promise<PhdRecord> {
 export const createPhdRecord = async (qc: QueryClient, input: PhdCreateInput): Promise<PhdRecord> =>
   saved(qc, (await api.post<{ phd: PhdRecord }>('/app/phd', input)).phd)
 
-export const updatePhdRecord = async (qc: QueryClient, id: string, input: PhdPatchInput): Promise<PhdRecord> =>
-  saved(qc, (await request<{ phd: PhdRecord }>('PATCH', `/app/phd/${encodeURIComponent(id)}`, { body: input })).phd)
+export async function updatePhdRecord(qc: QueryClient, id: string, input: PhdPatchInput): Promise<PhdRecord> {
+  const { phd } = await request<{ phd: PhdRecord }>('PATCH', `/app/phd/${encodeURIComponent(id)}`, { body: input })
+  staleTimeline(qc, 'supervisor', id)
+  return saved(qc, phd)
+}
 
 export async function deletePhdRecord(qc: QueryClient, id: string): Promise<void> {
   await api.delete(`/app/phd/${encodeURIComponent(id)}`)
@@ -309,12 +319,14 @@ export async function removePhdCosupervisor(qc: QueryClient, id: string, profess
 export async function postPhdComment(qc: QueryClient, id: string, input: PhdCommentInput): Promise<PhdComment> {
   const { comment } = await api.post<{ comment: PhdComment }>(`/app/phd/${encodeURIComponent(id)}/comments`, input)
   await qc.invalidateQueries({ queryKey: phdKeys.comments(id) })
+  staleTimeline(qc, 'supervisor', id)
   return comment
 }
 
 export async function postMyPhdComment(qc: QueryClient, id: string, input: PhdCommentInput): Promise<PhdComment> {
   const { comment } = await api.post<{ comment: PhdComment }>(`/app/me/phd/${encodeURIComponent(id)}/comments`, input)
   await qc.invalidateQueries({ queryKey: myPhdKeys.comments(id) })
+  staleTimeline(qc, 'student', id)
   return comment
 }
 
@@ -379,6 +391,7 @@ export const myPhdStagesQuery = (id: string) =>
 export async function createPhdStage(qc: QueryClient, phdId: string, input: PhdStageCreateInput): Promise<PhdStage> {
   const { stage } = await api.post<{ stage: PhdStage }>(`/app/phd/${encodeURIComponent(phdId)}/stages`, input)
   await qc.invalidateQueries({ queryKey: phdKeys.stages(phdId) })
+  staleTimeline(qc, 'supervisor', phdId)
   return stage
 }
 
@@ -394,6 +407,7 @@ export async function updatePhdStage(
     { body: input },
   )
   await qc.invalidateQueries({ queryKey: phdKeys.stages(phdId) })
+  staleTimeline(qc, 'supervisor', phdId)
   return stage
 }
 
@@ -410,6 +424,7 @@ export async function reorderPhdStages(qc: QueryClient, phdId: string, ids: stri
 export async function deletePhdStage(qc: QueryClient, phdId: string, stageId: string): Promise<void> {
   await api.delete(`/app/phd/${encodeURIComponent(phdId)}/stages/${encodeURIComponent(stageId)}`)
   await qc.invalidateQueries({ queryKey: phdKeys.stages(phdId) })
+  staleTimeline(qc, 'supervisor', phdId)
 }
 
 const STAGE_FIELD_ERRORS: Record<string, { field: PhdStageField; key: MessageKey }> = {
@@ -505,6 +520,7 @@ export const myPhdReportFileUrl = (phdId: string, fileId: string): string =>
 export async function submitPhdReport(qc: QueryClient, phdId: string, input: PhdReportCreateInput): Promise<PhdReport> {
   const { report } = await api.post<{ report: PhdReport }>(`/app/me/phd/${encodeURIComponent(phdId)}/reports`, input)
   await qc.invalidateQueries({ queryKey: myPhdKeys.reports(phdId) })
+  staleTimeline(qc, 'student', phdId)
   return report
 }
 
@@ -520,6 +536,7 @@ export async function updatePhdReport(
     { body: input },
   )
   await qc.invalidateQueries({ queryKey: myPhdKeys.reports(phdId) })
+  staleTimeline(qc, 'student', phdId)
   return report
 }
 
@@ -530,6 +547,7 @@ export async function reviewPhdReport(qc: QueryClient, phdId: string, reportId: 
     { body: { reviewer_note_md: note } },
   )
   await qc.invalidateQueries({ queryKey: phdKeys.reports(phdId) })
+  staleTimeline(qc, 'supervisor', phdId)
   return report
 }
 
@@ -629,6 +647,7 @@ export async function createPhdDeliverable(
 ): Promise<void> {
   await api.post(deliverablesPath(side, phdId), input)
   await qc.invalidateQueries({ queryKey: deliverablesKey(side, phdId) })
+  staleTimeline(qc, side, phdId)
 }
 
 export async function updatePhdDeliverable(
@@ -640,11 +659,13 @@ export async function updatePhdDeliverable(
 ): Promise<void> {
   await request('PATCH', `${deliverablesPath(side, phdId)}/${encodeURIComponent(id)}`, { body: input })
   await qc.invalidateQueries({ queryKey: deliverablesKey(side, phdId) })
+  staleTimeline(qc, side, phdId)
 }
 
 export async function deletePhdDeliverable(qc: QueryClient, side: PhdParty, phdId: string, id: string): Promise<void> {
   await api.delete(`${deliverablesPath(side, phdId)}/${encodeURIComponent(id)}`)
   await qc.invalidateQueries({ queryKey: deliverablesKey(side, phdId) })
+  staleTimeline(qc, side, phdId)
 }
 
 const DELIVERABLE_FIELD_ERRORS: Record<string, { field: PhdDeliverableField; key: MessageKey }> = {

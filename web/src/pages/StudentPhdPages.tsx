@@ -1,7 +1,8 @@
 // Student PhD supervision screens (M13-T01b):
 // - /home/phd: linked PhD records list with cursor pagination.
 // - /home/phd/$phdId: PhD overview, supervisor, co-supervisors (names only), read-only notice, stages,
-//   yearly reports (PhdReports.tsx), publications (PhdDeliverables.tsx), comments.
+//   yearly reports (PhdReports.tsx), publications (PhdDeliverables.tsx), comments,
+//   timeline (PhdTimeline.tsx).
 // Spec: docs/specs/phd.md.
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link } from '@tanstack/react-router'
@@ -35,6 +36,7 @@ import {
 } from '../workspace/phd-api'
 import { PhdDeliverablesCard } from './PhdDeliverables'
 import { StudentPhdReportsCard } from './PhdReports'
+import { PhdTimelineCard } from './PhdTimeline'
 
 const detailRoute = getRouteApi('/home/phd/$phdId')
 
@@ -443,6 +445,8 @@ export function StudentPhdDetailPage() {
           <PhdDeliverablesCard side="student" phdId={p.id} readOnly={!canComment} />
 
           <StudentPhdCommentsCard phdId={p.id} canComment={canComment} />
+
+          <PhdTimelineCard side="student" phdId={p.id} />
         </div>
       )}
     </StudentShell>
