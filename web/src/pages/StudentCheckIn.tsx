@@ -6,6 +6,7 @@ import { errorMessageKey } from '../api/messages'
 import { Preferences } from '../app/Preferences'
 import { meQuery } from '../auth/session'
 import {
+  cancelledSessionsQuery,
   checkIn,
   checkInError,
   CODE_PATTERN,
@@ -47,9 +48,11 @@ const QrScanner = lazy(() => import('../ui/QrScanner'))
 export function CheckInConfirmation({ result, onDismiss }: { result: CheckIn; onDismiss: () => void }) {
   const { t } = useI18n()
   const fmt = useFormat()
-  const late = result.status === 'late'
+  // Cancelled since (H-T01s): the record counts nowhere, the screen says only that.
+  const cancelled = Boolean(useQuery(cancelledSessionsQuery(result.class_id)).data?.some((s) => s.id === result.session_id))
+  const late = !cancelled && result.status === 'late'
   // The professor already set the record (absent, excused): it stands.
-  const set = result.status === 'absent' || result.status === 'excused'
+  const set = cancelled || result.status === 'absent' || result.status === 'excused'
   const ok = useRef<HTMLButtonElement>(null)
   // A native modal <dialog> (the page behind is inert, Esc dismisses it).
   const { ref } = useDialog(true, onDismiss)
@@ -58,7 +61,7 @@ export function CheckInConfirmation({ result, onDismiss }: { result: CheckIn; on
     <dialog
       ref={ref}
       data-testid="checkin-confirmation"
-      data-status={result.status}
+      data-status={cancelled ? 'cancelled' : result.status}
       role="alertdialog"
       aria-labelledby="checkin-confirmation-title"
       aria-describedby="checkin-confirmation-details"
@@ -75,7 +78,7 @@ export function CheckInConfirmation({ result, onDismiss }: { result: CheckIn; on
         <Icon testId="checkin-confirmation-icon" name={set ? 'calendar' : late ? 'clock' : 'check'} className="size-14" />
       </span>
       <h1 data-testid="checkin-confirmation-title" id="checkin-confirmation-title" className="text-3xl font-semibold">
-        {set ? t('checkIn.setByProfessor', { status: t(`checkIn.status.${result.status}`) }) : late ? t('checkIn.doneLate') : t('checkIn.donePresent')}
+        {cancelled ? t('checkIn.cancelled') : set ? t('checkIn.setByProfessor', { status: t(`checkIn.status.${result.status}`) }) : late ? t('checkIn.doneLate') : t('checkIn.donePresent')}
       </h1>
       <div data-testid="checkin-confirmation-details" className="flex flex-col gap-1 text-lg">
         <p data-testid="checkin-confirmation-class" className="font-semibold">
@@ -84,12 +87,16 @@ export function CheckInConfirmation({ result, onDismiss }: { result: CheckIn; on
         {result.group_name && (
           <p data-testid="checkin-confirmation-group">{result.group_name}</p>
         )}
-        <p data-testid="checkin-confirmation-time" className="font-mono text-4xl font-semibold tabular-nums" dir="ltr">
-          {result.checked_in_at ? fmt.time(result.checked_in_at) : ''}
-        </p>
-        <p data-testid="checkin-confirmation-date" className="text-sm">
-          {result.checked_in_at ? fmt.date(result.checked_in_at, 'long') : ''}
-        </p>
+        {!cancelled && (
+          <>
+            <p data-testid="checkin-confirmation-time" className="font-mono text-4xl font-semibold tabular-nums" dir="ltr">
+              {result.checked_in_at ? fmt.time(result.checked_in_at) : ''}
+            </p>
+            <p data-testid="checkin-confirmation-date" className="text-sm">
+              {result.checked_in_at ? fmt.date(result.checked_in_at, 'long') : ''}
+            </p>
+          </>
+        )}
       </div>
       <Button testId="checkin-confirmation-dismiss" ref={ok} variant="secondary" className="min-w-40" onClick={onDismiss}>
         {t('checkIn.dismiss')}
@@ -258,6 +265,8 @@ function SignedIn({ sessionId, token }: { sessionId: string; token: string | nul
 export function StudentAttendance({ classId }: { classId: string }) {
   const { t } = useI18n()
   const sessions = useQuery(mySessionsQuery(classId))
+  // Those this page listed and the professor then cancelled (H-T01s): said, never why.
+  const cancelled = (useQuery(cancelledSessionsQuery(classId)).data ?? []).filter((s) => s.group_name !== null)
   // Here, outside the list: the confirmation stays until dismissed even when
   // the session closes or the list refetches.
   const [result, setResult] = useState<CheckIn | null>(null)
@@ -269,7 +278,7 @@ export function StudentAttendance({ classId }: { classId: string }) {
     ) : (
       <SkeletonText testId="student-attendance-loading" lines={2} />
     )
-  } else if (sessions.data.length === 0) {
+  } else if (sessions.data.length === 0 && cancelled.length === 0) {
     body = (
       <p data-testid="student-attendance-none" className="flex flex-col items-center gap-3 py-6 text-center text-sm text-fg-muted">
         <span data-testid="student-attendance-none-icon-wrap" className="grid size-12 place-items-center rounded-full bg-brand-subtle text-accent">
@@ -278,7 +287,7 @@ export function StudentAttendance({ classId }: { classId: string }) {
         {t('checkIn.noSession')}
       </p>
     )
-  } else {
+  } else if (sessions.data.length > 0) {
     body = (
       <ul data-testid="student-attendance-sessions" className="flex flex-col gap-3">
         {sessions.data.map((s) => (
@@ -290,6 +299,17 @@ export function StudentAttendance({ classId }: { classId: string }) {
   return (
     <div data-testid="student-attendance" ref={top} tabIndex={-1} className="flex flex-col gap-3 outline-none">
       <AbsenceCount classId={classId} />
+      {cancelled.map((s) => (
+        <p key={s.id} data-testid={`student-attendance-cancelled-${s.id}`} role="status" className="rounded-xl border border-border bg-surface-muted p-3 text-sm">
+          <span data-testid={`student-attendance-cancelled-${s.id}-group`} className="font-medium">
+            {s.group_name || t('attendance.wholeClass')}
+          </span>
+          {' · '}
+          <span data-testid={`student-attendance-cancelled-${s.id}-text`} className="text-fg-muted">
+            {t('checkIn.cancelled')}
+          </span>
+        </p>
+      ))}
       {body}
       {result && (
         <CheckInConfirmation

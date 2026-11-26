@@ -32,6 +32,7 @@ const ERRORS: Record<string, MessageKey> = {
   invalid_member: 'live.error.notExpected',
   class_read_only: 'class.error.readOnly',
   session_not_open: 'attendance.error.notOpen',
+  session_cancelled: 'attendance.error.cancelled',
 }
 
 interface LiveStepperProps {

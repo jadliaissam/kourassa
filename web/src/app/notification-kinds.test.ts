@@ -325,3 +325,15 @@ test.each([
     params: { orgId: 'org-a', phdId: 'phd-1' },
   })
 })
+
+// H-T03: a cancelled session, with its start (formatted by the bell) and never a reason.
+test('attendance.session_cancelled: the sentence fr/ar, the start and the class page', () => {
+  const x = n('attendance.session_cancelled', { session: 's1', starts_at: '2026-11-27T09:00:00Z' })
+  const shown = shownOf(x, STUDENT)
+  const params = { class: 'L3 Info', date: '27/11' }
+  expect(translate('fr', shown.key, params)).toBe('La séance du 27/11 en L3 Info est annulée')
+  expect(translate('ar', shown.key, params)).toBe('أُلغيت حصة 27/11 في L3 Info')
+  expect(shown.date).toBe('2026-11-27T09:00:00Z')
+  expect(shown.target).toEqual(classPage)
+  expect(shownOf(x, PROFESSOR).target).toBeNull()
+})

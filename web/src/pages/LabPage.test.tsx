@@ -37,7 +37,7 @@ function backend({ archived = false, releaseError = '', zone = '' } = {}) {
         'GET /app/me/orgs': () => json(200, { orgs: [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }] }),
         'GET /app/classes/k': () => json(200, { class: { ...CLASS, archived_at: archived ? '2026-11-01T10:00:00Z' : null } }),
         'GET /app/classes/k/groups': () => json(200, { groups: [] }),
-        'GET /app/classes/k/attendance/sessions': () => json(200, { sessions: [SESSION, { ...SESSION, id: 's0', status: 'closed' }] }),
+        'GET /app/classes/k/attendance/sessions': () => json(200, { sessions: [SESSION, { ...SESSION, id: 's0', status: 'closed' }, { ...SESSION, id: 'sx', status: 'cancelled' }] }),
         'GET /app/classes/k/labs': () => json(200, { labs: lab ? [summary(lab)] : [] }),
         'POST /app/classes/k/labs': (init) => {
           const b = body(init) as { title: string; kind: 'live' | 'normal'; session_id: string | null }
@@ -186,6 +186,7 @@ test('a live lab names a planned session of the class; a closed one is not offer
     return o
   })
   expect(options).not.toContain('s0')
+  expect(options).not.toContain('sx')
   fireEvent.change(screen.getByTestId('labs-new-session'), { target: { value: 's9' } })
   fireEvent.click(screen.getByTestId('labs-new-submit'))
   expect(await screen.findByTestId('lab-kind')).toHaveTextContent('En direct')
@@ -253,6 +254,15 @@ test('a live lab: each exercise released one by one; a normal lab has no release
   await waitFor(() => expect(screen.getByTestId('lab-exercise-e2-released')).toHaveTextContent('Diffusé le'))
   expect(b.sent.filter((s) => s.path === 'release').map((s) => s.body)).toEqual(['e2'])
   expect(screen.queryByTestId('lab-exercise-e2-release')).not.toBeInTheDocument()
+})
+
+test('a draft live lab whose session was cancelled says so and offers only planned or open ones (H-T03)', async () => {
+  const b = backend()
+  b.set({ id: 'l1', kind: 'live', title: 'TP', state: 'draft', session_id: 'sx', session_status: 'cancelled', session_at: SESSION.planned_for, opens_at: null, closes_at: null,
+    exercises: 0, updated_at: '', body_md: '', created_at: '', files: [], exercises_list: [] })
+  renderApp('/workspace/org-a/classes/k/labs/l1')
+  expect(await screen.findByTestId('lab-session-cancelled')).toHaveTextContent('choisissez une autre séance')
+  await waitFor(() => expect(Array.from((screen.getByTestId('lab-session') as HTMLSelectElement).options).map((o) => o.value)).toEqual(['sx', 's9']))
 })
 
 test('a closed live lab shows the released state without a release button', async () => {

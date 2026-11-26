@@ -210,7 +210,7 @@ function SettingsForm({ classId, lab, editable, tz }: { classId: string; lab: La
   // A live lab's session changes while it is a draft: the class's planned or open sessions.
   const sessions = useQuery({ ...currentSessionsQuery(classId), enabled: editable && lab.kind === 'live' && lab.state === 'draft' })
   // The lab's own session stays listed (it may be closed by now: not offered to others).
-  const open = (sessions.data ?? []).filter((s) => s.status !== 'closed' && s.id !== lab.session_id)
+  const open = (sessions.data ?? []).filter((s) => (s.status === 'planned' || s.status === 'open') && s.id !== lab.session_id)
   const save = useMutation({
     mutationFn: () =>
       saveLab(qc, classId, lab.id, {
@@ -231,6 +231,11 @@ function SettingsForm({ classId, lab, editable, tz }: { classId: string; lab: La
         {t('labs.settings')}
       </h2>
       <Input testId="lab-title" label={t('labs.title')} dir="auto" value={form.title} maxLength={LAB_TITLE_MAX} disabled={!editable} onChange={(e) => set({ title: e.target.value })} />
+      {lab.session_status === 'cancelled' && (
+        <p data-testid="lab-session-cancelled" className="rounded-lg bg-warning-subtle px-3 py-2 text-sm text-warning-fg">
+          {t(lab.state === 'draft' && editable ? 'labs.sessionCancelledPick' : 'labs.sessionCancelled')}
+        </p>
+      )}
       {lab.kind === 'live' ? (
         lab.state === 'draft' && editable ? (
           <Select

@@ -5,7 +5,7 @@ import { api, isApiError } from '../api/client'
 import { uploadFile } from '../api/files'
 import type { Formatters } from '../i18n/format'
 import type { MessageKey } from '../i18n/messages'
-import type { AttendanceSession } from './attendance-api'
+import type { AttendanceSession, SessionStatus } from './attendance-api'
 import { gradebookKey } from './grading-api'
 
 export type LabKind = 'live' | 'normal'
@@ -19,7 +19,7 @@ export interface LabSummary {
   title: string
   state: LabState
   session_id: string | null
-  session_status: 'planned' | 'open' | 'closed' | null
+  session_status: SessionStatus | null
   session_at: string | null
   opens_at: string | null
   closes_at: string | null
@@ -199,6 +199,7 @@ export const LAB_ERRORS: Partial<Record<string, MessageKey>> = {
   session_required: 'labs.error.sessionRequired',
   invalid_session: 'labs.error.session',
   session_closed: 'labs.error.sessionClosed',
+  session_cancelled: 'labs.error.sessionCancelled',
   lab_closed: 'labs.error.closed',
   lab_open: 'labs.error.open',
   too_many: 'labs.error.tooMany',

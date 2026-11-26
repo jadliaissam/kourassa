@@ -33,6 +33,8 @@ export interface Shown {
   target: Target | null
   /** Numbers for the sentence (the absence alerts' {count} and {limit}). */
   numbers?: { count: number; limit?: number }
+  /** An instant for the sentence's {date} (a cancelled session's start). */
+  date?: string
   /** The class member the sentence names ({student}), looked up at display time (absence.limit_reached). */
   member?: string
 }
@@ -136,6 +138,9 @@ export function describe(n: Notification, account: Account): Shown {
             : null,
       }
     }
+    case 'attendance.session_cancelled':
+      // A session cancelled (H-T01s; bell only). The reason is never sent to students.
+      return { icon: 'calendar', key: 'notifications.kind.sessionCancelled', item: '', date: str(p.starts_at) || undefined, target: classPage }
     case 'badge.earned': {
       // A badge earned (M11-T02a; bell only, never emailed): the student's class page. The badge's name is in the sentence's own key.
       const known = BADGE_KEYS[str(p.badge)]
