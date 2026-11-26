@@ -272,6 +272,14 @@ func TestProjectPlans(t *testing.T) {
 		FROM generate_series(1, 5) g`, w.A.Org.ID, targetProj, targetReportID, w.A.Professor.ID); err != nil {
 		t.Fatal(err)
 	}
+	// PX-T05s: one verdict on every noise report, so the feedback table is not tiny.
+	if _, err := f.owner.Exec(ctx, `
+		INSERT INTO project_report_feedback (id, org_id, project_id, report_id, author_id, status, comment_md)
+		SELECT gen_random_uuid(), r.org_id, r.project_id, r.id, p.supervisor_id, 'approved', ''
+		FROM project_reports r JOIN projects p ON p.id = r.project_id
+		WHERE r.project_id <> $1`, targetProj); err != nil {
+		t.Fatal(err)
+	}
 	// Project chat (PX-T01s, the export): every project's channel, 5 noise
 	// messages in each (the supervisor and 4 of the org's noise students, so
 	// senders are many as in real use), and 20 by StudentA in targetProj's.
@@ -299,9 +307,26 @@ func TestProjectPlans(t *testing.T) {
 		WHERE ch.project_id = $1 AND ch.kind = 'project'`, targetProj, w.StudentA.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.owner.Exec(ctx, `ANALYZE projects, project_students, project_milestones, project_meetings, project_reports, project_report_files, project_report_feedback, files, accounts, chat_channels, chat_messages`); err != nil {
+	if _, err := f.owner.Exec(ctx, `ANALYZE projects, project_students, project_milestones, project_meetings, project_reports, project_report_files, project_report_feedback, files, accounts, chat_channels, chat_messages, chat_reads`); err != nil {
 		t.Fatal(err)
 	}
+
+	// PX-T05s: a page of ProfA's projects (the newest 50, targetProj among them).
+	var pageIDs []string
+	idRows, err := f.owner.Query(ctx, `SELECT id::text FROM projects WHERE org_id = $1 AND supervisor_id = $2 ORDER BY created_at DESC, id DESC LIMIT 50`,
+		w.A.Org.ID, w.A.Professor.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for idRows.Next() {
+		var id string
+		if err := idRows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		pageIDs = append(pageIDs, id)
+	}
+	idRows.Close()
+	pageArr := pa{typ: "uuid[]", val: "{" + strings.Join(pageIDs, ",") + "}"}
 
 	profScope := testdb.Tenant{Org: w.A.Org, Professor: w.A.Professor}.Scope()
 	profScope.ReadOnly = true
@@ -314,6 +339,7 @@ func TestProjectPlans(t *testing.T) {
 			"supervisor_id": u(w.A.Professor.ID),
 			"state":         {typ: "text", null: true},
 			"kind":          {typ: "text", null: true},
+			"pattern":       {typ: "text", null: true},
 			"before_id":     {typ: "uuid", null: true},
 			"before_at":     {typ: "timestamptz", null: true},
 			"lim":           {typ: "integer", val: "51"},
@@ -326,12 +352,53 @@ func TestProjectPlans(t *testing.T) {
 			"supervisor_id": u(w.A.Professor.ID),
 			"state":         {typ: "text", val: "active"},
 			"kind":          {typ: "text", val: "pfe"},
+			"pattern":       {typ: "text", null: true},
 			"before_id":     u(targetProj),
 			"before_at":     {typ: "timestamptz", val: "2026-01-01T00:00:00Z"},
 			"lim":           {typ: "integer", val: "51"},
 		})
 		if n := rowsRead(pListFiltered, "projects"); n > 160 {
 			t.Errorf("ListProjects filtered (%s) scanned %d projects rows:\n%s", mode, n, pListFiltered)
+		}
+
+		// PX-T05s search: a pattern matching nothing reads ProfA's projects
+		// only, each one's links by key.
+		pSearch := f.explain(t, profScope, mode, "ListProjects", map[string]pa{
+			"org_id":        u(w.A.Org.ID),
+			"supervisor_id": u(w.A.Professor.ID),
+			"state":         {typ: "text", null: true},
+			"kind":          {typ: "text", null: true},
+			"pattern":       {typ: "text", val: "%zzz%"},
+			"before_id":     {typ: "uuid", null: true},
+			"before_at":     {typ: "timestamptz", null: true},
+			"lim":           {typ: "integer", val: "51"},
+		})
+		for table, max := range map[string]int{"projects": 170, "project_students": 170} {
+			if n := rowsRead(pSearch, table); n > max {
+				t.Errorf("ListProjects search (%s) scanned %d %s rows, expected <= %d:\n%s", mode, n, table, max, pSearch)
+			}
+		}
+
+		// PX-T05s attention: one page of 50 projects, on the per-project indexes.
+		for _, sc := range []struct {
+			name    string
+			scope   db.Scope
+			account uuid.UUID
+		}{{"professor", profScope, w.A.Professor.ID}, {"student", studScope, w.StudentA.ID}} {
+			pAttn := f.explain(t, sc.scope, mode, "ListProjectAttentionBatch", map[string]pa{
+				"org_id":      u(w.A.Org.ID),
+				"now":         {typ: "timestamptz", val: "2026-11-26T12:00:00Z"},
+				"account_id":  u(sc.account),
+				"project_ids": pageArr,
+			})
+			for table, max := range map[string]int{
+				"projects": 0, "project_milestones": 1000, "project_meetings": 1000, "project_reports": 300,
+				"project_report_feedback": 150, "chat_channels": 60, "chat_reads": 60, "chat_messages": 400,
+			} {
+				if n := rowsRead(pAttn, table); n > max {
+					t.Errorf("ListProjectAttentionBatch %s (%s) scanned %d %s rows, expected <= %d:\n%s", sc.name, mode, n, table, max, pAttn)
+				}
+			}
 		}
 
 		pGet := f.explain(t, profScope, mode, "GetProject", map[string]pa{

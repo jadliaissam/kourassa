@@ -143,9 +143,41 @@ export interface Project {
   students: LinkedStudent[]
 }
 
+/** What a project of the professor's list asks of her (PX-T05s; spec "List attention and search"). */
+export interface ProfessorAttention {
+  overdue_milestones: number
+  report_awaiting_feedback: boolean
+  past_scheduled_meetings: number
+  needs_action: boolean
+  next_due_at: string | null
+  next_meeting_at: string | null
+  unread: number
+}
+
+/** What a project of the student's list asks of her (PX-T05s). */
+export interface StudentAttention {
+  overdue_milestones: number
+  revision_requested: boolean
+  no_report: boolean
+  needs_action: boolean
+  next_due_at: string | null
+  next_meeting_at: string | null
+  unread: number
+}
+
+export interface ProjectListItem extends Project {
+  attention: ProfessorAttention
+}
+
+export interface MyProjectListItem extends Project {
+  attention: StudentAttention
+}
+
 export interface ProjectFilters {
   state?: ProjectState
   kind?: ProjectKind
+  /** Title or linked student's name; 2 to 100 characters after trimming. */
+  q?: string
 }
 
 export interface ProjectCreateInput {
@@ -178,7 +210,7 @@ export type ProjectField = 'title' | 'kind' | 'state' | 'description_md' | 'comp
 // Under the org: switching org drops these (switchOrg keeps only 'me' queries).
 export const projectKeys = {
   all: ['projects'] as const,
-  list: (filters: ProjectFilters = {}) => ['projects', 'list', filters.state ?? '', filters.kind ?? ''] as const,
+  list: (filters: ProjectFilters = {}) => ['projects', 'list', filters.state ?? '', filters.kind ?? '', filters.q?.trim() ?? ''] as const,
   detail: (id: string) => ['projects', 'detail', id] as const,
   milestones: (id: string) => ['projects', 'milestones', id] as const,
   meetings: (id: string) => ['projects', 'meetings', id] as const,
@@ -201,6 +233,8 @@ function buildListQuery(filters: ProjectFilters, cursor: string): string {
   const qs = new URLSearchParams()
   if (filters.state) qs.set('state', filters.state)
   if (filters.kind) qs.set('kind', filters.kind)
+  const q = filters.q?.trim()
+  if (q) qs.set('q', q)
   if (cursor) qs.set('cursor', cursor)
   const s = qs.toString()
   return s ? `/app/projects?${s}` : '/app/projects'
@@ -210,7 +244,7 @@ export const projectsQuery = (filters: ProjectFilters = {}) =>
   infiniteQueryOptions({
     queryKey: projectKeys.list(filters),
     queryFn: ({ pageParam, signal }) =>
-      api.get<{ projects: Project[]; next: string }>(buildListQuery(filters, pageParam), { signal }),
+      api.get<{ projects: ProjectListItem[]; next: string }>(buildListQuery(filters, pageParam), { signal }),
     initialPageParam: '',
     getNextPageParam: (last) => last.next || undefined,
   })
@@ -246,7 +280,7 @@ export function splitMeetings(meetings: ProjectMeeting[], now: number): { upcomi
 export const myProjectsQuery = infiniteQueryOptions({
   queryKey: myProjectKeys.list,
   queryFn: ({ pageParam, signal }) =>
-    api.get<{ projects: Project[]; next: string }>(`/app/me/projects${pageParam ? `?cursor=${encodeURIComponent(pageParam)}` : ''}`, { signal }),
+    api.get<{ projects: MyProjectListItem[]; next: string }>(`/app/me/projects${pageParam ? `?cursor=${encodeURIComponent(pageParam)}` : ''}`, { signal }),
   initialPageParam: '',
   getNextPageParam: (last) => last.next || undefined,
 })
