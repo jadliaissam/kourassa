@@ -5,6 +5,7 @@ package datarights
 
 import (
 	"archive/zip"
+	"context"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -54,6 +56,16 @@ func New(pool *pgxpool.Pool, c Config) *Service {
 func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET /app/me/export", authz.Student, s.export)
 	reg.Handle("POST /app/me/deletion", authz.Student, s.requestDeletion)
+	// Staff requests (DR-T01s): the professor asks, the platform admin does.
+	reg.Handle("POST /app/data-requests", authz.Professor, s.createRequest)
+	reg.Handle("GET /app/data-requests", authz.Professor, s.listRequests)
+	reg.Handle("POST /app/data-requests/{id}/withdraw", authz.Professor, s.withdrawRequest)
+	reg.Handle("GET /app/admin/orgs/{id}/data-requests", authz.Platform, s.adminListRequests)
+	reg.Handle("POST /app/admin/orgs/{id}/data-requests/{requestId}/reject", authz.Platform, s.adminRejectRequest)
+	reg.Handle("GET /app/admin/orgs/{id}/students/{studentId}/data-rights", authz.Platform, s.adminStudentDataRights)
+	reg.Handle("POST /app/admin/orgs/{id}/students/{studentId}/export", authz.Platform, s.adminExport)
+	reg.Handle("POST /app/admin/orgs/{id}/students/{studentId}/deletion", authz.Platform, s.adminScheduleDeletion)
+	reg.Handle("DELETE /app/admin/orgs/{id}/students/{studentId}/deletion", authz.Platform, s.adminCancelDeletion)
 }
 
 // Export is the export's data.json: everything the CSV files hold, and the
@@ -553,26 +565,38 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 	}
 	var out Export
 	err := db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) (err error) {
-		out, err = s.collect(r, a, tx)
+		out, err = s.collect(r.Context(), tx, a.AccountID, a.ActiveOrgID)
 		if err != nil {
 			return err
 		}
-		return audit.Org(r.Context(), dbq.New(tx), a, a.ActiveOrgID, "student.data_exported", "account", a.AccountID, map[string]any{
-			"classes": len(out.Classes), "attendance": len(out.Attendance), "justifications": len(out.Justifications),
-			"attempts": len(out.Attempts), "grades": len(out.Grades), "lab_answers": len(out.LabAnswers), "lab_help_requests": len(out.LabHelp),
-			"answer_grades": len(out.AnswerGrades), "assignment_revisions": len(out.AssignmentRevisions), "assignment_feedback": len(out.AssignmentFeedback),
-			"assignment_files": len(out.AssignmentFiles), "assignment_extensions": len(out.AssignmentExtensions), "assignment_annotations": len(out.AssignmentAnnotations),
-			"notifications": len(out.Notifications), "notification_prefs": len(out.NotificationPrefs), "absence_alerts": len(out.AbsenceAlerts),
-			"chat_messages": len(out.ChatMessages), "chat_reactions": len(out.ChatReactions), "item_progress": len(out.ItemProgress), "badges": len(out.Badges),
-			"projects": len(out.Projects), "project_meetings": len(out.ProjectMeetings), "project_reports": len(out.ProjectReports),
-			"project_milestones": len(out.ProjectMilestones),
-			"phd_records":        len(out.PhdRecords), "phd_stages": len(out.PhdStages), "phd_yearly_reports": len(out.PhdYearlyReports),
-			"phd_deliverables": len(out.PhdDeliverables), "phd_comments": len(out.PhdComments), "truncated": len(out.Truncated) > 0,
-		})
+		return audit.Org(r.Context(), dbq.New(tx), a, a.ActiveOrgID, "student.data_exported", "account", a.AccountID, exportCounts(out))
 	})
 	if err != nil {
 		return err
 	}
+	stream(w, r, out)
+	return nil
+}
+
+// exportCounts is the audit meta of an export: each list's length and
+// whether one was cut.
+func exportCounts(out Export) map[string]any {
+	return map[string]any{
+		"classes": len(out.Classes), "attendance": len(out.Attendance), "justifications": len(out.Justifications),
+		"attempts": len(out.Attempts), "grades": len(out.Grades), "lab_answers": len(out.LabAnswers), "lab_help_requests": len(out.LabHelp),
+		"answer_grades": len(out.AnswerGrades), "assignment_revisions": len(out.AssignmentRevisions), "assignment_feedback": len(out.AssignmentFeedback),
+		"assignment_files": len(out.AssignmentFiles), "assignment_extensions": len(out.AssignmentExtensions), "assignment_annotations": len(out.AssignmentAnnotations),
+		"notifications": len(out.Notifications), "notification_prefs": len(out.NotificationPrefs), "absence_alerts": len(out.AbsenceAlerts),
+		"chat_messages": len(out.ChatMessages), "chat_reactions": len(out.ChatReactions), "item_progress": len(out.ItemProgress), "badges": len(out.Badges),
+		"projects": len(out.Projects), "project_meetings": len(out.ProjectMeetings), "project_reports": len(out.ProjectReports),
+		"project_milestones": len(out.ProjectMilestones),
+		"phd_records":        len(out.PhdRecords), "phd_stages": len(out.PhdStages), "phd_yearly_reports": len(out.PhdYearlyReports),
+		"phd_deliverables": len(out.PhdDeliverables), "phd_comments": len(out.PhdComments), "truncated": len(out.Truncated) > 0,
+	}
+}
+
+// stream sends the export's zip, after its audit row is committed.
+func stream(w http.ResponseWriter, r *http.Request, out Export) {
 	name := "kourassa-export-" + out.GeneratedAt.Format("2006-01-02") + ".zip"
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
@@ -582,21 +606,19 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 	if err := writeZip(w, out); err != nil {
 		slog.WarnContext(r.Context(), "datarights: export stream failed", "err", err)
 	}
-	return nil
 }
 
-func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, error) {
-	ctx := r.Context()
+func (s *Service) collect(ctx context.Context, tx pgx.Tx, account, org uuid.UUID) (Export, error) {
 	q := dbq.New(tx)
 	out := Export{GeneratedAt: s.now().UTC(), Truncated: []string{}}
-	acc, err := q.ExportAccount(ctx, dbq.ExportAccountParams{AccountID: a.AccountID, OrgID: &a.ActiveOrgID})
+	acc, err := q.ExportAccount(ctx, dbq.ExportAccountParams{AccountID: account, OrgID: &org})
 	if err != nil {
 		return out, err
 	}
 	out.Account = Account{acc.OrgName, acc.Email, acc.EmailVerifiedAt, acc.DisplayName, acc.Locale, acc.Theme, acc.Phone,
 		acc.PhotoFileID != nil, acc.CreatedAt, acc.LastSeenAt, acc.InstitutionalID, acc.InstitutionalIDConfirmedAt,
 		acc.InstitutionalEmail, acc.InstitutionalEmailVerifiedAt, false, nil}
-	feedAt, err := q.GetCalendarFeed(ctx, a.AccountID)
+	feedAt, err := q.GetCalendarFeed(ctx, account)
 	switch {
 	case err == nil:
 		out.Account.CalendarFeed, out.Account.CalendarFeedCreatedAt = true, &feedAt
@@ -612,7 +634,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 		return false
 	}
 
-	classes, err := q.ExportClasses(ctx, dbq.ExportClassesParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	classes, err := q.ExportClasses(ctx, dbq.ExportClassesParams{OrgID: org, AccountID: account, Lim: lim})
 	if err != nil {
 		return out, err
 	}
@@ -624,7 +646,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 		out.Classes = append(out.Classes, Class{c.Title, c.ProfessorName, c.Status, c.JoinedAt, c.Groups, c.LeaderboardOptin})
 	}
 
-	att, err := q.ExportAttendance(ctx, dbq.ExportAttendanceParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	att, err := q.ExportAttendance(ctx, dbq.ExportAttendanceParams{OrgID: org, AccountID: account, Lim: lim})
 	if err != nil {
 		return out, err
 	}
@@ -637,7 +659,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 			x.CorrectionReason, x.CheckInIp, x.CheckInUserAgent, x.SessionCancelled})
 	}
 
-	js, err := q.ExportJustifications(ctx, dbq.ExportJustificationsParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	js, err := q.ExportJustifications(ctx, dbq.ExportJustificationsParams{OrgID: org, AccountID: account, Lim: lim})
 	if err != nil {
 		return out, err
 	}
@@ -649,7 +671,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 		out.Justifications = append(out.Justifications, Justification{j.ClassTitle, j.OpenedAt, j.Note, j.FileName, j.Status, j.CreatedAt, j.DecidedAt, j.DecisionNote})
 	}
 
-	ats, err := q.ExportAttempts(ctx, dbq.ExportAttemptsParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	ats, err := q.ExportAttempts(ctx, dbq.ExportAttemptsParams{OrgID: org, AccountID: account, Lim: lim})
 	if err != nil {
 		return out, err
 	}
@@ -665,7 +687,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 		out.Attempts = append(out.Attempts, row)
 	}
 
-	ans, err := q.ExportAnswers(ctx, dbq.ExportAnswersParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	ans, err := q.ExportAnswers(ctx, dbq.ExportAnswersParams{OrgID: org, AccountID: account, Lim: lim})
 	if err != nil {
 		return out, err
 	}
@@ -677,7 +699,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 		out.Answers = append(out.Answers, Answer{x.ClassTitle, x.QuizTitle, x.AttemptNo, x.Question, json.RawMessage(x.Answer), x.SavedAt})
 	}
 
-	gs, err := q.ExportGrades(ctx, dbq.ExportGradesParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	gs, err := q.ExportGrades(ctx, dbq.ExportGradesParams{OrgID: org, AccountID: account, Lim: lim})
 	if err != nil {
 		return out, err
 	}
@@ -693,7 +715,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 		out.Grades = append(out.Grades, g)
 	}
 
-	las, err := q.ExportLabAnswers(ctx, dbq.ExportLabAnswersParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	las, err := q.ExportLabAnswers(ctx, dbq.ExportLabAnswersParams{OrgID: org, AccountID: account, Lim: lim})
 	if err != nil {
 		return out, err
 	}
@@ -705,7 +727,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 		out.LabAnswers = append(out.LabAnswers, LabAnswer{x.ClassTitle, x.LabTitle, x.Exercise, x.ExerciseTitle, x.Rev, x.TextMd, x.Files, x.CreatedAt, x.FeedbackStatus, x.FeedbackComment})
 	}
 
-	lhs, err := q.ExportLabHelp(ctx, dbq.ExportLabHelpParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	lhs, err := q.ExportLabHelp(ctx, dbq.ExportLabHelpParams{OrgID: org, AccountID: account, Lim: lim})
 	if err != nil {
 		return out, err
 	}
@@ -717,7 +739,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 		out.LabHelp = append(out.LabHelp, LabHelp{x.ClassTitle, x.LabTitle, x.Exercise, x.Note, x.State, x.ClosedReason, x.CreatedAt, x.TakenAt, x.ClosedAt})
 	}
 
-	lrs, err := q.ExportLabReopens(ctx, dbq.ExportLabReopensParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	lrs, err := q.ExportLabReopens(ctx, dbq.ExportLabReopensParams{OrgID: org, AccountID: account, Lim: lim})
 	if err != nil {
 		return out, err
 	}
@@ -731,7 +753,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 
 	// Essay and code grades (M5-T07a): once the quiz is closed for everyone
 	// and published, on the server's clock (capped at the database's).
-	ags, err := q.ExportAnswerGrades(ctx, dbq.ExportAnswerGradesParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Now: s.now(), Lim: lim})
+	ags, err := q.ExportAnswerGrades(ctx, dbq.ExportAnswerGradesParams{OrgID: org, AccountID: account, Now: s.now(), Lim: lim})
 	if err != nil {
 		return out, err
 	}
@@ -747,7 +769,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 		out.AnswerGrades = append(out.AnswerGrades, AnswerGrade{x.ClassTitle, x.QuizTitle, x.AttemptNo, x.Question, x.Points, x.MaxPoints, x.Comment, rb})
 	}
 
-	ars, err := q.ExportAssignmentRevisions(ctx, dbq.ExportAssignmentRevisionsParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	ars, err := q.ExportAssignmentRevisions(ctx, dbq.ExportAssignmentRevisionsParams{OrgID: org, AccountID: account, Lim: lim})
 	if err != nil {
 		return out, err
 	}
@@ -759,7 +781,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 		out.AssignmentRevisions = append(out.AssignmentRevisions, AssignmentRevision{x.ClassTitle, x.AssignmentTitle, x.Rev, x.TextMd, x.Files, x.CreatedAt})
 	}
 
-	afs, err := q.ExportAssignmentFiles(ctx, dbq.ExportAssignmentFilesParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	afs, err := q.ExportAssignmentFiles(ctx, dbq.ExportAssignmentFilesParams{OrgID: org, AccountID: account, Lim: lim})
 	if err != nil {
 		return out, err
 	}
@@ -771,7 +793,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 		out.AssignmentFiles = append(out.AssignmentFiles, AssignmentFile{x.ClassTitle, x.AssignmentTitle, x.Rev, x.Position, x.Name, x.Mime, x.Size, x.UploadedAt})
 	}
 
-	afb, err := q.ExportAssignmentFeedback(ctx, dbq.ExportAssignmentFeedbackParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	afb, err := q.ExportAssignmentFeedback(ctx, dbq.ExportAssignmentFeedbackParams{OrgID: org, AccountID: account, Lim: lim})
 	if err != nil {
 		return out, err
 	}
@@ -791,7 +813,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 		out.AssignmentFeedback = append(out.AssignmentFeedback, AssignmentFeedback{x.ClassTitle, x.AssignmentTitle, x.Comment, rb, x.PublishedAt})
 	}
 
-	aan, err := q.ExportAssignmentAnnotations(ctx, dbq.ExportAssignmentAnnotationsParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	aan, err := q.ExportAssignmentAnnotations(ctx, dbq.ExportAssignmentAnnotationsParams{OrgID: org, AccountID: account, Lim: lim})
 	if err != nil {
 		return out, err
 	}
@@ -803,7 +825,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 		out.AssignmentAnnotations = append(out.AssignmentAnnotations, AssignmentAnnotation{x.ClassTitle, x.AssignmentTitle, x.Rev, x.FileName, x.Page, x.X, x.Y, x.W, x.H, x.Body, x.CreatedAt, x.UpdatedAt})
 	}
 
-	axs, err := q.ExportAssignmentExtensions(ctx, dbq.ExportAssignmentExtensionsParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	axs, err := q.ExportAssignmentExtensions(ctx, dbq.ExportAssignmentExtensionsParams{OrgID: org, AccountID: account, Lim: lim})
 	if err != nil {
 		return out, err
 	}
@@ -816,7 +838,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 	}
 
 	// Notifications, email preferences, absence alerts (M7-T08a).
-	ns, err := q.ExportNotifications(ctx, dbq.ExportNotificationsParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	ns, err := q.ExportNotifications(ctx, dbq.ExportNotificationsParams{OrgID: org, AccountID: account, Lim: lim})
 	if err != nil {
 		return out, err
 	}
@@ -828,7 +850,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 		out.Notifications = append(out.Notifications, Notification{x.ClassTitle, x.Kind, x.Item, x.CreatedAt, x.ReadAt})
 	}
 
-	ps, err := q.ExportNotificationPrefs(ctx, dbq.ExportNotificationPrefsParams{AccountID: a.AccountID, Lim: lim})
+	ps, err := q.ExportNotificationPrefs(ctx, dbq.ExportNotificationPrefsParams{AccountID: account, Lim: lim})
 	if err != nil {
 		return out, err
 	}
@@ -840,7 +862,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 		out.NotificationPrefs = append(out.NotificationPrefs, NotificationPref{x.Category, x.Email, x.UpdatedAt})
 	}
 
-	als, err := q.ExportAbsenceAlerts(ctx, dbq.ExportAbsenceAlertsParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	als, err := q.ExportAbsenceAlerts(ctx, dbq.ExportAbsenceAlertsParams{OrgID: org, AccountID: account, Lim: lim})
 	if err != nil {
 		return out, err
 	}
@@ -853,7 +875,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 	}
 
 	// Chat messages (M8-T06a, decision 11): hers only.
-	cms, err := q.ExportChatMessages(ctx, dbq.ExportChatMessagesParams{OrgID: a.ActiveOrgID, AccountID: &a.AccountID, Lim: lim})
+	cms, err := q.ExportChatMessages(ctx, dbq.ExportChatMessagesParams{OrgID: org, AccountID: &account, Lim: lim})
 	if err != nil {
 		return out, err
 	}
@@ -866,7 +888,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 	}
 
 	// Chat reactions (UX3-T01s): hers only; never the message.
-	crs, err := q.ExportChatReactions(ctx, dbq.ExportChatReactionsParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	crs, err := q.ExportChatReactions(ctx, dbq.ExportChatReactionsParams{OrgID: org, AccountID: account, Lim: lim})
 	if err != nil {
 		return out, err
 	}
@@ -880,7 +902,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 
 	// Item progress (M10-T08a): the items she marked done, through a
 	// definer (course items are the professor's).
-	ips, err := q.ExportItemProgress(ctx, dbq.ExportItemProgressParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	ips, err := q.ExportItemProgress(ctx, dbq.ExportItemProgressParams{OrgID: org, AccountID: account, Lim: lim})
 	if err != nil {
 		return out, err
 	}
@@ -893,7 +915,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 	}
 
 	// Badges (M11-T04a): her own memberships' rows (member_badges_own).
-	bs, err := q.ExportBadges(ctx, dbq.ExportBadgesParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	bs, err := q.ExportBadges(ctx, dbq.ExportBadgesParams{OrgID: org, AccountID: account, Lim: lim})
 	if err != nil {
 		return out, err
 	}
@@ -906,7 +928,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 	}
 
 	// Projects / internships (M12-T07a).
-	prs, err := q.ExportProjects(ctx, dbq.ExportProjectsParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	prs, err := q.ExportProjects(ctx, dbq.ExportProjectsParams{OrgID: org, AccountID: account, Lim: lim})
 	if err != nil {
 		return out, err
 	}
@@ -918,7 +940,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 		out.Projects = append(out.Projects, Project{x.Title, x.Kind, x.State, x.SupervisorName, x.CompanyName, x.StartsOn, x.EndsOn, x.LinkedAt})
 	}
 
-	pms, err := q.ExportProjectMeetings(ctx, dbq.ExportProjectMeetingsParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	pms, err := q.ExportProjectMeetings(ctx, dbq.ExportProjectMeetingsParams{OrgID: org, AccountID: account, Lim: lim})
 	if err != nil {
 		return out, err
 	}
@@ -930,7 +952,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 		out.ProjectMeetings = append(out.ProjectMeetings, ProjectMeeting{x.ProjectTitle, x.MeetingTitle, x.ScheduledAt, x.Location, x.State, x.AgendaMd, x.MinutesMd})
 	}
 
-	prps, err := q.ExportProjectReports(ctx, dbq.ExportProjectReportsParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	prps, err := q.ExportProjectReports(ctx, dbq.ExportProjectReportsParams{OrgID: org, AccountID: account, Lim: lim})
 	if err != nil {
 		return out, err
 	}
@@ -943,7 +965,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 	}
 
 	// Project milestones (PX-T01s): the plan of her linked projects.
-	pmls, err := q.ExportProjectMilestones(ctx, dbq.ExportProjectMilestonesParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	pmls, err := q.ExportProjectMilestones(ctx, dbq.ExportProjectMilestonesParams{OrgID: org, AccountID: account, Lim: lim})
 	if err != nil {
 		return out, err
 	}
@@ -957,7 +979,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 
 	// PhD supervision (M13-T06a): her records (student_id) and what hangs
 	// on them; only the comments she wrote.
-	phs, err := q.ExportPhdRecords(ctx, dbq.ExportPhdRecordsParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	phs, err := q.ExportPhdRecords(ctx, dbq.ExportPhdRecordsParams{OrgID: org, AccountID: account, Lim: lim})
 	if err != nil {
 		return out, err
 	}
@@ -970,7 +992,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 			x.EnrollmentYear, x.State, x.StartedOn, x.DefendedOn, x.AbstractMd, x.CreatedAt})
 	}
 
-	pss, err := q.ExportPhdStages(ctx, dbq.ExportPhdStagesParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	pss, err := q.ExportPhdStages(ctx, dbq.ExportPhdStagesParams{OrgID: org, AccountID: account, Lim: lim})
 	if err != nil {
 		return out, err
 	}
@@ -982,7 +1004,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 		out.PhdStages = append(out.PhdStages, PhdStage{x.PhdTitle, x.Position + 1, x.Title, x.DescriptionMd, x.Status, x.DueOn, x.CompletedAt})
 	}
 
-	pys, err := q.ExportPhdYearlyReports(ctx, dbq.ExportPhdYearlyReportsParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	pys, err := q.ExportPhdYearlyReports(ctx, dbq.ExportPhdYearlyReportsParams{OrgID: org, AccountID: account, Lim: lim})
 	if err != nil {
 		return out, err
 	}
@@ -995,7 +1017,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 			x.ReviewerNoteMd, x.ReviewedAt, x.CreatedAt, x.UpdatedAt})
 	}
 
-	pds, err := q.ExportPhdDeliverables(ctx, dbq.ExportPhdDeliverablesParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	pds, err := q.ExportPhdDeliverables(ctx, dbq.ExportPhdDeliverablesParams{OrgID: org, AccountID: account, Lim: lim})
 	if err != nil {
 		return out, err
 	}
@@ -1008,7 +1030,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 			x.DoiOrUrl, x.AuthorsText, x.NotesMd, x.CreatedByRole, x.CreatedAt, x.UpdatedAt})
 	}
 
-	pcs, err := q.ExportPhdComments(ctx, dbq.ExportPhdCommentsParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	pcs, err := q.ExportPhdComments(ctx, dbq.ExportPhdCommentsParams{OrgID: org, AccountID: account, Lim: lim})
 	if err != nil {
 		return out, err
 	}

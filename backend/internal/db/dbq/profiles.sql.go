@@ -315,7 +315,7 @@ func (q *Queries) SetInstitutionalID(ctx context.Context, arg SetInstitutionalID
 const setStudentContact = `-- name: SetStudentContact :one
 UPDATE accounts SET display_name = $1, phone = $2
 WHERE id = $3 AND org_id = $4
-RETURNING id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections
+RETURNING id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source
 `
 
 type SetStudentContactParams struct {
@@ -352,6 +352,7 @@ func (q *Queries) SetStudentContact(ctx context.Context, arg SetStudentContactPa
 		&i.CreatedAt,
 		&i.PrefsSavedAt,
 		&i.PinnedClassSections,
+		&i.DeletionSource,
 	)
 	return i, err
 }

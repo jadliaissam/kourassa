@@ -15,7 +15,7 @@ import (
 const cancelStudentDeletion = `-- name: CancelStudentDeletion :execrows
 UPDATE accounts SET status = 'active', deletion_requested_at = NULL
 WHERE id = $1 AND org_id = $2 AND kind = 'student' AND status = 'pending_deletion'
-  AND deletion_requested_at > now() - interval '7 days'
+  AND deletion_source IS NULL AND deletion_requested_at > now() - interval '7 days'
 `
 
 type CancelStudentDeletionParams struct {
@@ -25,6 +25,8 @@ type CancelStudentDeletionParams struct {
 
 // A login during the 7 days cancels; after them (the purge starts a minute
 // later, and deletes the files first) it no longer can, and the login fails.
+// A deletion the staff scheduled (DR-T01s, deletion_source 'staff') is
+// never cancelled here: only the admin cancels it.
 func (q *Queries) CancelStudentDeletion(ctx context.Context, arg CancelStudentDeletionParams) (int64, error) {
 	result, err := q.db.Exec(ctx, cancelStudentDeletion, arg.ID, arg.OrgID)
 	if err != nil {

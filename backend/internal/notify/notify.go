@@ -153,6 +153,13 @@ const (
 	// phd_title, deliverable, deliverable_title, kind, status, event} with
 	// event created | status_changed. Bell only: no email category.
 	PhdDeliverable = "phd.deliverable"
+
+	// DataRequestDecided: the platform admin decided a professor's request
+	// for a student's data export or deletion (DR-T01s), or cancelled the
+	// deletion it approved. To the professor who asked. {request, kind,
+	// state} with state approved | rejected | cancelled; never the reason,
+	// the note or a name. Bell only: no email category.
+	DataRequestDecided = "data_request.decided"
 )
 
 const (

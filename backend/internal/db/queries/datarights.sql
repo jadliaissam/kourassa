@@ -114,10 +114,12 @@ RETURNING deletion_requested_at;
 
 -- A login during the 7 days cancels; after them (the purge starts a minute
 -- later, and deletes the files first) it no longer can, and the login fails.
+-- A deletion the staff scheduled (DR-T01s, deletion_source 'staff') is
+-- never cancelled here: only the admin cancels it.
 -- name: CancelStudentDeletion :execrows
 UPDATE accounts SET status = 'active', deletion_requested_at = NULL
 WHERE id = @id AND org_id = @org_id AND kind = 'student' AND status = 'pending_deletion'
-  AND deletion_requested_at > now() - interval '7 days';
+  AND deletion_source IS NULL AND deletion_requested_at > now() - interval '7 days';
 
 -- name: DueStudentDeletions :many
 SELECT d.id::uuid AS id, d.org_id::uuid AS org_id

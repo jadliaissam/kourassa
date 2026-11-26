@@ -64,6 +64,7 @@ type Account struct {
 	CreatedAt           time.Time
 	PrefsSavedAt        *time.Time
 	PinnedClassSections []string
+	DeletionSource      *string
 }
 
 type AiGeneration struct {
@@ -1353,6 +1354,22 @@ type Session struct {
 	LastUsedAt          time.Time
 	ReauthenticatedAt   *time.Time
 	ParentSessionID     *uuid.UUID
+}
+
+type StudentDataRequest struct {
+	ID           uuid.UUID
+	OrgID        uuid.UUID
+	StudentID    uuid.UUID
+	RequestedBy  uuid.UUID
+	Kind         string
+	Reason       string
+	State        string
+	DecidedBy    *uuid.UUID
+	DecisionNote *string
+	DecidedAt    *time.Time
+	CancelledAt  *time.Time
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 type StudentProfile struct {
