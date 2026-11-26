@@ -258,6 +258,7 @@ const isolate = (text: string) => `\u2068${text}\u2069`
  */
 function Sentence({ n, shown }: { n: Notification; shown: Shown }) {
   const { t } = useI18n()
+  const fmt = useFormat()
   const classId = n.class_id ?? str(n.payload.class)
   const name = useQuery({ ...memberNameQuery(classId, shown.member ?? ''), enabled: Boolean(classId && shown.member) }).data
   return t(shown.key, {
@@ -267,5 +268,6 @@ function Sentence({ n, shown }: { n: Notification; shown: Shown }) {
     item: isolate(shown.item),
     student: name ? isolate(name) : t('notifications.someStudent'),
     ...shown.numbers,
+    date: shown.date ? isolate(fmt.dateTime(shown.date, 'short')) : '',
   })
 }

@@ -12,8 +12,10 @@ import { EmptyState } from '../ui/EmptyState'
 import { Icon } from '../ui/Icon'
 import { Menu, MenuItem } from '../ui/Menu'
 import { useToast } from '../ui/toast-context'
-import { deleteSession, openSession, sessionError, sessionMinutes, type AttendanceSession } from '../workspace/attendance-api'
+import { useNow } from '../ui/useNow'
+import { cancellable, deleteSession, openSession, sessionError, sessionMinutes, type AttendanceSession } from '../workspace/attendance-api'
 import type { SchoolClass } from '../workspace/classes-api'
+import { CancelSessionDialog } from './CancelSession'
 import { dayOf, daysBetween, weekdayOf } from './months'
 
 /** Planned sessions shown before "more". */
@@ -23,7 +25,8 @@ export const UPCOMING_SHOWN = 5
  * The planned sessions (Presence): the date tile, the day and hours, where
  * the session comes from (a slot of the timetable or planned by hand), the
  * time it opens by itself when the class switch is on, "Ouvrir maintenant",
- * and the edit and delete actions.
+ * and the edit, cancel and delete actions. A cancelled session (H-T01s) stays
+ * here, with its reason and date and no action.
  */
 export function UpcomingSessions({
   cls,
@@ -78,7 +81,7 @@ export function UpcomingSessions({
           onClick={() => setAll(true)}
           className="border-t border-divider py-2.5 text-start text-body-sm font-semibold text-accent hover:text-accent-hover"
         >
-          {t('attendance.upcomingMore', { count: hidden, date: last?.planned_for ? fmt.date(last.planned_for, 'medium') : '' })}
+          {t('attendance.upcomingMore', { count: hidden, date: last ? fmt.date(startOf(last), 'medium') : '' })}
         </button>
       )}
       {all && sessions.length > UPCOMING_SHOWN && (
@@ -101,12 +104,18 @@ export function UpcomingSessions({
   )
 }
 
+/** A planned start; a session cancelled while open has its opening only. */
+const startOf = (s: AttendanceSession) => s.planned_for ?? s.opened_at ?? s.ends_at
+
 function UpcomingRow({ cls, session: s, readOnly, onEdit }: { cls: SchoolClass; session: AttendanceSession; readOnly: boolean; onEdit: (s: AttendanceSession) => void }) {
   const { t, locale } = useI18n()
   const fmt = useFormat()
   const queryClient = useQueryClient()
   const toast = useToast()
   const [deleting, setDeleting] = useState(false)
+  const [cancelling, setCancelling] = useState(false)
+  const cancelled = s.status === 'cancelled'
+  const now = useNow([s.ends_at])
   const id = s.id
   const act = useMutation({
     mutationFn: (what: 'open' | 'delete') => (what === 'open' ? openSession(queryClient, cls.id, id) : deleteSession(queryClient, cls.id, id)),
@@ -120,12 +129,12 @@ function UpcomingRow({ cls, session: s, readOnly, onEdit }: { cls: SchoolClass; 
     },
   })
   const zone = fmt.timeZone
-  const when = s.planned_for!
+  const when = startOf(s)
   const parts = formatDayParts(fmt, when)
   const days = zone ? daysBetween(dayOf(new Date(), zone), dayOf(when, zone)) : null
   const dayName = days === 0 ? t('attendance.today') : days === 1 ? t('attendance.tomorrow') : zone ? weekdayOf(when, zone, locale) : ''
   const group = s.group_id ? s.group_name : t('attendance.wholeClass')
-  const autoOpens = Boolean(cls.attendance_auto_open) && !readOnly
+  const autoOpens = !cancelled && Boolean(cls.attendance_auto_open) && !readOnly
   return (
     <li data-testid={`attendance-session-${id}`} className="flex flex-wrap items-center gap-x-3.5 gap-y-2 border-t border-divider py-3">
       {parts && <DayBadge testId={`attendance-session-${id}-day`} tone={days === 0 ? 'accent' : 'default'} {...parts} />}
@@ -134,7 +143,7 @@ function UpcomingRow({ cls, session: s, readOnly, onEdit }: { cls: SchoolClass; 
           <span data-testid={`attendance-session-${id}-when`} className="font-semibold">
             {dayName} · {fmt.time(when)} – {fmt.time(s.ends_at)}
           </span>
-          <Badge testId={`attendance-session-${id}-status`} tone="brand" className="max-md:hidden">
+          <Badge testId={`attendance-session-${id}-status`} tone={cancelled ? 'danger' : 'brand'} className={cancelled ? undefined : 'max-md:hidden'}>
             {t(`attendance.status.${s.status}`)}
           </Badge>
           {autoOpens && (
@@ -168,7 +177,15 @@ function UpcomingRow({ cls, session: s, readOnly, onEdit }: { cls: SchoolClass; 
           </span>
         </p>
       </div>
-      {!readOnly && (
+      {cancelled && s.cancel_reason && (
+        <div data-testid={`attendance-session-${id}-cancelled`} className="basis-full text-body-sm text-fg-muted">
+          <p data-testid={`attendance-session-${id}-cancel-reason`} className="break-words">
+            {t('attendance.cancel.reasonLine', { reason: `\u2068${s.cancel_reason}\u2069` })}
+          </p>
+          {s.cancelled_at && <p data-testid={`attendance-session-${id}-cancelled-at`}>{t('attendance.cancel.at', { date: fmt.dateTime(s.cancelled_at, 'short') })}</p>}
+        </div>
+      )}
+      {!readOnly && !cancelled && (
         <div data-testid={`attendance-session-${id}-actions`} className="flex items-center gap-1.5 max-md:w-full">
           <Button testId={`attendance-session-${id}-open`} variant="primary" size="sm" className="bg-inverse text-inverse-fg hover:bg-inverse/90 max-md:flex-1" loading={act.isPending && act.variables === 'open'} onClick={() => act.mutate('open')}>
             {t('attendance.openNow')}
@@ -179,6 +196,11 @@ function UpcomingRow({ cls, session: s, readOnly, onEdit }: { cls: SchoolClass; 
                 <MenuItem testId={`attendance-session-${id}-edit`} icon="pencil" onSelect={() => onEdit(s)} close={close}>
                   {t('common.edit')}
                 </MenuItem>
+                {cancellable(s.status, s.ends_at, now) && (
+                  <MenuItem testId={`attendance-session-${id}-cancel`} icon="close" tone="danger" onSelect={() => setCancelling(true)} close={close}>
+                    {t('attendance.cancel.action')}
+                  </MenuItem>
+                )}
                 <MenuItem testId={`attendance-session-${id}-delete`} icon="trash" tone="danger" onSelect={() => setDeleting(true)} close={close}>
                   {t('common.delete')}
                 </MenuItem>
@@ -187,6 +209,7 @@ function UpcomingRow({ cls, session: s, readOnly, onEdit }: { cls: SchoolClass; 
           </Menu>
         </div>
       )}
+      {cancelling && <CancelSessionDialog testId={`attendance-session-${id}-cancel-dialog`} classId={cls.id} sessionId={id} onClose={() => setCancelling(false)} />}
       <ConfirmModal
         testId={`attendance-session-${id}-confirm`}
         open={deleting}

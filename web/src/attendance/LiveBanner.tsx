@@ -9,9 +9,11 @@ import { buttonClasses } from '../ui/button-styles'
 import { cn } from '../ui/cn'
 import { Icon } from '../ui/Icon'
 import { useToast } from '../ui/toast-context'
-import { closeSession, sessionError, type AttendanceSession } from '../workspace/attendance-api'
+import { useNow } from '../ui/useNow'
+import { cancellable, closeSession, sessionError, type AttendanceSession } from '../workspace/attendance-api'
 import type { SchoolClass } from '../workspace/classes-api'
 import { formatDuration } from '../i18n/format'
+import { CancelSessionDialog } from './CancelSession'
 
 /** Now (ms), once a second. */
 function useSecondTick(): number {
@@ -35,6 +37,9 @@ export function LiveBanner({ cls, session: s, total, orgId, readOnly }: { cls: S
   const toast = useToast()
   const queryClient = useQueryClient()
   const [confirming, setConfirming] = useState(false)
+  const [cancelling, setCancelling] = useState(false)
+  const endNow = useNow([s.ends_at])
+  const canCancel = !readOnly && cancellable(s.status, s.ends_at, endNow)
   const lateAt = s.opened_at ? Date.parse(s.opened_at) + s.late_after_minutes * 60_000 : 0
   const now = useSecondTick()
   const untilLate = Math.max(0, Math.ceil((lateAt - now) / 1000))
@@ -130,7 +135,13 @@ export function LiveBanner({ cls, session: s, total, orgId, readOnly }: { cls: S
             {t('attendance.close')}
           </Button>
         )}
+        {canCancel && (
+          <Button testId={`attendance-session-${id}-cancel`} variant="ghost" size="md" className="text-brand-fg hover:bg-brand-fg/10" onClick={() => setCancelling(true)}>
+            {t('attendance.cancel.action')}
+          </Button>
+        )}
       </div>
+      {cancelling && <CancelSessionDialog testId={`attendance-session-${id}-cancel-dialog`} classId={cls.id} sessionId={id} onClose={() => setCancelling(false)} />}
       <ConfirmModal
         testId={`attendance-session-${id}-confirm`}
         open={confirming}

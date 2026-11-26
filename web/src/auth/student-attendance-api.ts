@@ -5,7 +5,7 @@
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api, ApiError, isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
-import { attendanceKeys } from '../attendance/session-event'
+import { attendanceKeys, type CancelledSession } from '../attendance/session-event'
 import { CHECKIN_DEVICE_KEY } from '../device-storage'
 import { engagementKeys } from '../engagement/engagement-event'
 import type { MessageKey } from '../i18n/messages'
@@ -51,6 +51,10 @@ export const myAttendanceQuery = (classId: string) =>
       return { sessions: body.sessions, absence: body.absence ?? null }
     },
   })
+
+/** Sessions cancelled while the page was open: filled by the attendance.session event, never fetched. */
+export const cancelledSessionsQuery = (classId: string) =>
+  queryOptions({ queryKey: attendanceKeys.cancelled(classId), queryFn: (): CancelledSession[] => [], enabled: false })
 
 /** The open sessions only. */
 export const mySessionsQuery = (classId: string) => queryOptions({ ...myAttendanceQuery(classId), select: (d: MyAttendance) => d.sessions })
@@ -180,6 +184,7 @@ const ERRORS: Record<string, MessageKey> = {
   membership_pending: 'checkIn.error.pending',
   not_in_group: 'checkIn.error.notInGroup',
   session_closed: 'checkIn.error.closed',
+  session_cancelled: 'checkIn.error.cancelled',
   session_not_open: 'checkIn.error.notOpen',
   class_read_only: 'checkIn.error.readOnly',
   not_found: 'checkIn.error.notFound',

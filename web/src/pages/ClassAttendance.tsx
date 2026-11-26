@@ -135,7 +135,8 @@ function SessionsView({ cls, groupId, orgId, readOnly }: { cls: SchoolClass; gro
   // A group filter keeps that group's sessions and the whole class's (which concern it too).
   const shown = (sessions.data ?? []).filter((s) => !groupId || s.group_id === null || s.group_id === groupId)
   const open = shown.filter((s) => s.status === 'open')
-  const planned = shown.filter((s) => s.status === 'planned')
+  // The server lists the cancelled ones among the planned, by start (H-T01s).
+  const upcoming = shown.filter((s) => s.status === 'planned' || s.status === 'cancelled')
   const totalOf = (s: AttendanceSession) => (s.group_id ? (groups.find((g) => g.id === s.group_id)?.members ?? null) : (students ?? null))
   return (
     <div data-testid="attendance-sessions" className="flex flex-col gap-4">
@@ -152,7 +153,7 @@ function SessionsView({ cls, groupId, orgId, readOnly }: { cls: SchoolClass; gro
           ) : (
             <UpcomingSessions
               cls={cls}
-              sessions={planned}
+              sessions={upcoming}
               capped={sessions.data.length >= CURRENT_CAP ? CURRENT_CAP : null}
               readOnly={readOnly}
               onPlan={() => setEditing('new')}

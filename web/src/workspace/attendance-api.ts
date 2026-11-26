@@ -10,13 +10,16 @@ import { events } from '../realtime/registry'
 import { SocketError, type SocketClient } from '../realtime/socket'
 import type { GroupKind } from './class-members-api'
 
+/** A cancelled session (H-T01s) is final: no action, and its records count nowhere. */
+export type SessionStatus = 'planned' | 'open' | 'closed' | 'cancelled'
+
 export interface AttendanceSession {
   id: string
   /** null: the whole class. */
   group_id: string | null
   group_name: string
   group_kind: GroupKind | ''
-  status: 'planned' | 'open' | 'closed'
+  status: SessionStatus
   planned_for: string | null
   opened_at: string | null
   ends_at: string
@@ -34,6 +37,9 @@ export interface AttendanceSession {
   auto_opened?: boolean
   /** The system opened or closed it and the professor has not confirmed it (UX5-T01s). */
   to_verify?: boolean
+  /** A cancelled session's date and reason: in the owner's answers only. */
+  cancelled_at?: string | null
+  cancel_reason?: string | null
 }
 
 /** A start or an update: planned_for is a wall-clock `YYYY-MM-DDTHH:MM` in the org's zone. */
@@ -83,6 +89,18 @@ export async function deleteSession(qc: QueryClient, classId: string, sessionId:
   await refresh(qc, classId)
 }
 
+/** A planned or open session can be cancelled until it ends (H-T01s). */
+export const cancellable = (status: SessionStatus, endsAt: string, now: number) => (status === 'planned' || status === 'open') && Date.parse(endsAt) > now
+
+/** Cancels with a required reason. The lists, the live screen and the justifications are read again. */
+export async function cancelSession(qc: QueryClient, classId: string, sessionId: string, reason: string) {
+  await api.post(`${base(classId)}/${encodeURIComponent(sessionId)}/cancel`, { reason })
+  // Not waited for: the roster is a socket ask.
+  void qc.invalidateQueries({ queryKey: attendanceKeys.roster(sessionId) })
+  void qc.invalidateQueries({ queryKey: ['classes', 'justifications', classId] })
+  await refresh(qc, classId)
+}
+
 export type SessionField = 'group_id' | 'minutes' | 'late_after_minutes' | 'planned_for'
 
 const ERRORS: Record<string, { key: MessageKey; field: SessionField | null }> = {
@@ -94,6 +112,9 @@ const ERRORS: Record<string, { key: MessageKey; field: SessionField | null }> = 
   planned_in_past: { key: 'attendance.error.plannedInPast', field: 'planned_for' },
   session_open: { key: 'attendance.error.alreadyOpen', field: null },
   session_closed: { key: 'attendance.error.closed', field: null },
+  session_cancelled: { key: 'attendance.error.cancelled', field: null },
+  session_ended: { key: 'attendance.error.ended', field: null },
+  invalid_reason: { key: 'attendance.cancel.error.reason', field: null },
   session_not_planned: { key: 'attendance.error.notPlanned', field: null },
   session_has_labs: { key: 'attendance.error.hasLabs', field: null },
   session_not_open: { key: 'attendance.error.notOpen', field: null },
@@ -140,7 +161,7 @@ export interface ProjectorState {
   class_id: string
   class_title: string
   group_name: string
-  status: 'planned' | 'open' | 'closed'
+  status: SessionStatus
   opened_at: string | null
   ends_at: string
   late_after_minutes: number
@@ -226,7 +247,7 @@ export interface RosterState {
   class_id: string
   class_title: string
   group_name: string
-  status: 'planned' | 'open' | 'closed'
+  status: SessionStatus
   opened_at: string | null
   ends_at: string
   late_after_minutes: number

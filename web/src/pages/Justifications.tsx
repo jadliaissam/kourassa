@@ -36,6 +36,7 @@ const STATUS_TONE = { present: 'success', late: 'warning', absent: 'danger', exc
 const SUBMIT_ERRORS: Record<string, MessageKey> = {
   justification_pending: 'justify.error.pending',
   not_justifiable: 'justify.error.notJustifiable',
+  session_cancelled: 'attendance.error.cancelled',
   empty_justification: 'justify.error.empty',
   invalid_note: 'justify.error.note',
   file_too_large: 'justify.error.fileTooLarge',
@@ -298,7 +299,7 @@ function DecideForm({ classId, j, to, testId, onDone }: { classId: string; j: Ju
         value={note}
         onChange={(e) => setNote(e.target.value)}
       />
-      {decide.isError && <FormError testId={`${testId}-error`} message={t(errorMessageKey(decide.error))} />}
+      {decide.isError && <FormError testId={`${testId}-error`} message={t(errorMessageKey(decide.error, { session_cancelled: 'attendance.error.cancelled' }))} />}
       <div data-testid={`${testId}-actions`} className="flex justify-end gap-2">
         <Button testId={`${testId}-cancel`} variant="ghost" onClick={onDone}>
           {t('common.cancel')}

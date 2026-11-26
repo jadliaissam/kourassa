@@ -24,7 +24,7 @@ const SESSION = {
 }
 const SOURCE = [lab('a', 'TP Index', 'normal', 'closed', 2), lab('b', 'TP Live', 'live', 'closed', 1)]
 
-function backend(answer: () => Response | Promise<Response>, { me = PROF, sessions: initial = [SESSION, { ...SESSION, id: 's0', status: 'closed' }] } = {}) {
+function backend(answer: () => Response | Promise<Response>, { me = PROF, sessions: initial = [SESSION, { ...SESSION, id: 's0', status: 'closed' }, { ...SESSION, id: 'sx', status: 'cancelled' }] } = {}) {
   let mine: LabSummary[] = []
   let sessions = initial
   const api = fakeApi({

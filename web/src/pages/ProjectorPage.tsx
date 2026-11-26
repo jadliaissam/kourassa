@@ -94,7 +94,7 @@ export function ProjectorPage() {
   const navigate = useNavigate()
   const quit = () => void navigate({ to: '/workspace/$orgId/classes/$classId', params: { orgId, classId }, search: { tab: 'attendance' } })
   const open = p?.status === 'open' && p.code && p.url
-  const why = !p ? 'projector.closed' : p.read_only ? 'projector.readOnly' : p.status === 'planned' ? 'projector.notStarted' : 'projector.closed'
+  const why = !p ? 'projector.closed' : p.read_only ? 'projector.readOnly' : p.status === 'planned' ? 'projector.notStarted' : p.status === 'cancelled' ? 'projector.cancelled' : 'projector.closed'
 
   const fullscreen = () => {
     // Refused (a policy, an iframe): the page stays as it is.

@@ -3,6 +3,7 @@ import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ConfirmModal, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
+import { CancelSessionDialog } from '../attendance/CancelSession'
 import { LiveStepper } from '../attendance/LiveStepper'
 import { meQuery } from '../auth/session'
 import { PageHeader } from '../layouts/PageHeader'
@@ -26,15 +27,16 @@ import { StickyActionBar } from '../ui/StickyActionBar'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
 import { useIsPhone } from '../ui/useIsPhone'
+import { useNow } from '../ui/useNow'
 import { totalsQuery } from '../workspace/participation-api'
 import { ParticipationModal } from './ParticipationModal'
 import { CorrectionModal } from './CorrectionModal'
 import { JustificationsPanel } from './Justifications'
-import { cancelLeave, closeSession, flagsQuery, leaveRoster, markPresent, rosterQuery, sessionError, verifySession, type RosterRow } from '../workspace/attendance-api'
+import { cancellable, cancelLeave, closeSession, currentSessionsQuery, flagsQuery, leaveRoster, markPresent, rosterQuery, sessionError, verifySession, type RosterRow } from '../workspace/attendance-api'
 
 // The live session (M1-T14, redesigned UX5-T03): the session's expected
 // students with their status as it happens, "Marquer présent" in one tap,
-// the corrections, the close and, for a session the system opened or closed,
+// the corrections, the close, the cancel (H-T01s) and, for a session the system opened or closed,
 // the confirmation. The same page is the laptop's and the phone remote's
 // (the projector's "Télécommande" QR opens it): every screen is attached to
 // the session's staff channel, so they stay in sync. On a phone the list can
@@ -161,9 +163,16 @@ export function LiveRosterPage() {
   }, [r, filter, search])
 
   const locked = impersonating || !!r?.read_only
+  // Cancelled (H-T01s): final; the records are shown, nothing is written. The
+  // reason and date are in the owner's sessions list only (until a day past the end).
+  const cancelled = r?.status === 'cancelled'
+  const cancelInfo = useQuery({ ...currentSessionsQuery(classId), enabled: cancelled }).data?.find((s) => s.id === sessionId)
+  const now = useNow([r?.ends_at])
+  const canCancel = !!r && !locked && cancellable(r.status, r.ends_at, now)
+  const [cancelling, setCancelling] = useState(false)
   const open = r?.status === 'open' && !locked
   // Corrections (M1-T17): open or closed, not read-only.
-  const correctable = !!r && r.status !== 'planned' && !locked
+  const correctable = !!r && (r.status === 'open' || r.status === 'closed') && !locked
   const [correcting, setCorrecting] = useState<RosterRow | null>(null)
   const flags = useQuery({ ...flagsQuery(classId, sessionId, r?.status === 'open'), enabled: !!r && r.status !== 'planned' }).data ?? []
   const list = (names: string[]) => new Intl.ListFormat(locale, { style: 'long', type: 'conjunction' }).format(names)
@@ -174,7 +183,7 @@ export function LiveRosterPage() {
   const day = r ? fmt.shortDate(r.opened_at ?? r.ends_at) : ''
   const group = r ? r.group_name || t('attendance.wholeClass') : ''
   const pct = (n: number) => (total ? (n / total) * 100 : 0)
-  const showStep = phone && stepping
+  const showStep = phone && stepping && !cancelled
   // The session's actions: in the header on a laptop, in the bar above the bottom edge on a phone.
   const projectLink = open && (
     <Link
@@ -191,6 +200,13 @@ export function LiveRosterPage() {
     <Button testId="live-close" size={phone ? 'lg' : 'md'} variant={phone ? 'danger' : 'danger-outline'} onClick={() => setConfirming(true)}>
       <Icon testId="live-close-icon" name="stop" size={15} />
       {t('attendance.close')}
+    </Button>
+  )
+
+  const cancelButton = canCancel && (
+    <Button testId="live-cancel" size={phone ? 'lg' : 'md'} variant="danger-outline" onClick={() => setCancelling(true)}>
+      <Icon testId="live-cancel-icon" name="close" size={15} />
+      {t('attendance.cancel.action')}
     </Button>
   )
 
@@ -213,7 +229,7 @@ export function LiveRosterPage() {
         title={r ? `${group} · ${day}` : t('live.title')}
         titleAside={
           r && (
-            <Badge testId="live-status" tone={r.status === 'open' ? 'success' : r.status === 'planned' ? 'accent' : 'neutral'} dot={r.status === 'open'}>
+            <Badge testId="live-status" tone={r.status === 'open' ? 'success' : r.status === 'planned' ? 'accent' : cancelled ? 'danger' : 'neutral'} dot={r.status === 'open'}>
               {t(`attendance.status.${r.status}`)}
             </Badge>
           )
@@ -239,7 +255,7 @@ export function LiveRosterPage() {
               ].filter(Boolean)
             : undefined
         }
-        actions={phone ? undefined : <>{projectLink}{closeButton}</>}
+        actions={phone ? undefined : <>{projectLink}{closeButton}{cancelButton}</>}
       />
 
       {query.isPending ? (
@@ -250,7 +266,22 @@ export function LiveRosterPage() {
         <FormError testId="live-error" message={t('projector.error')} />
       ) : (
         <div data-testid="live-body" className="flex flex-col gap-4">
-          {!open && (
+          {cancelled && (
+            <InfoBanner testId="live-cancelled" tone="danger" title={t('attendance.cancel.state')} live="status">
+              {t('attendance.cancel.kept')}
+              {cancelInfo?.cancel_reason && (
+                <span data-testid="live-cancel-reason" className="block break-words">
+                  {t('attendance.cancel.reasonLine', { reason: `\u2068${cancelInfo.cancel_reason}\u2069` })}
+                </span>
+              )}
+              {cancelInfo?.cancelled_at && (
+                <span data-testid="live-cancelled-at" className="block">
+                  {t('attendance.cancel.at', { date: fmt.dateTime(cancelInfo.cancelled_at, 'short') })}
+                </span>
+              )}
+            </InfoBanner>
+          )}
+          {!open && !cancelled && (
             <p data-testid="live-closed" role="status" className="rounded-lg bg-surface-muted px-3 py-2 text-body-sm text-fg-muted">
               {locked ? t('projector.readOnly') : r.status === 'planned' ? t('projector.notStarted') : t('projector.closed')}
             </p>
@@ -308,6 +339,8 @@ export function LiveRosterPage() {
                 {t(showStep ? 'live.remote.exit' : 'live.remote')}
               </Button>
             )}
+            {/* The phone's (and the remote's): apart from the bar's close, which it must not be taken for. */}
+            {phone && cancelButton}
             <div data-testid="live-tools" className="flex flex-col gap-3 md:flex-row md:items-center">
               <div data-testid="live-filters" role="group" aria-label={t('live.filter')} className="flex flex-wrap gap-2">
                 {FILTERS.map((f) => (
@@ -379,9 +412,10 @@ export function LiveRosterPage() {
                         <button
                           type="button"
                           data-testid={`${id}-name`}
+                          disabled={cancelled}
                           onClick={() => setMarking({ id: m.member_id, name: m.name })}
                           aria-label={pts ? t('participation.openWithTotals', { name: m.name, totals: pts }) : t('participation.open', { name: m.name })}
-                          className="flex min-w-0 items-center gap-2.5 rounded-md text-start font-semibold hover:text-accent focus-visible:outline-2 focus-visible:outline-ring"
+                          className="flex min-w-0 items-center gap-2.5 rounded-md text-start font-semibold enabled:hover:text-accent focus-visible:outline-2 focus-visible:outline-ring"
                         >
                           <Avatar testId={`${id}-avatar`} name={m.name} toneKey={m.member_id} size={32} />
                           <span data-testid={`${id}-name-text`} className="truncate">
@@ -447,11 +481,11 @@ export function LiveRosterPage() {
           {closeButton}
         </StickyActionBar>
       )}
-      <CorrectionModal classId={classId} sessionId={sessionId} row={correcting} onClose={() => setCorrecting(null)} />
-      <ParticipationModal classId={classId} sessionId={sessionId} member={marking} onClose={() => setMarking(null)} />
+      <CorrectionModal classId={classId} sessionId={sessionId} row={cancelled ? null : correcting} onClose={() => setCorrecting(null)} />
+      <ParticipationModal classId={classId} sessionId={sessionId} member={cancelled ? null : marking} onClose={() => setMarking(null)} />
       <ConfirmModal
         testId="live-confirm"
-        open={confirming}
+        open={confirming && open}
         title={t('attendance.close')}
         body={t('attendance.closeBody')}
         confirmLabel={t('attendance.close')}
@@ -459,6 +493,7 @@ export function LiveRosterPage() {
         onConfirm={() => close.mutate()}
         onClose={() => setConfirming(false)}
       />
+      {cancelling && canCancel && <CancelSessionDialog testId="live-cancel-dialog" classId={classId} sessionId={sessionId} onClose={() => setCancelling(false)} />}
     </main>
   )
 }

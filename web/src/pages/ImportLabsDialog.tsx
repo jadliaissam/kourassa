@@ -27,6 +27,7 @@ const ERRORS: Partial<Record<string, MessageKey>> = {
   session_required: 'labs.import.error.session',
   invalid_session: 'labs.import.error.session',
   session_closed: 'labs.import.error.session',
+  session_cancelled: 'labs.import.error.session',
   too_many: 'labs.import.error.tooMany',
   file_gone: 'labs.import.error.fileGone',
   not_found: 'labs.import.error.gone',
@@ -55,7 +56,7 @@ export function ImportLabsDialog({ classId, open, onClose }: { classId: string; 
   const list = labs.data ?? []
   // This class's planned and open sessions, for the live labs.
   const sessions = useQuery({ ...currentSessionsQuery(classId), enabled: open })
-  const choices = (sessions.data ?? []).filter((s) => s.status !== 'closed')
+  const choices = (sessions.data ?? []).filter((s) => s.status === 'planned' || s.status === 'open')
   // The ticked labs still in the list: one that went meanwhile is not sent (nor counted).
   // A live lab's session counts only while it is still offered (one closed meanwhile is picked again).
   const offered = (v: string | undefined) => (v && choices.some((s) => s.id === v) ? v : null)

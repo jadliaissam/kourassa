@@ -23,6 +23,7 @@ const ERRORS: Record<string, MessageKey> = {
   invalid_reason: 'correction.error.reason',
   invalid_member: 'correction.error.member',
   session_not_open: 'attendance.error.notOpen',
+  session_cancelled: 'attendance.error.cancelled',
   class_read_only: 'class.error.readOnly',
 }
 

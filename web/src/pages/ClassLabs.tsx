@@ -36,7 +36,7 @@ export function LabsTab({ classId, readOnly }: { classId: string; readOnly: bool
   const impersonating = Boolean(useQuery({ ...meQuery, enabled: false }).data?.impersonator_id)
   // A live lab: one of the class's planned or open sessions.
   const sessions = useQuery({ ...currentSessionsQuery(classId), enabled: !readOnly && kind === 'live' })
-  const choices = (sessions.data ?? []).filter((s) => s.status !== 'closed')
+  const choices = (sessions.data ?? []).filter((s) => s.status === 'planned' || s.status === 'open')
   const create = useMutation({
     mutationFn: () => createLab(qc, classId, { title, kind, session_id: kind === 'live' ? session : null }),
     onSuccess: (l) => void navigate({ to: '/workspace/$orgId/classes/$classId/labs/$labId', params: { orgId, classId, labId: l.id } }),
@@ -129,6 +129,7 @@ export function LabsTab({ classId, readOnly }: { classId: string; readOnly: bool
                 <span data-testid={`${id}-meta`} className="text-xs tabular-nums text-fg-muted">
                   {t('labs.exercisesCount', { count: l.exercises })}
                   {when ? ` · ${when}` : ''}
+                  {l.session_status === 'cancelled' ? ` · ${t('labs.sessionCancelled')}` : ''}
                 </span>
               </li>
             )

@@ -348,3 +348,12 @@ test('an org switch reads the bell again in the new org', async () => {
   await waitFor(() => expect(screen.getByTestId('prof-shell-topbar-bell')).toHaveAccessibleName('Notifications, 4 non lues'))
   expect(api.calls('GET /app/notifications/unread-count').length).toBeGreaterThanOrEqual(2)
 })
+
+// H-T03: the cancelled session's sentence carries its start, formatted.
+test('a cancelled session: the sentence names the class and the start', async () => {
+  setup(STUDENT, { unread: 1, pages: [[n('n1', 'attendance.session_cancelled', { payload: { class: 'k1', class_title: 'L3 Info', session: 's1', starts_at: '2026-11-27T09:00:00Z' } })]] })
+  renderApp('/home')
+  fireEvent.click(await screen.findByTestId(BELL))
+  const text = await screen.findByTestId(`${BELL}-item-n1-text`)
+  expect(text.textContent).toMatch(/^La séance du ⁨.*27.*⁩ en ⁨L3 Info⁩ est annulée$/)
+})

@@ -338,3 +338,50 @@ test('a check-in keeps the absence count', async () => {
   await screen.findByTestId('checkin-confirmation')
   expect(screen.getByTestId('student-absence-count')).toHaveTextContent('1 / 3')
 })
+
+// H-T03: a cancel while the page is open is said, with no reason; the confirmation follows.
+test('a session cancelled while open: the card goes, the page and the confirmation say it is cancelled', async () => {
+  let sessions: unknown[] = [OPEN]
+  classBackend(() => sessions, { 'POST /app/attendance/check-in': () => json(200, { check_in: DONE }) })
+  const r = renderApp('/home/classes/k1')
+  const card = `student-attendance-session-${SID}`
+  await screen.findByTestId(`${card}-check-in`)
+  fireEvent.click(screen.getByTestId(`${card}-check-in`))
+  fireEvent.change(screen.getByTestId(`${card}-panel-code`), { target: { value: 'K7P2QX' } })
+  fireEvent.click(screen.getByTestId(`${card}-panel-submit`))
+  expect(await screen.findByTestId('checkin-confirmation')).toHaveAttribute('data-status', 'present')
+  await waitFor(() => expect(r.sockets.sockets).toHaveLength(1))
+  act(() => r.sockets.last.accept(['user:s1', 'class:k1']))
+
+  sessions = []
+  act(() => r.sockets.last.receive({ type: 'attendance.session', topic: 'class:k1', seq: 1, data: { session: SID, status: 'cancelled' } }))
+  expect(await screen.findByTestId(`student-attendance-cancelled-${SID}`)).toHaveTextContent('TD1 · Séance annulée')
+  await waitFor(() => expect(screen.queryByTestId(card)).not.toBeInTheDocument())
+  expect(screen.queryByTestId('student-attendance-none')).not.toBeInTheDocument()
+  expect(screen.getByTestId('checkin-confirmation')).toHaveAttribute('data-status', 'cancelled')
+  expect(screen.getByTestId('checkin-confirmation-title')).toHaveTextContent('Séance annulée')
+  expect(screen.queryByTestId('checkin-confirmation-time')).not.toBeInTheDocument()
+  expectEveryElementHasTestId(r.container)
+  expectNoDuplicateTestIds(r.container)
+})
+
+test("a cancel of a session this student never had listed (another group's) says nothing", async () => {
+  classBackend(() => [])
+  const r = renderApp('/home/classes/k1')
+  expect(await screen.findByTestId('student-attendance-none')).toBeInTheDocument()
+  await waitFor(() => expect(r.sockets.sockets).toHaveLength(1))
+  act(() => r.sockets.last.accept(['user:s1', 'class:k1']))
+  act(() => r.sockets.last.receive({ type: 'attendance.session', topic: 'class:k1', seq: 1, data: { session: SID, status: 'cancelled' } }))
+  expect(screen.queryByTestId(`student-attendance-cancelled-${SID}`)).not.toBeInTheDocument()
+  expect(screen.getByTestId('student-attendance-none')).toBeInTheDocument()
+})
+
+test('checking in to a cancelled session says so', async () => {
+  classBackend(() => [OPEN], { 'POST /app/attendance/check-in': () => apiError(409, 'session_cancelled') })
+  renderApp('/home/classes/k1')
+  const card = `student-attendance-session-${SID}`
+  fireEvent.click(await screen.findByTestId(`${card}-check-in`))
+  fireEvent.change(screen.getByTestId(`${card}-panel-code`), { target: { value: 'K7P2QX' } })
+  fireEvent.click(screen.getByTestId(`${card}-panel-submit`))
+  expect(await screen.findByText('Cette séance a été annulée.')).toBeInTheDocument()
+})
