@@ -354,12 +354,12 @@ func TestBankCountsLarge(t *testing.T) {
 			SELECT gen_random_uuid(), $1, $2, 'Quiz ' || g, 'scheduled', now() + g * interval '1 hour', now() + g * interval '1 hour' + interval '1 day' FROM generate_series(1, 300) g`, org, class)
 		f.exec(t, `INSERT INTO assessment_items (assessment_id, org_id, class_id, question_id, points, position)
 			SELECT a.id, $1, $2, q.id, 1, row_number() OVER (PARTITION BY a.id ORDER BY q.id)
-			FROM assessments a JOIN questions q ON q.course_id = $3 AND abs(hashtext(a.id::text || q.id::text)) % 100 < 2 AND q.retired_at IS NULL AND abs(hashtext(q.id::text)) % 4 <> 0
+			FROM assessments a JOIN questions q ON q.course_id = $3 AND (hashtext(a.id::text || q.id::text) & 2147483647) % 100 < 2 AND q.retired_at IS NULL AND (hashtext(q.id::text) & 2147483647) % 4 <> 0
 			WHERE a.class_id = $2`, org, class, course)
 		f.exec(t, `INSERT INTO assessment_pools (id, assessment_id, org_id, class_id, title, pick_count, points, position)
-			SELECT gen_random_uuid(), id, $1, $2, '', 1, 1, 99 FROM assessments WHERE class_id = $2 AND abs(hashtext(id::text)) % 3 = 0`, org, class)
+			SELECT gen_random_uuid(), id, $1, $2, '', 1, 1, 99 FROM assessments WHERE class_id = $2 AND (hashtext(id::text) & 2147483647) % 3 = 0`, org, class)
 		f.exec(t, `INSERT INTO assessment_pool_questions (pool_id, org_id, question_id)
-			SELECT p.id, $1, q.id FROM assessment_pools p JOIN questions q ON q.course_id = $2 AND abs(hashtext(p.id::text || q.id::text)) % 100 < 1 AND abs(hashtext(q.id::text)) % 4 <> 0
+			SELECT p.id, $1, q.id FROM assessment_pools p JOIN questions q ON q.course_id = $2 AND (hashtext(p.id::text || q.id::text) & 2147483647) % 100 < 1 AND (hashtext(q.id::text) & 2147483647) % 4 <> 0
 			WHERE p.class_id = $3 ON CONFLICT DO NOTHING`, org, course, class)
 	}
 	seed(course, class, 2000, 150)

@@ -159,18 +159,18 @@ func (f fixture) volume(t *testing.T, org, class, owner uuid.UUID, tag string, n
 	f.exec(t, `INSERT INTO assignments (assessment_id, org_id, class_id, state) SELECT id, org_id, class_id, 'open' FROM assessments WHERE class_id = $2 AND org_id = $1 AND title LIKE 'Devoir %'`, org, class)
 	f.exec(t, `INSERT INTO assignment_submissions (id, org_id, class_id, assessment_id, member_id, rev)
 		SELECT gen_random_uuid(), a.org_id, a.class_id, a.id, m.id, 1 FROM assessments a JOIN class_members m ON m.class_id = a.class_id
-		WHERE a.class_id = $2 AND a.org_id = $1 AND a.title LIKE 'Devoir %' AND abs(hashtext(a.id::text || m.id::text)) % 2 = 0`, org, class)
+		WHERE a.class_id = $2 AND a.org_id = $1 AND a.title LIKE 'Devoir %' AND (hashtext(a.id::text || m.id::text) & 2147483647) % 2 = 0`, org, class)
 	f.exec(t, `INSERT INTO assignment_extensions (assessment_id, member_id, org_id, class_id, until, granted_by)
 		SELECT a.id, m.id, a.org_id, a.class_id, now() + interval '1 day', $3 FROM assessments a JOIN class_members m ON m.class_id = a.class_id
-		WHERE a.class_id = $2 AND a.org_id = $1 AND a.title LIKE 'Devoir %' AND abs(hashtext(m.id::text || a.id::text)) % 10 = 0`, org, class, owner)
+		WHERE a.class_id = $2 AND a.org_id = $1 AND a.title LIKE 'Devoir %' AND (hashtext(m.id::text || a.id::text) & 2147483647) % 10 = 0`, org, class, owner)
 	f.exec(t, `INSERT INTO grades (assessment_id, member_id, org_id, class_id, value, updated_by) SELECT assessment_id, member_id, org_id, class_id, 12, $3 FROM assignment_submissions WHERE class_id = $2 AND org_id = $1`, org, class, owner)
 	f.exec(t, `INSERT INTO grade_overrides (assessment_id, member_id, org_id, class_id, value, reason, updated_by)
-		SELECT assessment_id, member_id, org_id, class_id, 10, 'r', $3 FROM assignment_submissions WHERE class_id = $2 AND org_id = $1 AND abs(hashtext(id::text)) % 10 = 0`, org, class, owner)
+		SELECT assessment_id, member_id, org_id, class_id, 10, 'r', $3 FROM assignment_submissions WHERE class_id = $2 AND org_id = $1 AND (hashtext(id::text) & 2147483647) % 10 = 0`, org, class, owner)
 	f.exec(t, `INSERT INTO assignment_feedback (assessment_id, member_id, org_id, class_id, comment, updated_by, points_before, late_penalty)
 		SELECT assessment_id, member_id, org_id, class_id, 'ok', $3, 13, 1 FROM assignment_submissions WHERE class_id = $2 AND org_id = $1`, org, class, owner)
 	f.exec(t, `INSERT INTO student_reminders (id, org_id, class_id, member_id, sent_by, sent_at, assessment_id)
 		SELECT gen_random_uuid(), a.org_id, a.class_id, m.id, $3, now() - interval '2 days', a.id FROM assessments a JOIN class_members m ON m.class_id = a.class_id
-		WHERE a.class_id = $2 AND a.org_id = $1 AND a.title LIKE 'Devoir %' AND abs(hashtext(m.id::text)) % 2 = 1`, org, class, owner)
+		WHERE a.class_id = $2 AND a.org_id = $1 AND a.title LIKE 'Devoir %' AND (hashtext(m.id::text) & 2147483647) % 2 = 1`, org, class, owner)
 }
 
 func (f fixture) plansClass(t *testing.T, org, owner uuid.UUID, i int) uuid.UUID {

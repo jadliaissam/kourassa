@@ -1070,7 +1070,7 @@ func TestOverviewLargeClass(t *testing.T) {
 		   SELECT gen_random_uuid(), $1, $2, 'closed', now() - make_interval(hours => 200 + g), now() - make_interval(hours => 198 + g), 10, decode(repeat('ab', 32), 'hex'), $3, now() - make_interval(hours => 198 + g)
 		   FROM generate_series(1, 30) g`,
 		`INSERT INTO attendance_records (session_id, member_id, class_id, org_id, status, source)
-		   SELECT s.id, m.id, m.class_id, m.org_id, (ARRAY['present','present','present','late','absent','excused'])[1 + (abs(hashtext(s.id::text || m.id::text)) % 6)], 'manual'
+		   SELECT s.id, m.id, m.class_id, m.org_id, (ARRAY['present','present','present','late','absent','excused'])[1 + ((hashtext(s.id::text || m.id::text) & 2147483647) % 6)], 'manual'
 		   FROM attendance_sessions s JOIN class_members m ON m.class_id = s.class_id WHERE s.class_id = $2 AND s.status = 'closed' AND $1::uuid IS NOT NULL AND m.status = 'active'
 		   ON CONFLICT DO NOTHING`,
 		// 12 assignments with a submission from each member, a quiz attempt each, 200 messages.
