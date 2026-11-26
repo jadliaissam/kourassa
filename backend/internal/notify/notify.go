@@ -137,6 +137,11 @@ const (
 	// (M13-T02a). {phd, phd_title, stage, stage_title, event}. Bell only: no
 	// email category.
 	PhdStage = "phd.stage"
+	// PhdReport: a PhD student submitted or revised a yearly progress
+	// report, or the supervisor reviewed it (M13-T03a). {phd, phd_title,
+	// report, year_label, event} with event submitted | updated | reviewed.
+	// Bell only: no email category.
+	PhdReport = "phd.report"
 )
 
 const (

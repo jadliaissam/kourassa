@@ -140,6 +140,19 @@ func (s *Service) postComment(
 	phdID, orgID, supervisorID, studentID uuid.UUID, phdTitle, supervisorStatus, membershipStatus string,
 	body, targetKind string, targetID *uuid.UUID,
 ) (Comment, error) {
+	// A report comment must name a yearly report of this PhD record (M13-T03a).
+	if targetKind == "report" {
+		if targetID == nil {
+			return Comment{}, httpx.BadRequest("invalid_target_id", "target_id must name a yearly report of this PhD record")
+		}
+		ok, err := q.PhdYearlyReportExists(ctx, dbq.PhdYearlyReportExistsParams{ID: *targetID, PhdID: phdID, OrgID: orgID})
+		if err != nil {
+			return Comment{}, err
+		}
+		if !ok {
+			return Comment{}, httpx.BadRequest("invalid_target_id", "target_id must name a yearly report of this PhD record")
+		}
+	}
 	c, err := q.CreatePhdComment(ctx, dbq.CreatePhdCommentParams{
 		ID:         db.NewID(),
 		OrgID:      orgID,

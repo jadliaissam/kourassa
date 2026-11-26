@@ -1116,6 +1116,28 @@ type PhdStage struct {
 	UpdatedAt     time.Time
 }
 
+type PhdYearlyReport struct {
+	ID             uuid.UUID
+	OrgID          uuid.UUID
+	PhdID          uuid.UUID
+	YearLabel      string
+	SummaryMd      string
+	State          string
+	ReviewerNoteMd string
+	ReviewedAt     *time.Time
+	ReviewedBy     *uuid.UUID
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
+type PhdYearlyReportFile struct {
+	ReportID uuid.UUID
+	FileID   uuid.UUID
+	OrgID    uuid.UUID
+	PhdID    uuid.UUID
+	Position int32
+}
+
 type ProfessorAiKey struct {
 	ID              uuid.UUID
 	OwnerID         uuid.UUID

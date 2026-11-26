@@ -345,3 +345,82 @@ RETURNING position;
 -- name: ClosePhdStageGap :exec
 UPDATE phd_stages SET position = position - 1
 WHERE phd_id = @phd_id AND org_id = @org_id AND position > @position;
+
+-- Yearly progress reports (M13-T03a; newest academic year first, capped at 20 per PhD record).
+-- name: ListPhdYearlyReports :many
+-- scope-exempt: phd_yearly_reports is filtered by org_id; reviewed_by is a global professor account (org_id NULL)
+SELECT r.id, r.org_id, r.phd_id, r.year_label, r.summary_md, r.state, r.reviewer_note_md,
+       r.reviewed_at, r.reviewed_by, coalesce(rv.display_name, '')::text AS reviewer_name,
+       r.created_at, r.updated_at
+FROM phd_yearly_reports r
+LEFT JOIN accounts rv ON rv.id = r.reviewed_by
+WHERE r.phd_id = @phd_id AND r.org_id = @org_id
+ORDER BY r.year_label DESC, r.id DESC
+LIMIT @lim;
+
+-- name: CountPhdYearlyReports :one
+SELECT count(*)::integer FROM phd_yearly_reports
+WHERE phd_id = @phd_id AND org_id = @org_id;
+
+-- name: CreatePhdYearlyReport :one
+INSERT INTO phd_yearly_reports (id, org_id, phd_id, year_label, summary_md)
+VALUES (@id, @org_id, @phd_id, @year_label, @summary_md)
+ON CONFLICT (phd_id, year_label) DO NOTHING
+RETURNING *;
+
+-- name: GetPhdYearlyReportForUpdate :one
+SELECT * FROM phd_yearly_reports
+WHERE id = @id AND phd_id = @phd_id AND org_id = @org_id
+FOR NO KEY UPDATE;
+
+-- name: GetPhdYearlyReportState :one
+SELECT state FROM phd_yearly_reports
+WHERE id = @id AND phd_id = @phd_id AND org_id = @org_id;
+
+-- name: PhdYearlyReportExists :one
+SELECT EXISTS (
+  SELECT 1 FROM phd_yearly_reports
+  WHERE id = @id AND phd_id = @phd_id AND org_id = @org_id
+)::boolean;
+
+-- name: UpdatePhdYearlyReportSummary :one
+UPDATE phd_yearly_reports
+SET summary_md = @summary_md, updated_at = now()
+WHERE id = @id AND phd_id = @phd_id AND org_id = @org_id AND state = 'submitted'
+RETURNING *;
+
+-- name: TouchPhdYearlyReport :exec
+UPDATE phd_yearly_reports SET updated_at = now()
+WHERE id = @id AND phd_id = @phd_id AND org_id = @org_id;
+
+-- name: ReviewPhdYearlyReport :one
+UPDATE phd_yearly_reports
+SET state = 'reviewed',
+    reviewer_note_md = @reviewer_note_md,
+    reviewed_at = @reviewed_at,
+    reviewed_by = @reviewed_by,
+    updated_at = now()
+WHERE id = @id AND phd_id = @phd_id AND org_id = @org_id
+RETURNING *;
+
+-- name: AddPhdYearlyReportFile :exec
+INSERT INTO phd_yearly_report_files (report_id, file_id, org_id, phd_id, position)
+VALUES (@report_id, @file_id, @org_id, @phd_id, @position);
+
+-- name: DeletePhdYearlyReportFiles :exec
+DELETE FROM phd_yearly_report_files
+WHERE report_id = @report_id AND phd_id = @phd_id AND org_id = @org_id;
+
+-- name: ListPhdYearlyReportFilesBatch :many
+SELECT rf.report_id, f.id, f.name, f.mime, f.size
+FROM phd_yearly_report_files rf
+JOIN files f ON f.id = rf.file_id AND f.org_id = rf.org_id
+WHERE rf.org_id = @org_id AND rf.report_id = ANY(@report_ids::uuid[])
+ORDER BY rf.report_id, rf.position ASC, f.id ASC;
+
+-- name: GetPhdYearlyReportFile :one
+SELECT f.*
+FROM phd_yearly_report_files rf
+JOIN files f ON f.id = rf.file_id AND f.org_id = rf.org_id
+WHERE rf.phd_id = @phd_id AND rf.org_id = @org_id AND rf.file_id = @file_id
+LIMIT 1;

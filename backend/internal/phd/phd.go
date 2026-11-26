@@ -24,6 +24,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 )
 
@@ -51,13 +52,21 @@ var States = []string{"active", "defended", "suspended", "archived"}
 
 // Service serves the PhD routes on the request pool.
 type Service struct {
-	pool *pgxpool.Pool
-	now  func() time.Time
+	pool  *pgxpool.Pool
+	now   func() time.Time
+	files *files.Service
 }
 
 // New returns a Service on pool, the request pool.
 func New(pool *pgxpool.Pool) *Service {
 	return &Service{pool: pool, now: time.Now}
+}
+
+// WithFiles configures the files service used by yearly report attachments
+// and their downloads (M13-T03a).
+func (s *Service) WithFiles(fs *files.Service) *Service {
+	s.files = fs
+	return s
 }
 
 // WithClock overrides the service clock (tests).
@@ -84,12 +93,19 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("PATCH /app/phd/{id}/stages/{stageId}", authz.Professor, s.run(authz.Update, s.patchStage))
 	reg.Handle("PUT /app/phd/{id}/stages/reorder", authz.Professor, s.run(authz.Update, s.reorderStages))
 	reg.Handle("DELETE /app/phd/{id}/stages/{stageId}", authz.Professor, s.run(authz.Delete, s.deleteStage))
+	reg.Handle("GET /app/phd/{id}/reports", authz.Professor, s.run(authz.Read, s.listReports))
+	reg.Handle("PUT /app/phd/{id}/reports/{reportId}/review", authz.Professor, s.run(authz.Update, s.reviewReport))
+	reg.Handle("GET /app/phd/{id}/reports/files/{fileId}/download", authz.Professor, s.run(authz.Read, s.downloadReportFile))
 
 	reg.Handle("GET /app/me/phd", authz.Student, s.run(authz.Read, s.listMine))
 	reg.Handle("GET /app/me/phd/{id}", authz.Student, s.run(authz.Read, s.getMine))
 	reg.Handle("GET /app/me/phd/{id}/comments", authz.Student, s.run(authz.Read, s.listMyComments))
 	reg.Handle("POST /app/me/phd/{id}/comments", authz.Student, s.run(authz.Create, s.createMyComment))
 	reg.Handle("GET /app/me/phd/{id}/stages", authz.Student, s.run(authz.Read, s.listMyStages))
+	reg.Handle("GET /app/me/phd/{id}/reports", authz.Student, s.run(authz.Read, s.listMyReports))
+	reg.Handle("POST /app/me/phd/{id}/reports", authz.Student, s.submitMyReport)
+	reg.Handle("PATCH /app/me/phd/{id}/reports/{reportId}", authz.Student, s.patchMyReport)
+	reg.Handle("GET /app/me/phd/{id}/reports/files/{fileId}/download", authz.Student, s.run(authz.Read, s.downloadMyReportFile))
 }
 
 // StudentSummary is the PhD candidate on a PhD record. Email, InstitutionalID,
