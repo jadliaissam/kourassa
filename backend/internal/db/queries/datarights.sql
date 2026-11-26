@@ -269,7 +269,8 @@ LIMIT @lim;
 SELECT coalesce(c.title, '')::text AS class_title, n.kind,
        coalesce(n.payload->>'quiz_title', n.payload->>'lab_title', n.payload->>'section_title',
                 n.payload->>'assignment_title', n.payload->>'announcement_title',
-                n.payload->>'milestone_title', n.payload->>'meeting_title', n.payload->>'project_title', '')::text AS item,
+                n.payload->>'milestone_title', n.payload->>'meeting_title', n.payload->>'project_title',
+                n.payload->>'stage_title', n.payload->>'deliverable_title', n.payload->>'year_label', n.payload->>'phd_title', '')::text AS item,
        n.created_at, n.read_at
 FROM notifications n
 LEFT JOIN classes c ON c.id = n.class_id AND c.org_id = n.org_id
@@ -422,4 +423,78 @@ JOIN projects p ON p.id = ps.project_id AND p.org_id = ps.org_id
 JOIN project_reports r ON r.project_id = p.id AND r.org_id = p.org_id
 WHERE ps.org_id = @org_id AND ps.account_id = @account_id
 ORDER BY p.title, p.id, r.rev
+LIMIT @lim;
+
+-- M13 (M13-T06a). The student's PhD records, their thesis stages, yearly
+-- progress reports (with file names and the supervisor's review),
+-- publications and conferences, and the comments she wrote. Never an id,
+-- another person's comment, a co-supervisor's email, nor another student's
+-- record. Every list reads through phd_records_student_idx.
+
+-- name: ExportPhdRecords :many
+SELECT r.title, sup.display_name AS supervisor_name,
+       coalesce((SELECT string_agg(ca.display_name, '; ' ORDER BY cs.added_at, cs.professor_id)
+                 FROM phd_cosupervisors cs
+                 -- Not an org filter: a professor's account is global (org_id NULL).
+                 JOIN accounts ca ON ca.id = cs.professor_id AND ca.org_id IS NULL
+                 WHERE cs.phd_id = r.id AND cs.org_id = r.org_id), '')::text AS cosupervisors,
+       r.laboratory, r.specialty, r.enrollment_year, r.state, r.started_on, r.defended_on,
+       r.abstract_md, r.created_at
+FROM phd_records r
+-- Not an org filter: a professor's account is global (org_id NULL).
+JOIN accounts sup ON sup.id = r.supervisor_id AND sup.org_id IS NULL
+WHERE r.org_id = @org_id AND r.student_id = @account_id
+ORDER BY r.created_at, r.id
+LIMIT @lim;
+
+-- name: ExportPhdStages :many
+SELECT r.title AS phd_title, s.position, s.title, s.description_md, s.status,
+       s.due_on, s.completed_at
+FROM phd_records r
+JOIN phd_stages s ON s.phd_id = r.id AND s.org_id = r.org_id
+WHERE r.org_id = @org_id AND r.student_id = @account_id
+ORDER BY r.created_at, r.id, s.position, s.id
+LIMIT @lim;
+
+-- name: ExportPhdYearlyReports :many
+SELECT r.title AS phd_title, y.year_label, y.summary_md,
+       coalesce((SELECT string_agg(f.name, '; ' ORDER BY yf.position, f.id)
+                 FROM phd_yearly_report_files yf
+                 JOIN files f ON f.id = yf.file_id AND f.org_id = yf.org_id
+                 WHERE yf.report_id = y.id AND yf.org_id = y.org_id), '')::text AS files,
+       y.state, y.reviewer_note_md, y.reviewed_at, y.created_at, y.updated_at
+FROM phd_records r
+JOIN phd_yearly_reports y ON y.phd_id = r.id AND y.org_id = r.org_id
+WHERE r.org_id = @org_id AND r.student_id = @account_id
+ORDER BY r.created_at, r.id, y.year_label
+LIMIT @lim;
+
+-- name: ExportPhdDeliverables :many
+SELECT r.title AS phd_title, d.kind, d.title, d.venue, d.year, d.status,
+       d.doi_or_url, d.authors_text, d.notes_md, d.created_by_role,
+       d.created_at, d.updated_at
+FROM phd_records r
+JOIN phd_deliverables d ON d.phd_id = r.id AND d.org_id = r.org_id
+WHERE r.org_id = @org_id AND r.student_id = @account_id
+ORDER BY r.created_at, r.id, d.created_at, d.id
+LIMIT @lim;
+
+-- Her own comments only (author_id): a supervisor's or co-supervisor's
+-- comment is theirs (as chat messages). The target is named by its title
+-- (stage, deliverable) or academic year (report), never by id.
+-- name: ExportPhdComments :many
+SELECT r.title AS phd_title, c.target_kind,
+       coalesce(CASE c.target_kind
+                  WHEN 'stage' THEN (SELECT s.title FROM phd_stages s
+                                     WHERE s.id = c.target_id AND s.org_id = c.org_id AND s.phd_id = c.phd_id)
+                  WHEN 'report' THEN (SELECT y.year_label FROM phd_yearly_reports y
+                                      WHERE y.id = c.target_id AND y.org_id = c.org_id AND y.phd_id = c.phd_id)
+                  WHEN 'publication' THEN (SELECT d.title FROM phd_deliverables d
+                                           WHERE d.id = c.target_id AND d.org_id = c.org_id AND d.phd_id = c.phd_id)
+                END, '')::text AS target,
+       c.body_md, c.created_at
+FROM phd_records r
+JOIN phd_comments c ON c.phd_id = r.id AND c.org_id = r.org_id
+WHERE r.org_id = @org_id AND r.student_id = @account_id AND c.author_id = @account_id
+ORDER BY c.created_at, c.id
 LIMIT @lim;

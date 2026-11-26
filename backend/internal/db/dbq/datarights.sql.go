@@ -1370,7 +1370,8 @@ const exportNotifications = `-- name: ExportNotifications :many
 SELECT coalesce(c.title, '')::text AS class_title, n.kind,
        coalesce(n.payload->>'quiz_title', n.payload->>'lab_title', n.payload->>'section_title',
                 n.payload->>'assignment_title', n.payload->>'announcement_title',
-                n.payload->>'milestone_title', n.payload->>'meeting_title', n.payload->>'project_title', '')::text AS item,
+                n.payload->>'milestone_title', n.payload->>'meeting_title', n.payload->>'project_title',
+                n.payload->>'stage_title', n.payload->>'deliverable_title', n.payload->>'year_label', n.payload->>'phd_title', '')::text AS item,
        n.created_at, n.read_at
 FROM notifications n
 LEFT JOIN classes c ON c.id = n.class_id AND c.org_id = n.org_id
@@ -1413,6 +1414,323 @@ func (q *Queries) ExportNotifications(ctx context.Context, arg ExportNotificatio
 			&i.Item,
 			&i.CreatedAt,
 			&i.ReadAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const exportPhdComments = `-- name: ExportPhdComments :many
+SELECT r.title AS phd_title, c.target_kind,
+       coalesce(CASE c.target_kind
+                  WHEN 'stage' THEN (SELECT s.title FROM phd_stages s
+                                     WHERE s.id = c.target_id AND s.org_id = c.org_id AND s.phd_id = c.phd_id)
+                  WHEN 'report' THEN (SELECT y.year_label FROM phd_yearly_reports y
+                                      WHERE y.id = c.target_id AND y.org_id = c.org_id AND y.phd_id = c.phd_id)
+                  WHEN 'publication' THEN (SELECT d.title FROM phd_deliverables d
+                                           WHERE d.id = c.target_id AND d.org_id = c.org_id AND d.phd_id = c.phd_id)
+                END, '')::text AS target,
+       c.body_md, c.created_at
+FROM phd_records r
+JOIN phd_comments c ON c.phd_id = r.id AND c.org_id = r.org_id
+WHERE r.org_id = $1 AND r.student_id = $2 AND c.author_id = $2
+ORDER BY c.created_at, c.id
+LIMIT $3
+`
+
+type ExportPhdCommentsParams struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	Lim       int32
+}
+
+type ExportPhdCommentsRow struct {
+	PhdTitle   string
+	TargetKind string
+	Target     string
+	BodyMd     string
+	CreatedAt  time.Time
+}
+
+// Her own comments only (author_id): a supervisor's or co-supervisor's
+// comment is theirs (as chat messages). The target is named by its title
+// (stage, deliverable) or academic year (report), never by id.
+func (q *Queries) ExportPhdComments(ctx context.Context, arg ExportPhdCommentsParams) ([]ExportPhdCommentsRow, error) {
+	rows, err := q.db.Query(ctx, exportPhdComments, arg.OrgID, arg.AccountID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExportPhdCommentsRow
+	for rows.Next() {
+		var i ExportPhdCommentsRow
+		if err := rows.Scan(
+			&i.PhdTitle,
+			&i.TargetKind,
+			&i.Target,
+			&i.BodyMd,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const exportPhdDeliverables = `-- name: ExportPhdDeliverables :many
+SELECT r.title AS phd_title, d.kind, d.title, d.venue, d.year, d.status,
+       d.doi_or_url, d.authors_text, d.notes_md, d.created_by_role,
+       d.created_at, d.updated_at
+FROM phd_records r
+JOIN phd_deliverables d ON d.phd_id = r.id AND d.org_id = r.org_id
+WHERE r.org_id = $1 AND r.student_id = $2
+ORDER BY r.created_at, r.id, d.created_at, d.id
+LIMIT $3
+`
+
+type ExportPhdDeliverablesParams struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	Lim       int32
+}
+
+type ExportPhdDeliverablesRow struct {
+	PhdTitle      string
+	Kind          string
+	Title         string
+	Venue         string
+	Year          *int16
+	Status        string
+	DoiOrUrl      string
+	AuthorsText   string
+	NotesMd       string
+	CreatedByRole string
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+func (q *Queries) ExportPhdDeliverables(ctx context.Context, arg ExportPhdDeliverablesParams) ([]ExportPhdDeliverablesRow, error) {
+	rows, err := q.db.Query(ctx, exportPhdDeliverables, arg.OrgID, arg.AccountID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExportPhdDeliverablesRow
+	for rows.Next() {
+		var i ExportPhdDeliverablesRow
+		if err := rows.Scan(
+			&i.PhdTitle,
+			&i.Kind,
+			&i.Title,
+			&i.Venue,
+			&i.Year,
+			&i.Status,
+			&i.DoiOrUrl,
+			&i.AuthorsText,
+			&i.NotesMd,
+			&i.CreatedByRole,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const exportPhdRecords = `-- name: ExportPhdRecords :many
+
+SELECT r.title, sup.display_name AS supervisor_name,
+       coalesce((SELECT string_agg(ca.display_name, '; ' ORDER BY cs.added_at, cs.professor_id)
+                 FROM phd_cosupervisors cs
+                 -- Not an org filter: a professor's account is global (org_id NULL).
+                 JOIN accounts ca ON ca.id = cs.professor_id AND ca.org_id IS NULL
+                 WHERE cs.phd_id = r.id AND cs.org_id = r.org_id), '')::text AS cosupervisors,
+       r.laboratory, r.specialty, r.enrollment_year, r.state, r.started_on, r.defended_on,
+       r.abstract_md, r.created_at
+FROM phd_records r
+JOIN accounts sup ON sup.id = r.supervisor_id AND sup.org_id IS NULL
+WHERE r.org_id = $1 AND r.student_id = $2
+ORDER BY r.created_at, r.id
+LIMIT $3
+`
+
+type ExportPhdRecordsParams struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	Lim       int32
+}
+
+type ExportPhdRecordsRow struct {
+	Title          string
+	SupervisorName string
+	Cosupervisors  string
+	Laboratory     string
+	Specialty      string
+	EnrollmentYear int16
+	State          string
+	StartedOn      *time.Time
+	DefendedOn     *time.Time
+	AbstractMd     string
+	CreatedAt      time.Time
+}
+
+// M13 (M13-T06a). The student's PhD records, their thesis stages, yearly
+// progress reports (with file names and the supervisor's review),
+// publications and conferences, and the comments she wrote. Never an id,
+// another person's comment, a co-supervisor's email, nor another student's
+// record. Every list reads through phd_records_student_idx.
+// Not an org filter: a professor's account is global (org_id NULL).
+func (q *Queries) ExportPhdRecords(ctx context.Context, arg ExportPhdRecordsParams) ([]ExportPhdRecordsRow, error) {
+	rows, err := q.db.Query(ctx, exportPhdRecords, arg.OrgID, arg.AccountID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExportPhdRecordsRow
+	for rows.Next() {
+		var i ExportPhdRecordsRow
+		if err := rows.Scan(
+			&i.Title,
+			&i.SupervisorName,
+			&i.Cosupervisors,
+			&i.Laboratory,
+			&i.Specialty,
+			&i.EnrollmentYear,
+			&i.State,
+			&i.StartedOn,
+			&i.DefendedOn,
+			&i.AbstractMd,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const exportPhdStages = `-- name: ExportPhdStages :many
+SELECT r.title AS phd_title, s.position, s.title, s.description_md, s.status,
+       s.due_on, s.completed_at
+FROM phd_records r
+JOIN phd_stages s ON s.phd_id = r.id AND s.org_id = r.org_id
+WHERE r.org_id = $1 AND r.student_id = $2
+ORDER BY r.created_at, r.id, s.position, s.id
+LIMIT $3
+`
+
+type ExportPhdStagesParams struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	Lim       int32
+}
+
+type ExportPhdStagesRow struct {
+	PhdTitle      string
+	Position      int32
+	Title         string
+	DescriptionMd string
+	Status        string
+	DueOn         *time.Time
+	CompletedAt   *time.Time
+}
+
+func (q *Queries) ExportPhdStages(ctx context.Context, arg ExportPhdStagesParams) ([]ExportPhdStagesRow, error) {
+	rows, err := q.db.Query(ctx, exportPhdStages, arg.OrgID, arg.AccountID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExportPhdStagesRow
+	for rows.Next() {
+		var i ExportPhdStagesRow
+		if err := rows.Scan(
+			&i.PhdTitle,
+			&i.Position,
+			&i.Title,
+			&i.DescriptionMd,
+			&i.Status,
+			&i.DueOn,
+			&i.CompletedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const exportPhdYearlyReports = `-- name: ExportPhdYearlyReports :many
+SELECT r.title AS phd_title, y.year_label, y.summary_md,
+       coalesce((SELECT string_agg(f.name, '; ' ORDER BY yf.position, f.id)
+                 FROM phd_yearly_report_files yf
+                 JOIN files f ON f.id = yf.file_id AND f.org_id = yf.org_id
+                 WHERE yf.report_id = y.id AND yf.org_id = y.org_id), '')::text AS files,
+       y.state, y.reviewer_note_md, y.reviewed_at, y.created_at, y.updated_at
+FROM phd_records r
+JOIN phd_yearly_reports y ON y.phd_id = r.id AND y.org_id = r.org_id
+WHERE r.org_id = $1 AND r.student_id = $2
+ORDER BY r.created_at, r.id, y.year_label
+LIMIT $3
+`
+
+type ExportPhdYearlyReportsParams struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	Lim       int32
+}
+
+type ExportPhdYearlyReportsRow struct {
+	PhdTitle       string
+	YearLabel      string
+	SummaryMd      string
+	Files          string
+	State          string
+	ReviewerNoteMd string
+	ReviewedAt     *time.Time
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
+func (q *Queries) ExportPhdYearlyReports(ctx context.Context, arg ExportPhdYearlyReportsParams) ([]ExportPhdYearlyReportsRow, error) {
+	rows, err := q.db.Query(ctx, exportPhdYearlyReports, arg.OrgID, arg.AccountID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExportPhdYearlyReportsRow
+	for rows.Next() {
+		var i ExportPhdYearlyReportsRow
+		if err := rows.Scan(
+			&i.PhdTitle,
+			&i.YearLabel,
+			&i.SummaryMd,
+			&i.Files,
+			&i.State,
+			&i.ReviewerNoteMd,
+			&i.ReviewedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}

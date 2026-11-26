@@ -100,6 +100,13 @@ type Export struct {
 	Projects        []Project        `json:"projects"`
 	ProjectMeetings []ProjectMeeting `json:"project_meetings"`
 	ProjectReports  []ProjectReport  `json:"project_reports"`
+	// PhD supervision (M13-T06a): her records, their stages, yearly reports,
+	// publications and conferences, and the comments she wrote.
+	PhdRecords       []PhdRecord       `json:"phd_records"`
+	PhdStages        []PhdStage        `json:"phd_stages"`
+	PhdYearlyReports []PhdYearlyReport `json:"phd_yearly_reports"`
+	PhdDeliverables  []PhdDeliverable  `json:"phd_deliverables"`
+	PhdComments      []PhdComment      `json:"phd_comments"`
 	// Truncated names the lists cut at rowLimit rows.
 	Truncated []string `json:"truncated"`
 }
@@ -428,6 +435,75 @@ type ProjectReport struct {
 	CreatedAt     time.Time `json:"created_at"`
 }
 
+// PhdRecord is a PhD record the student is linked to (M13-T06a): the
+// supervisor's and co-supervisors' names, never their ids or emails.
+type PhdRecord struct {
+	Title          string     `json:"title"`
+	Supervisor     string     `json:"supervisor"`
+	Cosupervisors  string     `json:"cosupervisors"`
+	Laboratory     string     `json:"laboratory"`
+	Specialty      string     `json:"specialty"`
+	EnrollmentYear int16      `json:"enrollment_year"`
+	State          string     `json:"state"`
+	StartedOn      *time.Time `json:"started_on"`
+	DefendedOn     *time.Time `json:"defended_on"`
+	Abstract       string     `json:"abstract"`
+	CreatedAt      time.Time  `json:"created_at"`
+}
+
+// PhdStage is a thesis stage of one of her PhD records (M13-T06a).
+type PhdStage struct {
+	Phd         string     `json:"phd"`
+	Position    int32      `json:"position"` // 1-based, as in the CSV
+	Title       string     `json:"title"`
+	Description string     `json:"description"`
+	Status      string     `json:"status"`
+	DueOn       *time.Time `json:"due_on"`
+	CompletedAt *time.Time `json:"completed_at"`
+}
+
+// PhdYearlyReport is a yearly progress report of one of her PhD records
+// (M13-T06a): its files' names (never their bytes or links) and the
+// supervisor's review note.
+type PhdYearlyReport struct {
+	Phd          string     `json:"phd"`
+	YearLabel    string     `json:"year_label"`
+	Summary      string     `json:"summary"`
+	Files        string     `json:"files"`
+	State        string     `json:"state"`
+	ReviewerNote string     `json:"reviewer_note"`
+	ReviewedAt   *time.Time `json:"reviewed_at"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+}
+
+// PhdDeliverable is a publication or conference entry of one of her PhD
+// records (M13-T06a); AddedBy is supervisor or student.
+type PhdDeliverable struct {
+	Phd       string    `json:"phd"`
+	Kind      string    `json:"kind"`
+	Title     string    `json:"title"`
+	Venue     string    `json:"venue"`
+	Year      *int16    `json:"year"`
+	Status    string    `json:"status"`
+	DoiOrURL  string    `json:"doi_or_url"`
+	Authors   string    `json:"authors"`
+	Notes     string    `json:"notes"`
+	AddedBy   string    `json:"added_by"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// PhdComment is a comment she wrote on one of her PhD records (M13-T06a):
+// the target named by title or academic year, never by id.
+type PhdComment struct {
+	Phd        string    `json:"phd"`
+	TargetKind string    `json:"target_kind"`
+	Target     string    `json:"target"`
+	Body       string    `json:"body"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
 // feedback is the student's view of stored rubric scores over the item's
 // snapshot (nil when either is missing or they no longer match).
 func feedback(snapshot, scores []byte, itemPoints float64) (*rubrics.RubricFeedback, error) {
@@ -465,7 +541,9 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 			"assignment_files": len(out.AssignmentFiles), "assignment_extensions": len(out.AssignmentExtensions), "assignment_annotations": len(out.AssignmentAnnotations),
 			"notifications": len(out.Notifications), "notification_prefs": len(out.NotificationPrefs), "absence_alerts": len(out.AbsenceAlerts),
 			"chat_messages": len(out.ChatMessages), "chat_reactions": len(out.ChatReactions), "item_progress": len(out.ItemProgress), "badges": len(out.Badges),
-			"projects": len(out.Projects), "project_meetings": len(out.ProjectMeetings), "project_reports": len(out.ProjectReports), "truncated": len(out.Truncated) > 0,
+			"projects": len(out.Projects), "project_meetings": len(out.ProjectMeetings), "project_reports": len(out.ProjectReports),
+			"phd_records": len(out.PhdRecords), "phd_stages": len(out.PhdStages), "phd_yearly_reports": len(out.PhdYearlyReports),
+			"phd_deliverables": len(out.PhdDeliverables), "phd_comments": len(out.PhdComments), "truncated": len(out.Truncated) > 0,
 		})
 	})
 	if err != nil {
@@ -840,6 +918,71 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 		out.ProjectReports = append(out.ProjectReports, ProjectReport{x.ProjectTitle, x.Rev, x.SubmittedByMe, x.NoteMd, x.Files, x.Feedback, x.CreatedAt})
 	}
 
+	// PhD supervision (M13-T06a): her records (student_id) and what hangs
+	// on them; only the comments she wrote.
+	phs, err := q.ExportPhdRecords(ctx, dbq.ExportPhdRecordsParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	if err != nil {
+		return out, err
+	}
+	if cut("phd_records", len(phs)) {
+		phs = phs[:rowLimit]
+	}
+	out.PhdRecords = make([]PhdRecord, 0, len(phs))
+	for _, x := range phs {
+		out.PhdRecords = append(out.PhdRecords, PhdRecord{x.Title, x.SupervisorName, x.Cosupervisors, x.Laboratory, x.Specialty,
+			x.EnrollmentYear, x.State, x.StartedOn, x.DefendedOn, x.AbstractMd, x.CreatedAt})
+	}
+
+	pss, err := q.ExportPhdStages(ctx, dbq.ExportPhdStagesParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	if err != nil {
+		return out, err
+	}
+	if cut("phd_stages", len(pss)) {
+		pss = pss[:rowLimit]
+	}
+	out.PhdStages = make([]PhdStage, 0, len(pss))
+	for _, x := range pss {
+		out.PhdStages = append(out.PhdStages, PhdStage{x.PhdTitle, x.Position + 1, x.Title, x.DescriptionMd, x.Status, x.DueOn, x.CompletedAt})
+	}
+
+	pys, err := q.ExportPhdYearlyReports(ctx, dbq.ExportPhdYearlyReportsParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	if err != nil {
+		return out, err
+	}
+	if cut("phd_yearly_reports", len(pys)) {
+		pys = pys[:rowLimit]
+	}
+	out.PhdYearlyReports = make([]PhdYearlyReport, 0, len(pys))
+	for _, x := range pys {
+		out.PhdYearlyReports = append(out.PhdYearlyReports, PhdYearlyReport{x.PhdTitle, x.YearLabel, x.SummaryMd, x.Files, x.State,
+			x.ReviewerNoteMd, x.ReviewedAt, x.CreatedAt, x.UpdatedAt})
+	}
+
+	pds, err := q.ExportPhdDeliverables(ctx, dbq.ExportPhdDeliverablesParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	if err != nil {
+		return out, err
+	}
+	if cut("phd_deliverables", len(pds)) {
+		pds = pds[:rowLimit]
+	}
+	out.PhdDeliverables = make([]PhdDeliverable, 0, len(pds))
+	for _, x := range pds {
+		out.PhdDeliverables = append(out.PhdDeliverables, PhdDeliverable{x.PhdTitle, x.Kind, x.Title, x.Venue, x.Year, x.Status,
+			x.DoiOrUrl, x.AuthorsText, x.NotesMd, x.CreatedByRole, x.CreatedAt, x.UpdatedAt})
+	}
+
+	pcs, err := q.ExportPhdComments(ctx, dbq.ExportPhdCommentsParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	if err != nil {
+		return out, err
+	}
+	if cut("phd_comments", len(pcs)) {
+		pcs = pcs[:rowLimit]
+	}
+	out.PhdComments = make([]PhdComment, 0, len(pcs))
+	for _, x := range pcs {
+		out.PhdComments = append(out.PhdComments, PhdComment{x.PhdTitle, x.TargetKind, x.Target, x.BodyMd, x.CreatedAt})
+	}
+
 	return out, nil
 }
 
@@ -901,7 +1044,10 @@ cours que vous avez marqués comme terminés (classe, élément, date), vos
 badges (classe, badge, date) et, par classe, votre choix de figurer au
 classement (leaderboard_optin) ; projets et stages : projets auxquels vous
 êtes rattaché, réunions (ordre du jour et compte rendu), versions de
-rapports (fichiers et retours de l’encadrant). Les points ne sont pas stockés : ils se
+rapports (fichiers et retours de l’encadrant) ; doctorat : vos dossiers de
+thèse (encadrant et co-encadrants nommés), étapes, rapports annuels
+d’avancement (noms des fichiers, pas leur contenu, et avis de l’encadrant),
+publications et conférences, et les commentaires que vous avez écrits. Les points ne sont pas stockés : ils se
 calculent à partir des présences, quiz et rendus ci-dessus. Les
 fichiers CSV en reprennent les listes (UTF-8, séparateur virgule). Les
 dates sont en UTC (ISO 8601).
@@ -912,7 +1058,7 @@ ou de code y figurent une fois les notes du quiz publiées et le quiz fermé
 pour tous. Le détail de la grille (critères, niveaux, commentaires) n’y est
 que si l’enseignant le montre (« Montrer la grille »).
 
-data.json: بياناتك في هذه المؤسسة: الحساب والملف الشخصي (بما فيه وجود اشتراكك في التقويم، دون عنوانه)، الأقسام، الحضور، المبررات؛ الاختبارات: المحاولات وإجاباتك (بما فيها الإجابات المحررة والشيفرة) والنتائج؛ النقط المنشورة؛ الأعمال التطبيقية: إجاباتك بنسخها وملاحظات الأستاذ وإعادات الفتح؛ الفروض: ما سلمته بنسخه وملفاته (الاسم والنوع والحجم والتاريخ، دون المحتوى: حمّلها من التطبيق) وتعليقات الأستاذ والتمديدات؛ إشعاراتك (القسم والنوع والعنصر وتاريخا الإرسال والقراءة؛ تُحفظ 90 يومًا)، واختياراتك للبريد الإلكتروني حسب الفئة (الفئة غير المذكورة معطلة، وهو الاختيار الافتراضي)، وتنبيهات الغياب التي بلغتها، ورسائلك في المحادثة (رسائلك أنت فقط: القسم، والقناة «class» أو الرسالة الخاصة «dm»، والتاريخ، والنص، واسم الملف المرفق؛ الرسالة المحذوفة تظهر دون نصها ولا ملفها، مع تاريخ الحذف ومن حذفها: «author» أنت أو «professor» الأستاذ)، والرموز التعبيرية التي تفاعلت بها مع الرسائل (القسم والقناة والرمز والتاريخ؛ دون الرسالة)، وعناصر الدروس التي أشرت إلى إتمامها (القسم والعنصر والتاريخ)، وشاراتك (القسم والشارة والتاريخ)، واختيارك الظهور في الترتيب لكل قسم (leaderboard_optin)؛ المشاريع والتداريب: المشاريع المرتبط بها، والاجتماعات (جدول الأعمال والمحضر)، ونسخ التقارير (الملفات وملاحظات المشرف). النقاط لا تُخزَّن: تُحسب من الحضور والاختبارات والتسليمات المذكورة أعلاه. ملفات CSV تتضمن القوائم نفسها (UTF-8). التواريخ بتوقيت UTC.
+data.json: بياناتك في هذه المؤسسة: الحساب والملف الشخصي (بما فيه وجود اشتراكك في التقويم، دون عنوانه)، الأقسام، الحضور، المبررات؛ الاختبارات: المحاولات وإجاباتك (بما فيها الإجابات المحررة والشيفرة) والنتائج؛ النقط المنشورة؛ الأعمال التطبيقية: إجاباتك بنسخها وملاحظات الأستاذ وإعادات الفتح؛ الفروض: ما سلمته بنسخه وملفاته (الاسم والنوع والحجم والتاريخ، دون المحتوى: حمّلها من التطبيق) وتعليقات الأستاذ والتمديدات؛ إشعاراتك (القسم والنوع والعنصر وتاريخا الإرسال والقراءة؛ تُحفظ 90 يومًا)، واختياراتك للبريد الإلكتروني حسب الفئة (الفئة غير المذكورة معطلة، وهو الاختيار الافتراضي)، وتنبيهات الغياب التي بلغتها، ورسائلك في المحادثة (رسائلك أنت فقط: القسم، والقناة «class» أو الرسالة الخاصة «dm»، والتاريخ، والنص، واسم الملف المرفق؛ الرسالة المحذوفة تظهر دون نصها ولا ملفها، مع تاريخ الحذف ومن حذفها: «author» أنت أو «professor» الأستاذ)، والرموز التعبيرية التي تفاعلت بها مع الرسائل (القسم والقناة والرمز والتاريخ؛ دون الرسالة)، وعناصر الدروس التي أشرت إلى إتمامها (القسم والعنصر والتاريخ)، وشاراتك (القسم والشارة والتاريخ)، واختيارك الظهور في الترتيب لكل قسم (leaderboard_optin)؛ المشاريع والتداريب: المشاريع المرتبط بها، والاجتماعات (جدول الأعمال والمحضر)، ونسخ التقارير (الملفات وملاحظات المشرف)؛ الدكتوراه: ملفات أطروحتك (مع اسم المشرف والمشرفين المشاركين)، والمراحل، والتقارير السنوية للتقدم (أسماء الملفات دون محتواها، ورأي المشرف)، والمنشورات والمؤتمرات، والتعليقات التي كتبتها. النقاط لا تُخزَّن: تُحسب من الحضور والاختبارات والتسليمات المذكورة أعلاه. ملفات CSV تتضمن القوائم نفسها (UTF-8). التواريخ بتوقيت UTC.
 
 لا تظهر النقطة أو النتيجة أو تعليق الأستاذ على الفرض إلا بعد نشرها. تظهر نقطة الإجابة المحررة أو الشيفرة وتعليقها بعد نشر نقط الاختبار وإغلاقه للجميع. لا يظهر تفصيل شبكة التقييم (المعايير والمستويات والتعليقات) إلا إذا أظهره الأستاذ.
 `
@@ -1170,6 +1316,46 @@ func writeZip(w http.ResponseWriter, e Export) error {
 		rows = append(rows, []string{cell(x.Project), strconv.Itoa(int(x.Revision)), strconv.FormatBool(x.SubmittedByMe), cell(x.Note), cell(x.Files), cell(x.Feedback), at(&x.CreatedAt)})
 	}
 	if err := table("project_reports.csv", []string{"project", "revision", "submitted_by_me", "note", "files", "feedback", "created_at"}, rows); err != nil {
+		return err
+	}
+	rows = make([][]string, 0, len(e.PhdRecords))
+	for _, x := range e.PhdRecords {
+		rows = append(rows, []string{cell(x.Title), cell(x.Supervisor), cell(x.Cosupervisors), cell(x.Laboratory), cell(x.Specialty),
+			strconv.Itoa(int(x.EnrollmentYear)), x.State, dateStr(x.StartedOn), dateStr(x.DefendedOn), cell(x.Abstract), at(&x.CreatedAt)})
+	}
+	if err := table("phd_records.csv", []string{"title", "supervisor", "cosupervisors", "laboratory", "specialty", "enrollment_year", "state", "started_on", "defended_on", "abstract", "created_at"}, rows); err != nil {
+		return err
+	}
+	rows = make([][]string, 0, len(e.PhdStages))
+	for _, x := range e.PhdStages {
+		rows = append(rows, []string{cell(x.Phd), strconv.Itoa(int(x.Position)), cell(x.Title), cell(x.Description), x.Status, dateStr(x.DueOn), at(x.CompletedAt)})
+	}
+	if err := table("phd_stages.csv", []string{"phd", "position", "title", "description", "status", "due_on", "completed_at"}, rows); err != nil {
+		return err
+	}
+	rows = make([][]string, 0, len(e.PhdYearlyReports))
+	for _, x := range e.PhdYearlyReports {
+		rows = append(rows, []string{cell(x.Phd), x.YearLabel, cell(x.Summary), cell(x.Files), x.State, cell(x.ReviewerNote), at(x.ReviewedAt), at(&x.CreatedAt), at(&x.UpdatedAt)})
+	}
+	if err := table("phd_yearly_reports.csv", []string{"phd", "year", "summary", "files", "state", "reviewer_note", "reviewed_at", "created_at", "updated_at"}, rows); err != nil {
+		return err
+	}
+	rows = make([][]string, 0, len(e.PhdDeliverables))
+	for _, x := range e.PhdDeliverables {
+		year := ""
+		if x.Year != nil {
+			year = strconv.Itoa(int(*x.Year))
+		}
+		rows = append(rows, []string{cell(x.Phd), x.Kind, cell(x.Title), cell(x.Venue), year, x.Status, cell(x.DoiOrURL), cell(x.Authors), cell(x.Notes), x.AddedBy, at(&x.CreatedAt), at(&x.UpdatedAt)})
+	}
+	if err := table("phd_deliverables.csv", []string{"phd", "kind", "title", "venue", "year", "status", "doi_or_url", "authors", "notes", "added_by", "created_at", "updated_at"}, rows); err != nil {
+		return err
+	}
+	rows = make([][]string, 0, len(e.PhdComments))
+	for _, x := range e.PhdComments {
+		rows = append(rows, []string{cell(x.Phd), x.TargetKind, cell(x.Target), cell(x.Body), at(&x.CreatedAt)})
+	}
+	if err := table("phd_comments.csv", []string{"phd", "target_kind", "target", "comment", "created_at"}, rows); err != nil {
 		return err
 	}
 	return z.Close()
