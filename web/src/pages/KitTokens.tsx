@@ -77,7 +77,7 @@ const COLOR_GROUPS: { id: string; title: string; names: string[] }[] = [
   {
     id: 'projection',
     title: 'Projection and scrim',
-    names: ['projection-bg', 'projection-surface', 'projection-fg', 'projection-fg-muted', 'projection-ring', 'projection-code', 'projection-success-bg', 'projection-success', 'projection-success-fg', 'projection-warning-bg', 'projection-warning', 'scrim'],
+    names: ['projection-bg', 'projection-surface', 'projection-fg', 'projection-fg-muted', 'projection-ring', 'projection-code', 'projection-success-bg', 'projection-success', 'projection-success-fg', 'projection-warning-bg', 'projection-warning', 'scrim', 'paper'],
   },
   { id: 'live', title: 'Open-session banner', names: ['live', 'live-fg', 'live-bar', 'live-dot'] },
 ]
