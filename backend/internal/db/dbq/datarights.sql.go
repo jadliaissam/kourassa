@@ -687,7 +687,8 @@ func (q *Queries) ExportAttempts(ctx context.Context, arg ExportAttemptsParams) 
 
 const exportAttendance = `-- name: ExportAttendance :many
 SELECT c.title AS class_title, s.opened_at, coalesce(g.name, '')::text AS group_name, r.status, r.checked_in_at, r.source,
-       r.correction_reason, coalesce(host(r.check_in_ip), '')::text AS check_in_ip, r.check_in_user_agent
+       r.correction_reason, coalesce(host(r.check_in_ip), '')::text AS check_in_ip, r.check_in_user_agent,
+       (s.status = 'cancelled')::boolean AS session_cancelled
 FROM attendance_records r
 JOIN class_members m ON m.id = r.member_id AND m.org_id = r.org_id
 JOIN attendance_sessions s ON s.id = r.session_id AND s.org_id = r.org_id
@@ -714,6 +715,7 @@ type ExportAttendanceRow struct {
 	CorrectionReason *string
 	CheckInIp        string
 	CheckInUserAgent *string
+	SessionCancelled bool
 }
 
 func (q *Queries) ExportAttendance(ctx context.Context, arg ExportAttendanceParams) ([]ExportAttendanceRow, error) {
@@ -735,6 +737,7 @@ func (q *Queries) ExportAttendance(ctx context.Context, arg ExportAttendancePara
 			&i.CorrectionReason,
 			&i.CheckInIp,
 			&i.CheckInUserAgent,
+			&i.SessionCancelled,
 		); err != nil {
 			return nil, err
 		}

@@ -16,7 +16,7 @@ const overviewAttendance = `-- name: OverviewAttendance :many
 WITH held AS (
   SELECT s.id, s.status, s.opened_at, row_number() OVER (ORDER BY s.opened_at, s.id)::int AS number
   FROM attendance_sessions s
-  WHERE s.class_id = $2 AND s.org_id = $1 AND s.status <> 'planned'
+  WHERE s.class_id = $2 AND s.org_id = $1 AND s.status IN ('open', 'closed')
 ), last8 AS (
   SELECT h.id, h.opened_at, h.number FROM held h WHERE h.status = 'closed' ORDER BY h.opened_at DESC, h.id DESC LIMIT 8
 )
@@ -239,7 +239,7 @@ SELECT s.id, s.status, coalesce(s.opened_at, s.planned_for)::timestamptz AS star
        s.group_id, coalesce(g.name, '')::text AS group_name, coalesce(g.kind, '')::text AS group_kind,
        coalesce(t.room, '')::text AS room,
        ((SELECT count(*) FROM attendance_sessions p
-         WHERE p.class_id = s.class_id AND p.org_id = s.org_id AND p.status <> 'planned'
+         WHERE p.class_id = s.class_id AND p.org_id = s.org_id AND p.status IN ('open', 'closed')
            AND (s.status = 'planned' OR (p.opened_at, p.id) <= (s.opened_at, s.id))) + (s.status = 'planned')::int)::int AS number
 FROM attendance_sessions s
 LEFT JOIN class_groups g ON g.id = s.group_id AND g.org_id = s.org_id

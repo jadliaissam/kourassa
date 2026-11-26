@@ -12,9 +12,10 @@ FROM class_members m
 JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id
 WHERE m.id = @member_id AND m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active';
 
--- An opened session of the class (a planned one could still be deleted).
+-- An opened session of the class (a planned one could still be deleted, a
+-- cancelled one counts nowhere, H-T01s).
 -- name: SessionOfClass :one
-SELECT id FROM attendance_sessions WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND status <> 'planned';
+SELECT id FROM attendance_sessions WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND status IN ('open', 'closed');
 
 -- One student's marks in a class, newest first (bounded; keyset by
 -- created_at, id).

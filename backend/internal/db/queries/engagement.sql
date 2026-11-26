@@ -57,6 +57,8 @@ att AS (
          count(*) FILTER (WHERE r.status = 'late') AS late
   FROM attendance_records r JOIN m ON m.id = r.member_id
   WHERE r.class_id = @class_id AND r.org_id = @org_id
+    -- A cancelled session's records count nowhere (H-T01s).
+    AND NOT EXISTS (SELECT 1 FROM attendance_sessions s WHERE s.id = r.session_id AND s.org_id = r.org_id AND s.status = 'cancelled')
   GROUP BY r.member_id
 ),
 pm AS (
@@ -160,13 +162,14 @@ SELECT badge, earned_at FROM member_badges
 WHERE member_id = @member_id AND class_id = @class_id AND org_id = @org_id
 ORDER BY earned_at, badge;
 
--- The class's attendance records with their session's time and state.
+-- The class's attendance records with their session's time and state; a
+-- cancelled session's are left out (H-T01s).
 -- name: BadgeSessions :many
 SELECT r.member_id, r.session_id, coalesce(s.opened_at, s.ends_at)::timestamptz AS at,
        (s.status = 'closed')::boolean AS closed, r.status
 FROM attendance_records r
 JOIN attendance_sessions s ON s.id = r.session_id AND s.org_id = r.org_id
-WHERE r.class_id = @class_id AND r.org_id = @org_id AND s.class_id = @class_id;
+WHERE r.class_id = @class_id AND r.org_id = @org_id AND s.class_id = @class_id AND s.status <> 'cancelled';
 
 -- Scored attempts at the class's quizzes (not drafts), each with its own total.
 -- name: BadgeAttempts :many

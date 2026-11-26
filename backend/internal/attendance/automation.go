@@ -46,6 +46,9 @@ func (s *Service) verify(w http.ResponseWriter, r *http.Request, a auth.Actor, t
 	if x.Status == "planned" {
 		return httpx.Conflict("session_not_open", "a planned session has nothing to verify")
 	}
+	if x.Status == "cancelled" {
+		return sessionCancelled()
+	}
 	changed, y, err := confirm(ctx, q, x, s.now())
 	if err != nil {
 		return err

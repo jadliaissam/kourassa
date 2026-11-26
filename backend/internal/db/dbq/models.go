@@ -409,6 +409,9 @@ type AttendanceSession struct {
 	AutoOpenedAt     *time.Time
 	ToVerifyAt       *time.Time
 	VerifiedAt       *time.Time
+	CancelledAt      *time.Time
+	CancelledBy      *uuid.UUID
+	CancelReason     *string
 }
 
 type AuditLog struct {

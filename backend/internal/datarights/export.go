@@ -158,6 +158,9 @@ type Attendance struct {
 	CorrectionReason *string    `json:"correction_reason"`
 	CheckInIP        string     `json:"check_in_ip"`
 	CheckInUserAgent *string    `json:"check_in_user_agent"`
+	// SessionCancelled: the session was cancelled (H-T01s); the record is
+	// kept but counts nowhere. Never the professor's reason.
+	SessionCancelled bool `json:"session_cancelled"`
 }
 
 // Justification is one of the student's absence justifications.
@@ -631,7 +634,7 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 	out.Attendance = make([]Attendance, 0, len(att))
 	for _, x := range att {
 		out.Attendance = append(out.Attendance, Attendance{x.ClassTitle, x.OpenedAt, x.GroupName, x.Status, x.CheckedInAt, x.Source,
-			x.CorrectionReason, x.CheckInIp, x.CheckInUserAgent})
+			x.CorrectionReason, x.CheckInIp, x.CheckInUserAgent, x.SessionCancelled})
 	}
 
 	js, err := q.ExportJustifications(ctx, dbq.ExportJustificationsParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
@@ -1164,9 +1167,9 @@ func writeZip(w http.ResponseWriter, e Export) error {
 	rows = make([][]string, 0, len(e.Attendance))
 	for _, x := range e.Attendance {
 		rows = append(rows, []string{cell(x.Class), at(x.SessionAt), cell(x.Group), x.Status, at(x.CheckedInAt), x.Source,
-			str(x.CorrectionReason), x.CheckInIP, str(x.CheckInUserAgent)})
+			str(x.CorrectionReason), x.CheckInIP, str(x.CheckInUserAgent), strconv.FormatBool(x.SessionCancelled)})
 	}
-	if err := table("attendance.csv", []string{"class", "session_at", "group", "status", "checked_in_at", "source", "correction_reason", "check_in_ip", "check_in_user_agent"}, rows); err != nil {
+	if err := table("attendance.csv", []string{"class", "session_at", "group", "status", "checked_in_at", "source", "correction_reason", "check_in_ip", "check_in_user_agent", "session_cancelled"}, rows); err != nil {
 		return err
 	}
 	rows = make([][]string, 0, len(e.Justifications))

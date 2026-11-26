@@ -103,6 +103,12 @@ const (
 	// category (Category is ""), so it never emails.
 	StudentReminder = "student.reminder"
 
+	// SessionCancelled: the class's owner cancelled one of the student's
+	// sessions (H-T01s), planned or open. {class, class_title, session,
+	// starts_at}: never the reason (the professor's only). The bell only: no
+	// email category (Category is ""), so it never emails.
+	SessionCancelled = "attendance.session_cancelled"
+
 	// ProjectMilestoneCreated: the project's supervisor added a milestone
 	// (M12-T02a). {project, project_title, milestone, milestone_title} (plus
 	// due_at when set). Bell only: no email category.

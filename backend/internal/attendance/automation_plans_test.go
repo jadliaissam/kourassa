@@ -34,7 +34,14 @@ var queryParam = regexp.MustCompile(`sqlc\.narg\((\w+)\)|sqlc\.arg\((\w+)\)|@(\w
 // parameters and the parameter names in order.
 func realAttendanceQuery(t *testing.T, name string) (string, []string) {
 	t.Helper()
-	b, err := os.ReadFile("../db/queries/attendance.sql")
+	return realQuery(t, "attendance.sql", name)
+}
+
+// realQuery returns the named query of a file of internal/db/queries, the
+// same way.
+func realQuery(t *testing.T, file, name string) (string, []string) {
+	t.Helper()
+	b, err := os.ReadFile("../db/queries/" + file)
 	if err != nil {
 		t.Fatal(err)
 	}

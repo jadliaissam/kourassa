@@ -164,6 +164,10 @@ func (s *Service) justify(w http.ResponseWriter, r *http.Request) error {
 		if reason := classes.ReadOnlyReason(dbq.Class{ArchivedAt: rec.ClassArchivedAt}, dbq.Org{ArchivedAt: rec.OrgArchivedAt}, rec.OwnerStatus); reason != "" {
 			return classes.ErrReadOnly(reason)
 		}
+		// A cancelled session's records count nowhere (H-T01s).
+		if rec.SessionStatus == "cancelled" {
+			return sessionCancelled()
+		}
 		if rec.Status != "absent" && rec.Status != "late" {
 			return httpx.Conflict("not_justifiable", "only an absent or late record can be justified")
 		}
@@ -331,6 +335,9 @@ func (s *Service) decideTx(r *http.Request, a auth.Actor, tx pgx.Tx, to string, 
 	}
 	if j.Status != "pending" {
 		return nil, nil, httpx.Conflict("justification_decided", "this justification is already decided")
+	}
+	if j.SessionStatus == "cancelled" {
+		return nil, nil, sessionCancelled()
 	}
 	rec, err := q.GetAttendanceRecord(ctx, dbq.GetAttendanceRecordParams{SessionID: j.SessionID, MemberID: j.MemberID, OrgID: c.OrgID})
 	if err != nil {

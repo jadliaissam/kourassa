@@ -134,7 +134,7 @@ UPDATE labs l SET opened_notified_at = $1::timestamptz
 WHERE l.id = $2 AND l.org_id = $3 AND l.state = 'open' AND l.opened_notified_at IS NULL
   AND ((l.kind = 'normal' AND (l.opens_at IS NULL OR l.opens_at <= $1::timestamptz))
     OR (l.kind = 'live' AND EXISTS (
-      SELECT 1 FROM attendance_sessions s WHERE s.id = l.session_id AND s.org_id = $3 AND s.status <> 'planned')))
+      SELECT 1 FROM attendance_sessions s WHERE s.id = l.session_id AND s.org_id = $3 AND s.opened_at IS NOT NULL)))
 `
 
 type ClaimLabOpeningParams struct {
@@ -1033,7 +1033,7 @@ SELECT m.account_id, (acc.status <> 'disabled')::boolean AS notify,
        -- The bell (M7-T01c): an active account that sees the lab now (a
        -- normal lab past its opening, a live lab whose session opened).
        (acc.status = 'active' AND ((l.kind = 'normal' AND (l.opens_at IS NULL OR l.opens_at <= now()))
-         OR (l.kind = 'live' AND s.status <> 'planned')))::boolean AS bell
+         OR (l.kind = 'live' AND s.opened_at IS NOT NULL)))::boolean AS bell
 FROM labs l
 JOIN class_members m ON m.id = $1 AND m.class_id = l.class_id AND m.org_id = l.org_id AND m.status = 'active'
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
@@ -1118,7 +1118,7 @@ SELECT EXISTS (
   WHERE l.org_id = $2 AND l.state <> 'draft'
     AND (l.kind = 'normal' AND (l.opens_at IS NULL OR l.opens_at <= now())
       OR l.kind = 'live' AND EXISTS (
-        SELECT 1 FROM attendance_sessions s WHERE s.id = l.session_id AND s.org_id = l.org_id AND s.status <> 'planned'
+        SELECT 1 FROM attendance_sessions s WHERE s.id = l.session_id AND s.org_id = l.org_id AND s.opened_at IS NOT NULL
           AND (s.group_id IS NULL OR EXISTS (SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = s.group_id))))
     AND (EXISTS (SELECT 1 FROM lab_files lf WHERE lf.lab_id = l.id AND lf.file_id = $3::uuid AND lf.org_id = l.org_id)
       OR EXISTS (SELECT 1 FROM lab_exercises le WHERE le.lab_id = l.id AND le.file_id = $3::uuid AND le.org_id = l.org_id
@@ -2100,7 +2100,7 @@ LEFT JOIN lab_extensions x ON x.lab_id = l.id AND x.member_id = m.id AND x.org_i
 WHERE l.id = $3 AND l.class_id = $4 AND l.org_id = $5 AND l.state <> 'draft'
   AND (l.kind = 'normal' AND (l.opens_at IS NULL OR l.opens_at <= now())
     OR l.kind = 'live' AND EXISTS (
-        SELECT 1 FROM attendance_sessions s WHERE s.id = l.session_id AND s.org_id = l.org_id AND s.status <> 'planned'
+        SELECT 1 FROM attendance_sessions s WHERE s.id = l.session_id AND s.org_id = l.org_id AND s.opened_at IS NOT NULL
           AND (s.group_id IS NULL OR EXISTS (SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = s.group_id))))
 `
 
@@ -2180,7 +2180,7 @@ LEFT JOIN lab_extensions x ON x.lab_id = l.id AND x.member_id = m.id AND x.org_i
 WHERE l.class_id = $3 AND l.org_id = $4 AND l.state <> 'draft'
   AND (l.kind = 'normal' AND (l.opens_at IS NULL OR l.opens_at <= now())
     OR l.kind = 'live' AND EXISTS (
-        SELECT 1 FROM attendance_sessions s WHERE s.id = l.session_id AND s.org_id = l.org_id AND s.status <> 'planned'
+        SELECT 1 FROM attendance_sessions s WHERE s.id = l.session_id AND s.org_id = l.org_id AND s.opened_at IS NOT NULL
           AND (s.group_id IS NULL OR EXISTS (SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = s.group_id))))
 ORDER BY coalesce(l.closes_at, 'infinity'::timestamptz), l.created_at DESC, l.id
 LIMIT 500

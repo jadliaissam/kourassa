@@ -315,7 +315,7 @@ SELECT r.member_id, r.session_id, coalesce(s.opened_at, s.ends_at)::timestamptz 
        (s.status = 'closed')::boolean AS closed, r.status
 FROM attendance_records r
 JOIN attendance_sessions s ON s.id = r.session_id AND s.org_id = r.org_id
-WHERE r.class_id = $1 AND r.org_id = $2 AND s.class_id = $1
+WHERE r.class_id = $1 AND r.org_id = $2 AND s.class_id = $1 AND s.status <> 'cancelled'
 `
 
 type BadgeSessionsParams struct {
@@ -331,7 +331,8 @@ type BadgeSessionsRow struct {
 	Status    string
 }
 
-// The class's attendance records with their session's time and state.
+// The class's attendance records with their session's time and state; a
+// cancelled session's are left out (H-T01s).
 func (q *Queries) BadgeSessions(ctx context.Context, arg BadgeSessionsParams) ([]BadgeSessionsRow, error) {
 	rows, err := q.db.Query(ctx, badgeSessions, arg.ClassID, arg.OrgID)
 	if err != nil {
@@ -511,6 +512,8 @@ att AS (
          count(*) FILTER (WHERE r.status = 'late') AS late
   FROM attendance_records r JOIN m ON m.id = r.member_id
   WHERE r.class_id = $1 AND r.org_id = $2
+    -- A cancelled session's records count nowhere (H-T01s).
+    AND NOT EXISTS (SELECT 1 FROM attendance_sessions s WHERE s.id = r.session_id AND s.org_id = r.org_id AND s.status = 'cancelled')
   GROUP BY r.member_id
 ),
 pm AS (
