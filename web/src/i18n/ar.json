@@ -5901,5 +5901,17 @@
   "phd.deliverables.error.authors": "قائمة المؤلفين محدودة بـ2000 حرف في سطر واحد.",
   "phd.deliverables.error.notes": "الملاحظات تتجاوز 10000 حرف أو تحتوي على رموز غير مسموح بها.",
   "phd.deliverables.error.notAuthor": "لا يمكن حذف هذا المدخل إلا من الطرف الذي أضافه.",
-  "phd.deliverables.error.limit": "الحد الأقصى 100 منشور ومؤتمر لكل ملف."
+  "phd.deliverables.error.limit": "الحد الأقصى 100 منشور ومؤتمر لكل ملف.",
+  "phd.timeline.title": "السجل الزمني",
+  "phd.timeline.empty": "لا توجد أحداث حتى الآن.",
+  "phd.timeline.event.record_created": "أُنشئ ملف الأطروحة",
+  "phd.timeline.event.report_submitted": "أُودع التقرير السنوي",
+  "phd.timeline.event.deliverable_added": "أُضيف منشور أو مؤتمر",
+  "phd.timeline.event.stage_completed": "اكتملت مرحلة",
+  "phd.timeline.event.report_reviewed": "قُيّم التقرير السنوي",
+  "phd.timeline.event.comment_posted": "نُشر تعليق",
+  "phd.timeline.target.record": "على الملف",
+  "phd.timeline.target.stage": "على مرحلة",
+  "phd.timeline.target.report": "على تقرير",
+  "phd.timeline.target.publication": "على منشور"
 }
