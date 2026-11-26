@@ -1,7 +1,7 @@
 // Professor PhD supervision screens (M13-T01b):
 // - /workspace/$orgId/phd: list with state filter, cursor pagination, create modal.
 // - /workspace/$orgId/phd/$phdId: overview/edit, state transitions, delete, co-supervisors, stages,
-//   yearly reports (PhdReports.tsx), comments.
+//   yearly reports (PhdReports.tsx), publications (PhdDeliverables.tsx), comments.
 // Spec: docs/specs/phd.md.
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
@@ -26,6 +26,7 @@ import { SkeletonText } from '../ui/Skeleton'
 import { Textarea } from '../ui/Textarea'
 import { useToast } from '../ui/toast-context'
 import { ProfessorShell } from '../workspace/ProfessorShell'
+import { PhdDeliverablesCard } from './PhdDeliverables'
 import { PhdReportsCard } from './PhdReports'
 import {
   addPhdCosupervisor,
@@ -1454,6 +1455,8 @@ export function PhdDetailPage() {
           <PhdStagesCard phdId={p.id} readOnly={!canEdit} />
 
           <PhdReportsCard phdId={p.id} readOnly={!canEdit} />
+
+          <PhdDeliverablesCard side="supervisor" phdId={p.id} readOnly={!canEdit} />
 
           <PhdCommentsCard phdId={p.id} canComment={canComment} />
 
