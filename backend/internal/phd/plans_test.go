@@ -25,9 +25,15 @@ var paramRe = regexp.MustCompile(`sqlc\.narg\((\w+)\)|sqlc\.arg\((\w+)\)|@(\w+)`
 
 func realQuery(t *testing.T, name string) (string, []string) {
 	t.Helper()
-	b, err := os.ReadFile("../db/queries/phd.sql")
-	if err != nil {
-		t.Fatal(err)
+	// The student export's PhD queries (M13-T06a) live in datarights.sql;
+	// sqlc keeps query names unique across files.
+	var b []byte
+	for _, p := range []string{"../db/queries/phd.sql", "../db/queries/datarights.sql"} {
+		x, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b = append(append(b, x...), '\n')
 	}
 	var body []string
 	in := false
@@ -322,6 +328,15 @@ func TestPhdQueryPlans(t *testing.T) {
 			scope: profScope,
 			args:  map[string]pa{"id": u(targetDeliverable), "phd_id": u(target.ID), "org_id": u(f.world.A.Org.ID)},
 		},
+	}
+	// Student export (M13-T06a): her records and what hangs on them, at the
+	// export's row bound.
+	for _, name := range []string{"ExportPhdRecords", "ExportPhdStages", "ExportPhdYearlyReports", "ExportPhdDeliverables", "ExportPhdComments"} {
+		cases = append(cases, struct {
+			name  string
+			scope db.Scope
+			args  map[string]pa
+		}{name: name, scope: studScope, args: map[string]pa{"org_id": u(f.world.A.Org.ID), "account_id": u(stID), "lim": {typ: "int", val: "10001"}}})
 	}
 	// Timeline (M13-T05a): first page and a later page (a cursor at the
 	// target comment, inside the data), for both roles.
