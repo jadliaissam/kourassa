@@ -114,7 +114,7 @@ func TestStudentExportM8(t *testing.T) {
 	}
 	for i, x := range wants {
 		m := e.ChatMessages[i]
-		if m.Class != title || m.Channel != x.channel || m.Body != x.body || m.File != x.file || m.DeletedBy != x.by || (m.DeletedAt != nil) != x.deleted || m.SentAt.IsZero() {
+		if m.Class != title || m.Project != "" || m.Channel != x.channel || m.Body != x.body || m.File != x.file || m.DeletedBy != x.by || (m.DeletedAt != nil) != x.deleted || m.SentAt.IsZero() {
 			t.Errorf("message %d: %+v, want %+v", i, m, x)
 		}
 		if i > 0 && !m.SentAt.After(e.ChatMessages[i-1].SentAt) {
@@ -122,17 +122,17 @@ func TestStudentExportM8(t *testing.T) {
 		}
 	}
 	lines := strings.Split(strings.TrimSpace(strings.TrimPrefix(csv, "\xef\xbb\xbf")), "\n")
-	if len(lines) != 8 || lines[0] != "class,channel,sent_at,body,file,deleted_at,deleted_by" {
+	if len(lines) != 8 || lines[0] != "class,project,channel,sent_at,body,file,deleted_at,deleted_by" {
 		t.Fatalf("chat_messages.csv: %q", csv)
 	}
 	for i, x := range []struct{ prefix, suffix string }{
-		{title + ",class,", ",Bonjour la classe,,,"},
-		{title + ",class,", ",'=1+1 formule,,,"},
-		{title + ",class,", ",,rapport-amina.pdf,,"},
-		{title + ",class,", ",author"},
-		{title + ",class,", ",professor"},
-		{title + ",dm,", ",Question privée,,,"},
-		{title + ",class,", ",professor"},
+		{title + ",,class,", ",Bonjour la classe,,,"},
+		{title + ",,class,", ",'=1+1 formule,,,"},
+		{title + ",,class,", ",,rapport-amina.pdf,,"},
+		{title + ",,class,", ",author"},
+		{title + ",,class,", ",professor"},
+		{title + ",,dm,", ",Question privée,,,"},
+		{title + ",,class,", ",professor"},
 	} {
 		if l := lines[i+1]; !strings.HasPrefix(l, x.prefix) || !strings.HasSuffix(l, x.suffix) {
 			t.Errorf("chat_messages.csv line %d: %q, want %q…%q", i+1, l, x.prefix, x.suffix)

@@ -272,7 +272,34 @@ func TestProjectPlans(t *testing.T) {
 		FROM generate_series(1, 5) g`, w.A.Org.ID, targetProj, targetReportID, w.A.Professor.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.owner.Exec(ctx, `ANALYZE projects, project_students, project_milestones, project_meetings, project_reports, project_report_files, project_report_feedback, files, accounts`); err != nil {
+	// Project chat (PX-T01s, the export): every project's channel, 5 noise
+	// messages in each (the supervisor and 4 of the org's noise students, so
+	// senders are many as in real use), and 20 by StudentA in targetProj's.
+	if _, err := f.owner.Exec(ctx, `
+		INSERT INTO chat_channels (id, org_id, project_id, kind)
+		SELECT gen_random_uuid(), p.org_id, p.id, 'project' FROM projects p
+		ON CONFLICT (project_id) WHERE kind = 'project' DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.Exec(ctx, `
+		INSERT INTO chat_messages (id, org_id, channel_id, sender_id, client_id, body)
+		SELECT app_uuid_v7(), ch.org_id, ch.id,
+		       CASE WHEN g = 1 THEN p.supervisor_id ELSE (
+		         SELECT a.id FROM accounts a WHERE a.org_id = ch.org_id AND a.email LIKE '%@noise.test'
+		         ORDER BY a.id OFFSET abs(hashtext(ch.id::text || g)) % 500 LIMIT 1) END,
+		       ch.id::text || '-' || g, 'Noise chat ' || g
+		FROM chat_channels ch JOIN projects p ON p.id = ch.project_id, generate_series(1, 5) g
+		WHERE ch.kind = 'project'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.Exec(ctx, `
+		INSERT INTO chat_messages (id, org_id, channel_id, sender_id, client_id, body)
+		SELECT app_uuid_v7(), ch.org_id, ch.id, $2, 'mine-' || g, 'Mine ' || g
+		FROM chat_channels ch, generate_series(1, 20) g
+		WHERE ch.project_id = $1 AND ch.kind = 'project'`, targetProj, w.StudentA.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.Exec(ctx, `ANALYZE projects, project_students, project_milestones, project_meetings, project_reports, project_report_files, project_report_feedback, files, accounts, chat_channels, chat_messages`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -491,6 +518,31 @@ func TestProjectPlans(t *testing.T) {
 		})
 		if n := rowsRead(pExpReports, "project_students"); n > 25 {
 			t.Errorf("ExportProjectReports (%s) scanned %d project_students rows:\n%s", mode, n, pExpReports)
+		}
+
+		// PX-T01s: her milestones through her links, her chat messages
+		// through chat_messages_author_idx (class or project channel).
+		pExpMilestones := f.explainFrom(t, "../db/queries/datarights.sql", studScope, mode, "ExportProjectMilestones", map[string]pa{
+			"org_id":     u(w.A.Org.ID),
+			"account_id": u(w.StudentA.ID),
+			"lim":        {typ: "integer", val: "10001"},
+		})
+		if n := rowsRead(pExpMilestones, "project_students"); n > 25 {
+			t.Errorf("ExportProjectMilestones (%s) scanned %d project_students rows:\n%s", mode, n, pExpMilestones)
+		}
+		if n := rowsRead(pExpMilestones, "project_milestones"); n > 25 {
+			t.Errorf("ExportProjectMilestones (%s) scanned %d project_milestones rows:\n%s", mode, n, pExpMilestones)
+		}
+
+		pExpChat := f.explainFrom(t, "../db/queries/datarights.sql", studScope, mode, "ExportChatMessages", map[string]pa{
+			"org_id":     u(w.A.Org.ID),
+			"account_id": u(w.StudentA.ID),
+			"lim":        {typ: "integer", val: "10001"},
+		})
+		for table, max := range map[string]int{"chat_messages": 25, "chat_channels": 25, "projects": 25, "classes": 0} {
+			if n := rowsRead(pExpChat, table); n > max {
+				t.Errorf("ExportChatMessages (%s) scanned %d %s rows:\n%s", mode, n, table, pExpChat)
+			}
 		}
 	}
 }

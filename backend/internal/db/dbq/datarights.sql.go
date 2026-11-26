@@ -792,14 +792,19 @@ func (q *Queries) ExportBadges(ctx context.Context, arg ExportBadgesParams) ([]E
 }
 
 const exportChatMessages = `-- name: ExportChatMessages :many
-SELECT c.title AS class_title, ch.kind AS channel_kind, m.created_at,
+SELECT ch.class_title, ch.project_title, ch.channel_kind, m.created_at,
        (CASE WHEN m.deleted_at IS NULL THEN m.body ELSE '' END)::text AS body,
        (CASE WHEN m.deleted_at IS NULL THEN coalesce(f.name, '') ELSE '' END)::text AS file_name,
        m.deleted_at,
        (CASE WHEN m.deleted_at IS NULL THEN '' WHEN m.deleted_by = m.sender_id THEN 'author' ELSE 'professor' END)::text AS deleted_by
 FROM chat_messages m
-JOIN chat_channels ch ON ch.id = m.channel_id AND ch.class_id = m.class_id AND ch.org_id = m.org_id
-JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id
+JOIN LATERAL (
+  SELECT coalesce(c.title, '')::text AS class_title, coalesce(p.title, '')::text AS project_title, x.kind AS channel_kind
+  FROM chat_channels x
+  LEFT JOIN classes c ON c.id = x.class_id AND c.org_id = x.org_id
+  LEFT JOIN projects p ON p.id = x.project_id AND p.org_id = x.org_id
+  WHERE x.id = m.channel_id AND x.org_id = m.org_id
+  OFFSET 0) ch ON true
 LEFT JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
 WHERE m.org_id = $1 AND m.sender_id = $2
 ORDER BY m.created_at, m.id
@@ -813,13 +818,14 @@ type ExportChatMessagesParams struct {
 }
 
 type ExportChatMessagesRow struct {
-	ClassTitle  string
-	ChannelKind string
-	CreatedAt   time.Time
-	Body        string
-	FileName    string
-	DeletedAt   *time.Time
-	DeletedBy   string
+	ClassTitle   string
+	ProjectTitle string
+	ChannelKind  string
+	CreatedAt    time.Time
+	Body         string
+	FileName     string
+	DeletedAt    *time.Time
+	DeletedBy    string
 }
 
 // M8 (M8-T06a, decision 11). The student's own chat messages in this org:
@@ -829,6 +835,13 @@ type ExportChatMessagesRow struct {
 // as a kind (author or professor), never an id or a name. Only rows she
 // sent: never another person's message (the professor's in her DM
 // included). RLS backs it (the scoped org).
+// PX-T01s: a project channel (M12-T06a) has no class (class_id NULL), so
+// the channel names its class or its project (their current titles, the
+// other one empty) through LEFT JOINs on the channel: her project messages
+// are listed too, whether or not she is still linked to the project. The
+// project's owner is its supervisor ("professor" when he deleted it).
+// The channel is read per message by its key (LATERAL ... OFFSET 0 keeps
+// it a lookup, never a scan of the org's channels, classes or projects).
 func (q *Queries) ExportChatMessages(ctx context.Context, arg ExportChatMessagesParams) ([]ExportChatMessagesRow, error) {
 	rows, err := q.db.Query(ctx, exportChatMessages, arg.OrgID, arg.AccountID, arg.Lim)
 	if err != nil {
@@ -840,6 +853,7 @@ func (q *Queries) ExportChatMessages(ctx context.Context, arg ExportChatMessages
 		var i ExportChatMessagesRow
 		if err := rows.Scan(
 			&i.ClassTitle,
+			&i.ProjectTitle,
 			&i.ChannelKind,
 			&i.CreatedAt,
 			&i.Body,
@@ -858,10 +872,15 @@ func (q *Queries) ExportChatMessages(ctx context.Context, arg ExportChatMessages
 }
 
 const exportChatReactions = `-- name: ExportChatReactions :many
-SELECT c.title AS class_title, ch.kind AS channel_kind, r.emoji, r.created_at
+SELECT ch.class_title, ch.project_title, ch.channel_kind, r.emoji, r.created_at
 FROM chat_reactions r
-JOIN chat_channels ch ON ch.id = r.channel_id AND ch.class_id = r.class_id AND ch.org_id = r.org_id
-JOIN classes c ON c.id = r.class_id AND c.org_id = r.org_id
+JOIN LATERAL (
+  SELECT coalesce(c.title, '')::text AS class_title, coalesce(p.title, '')::text AS project_title, x.kind AS channel_kind
+  FROM chat_channels x
+  LEFT JOIN classes c ON c.id = x.class_id AND c.org_id = x.org_id
+  LEFT JOIN projects p ON p.id = x.project_id AND p.org_id = x.org_id
+  WHERE x.id = r.channel_id AND x.org_id = r.org_id
+  OFFSET 0) ch ON true
 WHERE r.org_id = $1 AND r.account_id = $2
 ORDER BY r.created_at, r.message_id, r.emoji
 LIMIT $3
@@ -874,14 +893,19 @@ type ExportChatReactionsParams struct {
 }
 
 type ExportChatReactionsRow struct {
-	ClassTitle  string
-	ChannelKind string
-	Emoji       string
-	CreatedAt   time.Time
+	ClassTitle   string
+	ProjectTitle string
+	ChannelKind  string
+	Emoji        string
+	CreatedAt    time.Time
 }
 
 // UX3-T01s. The emoji the student reacted with: the class's title, the
 // channel's kind, the emoji and when; never the message nor its author.
+// PX-T01s: named like the messages (class or project, LEFT JOINs on the
+// channel). A project message takes no reaction today (409
+// not_class_channel; chat_reactions.class_id is NOT NULL), so the project
+// is empty until a later task allows them.
 func (q *Queries) ExportChatReactions(ctx context.Context, arg ExportChatReactionsParams) ([]ExportChatReactionsRow, error) {
 	rows, err := q.db.Query(ctx, exportChatReactions, arg.OrgID, arg.AccountID, arg.Lim)
 	if err != nil {
@@ -893,6 +917,7 @@ func (q *Queries) ExportChatReactions(ctx context.Context, arg ExportChatReactio
 		var i ExportChatReactionsRow
 		if err := rows.Scan(
 			&i.ClassTitle,
+			&i.ProjectTitle,
 			&i.ChannelKind,
 			&i.Emoji,
 			&i.CreatedAt,
@@ -1786,6 +1811,65 @@ func (q *Queries) ExportProjectMeetings(ctx context.Context, arg ExportProjectMe
 			&i.State,
 			&i.AgendaMd,
 			&i.MinutesMd,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const exportProjectMilestones = `-- name: ExportProjectMilestones :many
+SELECT p.title AS project_title, ms.position, ms.title, ms.description_md, ms.status,
+       ms.due_at, ms.completed_at
+FROM project_students ps
+JOIN projects p ON p.id = ps.project_id AND p.org_id = ps.org_id
+JOIN project_milestones ms ON ms.project_id = p.id AND ms.org_id = p.org_id
+WHERE ps.org_id = $1 AND ps.account_id = $2
+ORDER BY ps.created_at, p.id, ms.position, ms.id
+LIMIT $3
+`
+
+type ExportProjectMilestonesParams struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	Lim       int32
+}
+
+type ExportProjectMilestonesRow struct {
+	ProjectTitle  string
+	Position      int32
+	Title         string
+	DescriptionMd string
+	Status        string
+	DueAt         *time.Time
+	CompletedAt   *time.Time
+}
+
+// PX-T01s. The milestones of her linked projects (the supervisor's plan of
+// her work, as phd_stages for a thesis, M13-T06a): project title, place,
+// title, description, status, deadline, completion. In projects.csv order
+// (link date), then the plan's order. Never created_by.
+func (q *Queries) ExportProjectMilestones(ctx context.Context, arg ExportProjectMilestonesParams) ([]ExportProjectMilestonesRow, error) {
+	rows, err := q.db.Query(ctx, exportProjectMilestones, arg.OrgID, arg.AccountID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExportProjectMilestonesRow
+	for rows.Next() {
+		var i ExportProjectMilestonesRow
+		if err := rows.Scan(
+			&i.ProjectTitle,
+			&i.Position,
+			&i.Title,
+			&i.DescriptionMd,
+			&i.Status,
+			&i.DueAt,
+			&i.CompletedAt,
 		); err != nil {
 			return nil, err
 		}
