@@ -228,7 +228,7 @@ SELECT m.id AS member_id, m.status, m.joined_at, c.id AS class_id, c.title, a.di
                    AND (l.state = 'open' AND (l.closes_at IS NULL OR l.closes_at > $1::timestamptz) OR x.until IS NOT NULL)
                    AND (l.kind = 'normal' AND (l.opens_at IS NULL OR l.opens_at <= $1::timestamptz)
                      OR l.kind = 'live' AND EXISTS (
-                       SELECT 1 FROM attendance_sessions s WHERE s.id = l.session_id AND s.org_id = l.org_id AND s.status <> 'planned'
+                       SELECT 1 FROM attendance_sessions s WHERE s.id = l.session_id AND s.org_id = l.org_id AND s.opened_at IS NOT NULL
                          AND (s.group_id IS NULL OR EXISTS (SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = s.group_id))))),
                 '[]')::jsonb AS open_labs
 FROM class_members m

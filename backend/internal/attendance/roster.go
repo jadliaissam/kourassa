@@ -181,6 +181,8 @@ func (s *Service) markTx(r *http.Request, a auth.Actor, tx pgx.Tx, member uuid.U
 	switch {
 	case x.Status == "planned":
 		return RosterRow{}, uuid.Nil, nil, httpx.Conflict("session_not_open", "this session has not started")
+	case x.Status == "cancelled":
+		return RosterRow{}, uuid.Nil, nil, sessionCancelled()
 	case x.Status == "closed" || !x.EndsAt.After(now):
 		return RosterRow{}, uuid.Nil, nil, sessionClosed()
 	}

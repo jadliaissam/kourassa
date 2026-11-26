@@ -60,7 +60,7 @@ SELECT x.member_id, max(x.at)::timestamptz AS last_at FROM (
   SELECT r.member_id, coalesce(s.opened_at, s.ends_at) AS at
   FROM attendance_sessions s
   JOIN attendance_records r ON r.session_id = s.id AND r.org_id = s.org_id AND r.class_id = s.class_id
-  WHERE s.class_id = @class_id AND s.org_id = @org_id AND r.status IN ('present', 'late')
+  WHERE s.class_id = @class_id AND s.org_id = @org_id AND r.status IN ('present', 'late') AND s.status <> 'cancelled'
   UNION ALL
   SELECT ls.member_id, greatest(ls.created_at, ls.updated_at)
   FROM labs l JOIN lab_submissions ls ON ls.lab_id = l.id AND ls.org_id = l.org_id AND ls.class_id = l.class_id

@@ -97,10 +97,11 @@ func (q *Queries) DecideJustification(ctx context.Context, arg DecideJustificati
 }
 
 const getJustificationForUpdate = `-- name: GetJustificationForUpdate :one
-SELECT j.id, j.org_id, j.class_id, j.session_id, j.member_id, j.file_id, j.note, j.status, j.decided_by, j.decided_at, j.decision_note, j.created_at, a.email, a.locale, a.display_name, a.id AS account_id
+SELECT j.id, j.org_id, j.class_id, j.session_id, j.member_id, j.file_id, j.note, j.status, j.decided_by, j.decided_at, j.decision_note, j.created_at, a.email, a.locale, a.display_name, a.id AS account_id, s.status AS session_status
 FROM absence_justifications j
 JOIN class_members m ON m.id = j.member_id AND m.org_id = j.org_id
 JOIN accounts a ON a.id = m.account_id AND a.org_id = j.org_id
+JOIN attendance_sessions s ON s.id = j.session_id AND s.org_id = j.org_id
 WHERE j.id = $1 AND j.class_id = $2 AND j.org_id = $3
 FOR UPDATE OF j
 `
@@ -112,22 +113,23 @@ type GetJustificationForUpdateParams struct {
 }
 
 type GetJustificationForUpdateRow struct {
-	ID           uuid.UUID
-	OrgID        uuid.UUID
-	ClassID      uuid.UUID
-	SessionID    uuid.UUID
-	MemberID     uuid.UUID
-	FileID       *uuid.UUID
-	Note         *string
-	Status       string
-	DecidedBy    *uuid.UUID
-	DecidedAt    *time.Time
-	DecisionNote *string
-	CreatedAt    time.Time
-	Email        string
-	Locale       string
-	DisplayName  string
-	AccountID    uuid.UUID
+	ID            uuid.UUID
+	OrgID         uuid.UUID
+	ClassID       uuid.UUID
+	SessionID     uuid.UUID
+	MemberID      uuid.UUID
+	FileID        *uuid.UUID
+	Note          *string
+	Status        string
+	DecidedBy     *uuid.UUID
+	DecidedAt     *time.Time
+	DecisionNote  *string
+	CreatedAt     time.Time
+	Email         string
+	Locale        string
+	DisplayName   string
+	AccountID     uuid.UUID
+	SessionStatus string
 }
 
 func (q *Queries) GetJustificationForUpdate(ctx context.Context, arg GetJustificationForUpdateParams) (GetJustificationForUpdateRow, error) {
@@ -150,6 +152,7 @@ func (q *Queries) GetJustificationForUpdate(ctx context.Context, arg GetJustific
 		&i.Locale,
 		&i.DisplayName,
 		&i.AccountID,
+		&i.SessionStatus,
 	)
 	return i, err
 }
@@ -183,7 +186,7 @@ SELECT j.id, j.org_id, j.class_id, j.session_id, j.member_id, j.file_id, j.note,
 FROM absence_justifications j
 JOIN class_members m ON m.id = j.member_id AND m.org_id = j.org_id
 JOIN accounts a ON a.id = m.account_id AND a.org_id = j.org_id
-JOIN attendance_sessions s ON s.id = j.session_id AND s.org_id = j.org_id
+JOIN attendance_sessions s ON s.id = j.session_id AND s.org_id = j.org_id AND s.status <> 'cancelled'
 JOIN attendance_records r ON r.session_id = j.session_id AND r.member_id = j.member_id AND r.org_id = j.org_id
 LEFT JOIN class_groups g ON g.id = s.group_id AND g.org_id = s.org_id
 LEFT JOIN files f ON f.id = j.file_id AND f.org_id = j.org_id
@@ -224,7 +227,7 @@ type ListJustificationsRow struct {
 }
 
 // The class's justifications for the professor (of a status, of a member),
-// newest first (bounded).
+// newest first (bounded); none of a cancelled session (H-T01s).
 func (q *Queries) ListJustifications(ctx context.Context, arg ListJustificationsParams) ([]ListJustificationsRow, error) {
 	rows, err := q.db.Query(ctx, listJustifications,
 		arg.OrgID,
@@ -275,7 +278,7 @@ SELECT r.session_id, s.opened_at, coalesce(g.name, '')::text AS group_name, r.st
        j.decision_note, coalesce(j.created_at, 'epoch'::timestamptz) AS justified_at
 FROM attendance_records r
 JOIN class_members m ON m.id = r.member_id AND m.org_id = r.org_id
-JOIN attendance_sessions s ON s.id = r.session_id AND s.org_id = r.org_id
+JOIN attendance_sessions s ON s.id = r.session_id AND s.org_id = r.org_id AND s.status <> 'cancelled'
 LEFT JOIN class_groups g ON g.id = s.group_id AND g.org_id = s.org_id
 LEFT JOIN LATERAL (
   SELECT id, org_id, class_id, session_id, member_id, file_id, note, status, decided_by, decided_at, decision_note, created_at FROM absence_justifications x
@@ -307,6 +310,7 @@ type MyJustifiableRecordsRow struct {
 
 // The student's records in a class to justify or justified: absent and late
 // ones of closed or open sessions, with the latest justification (bounded).
+// A cancelled session's records count nowhere (H-T01s): not listed.
 func (q *Queries) MyJustifiableRecords(ctx context.Context, arg MyJustifiableRecordsParams) ([]MyJustifiableRecordsRow, error) {
 	rows, err := q.db.Query(ctx, myJustifiableRecords, arg.ClassID, arg.OrgID, arg.AccountID)
 	if err != nil {
@@ -338,7 +342,7 @@ func (q *Queries) MyJustifiableRecords(ctx context.Context, arg MyJustifiableRec
 
 const ownRecordForJustification = `-- name: OwnRecordForJustification :one
 
-SELECT r.session_id, r.member_id, r.status, s.opened_at, c.title AS class_title, c.owner_id,
+SELECT r.session_id, r.member_id, r.status, s.opened_at, s.status AS session_status, c.title AS class_title, c.owner_id,
        c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
        (CASE WHEN a.status <> 'active' THEN a.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status
 FROM attendance_records r
@@ -364,6 +368,7 @@ type OwnRecordForJustificationRow struct {
 	MemberID        uuid.UUID
 	Status          string
 	OpenedAt        *time.Time
+	SessionStatus   string
 	ClassTitle      string
 	OwnerID         uuid.UUID
 	ClassArchivedAt *time.Time
@@ -388,6 +393,7 @@ func (q *Queries) OwnRecordForJustification(ctx context.Context, arg OwnRecordFo
 		&i.MemberID,
 		&i.Status,
 		&i.OpenedAt,
+		&i.SessionStatus,
 		&i.ClassTitle,
 		&i.OwnerID,
 		&i.ClassArchivedAt,

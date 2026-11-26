@@ -12,11 +12,14 @@ SELECT * FROM attendance_sessions WHERE id = @id AND org_id = @org_id AND class_
 -- A class's open and planned sessions with their group, timetable room and
 -- record counts: open first, then planned by date (bounded). A generated
 -- planned session (M7-T06a) leaves the list once it ended before
--- stale_before (the sweeper prunes it); one planned by hand stays.
+-- stale_before (the sweeper prunes it); one planned by hand stays. A
+-- cancelled one (H-T01s) is listed with the planned ones until it ended
+-- before stale_before, generated or not.
 -- name: ListCurrentAttendanceSessions :many
 SELECT s.id, s.group_id, coalesce(g.name, '')::text AS group_name, coalesce(g.kind, '')::text AS group_kind, s.status, s.planned_for, s.opened_at, s.ends_at,
        s.late_after_minutes, s.closed_at, s.created_at, s.slot_id, coalesce(t.room, '')::text AS room,
        (s.auto_opened_at IS NOT NULL)::boolean AS auto_opened, (s.to_verify_at IS NOT NULL AND s.verified_at IS NULL)::boolean AS to_verify,
+       s.cancelled_at, s.cancel_reason,
        count(r.member_id) FILTER (WHERE r.status = 'present') AS present,
        count(r.member_id) FILTER (WHERE r.status = 'late') AS late,
        count(r.member_id) FILTER (WHERE r.status = 'absent') AS absent,
@@ -27,9 +30,10 @@ LEFT JOIN class_groups g ON g.id = s.group_id AND g.org_id = s.org_id
 LEFT JOIN timetable_slots t ON t.id = s.slot_id AND t.org_id = s.org_id
 LEFT JOIN attendance_records r ON r.session_id = s.id AND r.org_id = s.org_id
 WHERE s.org_id = @org_id AND s.class_id = @class_id
-  AND (s.status = 'open' OR (s.status = 'planned' AND (s.slot_id IS NULL OR s.ends_at > @stale_before::timestamptz)))
+  AND (s.status = 'open' OR (s.status = 'planned' AND (s.slot_id IS NULL OR s.ends_at > @stale_before::timestamptz))
+       OR (s.status = 'cancelled' AND s.ends_at > @stale_before::timestamptz))
 GROUP BY s.id, g.name, g.kind, t.room
-ORDER BY s.status = 'planned', coalesce(s.opened_at, s.planned_for), s.id
+ORDER BY s.status <> 'open', coalesce(s.opened_at, s.planned_for), s.id
 LIMIT 100;
 
 -- name: UpdateAttendanceSession :one
@@ -122,6 +126,17 @@ WHERE m.org_id = sqlc.arg(org_id) AND m.class_id = sqlc.arg(class_id) AND m.stat
 ON CONFLICT (session_id, member_id) DO NOTHING;
 
 -- A planned session a lab belongs to is kept (M4-T01a): the lab names it.
+-- The owner cancels a planned or open session before its end (H-T01s), for
+-- good. The guard is the route's checks again: a close (by the professor or
+-- the sweeper), an open or the end passing since the row was read leaves it
+-- as it is (no row).
+-- name: CancelAttendanceSession :one
+UPDATE attendance_sessions SET status = 'cancelled', cancelled_at = sqlc.arg(now)::timestamptz, cancelled_by = sqlc.arg(cancelled_by)::uuid,
+  cancel_reason = sqlc.arg(reason)::text, updated_at = now()
+WHERE id = sqlc.arg(id) AND org_id = sqlc.arg(org_id) AND class_id = sqlc.arg(class_id)
+  AND status IN ('planned', 'open') AND ends_at > sqlc.arg(now)::timestamptz
+RETURNING *;
+
 -- name: AttendanceSessionHasLabs :one
 SELECT EXISTS (SELECT 1 FROM labs WHERE session_id = @id AND org_id = @org_id)::boolean;
 
@@ -353,13 +368,14 @@ WHERE s.org_id = @org_id AND s.class_id = @class_id AND s.status = 'closed'
   AND s.to_verify_at IS NOT NULL AND s.verified_at IS NULL
   AND (sqlc.narg(group_id)::uuid IS NULL OR s.group_id = sqlc.narg(group_id)::uuid OR s.group_id IS NULL);
 
--- The grid's columns (M1-T18): the latest opened sessions (open or closed).
+-- The grid's columns (M1-T18): the latest opened sessions (open or closed;
+-- a cancelled one is not a column, H-T01s).
 -- name: GridSessions :many
 SELECT s.id, s.group_id, coalesce(g.name, '')::text AS group_name, coalesce(g.kind, '')::text AS group_kind, s.status, s.opened_at,
        (s.auto_opened_at IS NOT NULL)::boolean AS auto_opened, (s.to_verify_at IS NOT NULL AND s.verified_at IS NULL)::boolean AS to_verify
 FROM attendance_sessions s
 LEFT JOIN class_groups g ON g.id = s.group_id AND g.org_id = s.org_id
-WHERE s.org_id = @org_id AND s.class_id = @class_id AND s.status <> 'planned'
+WHERE s.org_id = @org_id AND s.class_id = @class_id AND s.status IN ('open', 'closed')
   AND (sqlc.narg(group_id)::uuid IS NULL OR s.group_id = sqlc.narg(group_id)::uuid OR s.group_id IS NULL)
 ORDER BY s.opened_at DESC, s.id DESC
 LIMIT @lim;

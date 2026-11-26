@@ -79,6 +79,11 @@ func (s *Service) correct(w http.ResponseWriter, r *http.Request) error {
 		if x.Status == "planned" {
 			return httpx.Conflict("session_not_open", "this session has not started")
 		}
+		// A cancelled session's records count nowhere and stay as they were
+		// (H-T01s).
+		if x.Status == "cancelled" {
+			return sessionCancelled()
+		}
 		m, err := q.GetSessionMember(ctx, dbq.GetSessionMemberParams{SessionID: x.ID, OrgID: c.OrgID, MemberID: member})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return httpx.BadRequest("invalid_member", "this student is not in the class")

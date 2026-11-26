@@ -3,7 +3,7 @@
 -- The student's own record in a session of the class (their membership is
 -- the actor's): what may be justified.
 -- name: OwnRecordForJustification :one
-SELECT r.session_id, r.member_id, r.status, s.opened_at, c.title AS class_title, c.owner_id,
+SELECT r.session_id, r.member_id, r.status, s.opened_at, s.status AS session_status, c.title AS class_title, c.owner_id,
        c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
        (CASE WHEN a.status <> 'active' THEN a.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status
 FROM attendance_records r
@@ -24,13 +24,14 @@ RETURNING *;
 
 -- The student's records in a class to justify or justified: absent and late
 -- ones of closed or open sessions, with the latest justification (bounded).
+-- A cancelled session's records count nowhere (H-T01s): not listed.
 -- name: MyJustifiableRecords :many
 SELECT r.session_id, s.opened_at, coalesce(g.name, '')::text AS group_name, r.status,
        coalesce(j.id, '00000000-0000-0000-0000-000000000000'::uuid) AS justification_id, coalesce(j.status, '')::text AS justification_status,
        j.decision_note, coalesce(j.created_at, 'epoch'::timestamptz) AS justified_at
 FROM attendance_records r
 JOIN class_members m ON m.id = r.member_id AND m.org_id = r.org_id
-JOIN attendance_sessions s ON s.id = r.session_id AND s.org_id = r.org_id
+JOIN attendance_sessions s ON s.id = r.session_id AND s.org_id = r.org_id AND s.status <> 'cancelled'
 LEFT JOIN class_groups g ON g.id = s.group_id AND g.org_id = s.org_id
 LEFT JOIN LATERAL (
   SELECT * FROM absence_justifications x
@@ -43,14 +44,14 @@ ORDER BY s.opened_at DESC, s.id DESC
 LIMIT 200;
 
 -- The class's justifications for the professor (of a status, of a member),
--- newest first (bounded).
+-- newest first (bounded); none of a cancelled session (H-T01s).
 -- name: ListJustifications :many
 SELECT j.*, a.display_name, s.opened_at, coalesce(g.name, '')::text AS group_name, r.status AS record_status,
        f.name AS file_name
 FROM absence_justifications j
 JOIN class_members m ON m.id = j.member_id AND m.org_id = j.org_id
 JOIN accounts a ON a.id = m.account_id AND a.org_id = j.org_id
-JOIN attendance_sessions s ON s.id = j.session_id AND s.org_id = j.org_id
+JOIN attendance_sessions s ON s.id = j.session_id AND s.org_id = j.org_id AND s.status <> 'cancelled'
 JOIN attendance_records r ON r.session_id = j.session_id AND r.member_id = j.member_id AND r.org_id = j.org_id
 LEFT JOIN class_groups g ON g.id = s.group_id AND g.org_id = s.org_id
 LEFT JOIN files f ON f.id = j.file_id AND f.org_id = j.org_id
@@ -62,10 +63,11 @@ ORDER BY j.status <> 'pending', j.created_at DESC, j.id DESC
 LIMIT 200;
 
 -- name: GetJustificationForUpdate :one
-SELECT j.*, a.email, a.locale, a.display_name, a.id AS account_id
+SELECT j.*, a.email, a.locale, a.display_name, a.id AS account_id, s.status AS session_status
 FROM absence_justifications j
 JOIN class_members m ON m.id = j.member_id AND m.org_id = j.org_id
 JOIN accounts a ON a.id = m.account_id AND a.org_id = j.org_id
+JOIN attendance_sessions s ON s.id = j.session_id AND s.org_id = j.org_id
 WHERE j.id = @id AND j.class_id = @class_id AND j.org_id = @org_id
 FOR UPDATE OF j;
 

@@ -275,6 +275,8 @@ func (s *Service) record(ctx context.Context, q *dbq.Queries, a auth.Actor, in c
 	switch {
 	case x.Status == "planned":
 		return CheckIn{}, nil, httpx.Conflict("session_not_open", "this session has not started")
+	case x.Status == "cancelled":
+		return CheckIn{}, nil, sessionCancelled()
 	case x.Status == "closed" || !x.EndsAt.After(now):
 		return CheckIn{}, nil, sessionClosed()
 	}

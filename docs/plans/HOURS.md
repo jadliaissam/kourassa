@@ -25,7 +25,8 @@ cancelled, with a reason. Local only: no deploy until the owner says so.
 - A session closed automatically with nobody checked in ("to verify") counts
   **only once the professor confirms it**: otherwise a session that never took
   place would use up hours, and it can no longer be cancelled.
-- A reason is required (1 to 500 characters) and shown to the class's students.
+- A reason is required (1 to 500 characters). It is **not shown to students**
+  (owner, 2026-11-26): they only see that the session is cancelled.
 - A cancelled planned session stays on record, so the timetable does not
   generate it again. Cancellation is final.
 - An open or planned session is not "done": only closed ones count.
@@ -41,7 +42,11 @@ cancelled, with a reason. Local only: no deploy until the owner says so.
   sessions counted, sessions awaiting confirmation, cancelled) in the class
   overview read.
 - **H-T03** (screens): cancel action with the reason (live session, planned
-  list, phone remote), cancelled state for professor and students.
+  list, phone remote), cancelled state for professor and students. Also the
+  screens that treat any status but `closed` or `planned` as live: the lab
+  session pickers (`ClassLabs`, `LabPage`, `ImportLabsDialog`) and
+  `LiveRosterPage` (status label, correction button); the bell sentence
+  `attendance.session_cancelled`. Must ship together with H-T01s.
 - **H-T04** (screens): hours inputs at class creation and in settings; the
   breakdown on the class overview.
 - **H-T05**: e2e journey, release note.

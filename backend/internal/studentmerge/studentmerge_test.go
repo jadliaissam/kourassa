@@ -248,7 +248,7 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		"announcements.author_id": notStudent, "answer_grades.graded_by": notStudent,
 		"assessment_extensions.updated_by": notStudent, "assignment_extensions.granted_by": notStudent,
 		"assignment_feedback.updated_by": notStudent, "attendance_records.corrected_by": notStudent, "assignment_annotations.author_id": notStudent, "lab_help_requests.taken_by": notStudent,
-		"attendance_sessions.closed_by": notStudent, "attendance_sessions.created_by": notStudent,
+		"attendance_sessions.closed_by": notStudent, "attendance_sessions.cancelled_by": notStudent, "attendance_sessions.created_by": notStudent,
 		"chat_reports.handled_by": notStudent, "chat_pins.pinned_by": notStudent, "chat_answers.marked_by": notStudent, "class_section_release.updated_by": notStudent, "class_engagement.updated_by": notStudent,
 		"class_risk.updated_by": notStudent, "member_flag_snoozes.snoozed_by": notStudent,
 		"classes.owner_id": notStudent, "course_collaborators.created_by": notStudent,

@@ -22,7 +22,7 @@ ORDER BY g.kind, g.name;
 SELECT s.id AS session_id, s.opened_at, s.status AS session_status, s.group_id, coalesce(g.name, '')::text AS group_name, coalesce(g.kind, '')::text AS group_kind,
        r.status, r.source, r.checked_in_at, r.correction_reason
 FROM attendance_records r
-JOIN attendance_sessions s ON s.id = r.session_id AND s.org_id = r.org_id
+JOIN attendance_sessions s ON s.id = r.session_id AND s.org_id = r.org_id AND s.status <> 'cancelled'
 LEFT JOIN class_groups g ON g.id = s.group_id AND g.org_id = s.org_id
 WHERE r.member_id = @member_id AND r.org_id = @org_id AND r.class_id = @class_id
 ORDER BY s.opened_at DESC, s.id DESC

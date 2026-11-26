@@ -41,7 +41,8 @@ import (
 
 const (
 	// SessionChanged is the stored event on the class: topic when one of its
-	// sessions starts, is planned, changes, opens, closes or is deleted.
+	// sessions starts, is planned, changes, opens, closes, is cancelled or is
+	// deleted.
 	SessionChanged = "attendance.session"
 	// plannedLayout is a planned session's start as the professor picks it:
 	// a wall-clock date and time in the org's time zone.
@@ -109,6 +110,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("POST /app/classes/{id}/attendance/sessions/{sessionId}/open", authz.Professor, s.run(authz.Update, s.open))
 	reg.Handle("POST /app/classes/{id}/attendance/sessions/{sessionId}/close", authz.Professor, s.run(authz.Update, s.close))
 	reg.Handle("DELETE /app/classes/{id}/attendance/sessions/{sessionId}", authz.Professor, s.run(authz.Delete, s.delete))
+	reg.Handle("POST /app/classes/{id}/attendance/sessions/{sessionId}/cancel", authz.Professor, s.run(authz.Update, s.cancel))
 	reg.Handle("POST /app/classes/{id}/attendance/sessions/{sessionId}/mark", authz.Professor, s.mark)
 	reg.Handle("GET /app/me/classes/{id}/attendance", authz.Student, s.run(authz.Read, s.mine))
 	s.checkInRoutes(reg)
@@ -165,6 +167,10 @@ type Session struct {
 	// professor has not confirmed it yet.
 	AutoOpened bool `json:"auto_opened"`
 	ToVerify   bool `json:"to_verify"`
+	// CancelledAt and CancelReason: a cancelled session's (H-T01s), null
+	// otherwise. The reason is the owner's only: no student read carries it.
+	CancelledAt  *time.Time `json:"cancelled_at"`
+	CancelReason *string    `json:"cancel_reason"`
 	Counts
 }
 
@@ -190,7 +196,7 @@ func notFound(err error) error {
 func view(ctx context.Context, q *dbq.Queries, x dbq.AttendanceSession) (Session, error) {
 	v := Session{ID: x.ID, GroupID: x.GroupID, Status: x.Status, PlannedFor: x.PlannedFor, OpenedAt: x.OpenedAt, EndsAt: x.EndsAt,
 		LateAfterMinutes: x.LateAfterMinutes, ClosedAt: x.ClosedAt, SlotID: x.SlotID,
-		AutoOpened: x.AutoOpenedAt != nil, ToVerify: toVerify(x)}
+		AutoOpened: x.AutoOpenedAt != nil, ToVerify: toVerify(x), CancelledAt: x.CancelledAt, CancelReason: x.CancelReason}
 	if x.SlotID != nil {
 		room, err := q.GetTimetableSlotRoom(ctx, dbq.GetTimetableSlotRoomParams{ID: *x.SlotID, OrgID: x.OrgID, ClassID: x.ClassID})
 		if err != nil {
@@ -225,8 +231,9 @@ func view(ctx context.Context, q *dbq.Queries, x dbq.AttendanceSession) (Session
 }
 
 // list answers GET .../attendance/sessions: the class's open sessions, then
-// its planned ones by date (a generated one ended over StaleAfter ago left). Closed sessions are listed by the
-// Attendance tab (M1-T18).
+// its planned and cancelled ones by date (a generated or cancelled one ended
+// over StaleAfter ago left). Closed sessions are listed by the Attendance tab
+// (M1-T18).
 func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
 	cid, err := pathID(r, "id")
 	if err != nil {
@@ -245,7 +252,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 	out := make([]Session, 0, len(rows))
 	for _, x := range rows {
 		out = append(out, Session{x.ID, x.GroupID, x.GroupName, x.GroupKind, x.Status, x.PlannedFor, x.OpenedAt, x.EndsAt,
-			x.LateAfterMinutes, x.ClosedAt, x.SlotID, x.Room, x.AutoOpened, x.ToVerify, Counts{x.Present, x.Late, x.Absent, x.Excused}})
+			x.LateAfterMinutes, x.ClosedAt, x.SlotID, x.Room, x.AutoOpened, x.ToVerify, x.CancelledAt, x.CancelReason, Counts{x.Present, x.Late, x.Absent, x.Excused}})
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, map[string][]Session{"sessions": out})
@@ -429,6 +436,10 @@ func locked(ctx context.Context, q *dbq.Queries, a auth.Actor, r *http.Request) 
 
 func sessionClosed() error { return httpx.Conflict("session_closed", "this session is closed") }
 
+// sessionCancelled refuses any change to a cancelled session (H-T01s): it is
+// final.
+func sessionCancelled() error { return httpx.Conflict("session_cancelled", "this session is cancelled") }
+
 // update answers PUT .../sessions/{sessionId}: minutes (the length from the
 // start, so the end) and late_after_minutes before or during the session;
 // planned_for and group_id while it is planned. An unchanged save writes
@@ -445,8 +456,11 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, t
 	if err != nil {
 		return err
 	}
-	if x.Status == "closed" {
+	switch x.Status {
+	case "closed":
 		return sessionClosed()
+	case "cancelled":
+		return sessionCancelled()
 	}
 	planned := x.Status == "planned"
 	if !planned && (in.PlannedFor != nil || len(in.GroupID) > 0) {
@@ -537,6 +551,9 @@ func (s *Service) open(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 	c, x, err := locked(ctx, q, a, r)
 	if err != nil {
 		return err
+	}
+	if x.Status == "cancelled" {
+		return sessionCancelled()
 	}
 	if x.Status != "planned" {
 		return httpx.Conflict("session_not_planned", "this session is already open or closed")
@@ -647,20 +664,8 @@ func closeSession(ctx context.Context, tx pgx.Tx, id, org uuid.UUID, by *uuid.UU
 	}
 	// Its open live labs close with it (M4-T03), in this transaction: no
 	// answer is taken after the session's close.
-	labs, err := q.CloseSessionLabs(ctx, dbq.CloseSessionLabsParams{SessionID: &x.ID, OrgID: x.OrgID})
-	if err != nil {
+	if err := closeLabs(ctx, q, x, "session"); err != nil {
 		return x, false, err
-	}
-	for _, id := range labs {
-		if err := audit.OrgSystem(ctx, q, x.OrgID, "lab.closed", "lab", id, map[string]any{"reason": "session", "session": x.ID}); err != nil {
-			return x, false, err
-		}
-	}
-	// Their pending help requests close with them (UX10-T02s).
-	if len(labs) > 0 {
-		if _, err := q.CloseLabsHelp(ctx, dbq.CloseLabsHelpParams{LabIds: labs, OrgID: x.OrgID}); err != nil {
-			return x, false, err
-		}
 	}
 	// The absence alerts (M7-T07a) of the students with a record here (the
 	// only counts the close changes).
@@ -686,6 +691,27 @@ func closeSession(ctx context.Context, tx pgx.Tx, id, org uuid.UUID, by *uuid.UU
 	return x, true, told.Tell(ctx, q)
 }
 
+// closeLabs closes the session's open live labs, audited by the system with
+// reason (M4-T03: "session" at its close; H-T01s: "session_cancelled"), and
+// their pending help requests (UX10-T02s), in the caller's transaction.
+func closeLabs(ctx context.Context, q *dbq.Queries, x dbq.AttendanceSession, reason string) error {
+	labs, err := q.CloseSessionLabs(ctx, dbq.CloseSessionLabsParams{SessionID: &x.ID, OrgID: x.OrgID})
+	if err != nil {
+		return err
+	}
+	for _, id := range labs {
+		if err := audit.OrgSystem(ctx, q, x.OrgID, "lab.closed", "lab", id, map[string]any{"reason": reason, "session": x.ID}); err != nil {
+			return err
+		}
+	}
+	if len(labs) > 0 {
+		if _, err := q.CloseLabsHelp(ctx, dbq.CloseLabsHelpParams{LabIds: labs, OrgID: x.OrgID}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // close answers POST .../close: the professor ends an open session before
 // its end; absentees get their records as at the auto-close.
 func (s *Service) close(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
@@ -700,6 +726,8 @@ func (s *Service) close(w http.ResponseWriter, r *http.Request, a auth.Actor, tx
 		return httpx.Conflict("session_not_open", "a planned session is deleted, not closed")
 	case "closed":
 		return sessionClosed()
+	case "cancelled":
+		return sessionCancelled()
 	}
 	var v Session
 	x, _, err = closeSession(ctx, tx, x.ID, c.OrgID, &a.AccountID, s.now(), false, func(x dbq.AttendanceSession, absent int64) (err error) {
@@ -724,6 +752,9 @@ func (s *Service) delete(w http.ResponseWriter, r *http.Request, a auth.Actor, t
 	c, x, err := locked(ctx, q, a, r)
 	if err != nil {
 		return err
+	}
+	if x.Status == "cancelled" {
+		return sessionCancelled()
 	}
 	if x.Status != "planned" {
 		return httpx.Conflict("session_not_planned", "only a planned session can be deleted")

@@ -331,7 +331,8 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, a auth.Actor, q *d
 	return s.answer(w, r, q, c, id, http.StatusOK)
 }
 
-// session checks a live lab's session: one of the class's, not closed.
+// session checks a live lab's session: one of the class's, not closed or
+// cancelled (H-T01s).
 func session(ctx context.Context, q *dbq.Queries, c dbq.Class, id *uuid.UUID) error {
 	if id == nil {
 		return httpx.BadRequest("session_required", "a live lab belongs to one of the class's sessions")
@@ -342,8 +343,11 @@ func session(ctx context.Context, q *dbq.Queries, c dbq.Class, id *uuid.UUID) er
 	} else if err != nil {
 		return err
 	}
-	if status == "closed" {
+	switch status {
+	case "closed":
 		return httpx.Conflict("session_closed", "the session is closed")
+	case "cancelled":
+		return httpx.Conflict("session_cancelled", "the session is cancelled")
 	}
 	return nil
 }
@@ -579,6 +583,10 @@ func (s *Service) transition(to string) handler {
 			case to == Open && x.State == Draft:
 				if x.Kind == Live && x.SessionStatus != nil && *x.SessionStatus == "closed" {
 					return httpx.Conflict("session_closed", "the lab's session is closed")
+				}
+				// Its session was cancelled (H-T01s): the lab cannot run.
+				if x.Kind == Live && x.SessionStatus != nil && *x.SessionStatus == "cancelled" {
+					return httpx.Conflict("session_cancelled", "the lab's session is cancelled")
 				}
 				// Opened past its due date, the sweeper would close it at once, for good.
 				if x.ClosesAt != nil && !x.ClosesAt.After(s.now()) {
