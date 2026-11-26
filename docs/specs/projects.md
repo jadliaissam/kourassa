@@ -35,7 +35,7 @@ Code: `backend/internal/projects`, migration `00139_projects.sql`, queries `inte
 ### API
 | Route | Access | Behaviour |
 |---|---|---|
-| `GET /app/projects?state=&kind=&limit=&cursor=` | Professor | Bounded keyset-paginated list (`limit` 1–50, default 50, newest first) with optional `state` (`active\|completed\|archived`) and `kind` (`pfe\|internship\|project`) filters; each project includes `students`. |
+| `GET /app/projects?state=&kind=&q=&limit=&cursor=` | Professor | Bounded keyset-paginated list (`limit` 1–50, default 50, newest first) with optional `state` (`active\|completed\|archived`) and `kind` (`pfe\|internship\|project`) filters and title / student search `q` (PX-T05s); each project includes `students` and `attention`. |
 | `POST /app/projects` | Professor | Creates a project in the active org (`org_id` optional in body; if present must match active org). Optional `student_ids` (up to 6 active students in same org). Returns `201 {project}`. |
 | `GET /app/projects/{id}` | Professor | Returns `200 {project}` with `students`. |
 | `PATCH /app/projects/{id}` | Professor | Partial update of `title`, `kind`, `description_md`, `company_name`, `external_supervisor`, `semester_id`, `state`, `starts_on`, `ends_on`. Unchanged save writes nothing. Returns `200 {project}`. |
@@ -43,10 +43,10 @@ Code: `backend/internal/projects`, migration `00139_projects.sql`, queries `inte
 | `GET /app/projects/students?q=` | Professor | Bounded search (limit 20) of active student accounts in the active org (excluding disabled, pending deletion, and former accounts) by `display_name`, `email`, or `institutional_id`. Empty `q` lists up to 20 active students; non-empty `q` must be 2–100 characters (`400 invalid_query`). |
 | `POST /app/projects/{id}/students` | Professor | Body `{account_id}`: links an active student of the same org (max 6 per project; `409 too_many_students`, `409 already_linked`, `409 student_not_active`, `404 not_found`). Returns `201 {project}`. |
 | `DELETE /app/projects/{id}/students/{studentId}` | Professor | Unlinks a student from the project. Returns `204` (`404 not_found` if not linked). |
-| `GET /app/me/projects?limit=&cursor=` | Student | Bounded keyset-paginated list (1–50, default 50, newest first) of projects linked to the caller. |
+| `GET /app/me/projects?limit=&cursor=` | Student | Bounded keyset-paginated list (1–50, default 50, newest first) of projects linked to the caller; each project includes `attention` (PX-T05s). |
 | `GET /app/me/projects/{id}` | Student | Returns `200 {project}` for a project linked to the caller, else `404`. |
 
-Errors: `400 invalid_title`, `invalid_kind`, `invalid_state`, `invalid_description`, `invalid_company_name`, `invalid_external_supervisor`, `invalid_dates`, `invalid_semester`, `invalid_account`, `invalid_query`, `bad_limit`, `bad_cursor`; `409 project_archived`, `org_archived`, `too_many_students`, `already_linked`, `student_not_active`.
+Errors: `400 invalid_title`, `invalid_kind`, `invalid_state`, `invalid_description`, `invalid_company_name`, `invalid_external_supervisor`, `invalid_dates`, `invalid_semester`, `invalid_account`, `invalid_query` (student search and list `q`), `bad_limit`, `bad_cursor`; `409 project_archived`, `org_archived`, `too_many_students`, `already_linked`, `student_not_active`.
 
 Audit (org set, IDs/codes/field names only):
 - `project.created` (`{kind}`, optional `semester`, `students` count)
@@ -271,6 +271,41 @@ Code: `backend/internal/projects/chat.go`, `backend/internal/chat`, migration `0
 
 ### Tests
 - `internal/projects/chat_test.go`, `internal/projects/plans_test.go`, `internal/chat/*_test.go`, `internal/server/server_test.go`.
+
+## List attention and search (PX-T05s)
+
+Code: `backend/internal/projects/attention.go`, queries `ListProjects` (search) and `ListProjectAttentionBatch` in `internal/db/queries/projects.sql`. No migration: the existing per-project indexes serve it.
+
+### Search (`GET /app/projects?q=`)
+- `q` matches the project's title or the display name of a linked student, case-insensitive, as a literal substring (`%`, `_` and `\` are escaped).
+- Validation as the student search: text with a control character is refused; after trimming, an empty `q` means no search, otherwise 2–100 characters (`400 invalid_query`).
+- Combines with `state`, `kind` and the keyset cursor (same order, same page size). A cursor is only meaningful with the filters it came from.
+- `GET /app/me/projects` has no search; `q` there is ignored.
+
+### Attention
+Every item of both lists carries `attention`, computed at request time for the page's projects in one batch query (at most 50 projects, no per-project query). Single-project reads (`GET /app/projects/{id}`, `GET /app/me/projects/{id}`) do not carry it. Reading a list never creates a chat channel and never moves a read mark.
+
+The rules are the overviews' (PX-T03, PX-T04), so a list flag and the project's overview agree:
+
+| Field | Professor | Student | Rule |
+|---|---|---|---|
+| `overdue_milestones` | yes | yes | Milestones not `done` whose `due_at` has passed. |
+| `report_awaiting_feedback` | yes | | The latest report version has no feedback at all (a comment counts as feedback). |
+| `past_scheduled_meetings` | yes | | Meetings still `scheduled` whose `scheduled_at` has passed (not later than now). |
+| `revision_requested` | | yes | The latest feedback other than a comment on the latest report version is `needs_revision`. |
+| `no_report` | | yes | No report version yet, on an `active` project. |
+| `needs_action` | yes | yes | Any of the role's to-do fields above is set. |
+| `next_due_at` | yes | yes | Earliest `due_at` still ahead among milestones not `done`, or `null`. |
+| `next_meeting_at` | yes | yes | Earliest `scheduled_at` still ahead among `scheduled` meetings, or `null`. |
+| `unread` | yes | yes | The caller's unread messages in the project discussion, as the discussion tab counts them (others' messages after her read mark, deleted ones excluded, capped at 100); `0` when the channel does not exist yet. |
+
+- **Read-only projects** (`read_only`: archived project, archived org, inactive supervisor): the overview hides its to-do list, so the to-do fields are `0`/`false` and `needs_action` is `false`. `next_due_at`, `next_meeting_at` and `unread` are still given, as the overview still shows the next meeting and the tab its unread count.
+- **Completed projects** are not read-only: their to-do fields are filled as on an active one (the overview lists them too). `no_report` needs an `active` project.
+- **Impersonation:** the lists are reads and are allowed; attention is the impersonated account's.
+
+### Tests
+- `internal/projects/attention_test.go`: each field for both roles, read-only zeroing, completed projects, unread without creating a channel or moving a read mark, search by title and student name, escaping, validation, search with filters and cursor, impersonation read.
+- `internal/projects/plans_test.go`: `EXPLAIN ANALYZE` of the search and of `ListProjectAttentionBatch` under RLS with noise data.
 
 ## Professor project page (PX-T03)
 

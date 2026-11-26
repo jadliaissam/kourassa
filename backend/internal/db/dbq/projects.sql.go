@@ -1036,6 +1036,108 @@ func (q *Queries) ListMyProjects(ctx context.Context, arg ListMyProjectsParams) 
 	return items, nil
 }
 
+const listProjectAttentionBatch = `-- name: ListProjectAttentionBatch :many
+SELECT p.id::uuid AS project_id,
+       (SELECT count(*) FROM project_milestones om
+         WHERE om.project_id = p.id AND om.org_id = $1 AND om.status <> 'done' AND om.due_at < $2::timestamptz)::integer AS overdue_milestones,
+       (SELECT m.due_at FROM project_milestones m
+         WHERE m.project_id = p.id AND m.org_id = $1 AND m.status <> 'done' AND m.due_at >= $2::timestamptz
+         ORDER BY m.due_at
+         LIMIT 1) AS next_due_at,
+       (SELECT count(*) FROM project_meetings pm
+         WHERE pm.project_id = p.id AND pm.org_id = $1 AND pm.state = 'scheduled' AND pm.scheduled_at <= $2::timestamptz)::integer AS past_scheduled_meetings,
+       (SELECT min(mt.scheduled_at) FROM project_meetings mt
+         WHERE mt.project_id = p.id AND mt.org_id = $1 AND mt.state = 'scheduled' AND mt.scheduled_at > $2::timestamptz) AS next_meeting_at,
+       (lr.id IS NOT NULL)::boolean AS has_report,
+       coalesce((SELECT true FROM project_report_feedback af
+                 WHERE af.report_id = lr.id AND af.org_id = $1
+                 LIMIT 1), false)::boolean AS latest_has_feedback,
+       -- The latest verdict (a comment is not one) on the latest version asks for a revision.
+       coalesce((SELECT f.status FROM project_report_feedback f
+         WHERE f.report_id = lr.id AND f.org_id = $1 AND f.status <> 'commented'
+         ORDER BY f.created_at DESC, f.id DESC
+         LIMIT 1) = 'needs_revision', false)::boolean AS revision_requested,
+       -- As GetProjectChatChannel counts it; no channel yet: 0.
+       (SELECT count(*) FROM (
+          SELECT 1 FROM chat_messages um
+          WHERE um.channel_id = chn.id AND um.org_id = $1 AND um.deleted_at IS NULL AND um.sender_id <> $3
+            AND um.id > coalesce(chn.last_read_id, '00000000-0000-0000-0000-000000000000'::uuid)
+          LIMIT 100
+        ) x)::integer AS unread
+FROM unnest($4::uuid[]) AS p (id)
+LEFT JOIN LATERAL (
+  SELECT r.id FROM project_reports r
+  WHERE r.project_id = p.id AND r.org_id = $1
+  ORDER BY r.rev DESC
+  LIMIT 1
+) lr ON true
+LEFT JOIN LATERAL (
+  SELECT ch.id, cr.last_read_id FROM chat_channels ch
+  LEFT JOIN chat_reads cr ON cr.channel_id = ch.id AND cr.account_id = $3 AND cr.org_id = $1
+  WHERE ch.project_id = p.id AND ch.org_id = $1 AND ch.kind = 'project'
+  LIMIT 1
+) chn ON true
+`
+
+type ListProjectAttentionBatchParams struct {
+	OrgID      uuid.UUID
+	Now        time.Time
+	AccountID  *uuid.UUID
+	ProjectIds []uuid.UUID
+}
+
+type ListProjectAttentionBatchRow struct {
+	ProjectID             uuid.UUID
+	OverdueMilestones     int32
+	NextDueAt             *time.Time
+	PastScheduledMeetings int32
+	NextMeetingAt         interface{}
+	HasReport             bool
+	LatestHasFeedback     bool
+	RevisionRequested     bool
+	Unread                int32
+}
+
+// List attention (PX-T05s): one row per project of a list page (at most 50
+// ids that the caller's scoped list query returned, so the projects table is
+// not read again; every part is still filtered by org_id), each part read on
+// its per-project index. Reads only: no chat channel is created and no read
+// mark moves. The rules are the overviews' (docs/specs/projects.md).
+func (q *Queries) ListProjectAttentionBatch(ctx context.Context, arg ListProjectAttentionBatchParams) ([]ListProjectAttentionBatchRow, error) {
+	rows, err := q.db.Query(ctx, listProjectAttentionBatch,
+		arg.OrgID,
+		arg.Now,
+		arg.AccountID,
+		arg.ProjectIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProjectAttentionBatchRow
+	for rows.Next() {
+		var i ListProjectAttentionBatchRow
+		if err := rows.Scan(
+			&i.ProjectID,
+			&i.OverdueMilestones,
+			&i.NextDueAt,
+			&i.PastScheduledMeetings,
+			&i.NextMeetingAt,
+			&i.HasReport,
+			&i.LatestHasFeedback,
+			&i.RevisionRequested,
+			&i.Unread,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProjectMeetings = `-- name: ListProjectMeetings :many
 
 SELECT id, org_id, project_id, title, scheduled_at, location, agenda_md, minutes_md, state, created_by, created_at, updated_at
@@ -1349,9 +1451,17 @@ LEFT JOIN semesters s ON s.id = p.semester_id AND s.org_id = p.org_id
 WHERE p.org_id = $1 AND p.supervisor_id = $2
   AND ($3::text IS NULL OR p.state = $3::text)
   AND ($4::text IS NULL OR p.kind = $4::text)
-  AND ($5::uuid IS NULL OR (p.created_at, p.id) < ($6::timestamptz, $5::uuid))
+  -- Search (PX-T05s): a lowercased, escaped LIKE pattern on the title or a
+  -- linked student's name; NULL means no search.
+  AND ($5::text IS NULL
+       OR lower(p.title) LIKE $5::text
+       OR EXISTS (SELECT 1 FROM project_students qs
+                  JOIN accounts qa ON qa.id = qs.account_id AND qa.org_id = qs.org_id
+                  WHERE qs.project_id = p.id AND qs.org_id = p.org_id
+                    AND lower(qa.display_name) LIKE $5::text))
+  AND ($6::uuid IS NULL OR (p.created_at, p.id) < ($7::timestamptz, $6::uuid))
 ORDER BY p.created_at DESC, p.id DESC
-LIMIT $7
+LIMIT $8
 `
 
 type ListProjectsParams struct {
@@ -1359,6 +1469,7 @@ type ListProjectsParams struct {
 	SupervisorID uuid.UUID
 	State        *string
 	Kind         *string
+	Pattern      *string
 	BeforeID     *uuid.UUID
 	BeforeAt     *time.Time
 	Lim          int32
@@ -1395,6 +1506,7 @@ func (q *Queries) ListProjects(ctx context.Context, arg ListProjectsParams) ([]L
 		arg.SupervisorID,
 		arg.State,
 		arg.Kind,
+		arg.Pattern,
 		arg.BeforeID,
 		arg.BeforeAt,
 		arg.Lim,

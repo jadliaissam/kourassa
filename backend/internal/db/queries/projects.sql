@@ -35,6 +35,14 @@ LEFT JOIN semesters s ON s.id = p.semester_id AND s.org_id = p.org_id
 WHERE p.org_id = @org_id AND p.supervisor_id = @supervisor_id
   AND (sqlc.narg(state)::text IS NULL OR p.state = sqlc.narg(state)::text)
   AND (sqlc.narg(kind)::text IS NULL OR p.kind = sqlc.narg(kind)::text)
+  -- Search (PX-T05s): a lowercased, escaped LIKE pattern on the title or a
+  -- linked student's name; NULL means no search.
+  AND (sqlc.narg(pattern)::text IS NULL
+       OR lower(p.title) LIKE sqlc.narg(pattern)::text
+       OR EXISTS (SELECT 1 FROM project_students qs
+                  JOIN accounts qa ON qa.id = qs.account_id AND qa.org_id = qs.org_id
+                  WHERE qs.project_id = p.id AND qs.org_id = p.org_id
+                    AND lower(qa.display_name) LIKE sqlc.narg(pattern)::text))
   AND (sqlc.narg(before_id)::uuid IS NULL OR (p.created_at, p.id) < (sqlc.narg(before_at)::timestamptz, sqlc.narg(before_id)::uuid))
 ORDER BY p.created_at DESC, p.id DESC
 LIMIT @lim;
@@ -347,3 +355,50 @@ SELECT ch.id, ch.last_message_id, r.last_read_id,
 FROM chat_channels ch
 LEFT JOIN chat_reads r ON r.channel_id = ch.id AND r.account_id = @account_id AND r.org_id = @org_id
 WHERE ch.project_id = @project_id AND ch.org_id = @org_id AND ch.kind = 'project';
+
+-- List attention (PX-T05s): one row per project of a list page (at most 50
+-- ids that the caller's scoped list query returned, so the projects table is
+-- not read again; every part is still filtered by org_id), each part read on
+-- its per-project index. Reads only: no chat channel is created and no read
+-- mark moves. The rules are the overviews' (docs/specs/projects.md).
+-- name: ListProjectAttentionBatch :many
+SELECT p.id::uuid AS project_id,
+       (SELECT count(*) FROM project_milestones om
+         WHERE om.project_id = p.id AND om.org_id = @org_id AND om.status <> 'done' AND om.due_at < @now::timestamptz)::integer AS overdue_milestones,
+       (SELECT m.due_at FROM project_milestones m
+         WHERE m.project_id = p.id AND m.org_id = @org_id AND m.status <> 'done' AND m.due_at >= @now::timestamptz
+         ORDER BY m.due_at
+         LIMIT 1) AS next_due_at,
+       (SELECT count(*) FROM project_meetings pm
+         WHERE pm.project_id = p.id AND pm.org_id = @org_id AND pm.state = 'scheduled' AND pm.scheduled_at <= @now::timestamptz)::integer AS past_scheduled_meetings,
+       (SELECT min(mt.scheduled_at) FROM project_meetings mt
+         WHERE mt.project_id = p.id AND mt.org_id = @org_id AND mt.state = 'scheduled' AND mt.scheduled_at > @now::timestamptz) AS next_meeting_at,
+       (lr.id IS NOT NULL)::boolean AS has_report,
+       coalesce((SELECT true FROM project_report_feedback af
+                 WHERE af.report_id = lr.id AND af.org_id = @org_id
+                 LIMIT 1), false)::boolean AS latest_has_feedback,
+       -- The latest verdict (a comment is not one) on the latest version asks for a revision.
+       coalesce((SELECT f.status FROM project_report_feedback f
+         WHERE f.report_id = lr.id AND f.org_id = @org_id AND f.status <> 'commented'
+         ORDER BY f.created_at DESC, f.id DESC
+         LIMIT 1) = 'needs_revision', false)::boolean AS revision_requested,
+       -- As GetProjectChatChannel counts it; no channel yet: 0.
+       (SELECT count(*) FROM (
+          SELECT 1 FROM chat_messages um
+          WHERE um.channel_id = chn.id AND um.org_id = @org_id AND um.deleted_at IS NULL AND um.sender_id <> @account_id
+            AND um.id > coalesce(chn.last_read_id, '00000000-0000-0000-0000-000000000000'::uuid)
+          LIMIT 100
+        ) x)::integer AS unread
+FROM unnest(@project_ids::uuid[]) AS p (id)
+LEFT JOIN LATERAL (
+  SELECT r.id FROM project_reports r
+  WHERE r.project_id = p.id AND r.org_id = @org_id
+  ORDER BY r.rev DESC
+  LIMIT 1
+) lr ON true
+LEFT JOIN LATERAL (
+  SELECT ch.id, cr.last_read_id FROM chat_channels ch
+  LEFT JOIN chat_reads cr ON cr.channel_id = ch.id AND cr.account_id = @account_id AND cr.org_id = @org_id
+  WHERE ch.project_id = p.id AND ch.org_id = @org_id AND ch.kind = 'project'
+  LIMIT 1
+) chn ON true;

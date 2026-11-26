@@ -537,6 +537,10 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 		}
 		kindFilter = &kd
 	}
+	pattern, err := searchPattern(qs.Get("q"))
+	if err != nil {
+		return err
+	}
 	lim, beforeAt, beforeID, err := parsePageParams(r)
 	if err != nil {
 		return err
@@ -548,6 +552,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 		SupervisorID: a.AccountID,
 		State:        stateFilter,
 		Kind:         kindFilter,
+		Pattern:      pattern,
 		BeforeID:     beforeID,
 		BeforeAt:     beforeAt,
 		Lim:          int32(lim + 1),
@@ -567,12 +572,17 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 	if err != nil {
 		return err
 	}
+	attention, err := loadAttention(ctx, q, a.ActiveOrgID, a.AccountID, ids, s.now())
+	if err != nil {
+		return err
+	}
 	out := struct {
-		Projects []View `json:"projects"`
-		Next     string `json:"next"`
-	}{Projects: make([]View, 0, len(rows))}
+		Projects []ProfessorListItem `json:"projects"`
+		Next     string              `json:"next"`
+	}{Projects: make([]ProfessorListItem, 0, len(rows))}
 	for _, row := range rows {
-		out.Projects = append(out.Projects, buildView(metaFromListProject(row), students[row.ID]))
+		v := buildView(metaFromListProject(row), students[row.ID])
+		out.Projects = append(out.Projects, ProfessorListItem{View: v, Attention: professorAttention(v, attention[row.ID])})
 	}
 	if hasMore && len(rows) > 0 {
 		last := rows[len(rows)-1]
@@ -935,18 +945,9 @@ func (s *Service) delete(w http.ResponseWriter, r *http.Request, a auth.Actor, t
 // searchStudents answers GET /app/projects/students?q=: up to 20 active student
 // accounts in the active org matching name, email, or institutional ID.
 func (s *Service) searchStudents(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
-	raw := r.URL.Query().Get("q")
-	if !utf8.ValidString(raw) || strings.ContainsFunc(raw, func(r rune) bool { return unicode.IsControl(r) }) {
-		return httpx.BadRequest("invalid_query", "q is not valid text")
-	}
-	text := strings.TrimSpace(raw)
-	var pattern *string
-	if text != "" {
-		if n := utf8.RuneCountInString(text); n < minQuery || n > maxQuery {
-			return httpx.BadRequest("invalid_query", "q: 2 to 100 characters when provided")
-		}
-		p := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(strings.ToLower(text)) + "%"
-		pattern = &p
+	pattern, err := searchPattern(r.URL.Query().Get("q"))
+	if err != nil {
+		return err
 	}
 	ctx := r.Context()
 	q := dbq.New(tx)
@@ -1117,12 +1118,17 @@ func (s *Service) listMine(w http.ResponseWriter, r *http.Request, a auth.Actor,
 	if err != nil {
 		return err
 	}
+	attention, err := loadAttention(ctx, q, a.ActiveOrgID, a.AccountID, ids, s.now())
+	if err != nil {
+		return err
+	}
 	out := struct {
-		Projects []View `json:"projects"`
-		Next     string `json:"next"`
-	}{Projects: make([]View, 0, len(rows))}
+		Projects []StudentListItem `json:"projects"`
+		Next     string            `json:"next"`
+	}{Projects: make([]StudentListItem, 0, len(rows))}
 	for _, row := range rows {
-		out.Projects = append(out.Projects, buildView(metaFromListMyProject(row), students[row.ID]))
+		v := buildView(metaFromListMyProject(row), students[row.ID])
+		out.Projects = append(out.Projects, StudentListItem{View: v, Attention: studentAttention(v, attention[row.ID])})
 	}
 	if hasMore && len(rows) > 0 {
 		last := rows[len(rows)-1]
