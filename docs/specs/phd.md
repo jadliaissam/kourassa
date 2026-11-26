@@ -251,3 +251,42 @@ Choices where the plan is silent (safest option): each party deletes only its ow
 - `internal/phd/deliverables_test.go`: create/patch validation on both routes (unsafe `doi_or_url` schemes, DOI forms, user info, lengths (doi_or_url counted in characters), control and bidi characters), trimming and normalization, partial patch and null-clearing, no-op save, cross-party updates, the delete rule (`not_author`), list order, 100-entry cap, the table `CHECK` on `doi_or_url`, audit without free text, PhD record delete cascade; access matrix (supervisor, co-supervisor `403` before field validation, colleague, other org, other student, admin, role mismatch, cross-record IDOR), publication comment target validation, professor and student impersonation, archived record/org on every write, inactive supervisor, bell notifications (`phd.deliverable`, recipients, events) and no email; student merge and purge.
 - `internal/phd/plans_test.go`: `EXPLAIN ANALYZE` of the deliverable queries as `kourassa_app` under RLS with noise data.
 - `internal/db/rls_test.go` (`phd_deliverables` in `TestCrossTenant`), `internal/server/server_test.go` (8 new routes).
+
+## Timeline (M13-T05a)
+
+Code: `backend/internal/phd/timeline.go`, query `ListPhdTimeline` in `internal/db/queries/phd.sql`. No table and no migration: the timeline is derived on read from the tables above.
+
+### Events
+| `type` | Source | `at` | `source_id` | Other fields |
+|---|---|---|---|---|
+| `record_created` | `phd_records` | `created_at` | record | `title` (thesis title), `actor_role = supervisor` |
+| `report_submitted` | `phd_yearly_reports` | `created_at` | report | `title` (`year_label`), `actor_role = student` |
+| `deliverable_added` | `phd_deliverables` | `created_at` | deliverable | `title`, `kind`, `status` (current), `actor_role` (`created_by_role`) |
+| `stage_completed` | `phd_stages` with `status = 'done'` | `completed_at` | stage | `title`, `actor_role = supervisor` |
+| `report_reviewed` | `phd_yearly_reports` with `state = 'reviewed'` | `reviewed_at` | report | `title` (`year_label`), `actor_name` (reviewer), `actor_role = supervisor` |
+| `comment_posted` | `phd_comments` | `created_at` | comment | `kind` (`target_kind`), `target_id`, `excerpt` (first 280 characters of `body_md`), `actor_name` (author), `actor_role` (`supervisor`, `student`, or `cosupervisor` for any other professor) |
+
+- The timeline shows the current state of each source: a stage moved back from `done` leaves it, a re-review shows the latest `reviewed_at` only, a deleted stage, deliverable or record takes its events with it, and a deliverable shows its current status (status changes are not kept).
+- It carries no email, no report summary or reviewer note, no deliverable notes, links or authors, and no full comment body; every field is one the same role already reads on the record, stage, report, deliverable or comment routes (students see co-supervisor names, never emails).
+
+### Access
+- `GET /app/phd/{id}/timeline` (`authz.Professor`): supervisor or linked co-supervisor in the active org (verified active in `org_memberships`), as `GET /app/phd/{id}/comments`. An unlinked colleague, another org or an unlinked co-supervisor gets `404 not_found`; students and admin `403 forbidden`.
+- `GET /app/me/phd/{id}/timeline` (`authz.Student`): the linked PhD student in the active org, else `404 not_found`; professors and admin `403 forbidden`.
+- Both are reads: allowed under impersonation and on archived records and orgs. Both roles get the same events.
+
+### API
+| Route | Access | Behaviour |
+|---|---|---|
+| `GET /app/phd/{id}/timeline?limit=&cursor=` | Professor | Newest first, keyset-paginated (`limit` 1–50, default 50). Returns `200 {events, next}`. |
+| `GET /app/me/phd/{id}/timeline?limit=&cursor=` | Student | Same. |
+
+Event shape: `{type, at, source_id, title, kind, status, target_id, excerpt, actor_name, actor_role}`; fields that do not apply to a type are `""` (`target_id` is `null`). `next` is an opaque cursor (`""` on the last page).
+
+Order: `at DESC`, then a fixed type rank (`comment_posted` > `report_reviewed` > `stage_completed` > `deliverable_added` > `report_submitted` > `record_created`), then `source_id DESC`, so the order is total and pages never repeat or skip an event. Each source is read through its `phd_id` index with the same keyset and limited to `limit + 1` rows, so one page reads at most `6 × (limit + 1)` rows (stages, reports and deliverables are also capped per record).
+
+Errors: `400 bad_limit`, `bad_cursor`; `403 forbidden`; `404 not_found`.
+
+### Tests
+- `internal/phd/timeline_test.go`: every event type and its fields, order with a same-instant tie, identical events for supervisor, co-supervisor, student and impersonation at every page size (pages reassemble the full list), a reopened stage leaving the timeline, no email or report text in the payload, `limit`/`cursor` validation, access matrix (colleague, other org, other student, unknown and malformed id, wrong role, admin, anonymous, unlinked co-supervisor), cross-record isolation; same-instant ties within one type (two comments) and across types (report review, deliverable, report submission) paged at limit 1–3; reads on an archived record and an archived org, under professor impersonation; a co-supervisor whose org membership is disabled gets `404`.
+- `internal/phd/plans_test.go`: `EXPLAIN ANALYZE` of `ListPhdTimeline` (first page and a page with a cursor at a real comment, professor and student scopes, custom and generic plans) as `kourassa_app` under RLS with noise data.
+- `internal/server/server_test.go` (2 new routes).

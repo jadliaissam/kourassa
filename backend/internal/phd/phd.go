@@ -100,6 +100,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("POST /app/phd/{id}/deliverables", authz.Professor, s.run(authz.Create, s.createDeliverable))
 	reg.Handle("PATCH /app/phd/{id}/deliverables/{deliverableId}", authz.Professor, s.run(authz.Update, s.patchDeliverable))
 	reg.Handle("DELETE /app/phd/{id}/deliverables/{deliverableId}", authz.Professor, s.run(authz.Delete, s.deleteDeliverable))
+	reg.Handle("GET /app/phd/{id}/timeline", authz.Professor, s.run(authz.Read, s.listTimeline))
 
 	reg.Handle("GET /app/me/phd", authz.Student, s.run(authz.Read, s.listMine))
 	reg.Handle("GET /app/me/phd/{id}", authz.Student, s.run(authz.Read, s.getMine))
@@ -114,6 +115,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("POST /app/me/phd/{id}/deliverables", authz.Student, s.run(authz.Create, s.createMyDeliverable))
 	reg.Handle("PATCH /app/me/phd/{id}/deliverables/{deliverableId}", authz.Student, s.run(authz.Update, s.patchMyDeliverable))
 	reg.Handle("DELETE /app/me/phd/{id}/deliverables/{deliverableId}", authz.Student, s.run(authz.Delete, s.deleteMyDeliverable))
+	reg.Handle("GET /app/me/phd/{id}/timeline", authz.Student, s.run(authz.Read, s.listMyTimeline))
 }
 
 // StudentSummary is the PhD candidate on a PhD record. Email, InstitutionalID,

@@ -1422,6 +1422,136 @@ func (q *Queries) ListPhdStages(ctx context.Context, arg ListPhdStagesParams) ([
 	return items, nil
 }
 
+const listPhdTimeline = `-- name: ListPhdTimeline :many
+(SELECT 'comment_posted'::text AS event_type, c.created_at AS at, 5::int AS rank, c.id AS source_id,
+        ''::text AS title, c.target_kind::text AS kind, ''::text AS status, c.target_id AS target_id,
+        left(c.body_md, 280)::text AS excerpt, a.display_name::text AS actor_name,
+        (CASE WHEN a.kind = 'student' THEN 'student'
+              WHEN c.author_id = $2::uuid THEN 'supervisor'
+              ELSE 'cosupervisor' END)::text AS actor_role
+ FROM phd_comments c
+ JOIN accounts a ON a.id = c.author_id
+ WHERE c.phd_id = $3 AND c.org_id = $4
+   AND ($5::timestamptz IS NULL
+        OR (c.created_at, 5, c.id) < ($5::timestamptz, $6::int, $7::uuid))
+ ORDER BY c.created_at DESC, c.id DESC
+ LIMIT $1)
+UNION ALL
+(SELECT 'record_created', p.created_at, 0, p.id, p.title, '', '', NULL::uuid, '', '', 'supervisor'
+ FROM phd_records p
+ WHERE p.id = $3 AND p.org_id = $4
+   AND ($5::timestamptz IS NULL
+        OR (p.created_at, 0, p.id) < ($5::timestamptz, $6::int, $7::uuid)))
+UNION ALL
+(SELECT 'stage_completed', s.completed_at, 3, s.id, s.title, '', '', NULL::uuid, '', '', 'supervisor'
+ FROM phd_stages s
+ WHERE s.phd_id = $3 AND s.org_id = $4 AND s.status = 'done' AND s.completed_at IS NOT NULL
+   AND ($5::timestamptz IS NULL
+        OR (s.completed_at, 3, s.id) < ($5::timestamptz, $6::int, $7::uuid))
+ ORDER BY s.completed_at DESC, s.id DESC
+ LIMIT $1)
+UNION ALL
+(SELECT 'report_submitted', r.created_at, 1, r.id, r.year_label, '', '', NULL::uuid, '', '', 'student'
+ FROM phd_yearly_reports r
+ WHERE r.phd_id = $3 AND r.org_id = $4
+   AND ($5::timestamptz IS NULL
+        OR (r.created_at, 1, r.id) < ($5::timestamptz, $6::int, $7::uuid))
+ ORDER BY r.created_at DESC, r.id DESC
+ LIMIT $1)
+UNION ALL
+(SELECT 'report_reviewed', rr.reviewed_at, 4, rr.id, rr.year_label, '', '', NULL::uuid, '', coalesce(rv.display_name, ''), 'supervisor'
+ FROM phd_yearly_reports rr
+ LEFT JOIN accounts rv ON rv.id = rr.reviewed_by
+ WHERE rr.phd_id = $3 AND rr.org_id = $4 AND rr.state = 'reviewed' AND rr.reviewed_at IS NOT NULL
+   AND ($5::timestamptz IS NULL
+        OR (rr.reviewed_at, 4, rr.id) < ($5::timestamptz, $6::int, $7::uuid))
+ ORDER BY rr.reviewed_at DESC, rr.id DESC
+ LIMIT $1)
+UNION ALL
+(SELECT 'deliverable_added', d.created_at, 2, d.id, d.title, d.kind, d.status, NULL::uuid, '', '', d.created_by_role
+ FROM phd_deliverables d
+ WHERE d.phd_id = $3 AND d.org_id = $4
+   AND ($5::timestamptz IS NULL
+        OR (d.created_at, 2, d.id) < ($5::timestamptz, $6::int, $7::uuid))
+ ORDER BY d.created_at DESC, d.id DESC
+ LIMIT $1)
+ORDER BY at DESC, rank DESC, source_id DESC
+LIMIT $1
+`
+
+type ListPhdTimelineParams struct {
+	Lim          int32
+	SupervisorID uuid.UUID
+	PhdID        uuid.UUID
+	OrgID        uuid.UUID
+	BeforeAt     *time.Time
+	BeforeRank   *int32
+	BeforeID     *uuid.UUID
+}
+
+type ListPhdTimelineRow struct {
+	EventType string
+	At        time.Time
+	Rank      int32
+	SourceID  uuid.UUID
+	Title     string
+	Kind      string
+	Status    string
+	TargetID  *uuid.UUID
+	Excerpt   string
+	ActorName string
+	ActorRole string
+}
+
+// Timeline (M13-T05a): a derived, newest-first history of one PhD record (no
+// table of its own). Each event is (event_type, at, source_id); `rank` breaks
+// ties between events at the same instant so the order (at DESC, rank DESC,
+// source_id DESC) is total and the keyset cursor is stable. Every branch is
+// filtered by phd_id (its phd_id index), applies the same keyset and is
+// limited to @lim rows, so the union reads at most 6 * @lim rows.
+// Ranks: 0 record_created, 1 report_submitted, 2 deliverable_added,
+// 3 stage_completed, 4 report_reviewed, 5 comment_posted.
+// scope-exempt: every branch is filtered by org_id; comment authors and reviewers may be global professor accounts (org_id NULL)
+func (q *Queries) ListPhdTimeline(ctx context.Context, arg ListPhdTimelineParams) ([]ListPhdTimelineRow, error) {
+	rows, err := q.db.Query(ctx, listPhdTimeline,
+		arg.Lim,
+		arg.SupervisorID,
+		arg.PhdID,
+		arg.OrgID,
+		arg.BeforeAt,
+		arg.BeforeRank,
+		arg.BeforeID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPhdTimelineRow
+	for rows.Next() {
+		var i ListPhdTimelineRow
+		if err := rows.Scan(
+			&i.EventType,
+			&i.At,
+			&i.Rank,
+			&i.SourceID,
+			&i.Title,
+			&i.Kind,
+			&i.Status,
+			&i.TargetID,
+			&i.Excerpt,
+			&i.ActorName,
+			&i.ActorRole,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPhdYearlyReportFilesBatch = `-- name: ListPhdYearlyReportFilesBatch :many
 SELECT rf.report_id, f.id, f.name, f.mime, f.size
 FROM phd_yearly_report_files rf

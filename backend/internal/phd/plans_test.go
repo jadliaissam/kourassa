@@ -323,6 +323,32 @@ func TestPhdQueryPlans(t *testing.T) {
 			args:  map[string]pa{"id": u(targetDeliverable), "phd_id": u(target.ID), "org_id": u(f.world.A.Org.ID)},
 		},
 	}
+	// Timeline (M13-T05a): first page and a later page (a cursor at the
+	// target comment, inside the data), for both roles.
+	var cAt string
+	var cID uuid.UUID
+	if err := f.owner.QueryRow(ctx, `SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), id FROM phd_comments WHERE phd_id = $1`, target.ID).Scan(&cAt, &cID); err != nil {
+		t.Fatal(err)
+	}
+	for _, scope := range []db.Scope{profScope, studScope} {
+		for _, cur := range []map[string]pa{
+			{"before_at": {typ: "timestamptz", null: true}, "before_rank": {typ: "int", null: true}, "before_id": {typ: "uuid", null: true}},
+			{"before_at": {typ: "timestamptz", val: cAt}, "before_rank": {typ: "int", val: "5"}, "before_id": u(cID)},
+		} {
+			args := map[string]pa{
+				"phd_id": u(target.ID), "org_id": u(f.world.A.Org.ID), "supervisor_id": u(f.world.A.Professor.ID),
+				"lim": {typ: "int", val: "51"},
+			}
+			for k, v := range cur {
+				args[k] = v
+			}
+			cases = append(cases, struct {
+				name  string
+				scope db.Scope
+				args  map[string]pa
+			}{name: "ListPhdTimeline", scope: scope, args: args})
+		}
+	}
 
 	for _, tc := range cases {
 		for _, mode := range []string{"force_custom_plan", "force_generic_plan"} {
