@@ -99,6 +99,7 @@ function PageEditor({ courseId, item }: { courseId: string; item: Item }) {
         <Suspense fallback={<SkeletonText testId="item-editor-loading" lines={8} />}>
           <MarkdownEditor
             testId="item-body"
+            layout="stacked"
             label={t('items.body')}
             value={body}
             maxLength={PAGE_MAX}

@@ -1,6 +1,6 @@
 // A page item opened in the chapter (UX6-T03): its title and its Markdown,
-// side by side with the student preview (the lazy editor), saved by itself
-// after a pause. A reader without the edit role gets the rendered page.
+// with the student preview under it (the lazy editor, stacked), saved by
+// itself after a pause. A reader without the edit role gets the rendered page.
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { lazy, Suspense, useState } from 'react'
 import { FormError } from '../admin/period-ui'
@@ -60,7 +60,7 @@ function PageBody({ courseId, item }: { courseId: string; item: Item }) {
           label={t('items.body')}
           value={body}
           maxLength={PAGE_MAX}
-          rows={9}
+          layout="stacked"
           onChange={setBody}
           onImage={owner ? async (file) => (await uploadCourseFile(courseId, file, true)).url : undefined}
           imageError={(err) => t(errorMessageKey(err, ITEM_ERRORS))}

@@ -518,6 +518,7 @@ function SyllabusCard({ course }: { course: Course }) {
       <Suspense fallback={<SkeletonText testId="syllabus-loading" lines={6} />}>
         <MarkdownEditor
           testId="syllabus"
+          layout="stacked"
           label={t('syllabus.label')}
           value={draft}
           maxLength={SYLLABUS_MAX}

@@ -138,7 +138,9 @@ test('a page item: read-only text for a reader, the editor without image upload 
 
   backend('edit')
   renderApp('/workspace/org-a/courses/c1/items/i1')
-  expect(await screen.findByTestId('item-body')).toBeInTheDocument()
+  expect(await screen.findByTestId('item-body')).toHaveClass('resize-none')
+  expect(screen.getByTestId('item-body-preview-pane')).toHaveAttribute('tabindex', '0')
+  expect(screen.queryByTestId('item-body-toggle')).not.toBeInTheDocument()
   // Once the course's access is known (until then the caller is taken for the owner).
   await waitFor(() => expect(screen.queryByTestId('item-body-image')).not.toBeInTheDocument())
 })

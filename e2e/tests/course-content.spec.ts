@@ -53,8 +53,7 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 900 }], ['pho
     const body = prof.locator('textarea[data-testid$="-body"]')
     await body.fill('## Principe\n\nLe tri fusion applique **diviser pour régner**.')
     // The preview follows the text; the page saves by itself.
-    // On a phone one pane shows at a time: the editor's toggle brings the preview.
-    if (viewport.width < 1024) await prof.locator('[data-testid$="-body-toggle"]').click()
+    // The preview sits under the editor at every width.
     await expect(prof.locator('[data-testid$="-body-preview"]')).toBeVisible()
     await expect(prof.locator('[data-testid$="-body-preview"] strong')).toHaveText('diviser pour régner')
     const status = prof.locator('[data-testid$="-autosave"]')

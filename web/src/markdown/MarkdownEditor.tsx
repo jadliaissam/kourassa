@@ -1,10 +1,11 @@
 // The Markdown editor (M2-T01): a textarea, a small toolbar (bold, list,
-// link, code) and a live preview. A lazy chunk with the renderer: import it
+// link, code) and a live preview, beside it or (stacked) under it. A lazy chunk with the renderer: import it
 // with React.lazy, never from the app shell.
 import { useMemo, useRef, useState } from 'react'
 import { useI18n } from '../i18n/i18n-context'
 import { FormError } from '../admin/period-ui'
 import { Button } from '../ui/Button'
+import { cn } from '../ui/cn'
 import { MarkdownToolbar, type MarkdownTool } from '../ui/MarkdownToolbar'
 import { Textarea } from '../ui/Textarea'
 import { applyEdit, type EditKind } from './edit'
@@ -12,7 +13,7 @@ import { PROSE } from './prose'
 import { markdownHTML } from './trusted'
 
 interface MarkdownEditorProps {
-  /** Parts: the textarea is `${testId}`, then `-toolbar`, `-bold`, `-list`, `-link`, `-code`, `-image`, `-toggle`, `-preview`. */
+  /** Parts: the textarea is `${testId}`, then `-toolbar`, `-bold`, `-list`, `-link`, `-code`, `-image`, `-toggle` (split only), `-preview-pane`, `-preview`. */
   testId: string
   label: string
   hint?: string
@@ -30,10 +31,21 @@ interface MarkdownEditorProps {
   imageError?: (err: unknown) => string
   /** The textarea's height in lines (16: a page; fewer for a short text such as a question). */
   rows?: number
+  /**
+   * `split` (default): the preview beside the textarea on large screens, a
+   * Write/Preview switch below. `stacked` (course content): the preview under
+   * it at every width, both full width, of a fixed height that scrolls inside
+   * (`rows` then has no effect).
+   */
+  layout?: 'split' | 'stacked'
 }
 
-export default function MarkdownEditor({ testId, label, hint, error, value, maxLength, onChange, onImage, imageError, rows = 16 }: MarkdownEditorProps) {
+/** The stacked layout's height of each pane. */
+const PANE = 'h-[50dvh] min-h-64'
+
+export default function MarkdownEditor({ testId, label, hint, error, value, maxLength, onChange, onImage, imageError, rows = 16, layout = 'split' }: MarkdownEditorProps) {
   const { t } = useI18n()
+  const stacked = layout === 'stacked'
   const area = useRef<HTMLTextAreaElement>(null)
   const [previewing, setPreviewing] = useState(false)
   // One TrustedHTML per text (M8-T09): a new object on each render would make
@@ -108,10 +120,12 @@ export default function MarkdownEditor({ testId, label, hint, error, value, maxL
             }}
           />
         )}
-        {/* Small screens: one pane at a time; large ones show both side by side. */}
-        <Button testId={`${testId}-toggle`} variant="secondary" size="sm" className="ms-auto lg:hidden" aria-pressed={previewing} onClick={() => setPreviewing((p) => !p)}>
-          {previewing ? t('markdown.write') : t('markdown.preview')}
-        </Button>
+        {/* Split, small screens: one pane at a time; large ones show both side by side. */}
+        {!stacked && (
+          <Button testId={`${testId}-toggle`} variant="secondary" size="sm" className="ms-auto lg:hidden" aria-pressed={previewing} onClick={() => setPreviewing((p) => !p)}>
+            {previewing ? t('markdown.write') : t('markdown.preview')}
+          </Button>
+        )}
       </div>
       {uploading && (
         <p data-testid={`${testId}-image-uploading`} role="status" className="text-sm text-fg-muted">
@@ -119,8 +133,8 @@ export default function MarkdownEditor({ testId, label, hint, error, value, maxL
         </p>
       )}
       {imageFailed && <FormError testId={`${testId}-image-error`} message={imageFailed} />}
-      <div data-testid={`${testId}-panes`} className="grid gap-4 lg:grid-cols-2">
-        <div data-testid={`${testId}-write`} className={previewing ? 'hidden lg:block' : undefined}>
+      <div data-testid={`${testId}-panes`} className={stacked ? 'flex min-w-0 flex-col gap-4' : 'grid gap-4 lg:grid-cols-2'}>
+        <div data-testid={`${testId}-write`} className={!stacked && previewing ? 'hidden lg:block' : undefined}>
           <Textarea
             ref={area}
             testId={testId}
@@ -131,14 +145,20 @@ export default function MarkdownEditor({ testId, label, hint, error, value, maxL
             dir="auto"
             maxLength={maxLength}
             value={value}
-            className="font-mono"
+            className={stacked ? cn('resize-none font-mono', PANE) : 'font-mono'}
             onChange={(e) => onChange(e.target.value)}
           />
         </div>
         <section
           data-testid={`${testId}-preview-pane`}
-          aria-label={t('markdown.preview')}
-          className={`${previewing ? '' : 'hidden lg:block'} min-w-0 rounded-lg border border-border bg-canvas p-4`}
+          // Stacked: a scroll region the keyboard reaches, named after its field
+          // (a course page holds more than one preview).
+          aria-label={stacked ? `${t('markdown.preview')} · ${label}` : t('markdown.preview')}
+          tabIndex={stacked ? 0 : undefined}
+          className={cn(
+            'min-w-0 rounded-lg border border-border bg-canvas p-4',
+            stacked ? cn('overflow-auto focus-visible:outline-2 focus-visible:outline-ring', PANE) : !previewing && 'hidden lg:block',
+          )}
         >
           {previewHTML !== null ? (
             <div data-testid={`${testId}-preview`} data-user-content="" className={PROSE} dangerouslySetInnerHTML={{ __html: previewHTML }} />
