@@ -203,13 +203,13 @@ func (f *fixture) noise(t *testing.T, org, class, owner uuid.UUID, tag string, n
 		SELECT gen_random_uuid(), $1, $2, 'closed', now() - make_interval(hours => 48 * g), now() - make_interval(hours => 48 * g - 2), 10, decode(repeat('ab', 32), 'hex'), $3, now() - make_interval(hours => 48 * g - 2)
 		FROM generate_series(1, $4::int) g`, org, class, owner, sessions)
 	f.exec(t, `INSERT INTO attendance_records (session_id, member_id, class_id, org_id, status, source)
-		SELECT s.id, m.id, m.class_id, m.org_id, (ARRAY['present','present','present','late','absent','excused'])[1 + (abs(hashtext(s.id::text || m.id::text)) % 6)], 'manual'
+		SELECT s.id, m.id, m.class_id, m.org_id, (ARRAY['present','present','present','late','absent','excused'])[1 + ((hashtext(s.id::text || m.id::text) & 2147483647) % 6)], 'manual'
 		FROM attendance_sessions s JOIN class_members m ON m.class_id = s.class_id WHERE s.class_id = $2 AND m.status = 'active' AND $1::uuid IS NOT NULL`, org, class)
 	f.exec(t, `INSERT INTO participation_marks (id, org_id, class_id, member_id, value, created_by)
 		SELECT gen_random_uuid(), $1, $2, m.id, 1, $3 FROM class_members m, generate_series(1, 3) WHERE m.class_id = $2`, org, class, owner)
 	f.exec(t, `INSERT INTO class_groups (id, org_id, class_id, kind, name) SELECT gen_random_uuid(), $1, $2, 'td', 'G' || g FROM generate_series(1, 8) g`, org, class)
 	f.exec(t, `INSERT INTO member_groups (member_id, group_id, class_id, org_id, kind)
-		SELECT m.id, (SELECT id FROM class_groups WHERE class_id = $2 ORDER BY name LIMIT 1 OFFSET (abs(hashtext(m.id::text)) % 8)), $2, $1, 'td' FROM class_members m WHERE m.class_id = $2`, org, class)
+		SELECT m.id, (SELECT id FROM class_groups WHERE class_id = $2 ORDER BY name LIMIT 1 OFFSET ((hashtext(m.id::text) & 2147483647) % 8)), $2, $1, 'td' FROM class_members m WHERE m.class_id = $2`, org, class)
 	f.exec(t, `INSERT INTO roster_entries (id, org_id, class_id, institutional_id, name, claimed_by)
 		SELECT gen_random_uuid(), $1, $2, 'I' || row_number() OVER (), 'Entry', CASE WHEN random() < 0.8 THEN id END FROM class_members WHERE class_id = $2`, org, class)
 	// Invitations (UX4-T03s): a twentieth of them in the last day, the rest older.

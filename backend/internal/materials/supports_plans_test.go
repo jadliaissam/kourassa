@@ -139,7 +139,7 @@ func (f fixture) progress(t *testing.T, class, course uuid.UUID, pct, skip int) 
 	t.Helper()
 	f.exec(t, `INSERT INTO item_progress (member_id, item_id, class_id, org_id)
 		SELECT m.id, i.id, m.class_id, m.org_id FROM class_members m CROSS JOIN course_items i
-		WHERE m.class_id = $1 AND i.course_id = $2 AND m.status = 'active' AND abs(hashtext(m.id::text || i.id::text)) % 100 < $3
+		WHERE m.class_id = $1 AND i.course_id = $2 AND m.status = 'active' AND (hashtext(m.id::text || i.id::text) & 2147483647) % 100 < $3
 		  AND m.id NOT IN (SELECT id FROM class_members WHERE class_id = $1 AND status = 'active' ORDER BY id LIMIT $4)`, class, course, pct, skip)
 }
 

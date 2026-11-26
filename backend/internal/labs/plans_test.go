@@ -165,7 +165,7 @@ func (f fixture) labVolume(t *testing.T, org, class, owner uuid.UUID, tag string
 	f.exec(t, fmt.Sprintf(`INSERT INTO class_members (id, org_id, class_id, account_id, status) SELECT gen_random_uuid(), $1, $2, id, 'active' FROM accounts WHERE org_id = $1 AND display_name LIKE '%s %%'`, tag), org, class)
 	group, session := db.NewID(), db.NewID()
 	f.exec(t, `INSERT INTO class_groups (id, org_id, class_id, kind, name) VALUES ($1, $2, $3, 'td', 'TD1')`, group, org, class)
-	f.exec(t, `INSERT INTO member_groups (member_id, group_id, class_id, org_id, kind) SELECT id, $3, class_id, org_id, 'td' FROM class_members WHERE class_id = $2 AND org_id = $1 AND abs(hashtext(id::text)) % 2 = 0`, org, class, group)
+	f.exec(t, `INSERT INTO member_groups (member_id, group_id, class_id, org_id, kind) SELECT id, $3, class_id, org_id, 'td' FROM class_members WHERE class_id = $2 AND org_id = $1 AND (hashtext(id::text) & 2147483647) % 2 = 0`, org, class, group)
 	f.exec(t, `INSERT INTO attendance_sessions (id, org_id, class_id, group_id, status, opened_at, ends_at, late_after_minutes, secret, created_by)
 		VALUES ($1, $2, $3, $4, 'open', now(), now() + interval '2 hours', 10, decode(repeat('ab', 32), 'hex'), $5)`, session, org, class, group, owner)
 	f.exec(t, `INSERT INTO labs (id, org_id, class_id, kind, title, state) SELECT gen_random_uuid(), $1, $2, 'normal', 'TP ' || g, 'open' FROM generate_series(1, 10) g`, org, class)
@@ -174,7 +174,7 @@ func (f fixture) labVolume(t *testing.T, org, class, owner uuid.UUID, tag string
 		SELECT gen_random_uuid(), l.org_id, l.class_id, l.id, g - 1, 'Ex', CASE WHEN l.kind = 'live' THEN now() END FROM labs l, generate_series(1, 5) g WHERE l.class_id = $2 AND l.org_id = $1`, org, class)
 	f.exec(t, `INSERT INTO lab_submissions (id, org_id, class_id, lab_id, exercise_id, member_id, rev, text_md)
 		SELECT gen_random_uuid(), e.org_id, e.class_id, e.lab_id, e.id, m.id, 1, 'x' FROM lab_exercises e JOIN class_members m ON m.class_id = e.class_id
-		WHERE e.class_id = $2 AND e.org_id = $1 AND abs(hashtext(e.id::text || m.id::text)) % 2 = 0`, org, class)
+		WHERE e.class_id = $2 AND e.org_id = $1 AND (hashtext(e.id::text || m.id::text) & 2147483647) % 2 = 0`, org, class)
 	f.exec(t, `INSERT INTO assessments (id, org_id, class_id, kind, title, max_points, lab_id)
 		SELECT gen_random_uuid(), org_id, class_id, 'manual', title, 20, id FROM labs WHERE class_id = $2 AND org_id = $1 AND title = 'TP 1'`, org, class)
 	// The live lab's room (UX10-T02s): the group's members present, a closed
@@ -186,7 +186,7 @@ func (f fixture) labVolume(t *testing.T, org, class, owner uuid.UUID, tag string
 		FROM labs l JOIN class_members m ON m.class_id = l.class_id WHERE l.session_id = $1`, session)
 	f.exec(t, `INSERT INTO lab_help_requests (id, org_id, class_id, lab_id, member_id)
 		SELECT gen_random_uuid(), l.org_id, l.class_id, l.id, m.id
-		FROM labs l JOIN class_members m ON m.class_id = l.class_id WHERE l.session_id = $1 AND abs(hashtext(m.id::text)) % 10 = 0`, session)
+		FROM labs l JOIN class_members m ON m.class_id = l.class_id WHERE l.session_id = $1 AND (hashtext(m.id::text) & 2147483647) % 10 = 0`, session)
 }
 
 func (f fixture) plansClass(t *testing.T, org, owner uuid.UUID, i int) uuid.UUID {
