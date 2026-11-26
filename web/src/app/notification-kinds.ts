@@ -214,6 +214,24 @@ export function describe(n: Notification, account: Account): Shown {
             : null,
       }
     }
+    case 'phd.report': {
+      const phdId = str(p.phd)
+      const event = str(p.event)
+      return {
+        icon: event === 'reviewed' ? 'check' : 'fileText',
+        key: event === 'reviewed'
+          ? 'notifications.kind.phdReportReviewed'
+          : event === 'updated'
+            ? 'notifications.kind.phdReportUpdated'
+            : 'notifications.kind.phdReportSubmitted',
+        item: str(p.year_label),
+        target: student && phdId
+          ? { to: '/home/phd/$phdId', params: { phdId } }
+          : account.kind === 'professor' && phdId && account.active_org_id
+            ? { to: '/workspace/$orgId/phd/$phdId', params: { orgId: account.active_org_id, phdId } }
+            : null,
+      }
+    }
     case 'chat.reported':
       // A student reported a message (M8-T04b): the class's "Signalements" in the Discussion tab. No body in the payload.
       return {
