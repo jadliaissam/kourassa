@@ -98,6 +98,54 @@ test('student projects list: shows linked projects, pagination, and navigates to
   expectNoDuplicateTestIds(container)
 })
 
+test('student meetings: upcoming soonest first, then past, with a lapsed one marked', async () => {
+  const meeting = (id: string, scheduled_at: string, state: ProjectMeeting['state'] = 'scheduled'): ProjectMeeting => ({
+    id,
+    org_id: 'org-a',
+    project_id: 'p1',
+    title: id,
+    scheduled_at,
+    location: '',
+    agenda_md: '',
+    minutes_md: '',
+    state,
+    created_by: 'prof-1',
+    created_at: '2026-11-01T10:00:00Z',
+    updated_at: '2026-11-01T10:00:00Z',
+  })
+  fakeApi({
+    account: STUDENT,
+    routes: {
+      'GET /app/me/projects/p1': () => json(200, { project: P1 }),
+      'GET /app/me/projects/p1/milestones': () => json(200, { milestones: [] }),
+      'GET /app/me/projects/p1/meetings': () =>
+        json(200, {
+          meetings: [
+            meeting('far', '2099-06-01T10:00:00Z'),
+            meeting('soon', '2099-01-01T10:00:00Z'),
+            meeting('lapsed', '2020-05-01T10:00:00Z'),
+          ],
+        }),
+      'GET /app/me/projects/p1/reports': () => json(200, { reports: [] }),
+      'GET /app/me/projects/p1/chat': () =>
+        json(200, {
+          channel: { id: 'ch-p1', kind: 'project', project_id: 'p1', enabled: true, can_send: true, read_only: '', unread: 0, last_read_id: null },
+          messages: [],
+          more: false,
+        }),
+    },
+  })
+  const { container } = renderApp('/home/projects/p1')
+  const ids = (list: string) => Array.from(screen.getByTestId(list).children, (li) => li.getAttribute('data-testid'))
+
+  expect(await screen.findByTestId('student-project-meetings-list-upcoming-title')).toHaveTextContent('À venir')
+  expect(ids('student-project-meetings-list-upcoming-list')).toEqual(['student-project-meeting-soon', 'student-project-meeting-far'])
+  expect(ids('student-project-meetings-list-past-list')).toEqual(['student-project-meeting-lapsed'])
+  expect(screen.getByTestId('student-project-meeting-lapsed-lapsed')).toHaveTextContent('Date passée')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+})
+
 test('student project detail: shows read-only notice when read_only is true', async () => {
   fakeApi({
     account: STUDENT,

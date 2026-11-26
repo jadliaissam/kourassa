@@ -228,6 +228,17 @@ export const searchProjectStudentsQuery = (q: string) => {
   })
 }
 
+/**
+ * Meetings as the screens show them: "upcoming" is scheduled and still ahead,
+ * soonest first; "past" is everything else (held, cancelled, or a scheduled
+ * time that has gone by), latest first. The input is in the API's order
+ * (latest first).
+ */
+export function splitMeetings(meetings: ProjectMeeting[], now: number): { upcoming: ProjectMeeting[]; past: ProjectMeeting[] } {
+  const ahead = (m: ProjectMeeting) => m.state === 'scheduled' && Date.parse(m.scheduled_at) > now
+  return { upcoming: meetings.filter(ahead).reverse(), past: meetings.filter((m) => !ahead(m)) }
+}
+
 export const myProjectsQuery = infiniteQueryOptions({
   queryKey: myProjectKeys.list,
   queryFn: ({ pageParam, signal }) =>

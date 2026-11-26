@@ -8,6 +8,7 @@ import { useState, type FormEvent } from 'react'
 import { BackLink, FormError } from '../admin/period-ui'
 import type { FileView } from '../api/files'
 import { StudentShell } from '../app/StudentShell'
+import { MeetingSections } from '../workspace/MeetingSections'
 import { ProjectChatCard } from '../workspace/ProjectChatCard'
 import { formatBytes } from '../i18n/format'
 import { useI18n } from '../i18n/i18n-context'
@@ -189,8 +190,8 @@ function StudentMeetingsCard({ projectId }: { projectId: string }) {
           {t('projects.meetings.empty')}
         </p>
       ) : (
-        <ul data-testid="student-project-meetings-list" className="divide-y divide-divider">
-          {meetings.map((m) => (
+        <MeetingSections testId="student-project-meetings-list" meetings={meetings}>
+          {(m, lapsed) => (
             <li key={m.id} data-testid={`student-project-meeting-${m.id}`} className="space-y-1.5 py-3 first:pt-0 last:pb-0">
               <div data-testid={`student-project-meeting-head-${m.id}`} className="flex flex-wrap items-center gap-2">
                 <span data-testid={`student-project-meeting-title-${m.id}`} dir="auto" className="font-medium text-fg">
@@ -199,6 +200,11 @@ function StudentMeetingsCard({ projectId }: { projectId: string }) {
                 <StatusPill testId={`student-project-meeting-state-${m.id}`} tone={MEETING_TONE[m.state]}>
                   {t(`projects.meetings.state.${m.state}`)}
                 </StatusPill>
+                {lapsed && (
+                  <Badge testId={`student-project-meeting-lapsed-${m.id}`} tone="warning" shape="tag">
+                    {t('projects.meetings.datePassed')}
+                  </Badge>
+                )}
               </div>
               <div data-testid={`student-project-meeting-meta-${m.id}`} className="flex flex-wrap gap-x-4 gap-y-1 text-caption text-fg-muted">
                 <span data-testid={`student-project-meeting-scheduled-${m.id}`} className="tabular-nums">
@@ -231,8 +237,8 @@ function StudentMeetingsCard({ projectId }: { projectId: string }) {
                 </div>
               )}
             </li>
-          ))}
-        </ul>
+          )}
+        </MeetingSections>
       )}
     </Card>
   )

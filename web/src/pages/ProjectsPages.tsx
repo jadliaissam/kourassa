@@ -4,7 +4,7 @@
 // Spec: docs/specs/projects.md.
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { BackLink, ConfirmModal, FormError } from '../admin/period-ui'
 import { meQuery } from '../auth/session'
 import { formatBytes } from '../i18n/format'
@@ -19,6 +19,7 @@ import { ChipRow, FilterChip } from '../ui/FilterChip'
 import { Icon } from '../ui/Icon'
 import { InfoBanner } from '../ui/InfoBanner'
 import { Input } from '../ui/Input'
+import { Menu, MenuItem } from '../ui/Menu'
 import { Modal } from '../ui/Modal'
 import { SearchField } from '../ui/SearchField'
 import { Select } from '../ui/Select'
@@ -27,6 +28,7 @@ import { Textarea } from '../ui/Textarea'
 import { useToast } from '../ui/toast-context'
 import { wallClock } from '../workspace/attendance-api'
 import { orgYearsQuery } from '../workspace/classes-api'
+import { MeetingSections } from '../workspace/MeetingSections'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import { ProjectChatCard } from '../workspace/ProjectChatCard'
 import {
@@ -79,7 +81,9 @@ import {
   type ProjectMilestone,
   type ProjectReport,
   type ProjectState,
+  type LinkedStudent,
   type ReportFeedbackStatus,
+  type StudentOption,
 } from '../workspace/projects-api'
 
 const listRoute = getRouteApi('/workspace/$orgId/projects/')
@@ -264,6 +268,87 @@ function ProjectDates({ testId, startsOn, endsOn }: { testId: string; startsOn: 
   )
 }
 
+/** The student search with one action per result. */
+function StudentPicker({
+  testId,
+  excludeIds,
+  actionLabel,
+  pending,
+  onPick,
+}: {
+  /** Prefix: parts are `${testId}-student-search`, `-student-option-{id}`, `-student-link-{id}`… */
+  testId: string
+  excludeIds: ReadonlySet<string>
+  actionLabel: string
+  pending?: boolean
+  onPick: (student: StudentOption) => void
+}) {
+  const { t } = useI18n()
+  const [query, setQuery] = useState('')
+  const trimmed = query.trim()
+  const tooShort = trimmed.length > 0 && trimmed.length < PROJECT_STUDENT_QUERY_MIN
+  const options = useQuery({ ...searchProjectStudentsQuery(query), enabled: !tooShort })
+  const available = (options.data ?? []).filter((o) => !excludeIds.has(o.id))
+
+  return (
+    <div data-testid={`${testId}-student-search-wrap`} className="flex flex-col gap-3">
+      <SearchField
+        testId={`${testId}-student-search`}
+        label={t('projects.students.search')}
+        placeholder={t('projects.students.search')}
+        variant="bordered"
+        value={query}
+        onChange={setQuery}
+        // Enter in the search must not submit a surrounding form.
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.preventDefault()
+        }}
+      />
+      {tooShort ? (
+        <p data-testid={`${testId}-student-search-hint`} className="text-caption text-fg-muted">
+          {t('projects.students.searchHint')}
+        </p>
+      ) : options.isPending ? (
+        <SkeletonText testId={`${testId}-student-search-loading`} lines={2} />
+      ) : options.isError ? (
+        <FormError testId={`${testId}-student-search-error`} message={t(projectError(options.error).key)} />
+      ) : available.length === 0 ? (
+        <p data-testid={`${testId}-student-search-empty`} className="text-caption text-fg-muted">
+          {t('projects.students.searchEmpty')}
+        </p>
+      ) : (
+        <ul data-testid={`${testId}-student-options`} className="divide-y divide-divider rounded-lg border border-border">
+          {available.map((o) => (
+            <li
+              key={o.id}
+              data-testid={`${testId}-student-option-${o.id}`}
+              className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
+            >
+              <div data-testid={`${testId}-student-option-info-${o.id}`} className="min-w-0">
+                <p data-testid={`${testId}-student-option-name-${o.id}`} dir="auto" className="text-body-sm font-medium text-fg">
+                  {o.display_name}
+                </p>
+                <p data-testid={`${testId}-student-option-meta-${o.id}`} className="text-caption text-fg-muted">
+                  {[o.email, o.institutional_id].filter(Boolean).join(' · ')}
+                </p>
+              </div>
+              <Button
+                testId={`${testId}-student-link-${o.id}`}
+                variant="secondary"
+                size="sm"
+                loading={pending}
+                onClick={() => onPick(o)}
+              >
+                {actionLabel}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 export function ProjectsPage() {
   const { t } = useI18n()
   const { orgId } = listRoute.useParams()
@@ -430,6 +515,7 @@ function CreateProjectModal({ open, orgId, onClose }: { open: boolean; orgId: st
   const toast = useToast()
   const navigate = useNavigate()
   const [form, setForm] = useState<ProjectFormValues>(emptyForm)
+  const [students, setStudents] = useState<StudentOption[]>([])
 
   const create = useMutation({
     mutationFn: (v: ProjectFormValues) =>
@@ -443,12 +529,14 @@ function CreateProjectModal({ open, orgId, onClose }: { open: boolean; orgId: st
         semester_id: v.semester_id || null,
         starts_on: v.starts_on || null,
         ends_on: v.ends_on || null,
+        student_ids: students.length > 0 ? students.map((s) => s.id) : undefined,
       }),
-    onSuccess: () => {
+    onSuccess: (project) => {
       toast.push({ kind: 'success', message: t('projects.created') })
       setForm(emptyForm())
+      setStudents([])
       onClose()
-      void navigate({ to: '/workspace/$orgId/projects', params: { orgId }, search: {} })
+      void navigate({ to: '/workspace/$orgId/projects/$projectId', params: { orgId, projectId: project.id } })
     },
   })
 
@@ -481,6 +569,51 @@ function CreateProjectModal({ open, orgId, onClose }: { open: boolean; orgId: st
           errorText={errText}
           showSemesters={open}
         />
+        <div data-testid="project-create-students" className="flex flex-col gap-2">
+          <p data-testid="project-create-students-label" className="text-body-sm font-medium text-fg">
+            {t('projects.students.optional', { max: MAX_PROJECT_STUDENTS })}
+          </p>
+          {students.length > 0 && (
+            <ul data-testid="project-create-students-list" className="flex flex-col gap-1.5">
+              {students.map((s) => (
+                <li
+                  key={s.id}
+                  data-testid={`project-create-student-${s.id}`}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-border bg-surface-muted px-3 py-1.5"
+                >
+                  <span data-testid={`project-create-student-name-${s.id}`} dir="auto" className="min-w-0 truncate text-body-sm text-fg">
+                    {s.display_name}
+                  </span>
+                  <Button
+                    testId={`project-create-student-remove-${s.id}`}
+                    variant="ghost"
+                    size="sm"
+                    aria-label={t('projects.students.removeNamed', { name: s.display_name })}
+                    onClick={() => setStudents((prev) => prev.filter((x) => x.id !== s.id))}
+                  >
+                    {t('projects.students.unlink')}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {students.length >= MAX_PROJECT_STUDENTS ? (
+            <p data-testid="project-create-students-limit" className="text-body-sm text-fg-muted">
+              {t('projects.students.limitReached')}
+            </p>
+          ) : (
+            <StudentPicker
+              testId="project-create"
+              excludeIds={new Set(students.map((s) => s.id))}
+              actionLabel={t('projects.students.add')}
+              onPick={(s) =>
+                setStudents((prev) =>
+                  prev.length >= MAX_PROJECT_STUDENTS || prev.some((x) => x.id === s.id) ? prev : [...prev, s],
+                )
+              }
+            />
+          )}
+        </div>
         {err && err.field === null && <FormError testId="project-create-error" message={errText!} />}
         <div data-testid="project-create-actions" className="flex justify-end gap-2">
           <Button
@@ -1124,8 +1257,8 @@ function ProjectMeetingsCard({ projectId, readOnly }: { projectId: string; readO
           </p>
         </div>
       ) : (
-        <ul data-testid="project-meetings-list" className="divide-y divide-divider">
-          {meetings.map((m) => {
+        <MeetingSections testId="project-meetings-list" meetings={meetings}>
+          {(m, lapsed) => {
             const isEditing = editingId === m.id && !readOnly
             return (
               <li key={m.id} data-testid={`project-meeting-${m.id}`} className="py-3 first:pt-0 last:pb-0">
@@ -1234,6 +1367,11 @@ function ProjectMeetingsCard({ projectId, readOnly }: { projectId: string; readO
                         <StatusPill testId={`project-meeting-state-${m.id}`} tone={MEETING_TONE[m.state]}>
                           {t(`projects.meetings.state.${m.state}`)}
                         </StatusPill>
+                        {lapsed && (
+                          <Badge testId={`project-meeting-lapsed-${m.id}`} tone="warning" shape="tag">
+                            {t('projects.meetings.datePassed')}
+                          </Badge>
+                        )}
                       </div>
                       <div data-testid={`project-meeting-meta-${m.id}`} className="flex flex-wrap gap-x-4 gap-y-1 text-caption text-fg-muted">
                         <span data-testid={`project-meeting-scheduled-${m.id}`} className="tabular-nums">
@@ -1297,8 +1435,8 @@ function ProjectMeetingsCard({ projectId, readOnly }: { projectId: string; readO
                 )}
               </li>
             )
-          })}
-        </ul>
+          }}
+        </MeetingSections>
       )}
 
       <ConfirmModal
@@ -1319,49 +1457,65 @@ function ProjectMeetingsCard({ projectId, readOnly }: { projectId: string; readO
   )
 }
 
-function ReportFeedbackForm({ projectId, report }: { projectId: string; report: ProjectReport }) {
+interface FeedbackDraft {
+  /** Empty until the professor chooses a verdict. */
+  status: ReportFeedbackStatus | ''
+  comment: string
+}
+
+const EMPTY_FEEDBACK: FeedbackDraft = { status: '', comment: '' }
+
+function ReportFeedbackForm({
+  projectId,
+  report,
+  draft,
+  onDraft,
+  onSaved,
+  onCancel,
+}: {
+  projectId: string
+  report: ProjectReport
+  draft: FeedbackDraft
+  onDraft: (next: FeedbackDraft) => void
+  onSaved: () => void
+  onCancel: () => void
+}) {
   const { t } = useI18n()
   const qc = useQueryClient()
   const toast = useToast()
-  const [status, setStatus] = useState<ReportFeedbackStatus>('approved')
-  const [comment, setComment] = useState('')
+  const { status, comment } = draft
+  const [statusError, setStatusError] = useState<string | null>(null)
   const [clientError, setClientError] = useState<string | null>(null)
+  const select = useRef<HTMLSelectElement>(null)
+  useEffect(() => select.current?.focus(), [])
 
   const mutation = useMutation({
-    mutationFn: () =>
+    mutationFn: (verdict: ReportFeedbackStatus) =>
       postProjectReportFeedback(qc, projectId, report.id, {
-        status,
+        status: verdict,
         comment_md: comment.trim() ? comment : undefined,
       }),
     onSuccess: () => {
-      setStatus('approved')
-      setComment('')
-      setClientError(null)
       toast.push({ kind: 'success', message: t('projects.reports.feedback.saved') })
+      onSaved()
     },
   })
-
-  if ((report.feedback?.length ?? 0) >= MAX_REPORT_FEEDBACK) {
-    return (
-      <div data-testid={`project-report-feedback-limit-wrap-${report.id}`} className="pt-1">
-        <InfoBanner testId={`project-report-feedback-limit-${report.id}`} tone="warning" live="none">
-          {t('projects.reports.feedback.limitReached')}
-        </InfoBanner>
-      </div>
-    )
-  }
 
   const err = mutation.isError ? reportFeedbackError(mutation.error) : null
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault()
     if (mutation.isPending) return
+    if (status === '') {
+      setStatusError(t('projects.reports.feedback.error.statusRequired'))
+      return
+    }
     if (status === 'commented' && comment.trim() === '') {
       setClientError(t('projects.reports.feedback.error.commentRequired'))
       return
     }
     setClientError(null)
-    mutation.mutate()
+    mutation.mutate(status)
   }
 
   return (
@@ -1376,13 +1530,16 @@ function ReportFeedbackForm({ projectId, report }: { projectId: string; report: 
         className="grid gap-2.5 sm:grid-cols-[minmax(10rem,14rem)_1fr]"
       >
         <Select
+          ref={select}
           testId={`project-report-feedback-status-select-${report.id}`}
           label={t('projects.reports.feedback.statusLabel')}
+          placeholder={t('projects.reports.feedback.statusPlaceholder')}
           value={status}
           options={FEEDBACK_STATUSES.map((s) => ({ value: s, label: t(`projects.reports.feedback.status.${s}`) }))}
-          error={err?.field === 'status' ? t(err.key) : undefined}
+          error={statusError ?? (err?.field === 'status' ? t(err.key) : undefined)}
           onChange={(e) => {
-            setStatus(e.target.value as ReportFeedbackStatus)
+            onDraft({ status: e.target.value as ReportFeedbackStatus | '', comment })
+            setStatusError(null)
             setClientError(null)
             if (mutation.isError) mutation.reset()
           }}
@@ -1401,7 +1558,7 @@ function ReportFeedbackForm({ projectId, report }: { projectId: string; report: 
           value={comment}
           error={clientError ?? (err?.field === 'comment_md' ? t(err.key) : undefined)}
           onChange={(e) => {
-            setComment(e.target.value)
+            onDraft({ status, comment: e.target.value })
             if (clientError) setClientError(null)
             if (mutation.isError) mutation.reset()
           }}
@@ -1410,7 +1567,10 @@ function ReportFeedbackForm({ projectId, report }: { projectId: string; report: 
       {err && err.field === null && (
         <FormError testId={`project-report-feedback-error-${report.id}`} message={t(err.key)} />
       )}
-      <div data-testid={`project-report-feedback-form-actions-${report.id}`} className="flex justify-end">
+      <div data-testid={`project-report-feedback-form-actions-${report.id}`} className="flex justify-end gap-2">
+        <Button testId={`project-report-feedback-cancel-${report.id}`} variant="ghost" size="sm" onClick={onCancel}>
+          {t('projects.cancel')}
+        </Button>
         <Button
           testId={`project-report-feedback-submit-${report.id}`}
           type="submit"
@@ -1430,6 +1590,21 @@ function ProjectReportsCard({ projectId, readOnly }: { projectId: string; readOn
   const fmt = useFormat()
   const list = useQuery(projectReportsQuery(projectId))
   const reports = list.data ?? []
+  // One feedback form at a time; a draft stays when another report is opened.
+  const [openId, setOpenId] = useState<string | null>(null)
+  const [drafts, setDrafts] = useState<Record<string, FeedbackDraft>>({})
+  // The report whose "give feedback" button takes the focus back when its form closes.
+  const refocus = useRef<string | null>(null)
+
+  const closeForm = (reportId: string) => {
+    setDrafts((prev) => ({ ...prev, [reportId]: EMPTY_FEEDBACK }))
+    // A save that ends after another form was opened leaves that one, and the focus, alone.
+    setOpenId((current) => {
+      if (current !== reportId) return current
+      refocus.current = reportId
+      return null
+    })
+  }
 
   return (
     <Card testId="project-reports-card" as="section">
@@ -1536,7 +1711,41 @@ function ProjectReportsCard({ projectId, readOnly }: { projectId: string; readOn
                   ))}
                 </ul>
               )}
-              {!readOnly && <ReportFeedbackForm projectId={projectId} report={r} />}
+              {!readOnly &&
+                ((r.feedback?.length ?? 0) >= MAX_REPORT_FEEDBACK ? (
+                  <div data-testid={`project-report-feedback-limit-wrap-${r.id}`} className="pt-1">
+                    <InfoBanner testId={`project-report-feedback-limit-${r.id}`} tone="warning" live="none">
+                      {t('projects.reports.feedback.limitReached')}
+                    </InfoBanner>
+                  </div>
+                ) : openId === r.id ? (
+                  <ReportFeedbackForm
+                    projectId={projectId}
+                    report={r}
+                    draft={drafts[r.id] ?? EMPTY_FEEDBACK}
+                    onDraft={(next) => setDrafts((prev) => ({ ...prev, [r.id]: next }))}
+                    onSaved={() => closeForm(r.id)}
+                    onCancel={() => closeForm(r.id)}
+                  />
+                ) : (
+                  <Button
+                    ref={(el) => {
+                      if (el && refocus.current === r.id) {
+                        refocus.current = null
+                        el.focus()
+                      }
+                    }}
+                    testId={`project-report-feedback-open-${r.id}`}
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      refocus.current = null
+                      setOpenId(r.id)
+                    }}
+                  >
+                    {t('projects.reports.feedback.open')}
+                  </Button>
+                ))}
             </li>
           ))}
         </ul>
@@ -1555,7 +1764,8 @@ export function ProjectPage() {
   const project = useQuery(projectQuery(projectId))
   const [draft, setDraft] = useState<{ key: string; values: ProjectFormValues } | null>(null)
   const [deleteOpen, setDeleteOpen] = useState(false)
-  const [studentQuery, setStudentQuery] = useState('')
+  const [archiveOpen, setArchiveOpen] = useState(false)
+  const [unlinking, setUnlinking] = useState<LinkedStudent | null>(null)
 
   const save = useMutation({
     mutationFn: (v: ProjectFormValues) =>
@@ -1582,6 +1792,14 @@ export function ProjectPage() {
     },
   })
 
+  const archive = useMutation({
+    mutationFn: () => updateProject(qc, projectId, { state: 'archived' }),
+    onSuccess: () => {
+      toast.push({ kind: 'success', message: t('projects.saved') })
+      setArchiveOpen(false)
+    },
+  })
+
   const remove = useMutation({
     mutationFn: () => deleteProject(qc, projectId),
     onSuccess: () => {
@@ -1602,6 +1820,7 @@ export function ProjectPage() {
     mutationFn: (studentId: string) => unlinkProjectStudent(qc, projectId, studentId),
     onSuccess: () => {
       toast.push({ kind: 'success', message: t('projects.students.unlinked') })
+      setUnlinking(null)
     },
   })
 
@@ -1612,23 +1831,16 @@ export function ProjectPage() {
   const isReadOnly = Boolean(p?.read_only || impersonating)
   const canUnarchive = Boolean(p && isArchived && !impersonating)
 
-  const trimmedSearch = studentQuery.trim()
-  const searchEnabled = Boolean(p && !isReadOnly && p.students.length < MAX_PROJECT_STUDENTS && (trimmedSearch.length === 0 || trimmedSearch.length >= PROJECT_STUDENT_QUERY_MIN))
-  const studentOptions = useQuery({
-    ...searchProjectStudentsQuery(studentQuery),
-    enabled: searchEnabled,
-  })
-
   const saveErr = save.isError ? projectError(save.error) : null
   const stateErr = setState.isError ? projectError(setState.error) : null
-  const studentErr = linkStudent.isError
-    ? projectError(linkStudent.error)
-    : unlinkStudent.isError
-      ? projectError(unlinkStudent.error)
-      : null
-
+  const studentErr = linkStudent.isError ? projectError(linkStudent.error) : null
   const linkedIds = new Set((p?.students ?? []).map((s) => s.account_id))
-  const availableOptions = (studentOptions.data ?? []).filter((o) => !linkedIds.has(o.id))
+
+  const askArchive = () => {
+    archive.reset()
+    setState.reset()
+    setArchiveOpen(true)
+  }
 
   return (
     <ProfessorShell orgId={orgId} active="projects">
@@ -1676,8 +1888,7 @@ export function ProjectPage() {
                       variant="secondary"
                       size="sm"
                       disabled={isReadOnly}
-                      loading={setState.isPending}
-                      onClick={() => setState.mutate('archived')}
+                      onClick={askArchive}
                     >
                       {t('projects.action.archive')}
                     </Button>
@@ -1700,8 +1911,7 @@ export function ProjectPage() {
                       variant="secondary"
                       size="sm"
                       disabled={isReadOnly}
-                      loading={setState.isPending}
-                      onClick={() => setState.mutate('archived')}
+                      onClick={askArchive}
                     >
                       {t('projects.action.archive')}
                     </Button>
@@ -1719,16 +1929,20 @@ export function ProjectPage() {
                     {t('projects.action.unarchive')}
                   </Button>
                 )}
-                {!isArchived && (
-                  <Button
-                    testId="project-delete"
-                    variant="danger"
-                    size="sm"
-                    disabled={isReadOnly}
-                    onClick={() => setDeleteOpen(true)}
+                {/* Delete stays out of the action row. */}
+                {!isArchived && !isReadOnly && (
+                  <Menu
+                    testId="project-more"
+                    label={t('projects.action.more')}
+                    trigger={<Icon testId="project-more-icon" name="more" size={18} />}
+                    triggerClassName="size-11 border border-border bg-surface text-fg hover:border-border-strong hover:bg-surface-subtle md:size-9"
                   >
-                    {t('projects.action.delete')}
-                  </Button>
+                    {(close) => (
+                      <MenuItem close={close} testId="project-delete" icon="trash" tone="danger" onSelect={() => setDeleteOpen(true)}>
+                        {t('projects.action.delete')}
+                      </MenuItem>
+                    )}
+                  </Menu>
                 )}
               </>
             }
@@ -1829,8 +2043,10 @@ export function ProjectPage() {
                         testId={`project-student-unlink-${s.account_id}`}
                         variant="secondary"
                         size="sm"
-                        loading={unlinkStudent.isPending}
-                        onClick={() => unlinkStudent.mutate(s.account_id)}
+                        onClick={() => {
+                          unlinkStudent.reset()
+                          setUnlinking(s)
+                        }}
                       >
                         {t('projects.students.unlink')}
                       </Button>
@@ -1847,61 +2063,47 @@ export function ProjectPage() {
                     {t('projects.students.limitReached')}
                   </p>
                 ) : (
-                  <div data-testid="project-student-search-wrap" className="flex flex-col gap-3">
-                    <SearchField
-                      testId="project-student-search"
-                      label={t('projects.students.search')}
-                      placeholder={t('projects.students.search')}
-                      variant="bordered"
-                      value={studentQuery}
-                      onChange={setStudentQuery}
-                    />
-                    {trimmedSearch.length === 1 ? (
-                      <p data-testid="project-student-search-hint" className="text-caption text-fg-muted">
-                        {t('projects.students.searchHint')}
-                      </p>
-                    ) : studentOptions.isPending ? (
-                      <SkeletonText testId="project-student-search-loading" lines={2} />
-                    ) : studentOptions.isError ? (
-                      <FormError testId="project-student-search-error" message={t(projectError(studentOptions.error).key)} />
-                    ) : availableOptions.length === 0 ? (
-                      <p data-testid="project-student-search-empty" className="text-caption text-fg-muted">
-                        {t('projects.students.searchEmpty')}
-                      </p>
-                    ) : (
-                      <ul data-testid="project-student-options" className="divide-y divide-divider rounded-lg border border-border">
-                        {availableOptions.map((o) => (
-                          <li
-                            key={o.id}
-                            data-testid={`project-student-option-${o.id}`}
-                            className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
-                          >
-                            <div data-testid={`project-student-option-info-${o.id}`} className="min-w-0">
-                              <p data-testid={`project-student-option-name-${o.id}`} dir="auto" className="text-body-sm font-medium text-fg">
-                                {o.display_name}
-                              </p>
-                              <p data-testid={`project-student-option-meta-${o.id}`} className="text-caption text-fg-muted">
-                                {[o.email, o.institutional_id].filter(Boolean).join(' · ')}
-                              </p>
-                            </div>
-                            <Button
-                              testId={`project-student-link-${o.id}`}
-                              variant="secondary"
-                              size="sm"
-                              loading={linkStudent.isPending}
-                              onClick={() => linkStudent.mutate(o.id)}
-                            >
-                              {t('projects.students.link')}
-                            </Button>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
+                  <StudentPicker
+                    testId="project"
+                    excludeIds={linkedIds}
+                    actionLabel={t('projects.students.link')}
+                    pending={linkStudent.isPending}
+                    onPick={(o) => linkStudent.mutate(o.id)}
+                  />
                 )}
               </div>
             )}
           </Card>
+
+          <ConfirmModal
+            testId="project-archive-modal"
+            open={archiveOpen}
+            title={t('projects.archiveConfirmTitle')}
+            body={t('projects.archiveConfirmBody')}
+            confirmLabel={t('projects.action.archive')}
+            pending={archive.isPending}
+            error={archive.isError ? t(projectError(archive.error).key) : undefined}
+            onConfirm={() => archive.mutate()}
+            onClose={() => {
+              archive.reset()
+              setArchiveOpen(false)
+            }}
+          />
+
+          <ConfirmModal
+            testId="project-unlink-modal"
+            open={unlinking !== null}
+            title={t('projects.students.unlinkConfirmTitle')}
+            body={t('projects.students.unlinkConfirmBody', { name: unlinking?.display_name ?? '' })}
+            confirmLabel={t('projects.students.unlink')}
+            pending={unlinkStudent.isPending}
+            error={unlinkStudent.isError ? t(projectError(unlinkStudent.error).key) : undefined}
+            onConfirm={() => unlinking && unlinkStudent.mutate(unlinking.account_id)}
+            onClose={() => {
+              unlinkStudent.reset()
+              setUnlinking(null)
+            }}
+          />
 
           <ConfirmModal
             testId="project-delete-modal"

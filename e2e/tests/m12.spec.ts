@@ -59,15 +59,14 @@ test('M12 journey: project, milestones, meetings, reports, feedback, chat, data 
   await prof.getByTestId('project-create-title').fill('PFE Vision M12')
   await prof.getByTestId('project-create-kind').selectOption('pfe')
   await prof.getByTestId('project-create-company').fill('TechLab')
+  await prof.getByTestId('project-create-student-search').fill('Amina')
+  await prof.getByTestId(`project-create-student-link-${studentId}`).click()
   await prof.getByTestId('project-create-submit').click()
 
+  // The new project opens with its student.
+  await expect(prof.getByTestId('project-header-title')).toHaveText('PFE Vision M12')
   const listJson = (await (await prof.request.get('/app/projects')).json()) as { projects: { id: string; title: string }[] }
   const projectId = listJson.projects.find((p) => p.title === 'PFE Vision M12')!.id
-  await expect(prof.getByTestId(`projects-link-${projectId}`)).toBeVisible()
-  await prof.getByTestId(`projects-link-${projectId}`).click()
-
-  await prof.getByTestId('project-student-search').fill('Amina')
-  await prof.getByTestId(`project-student-link-${studentId}`).click()
   await expect(prof.getByTestId(`project-student-unlink-${studentId}`)).toBeVisible()
 
   // Student sees the project in /home/projects.
@@ -127,6 +126,7 @@ test('M12 journey: project, milestones, meetings, reports, feedback, chat, data 
   await expect(student.getByTestId(`student-project-report-note-${reportId}`)).toHaveText('Première version')
 
   await prof.reload()
+  await prof.getByTestId(`project-report-feedback-open-${reportId}`).click()
   await prof.getByTestId(`project-report-feedback-status-select-${reportId}`).selectOption('needs_revision')
   await prof.getByTestId(`project-report-feedback-comment-input-${reportId}`).fill('Détailler la section 2.')
   await prof.getByTestId(`project-report-feedback-submit-${reportId}`).click()
