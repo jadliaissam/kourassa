@@ -180,6 +180,17 @@ export interface ProjectFilters {
   q?: string
 }
 
+/** The professor list's state filter; none in the URL means the active projects. */
+export type ProjectListState = ProjectState | 'all'
+
+export const PROJECT_SEARCH_MAX = 100
+
+/** The text as the list searches it: trimmed, and nothing under two characters. */
+export function projectSearchTerm(text: string): string | undefined {
+  const q = text.trim().slice(0, PROJECT_SEARCH_MAX).trim()
+  return [...q].length >= 2 ? q : undefined
+}
+
 export interface ProjectCreateInput {
   org_id?: string
   title: string
@@ -291,6 +302,10 @@ export const myProjectQuery = (id: string) =>
     queryFn: async ({ signal }) => (await api.get<{ project: Project }>(`/app/me/projects/${encodeURIComponent(id)}`, { signal })).project,
   })
 
+// The lists carry attention flags (PX-T05s): what is done on a project makes them stale.
+const staleProjectLists = (qc: QueryClient) => qc.invalidateQueries({ queryKey: ['projects', 'list'] })
+const staleMyProjectLists = (qc: QueryClient) => qc.invalidateQueries({ queryKey: myProjectKeys.list })
+
 async function saved(qc: QueryClient, project: Project): Promise<Project> {
   qc.setQueryData(projectKeys.detail(project.id), project)
   await qc.invalidateQueries({ queryKey: ['projects', 'list'] })
@@ -366,6 +381,7 @@ export const myProjectMilestonesQuery = (id: string) =>
 export async function createProjectMilestone(qc: QueryClient, projectId: string, input: MilestoneCreateInput): Promise<ProjectMilestone> {
   const { milestone } = await api.post<{ milestone: ProjectMilestone }>(`/app/projects/${encodeURIComponent(projectId)}/milestones`, input)
   await qc.invalidateQueries({ queryKey: projectKeys.milestones(projectId) })
+  await staleProjectLists(qc)
   return milestone
 }
 
@@ -381,6 +397,7 @@ export async function updateProjectMilestone(
     { body: input },
   )
   await qc.invalidateQueries({ queryKey: projectKeys.milestones(projectId) })
+  await staleProjectLists(qc)
   return milestone
 }
 
@@ -391,12 +408,14 @@ export async function reorderProjectMilestones(qc: QueryClient, projectId: strin
     { body: { ids } },
   )
   qc.setQueryData(projectKeys.milestones(projectId), milestones)
+  await staleProjectLists(qc)
   return milestones
 }
 
 export async function deleteProjectMilestone(qc: QueryClient, projectId: string, milestoneId: string): Promise<void> {
   await api.delete(`/app/projects/${encodeURIComponent(projectId)}/milestones/${encodeURIComponent(milestoneId)}`)
   await qc.invalidateQueries({ queryKey: projectKeys.milestones(projectId) })
+  await staleProjectLists(qc)
 }
 
 export async function updateMyProjectMilestoneStatus(
@@ -413,6 +432,7 @@ export async function updateMyProjectMilestoneStatus(
   qc.setQueryData<ProjectMilestone[]>(myProjectKeys.milestones(projectId), (prev) =>
     prev ? prev.map((m) => (m.id === milestone.id ? milestone : m)) : prev,
   )
+  await staleMyProjectLists(qc)
   await qc.invalidateQueries({ queryKey: myProjectKeys.milestones(projectId) })
   return milestone
 }
@@ -457,6 +477,7 @@ export const myProjectMeetingsQuery = (id: string) =>
 export async function createProjectMeeting(qc: QueryClient, projectId: string, input: MeetingCreateInput): Promise<ProjectMeeting> {
   const { meeting } = await api.post<{ meeting: ProjectMeeting }>(`/app/projects/${encodeURIComponent(projectId)}/meetings`, input)
   await qc.invalidateQueries({ queryKey: projectKeys.meetings(projectId) })
+  await staleProjectLists(qc)
   return meeting
 }
 
@@ -472,12 +493,14 @@ export async function updateProjectMeeting(
     { body: input },
   )
   await qc.invalidateQueries({ queryKey: projectKeys.meetings(projectId) })
+  await staleProjectLists(qc)
   return meeting
 }
 
 export async function deleteProjectMeeting(qc: QueryClient, projectId: string, meetingId: string): Promise<void> {
   await api.delete(`/app/projects/${encodeURIComponent(projectId)}/meetings/${encodeURIComponent(meetingId)}`)
   await qc.invalidateQueries({ queryKey: projectKeys.meetings(projectId) })
+  await staleProjectLists(qc)
 }
 
 const MEETING_FIELD_ERRORS: Record<string, { field: MeetingField; key: MessageKey }> = {
@@ -564,6 +587,7 @@ export const uploadProjectReportFile = (file: File, signal?: AbortSignal, onProg
 export async function submitProjectReport(qc: QueryClient, projectId: string, input: ReportSubmitInput): Promise<ProjectReport> {
   const { report } = await api.post<{ report: ProjectReport }>(`/app/me/projects/${encodeURIComponent(projectId)}/reports`, input)
   await qc.invalidateQueries({ queryKey: myProjectKeys.reports(projectId) })
+  await staleMyProjectLists(qc)
   return report
 }
 
@@ -613,6 +637,7 @@ export async function postProjectReportFeedback(
     input,
   )
   await qc.invalidateQueries({ queryKey: projectKeys.reports(projectId) })
+  await staleProjectLists(qc)
   return feedback
 }
 
@@ -715,6 +740,8 @@ async function sendProjectMessage(
   qc.setQueryData<ProjectChatResponse>(key, (old) =>
     old ? { ...old, messages: mergeProjectMessages(old.messages, [message], false) } : old,
   )
+  // Sending moves the sender's read mark.
+  void (role === 'professor' ? staleProjectLists(qc) : staleMyProjectLists(qc))
   return message
 }
 
@@ -744,6 +771,7 @@ export async function deleteProjectChatMessage(
         }
       : old,
   )
+  void (role === 'professor' ? staleProjectLists(qc) : staleMyProjectLists(qc))
 }
 
 export const uploadProjectChatAttachment = (

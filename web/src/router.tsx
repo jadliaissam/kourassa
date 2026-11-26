@@ -17,7 +17,7 @@ import type { InviteFilter } from './admin/invites-api'
 import type { OrgStatus } from './admin/orgs-api'
 import type { ProfessorFilter } from './admin/professors-api'
 import type { QuestionKind } from './workspace/questions-api'
-import { PROJECT_KINDS, PROJECT_STATES, PROJECT_TABS, type ProjectKind, type ProjectState, type ProjectTab } from './workspace/projects-api'
+import { PROJECT_KINDS, PROJECT_TABS, projectSearchTerm, type ProjectKind, type ProjectListState, type ProjectTab } from './workspace/projects-api'
 import { PHD_STATES, type PhdState } from './workspace/phd-api'
 import { parseMonth } from './app/calendar-api'
 import { RootLayout } from './app/ImpersonationBanner'
@@ -659,9 +659,13 @@ const workspaceProjectsRoute = createRoute({
 const workspaceProjectsListRoute = createRoute({
   getParentRoute: () => workspaceProjectsRoute,
   path: '/',
-  validateSearch: (search: Record<string, unknown>): { state?: ProjectState; kind?: ProjectKind } => ({
-    state: PROJECT_STATES.includes(search.state as ProjectState) ? (search.state as ProjectState) : undefined,
+  // No `state` means the active projects, so `active` is not kept in the URL.
+  validateSearch: (search: Record<string, unknown>): { state?: ProjectListState; kind?: ProjectKind; q?: string } => ({
+    state:
+      search.state === 'all' || search.state === 'completed' || search.state === 'archived' ? search.state : undefined,
     kind: PROJECT_KINDS.includes(search.kind as ProjectKind) ? (search.kind as ProjectKind) : undefined,
+    // A hand-written `?q=2026` is read as a number.
+    q: typeof search.q === 'string' || typeof search.q === 'number' ? projectSearchTerm(String(search.q)) : undefined,
   }),
   component: lazyRouteComponent(() => import('./pages/ProjectsPages'), 'ProjectsPage'),
 })

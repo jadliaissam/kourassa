@@ -9,6 +9,7 @@ import type {
   MeetingPatchInput,
   MilestoneCreateInput,
   MilestonePatchInput,
+  ProfessorAttention,
   Project,
   ProjectCreateInput,
   ProjectMeeting,
@@ -49,6 +50,16 @@ function makeProject(over: Partial<Project> & Pick<Project, 'id' | 'title'>): Pr
   }
 }
 
+const NO_ATTENTION: ProfessorAttention = {
+  overdue_milestones: 0,
+  report_awaiting_feedback: false,
+  past_scheduled_meetings: 0,
+  needs_action: false,
+  next_due_at: null,
+  next_meeting_at: null,
+  unread: 0,
+}
+
 function projectsBackend(
   initial: Project[],
   opts?: {
@@ -62,6 +73,7 @@ function projectsBackend(
     chatUnread?: number
     account?: Account
     failReports?: boolean
+    attention?: Record<string, Partial<ProfessorAttention>>
   },
 ) {
   const projects = structuredClone(initial)
@@ -85,11 +97,17 @@ function projectsBackend(
         const state = url.searchParams.get('state')
         const kind = url.searchParams.get('kind')
         const cursor = url.searchParams.get('cursor')
-        const filtered = projects.filter((p) => (!state || p.state === state) && (!kind || p.kind === kind))
+        const q = (url.searchParams.get('q') ?? '').toLowerCase()
+        const filtered = projects.filter(
+          (p) =>
+            (!state || p.state === state) &&
+            (!kind || p.kind === kind) &&
+            (!q || [p.title, ...p.students.map((x) => x.display_name)].some((x) => x.toLowerCase().includes(q))),
+        )
         const start = cursor ? Number(cursor) : 0
         const slice = filtered.slice(start, start + pageSize)
         const next = start + pageSize < filtered.length ? String(start + pageSize) : ''
-        return json(200, { projects: slice, next })
+        return json(200, { projects: slice.map((p) => ({ ...p, attention: { ...NO_ATTENTION, ...opts?.attention?.[p.id] } })), next })
       },
       'POST /app/projects': (init) => {
         const b = JSON.parse(String(init!.body)) as ProjectCreateInput
@@ -432,7 +450,7 @@ test('professor projects list: filters by state and kind, paginates with Affiche
     ],
     { pageSize: 2 },
   )
-  const { container } = renderApp('/workspace/org-a/projects')
+  const { container } = renderApp('/workspace/org-a/projects?state=all')
   expect(await screen.findByTestId('projects-link-p1')).toHaveTextContent('PFE IA')
   expect(screen.getByTestId('projects-link-p2')).toHaveTextContent('Stage Réseau')
   expect(screen.queryByTestId('projects-link-p3')).not.toBeInTheDocument()
@@ -456,6 +474,143 @@ test('professor projects list: filters by state and kind, paginates with Affiche
     expect(screen.getByTestId('projects-link-p1')).toBeInTheDocument()
     expect(screen.queryByTestId('projects-link-p2')).not.toBeInTheDocument()
   })
+})
+
+test('professor list: active by default, other states kept in the URL, old links still work', async () => {
+  const { calls } = projectsBackend([
+    makeProject({ id: 'p1', title: 'PFE IA' }),
+    makeProject({ id: 'p2', title: 'Stage Réseau', state: 'completed' }),
+  ])
+  const { app } = renderApp('/workspace/org-a/projects')
+  expect(await screen.findByTestId('projects-link-p1')).toBeInTheDocument()
+  expect(screen.queryByTestId('projects-link-p2')).not.toBeInTheDocument()
+  expect(screen.getByTestId('projects-state-active')).toHaveAttribute('aria-pressed', 'true')
+  expect(calls('GET /app/projects')[0]![0]).toContain('state=active')
+
+  fireEvent.click(screen.getByTestId('projects-state-completed'))
+  expect(await screen.findByTestId('projects-link-p2')).toBeInTheDocument()
+  expect(app.router.state.location.search).toEqual({ state: 'completed' })
+
+  fireEvent.click(screen.getByTestId('projects-state-all'))
+  expect(await screen.findByTestId('projects-link-p1')).toBeInTheDocument()
+  expect(app.router.state.location.search).toEqual({ state: 'all' })
+
+  fireEvent.click(screen.getByTestId('projects-state-active'))
+  await waitFor(() => expect(app.router.state.location.search).toEqual({}))
+
+  await act(() => app.router.navigate({ to: '/workspace/$orgId/projects', params: { orgId: 'org-a' }, search: { state: 'active' } }))
+  expect(screen.getByTestId('projects-state-active')).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('professor list: search is debounced, kept in the URL with the filters, and has its own empty state', async () => {
+  const { calls } = projectsBackend([
+    makeProject({ id: 'p1', title: 'PFE IA', students: [{ account_id: 'stu-1', display_name: 'Amina Bennani', linked_at: '2026-11-12T10:00:00Z' }] }),
+    makeProject({ id: 'p2', title: 'Stage Réseau', kind: 'internship' }),
+  ])
+  const { app, container } = renderApp('/workspace/org-a/projects?kind=pfe')
+  expect(await screen.findByTestId('projects-link-p1')).toBeInTheDocument()
+  const searched = () => calls('GET /app/projects').filter((c) => String(c[0]).includes('q='))
+  const field = screen.getByTestId('projects-search')
+
+  fireEvent.change(field, { target: { value: 'a' } })
+  await act(() => new Promise((resolve) => setTimeout(resolve, 300)))
+  expect(searched()).toHaveLength(0)
+
+  fireEvent.change(field, { target: { value: 'am' } })
+  fireEvent.change(field, { target: { value: 'amina' } })
+  await waitFor(() => expect(app.router.state.location.search).toEqual({ kind: 'pfe', q: 'amina' }))
+  await waitFor(() => expect(searched()).toHaveLength(1))
+  expect(String(searched()[0]![0])).toContain('state=active&kind=pfe&q=amina')
+
+  fireEvent.change(field, { target: { value: 'zzz' } })
+  expect(await screen.findByTestId('projects-no-result')).toHaveTextContent('Aucun projet trouvé')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  fireEvent.click(screen.getByTestId('projects-search-clear'))
+  expect(await screen.findByTestId('projects-link-p1')).toBeInTheDocument()
+  await waitFor(() => expect(app.router.state.location.search).toEqual({ kind: 'pfe' }))
+
+  // A navigation from outside resets the field.
+  await act(() => app.router.navigate({ to: '/workspace/$orgId/projects', params: { orgId: 'org-a' }, search: { q: 'réseau' } }))
+  await waitFor(() => expect(field).toHaveValue('réseau'))
+  expect(await screen.findByTestId('projects-link-p2')).toBeInTheDocument()
+})
+
+test('professor list: none active is not the same as no project', async () => {
+  projectsBackend([makeProject({ id: 'p2', title: 'Stage Réseau', state: 'completed' })])
+  const { container } = renderApp('/workspace/org-a/projects')
+  expect(await screen.findByTestId('projects-none-active')).toHaveTextContent('Aucun projet actif')
+  expect(screen.queryByTestId('projects-empty')).not.toBeInTheDocument()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+  fireEvent.click(screen.getByTestId('projects-show-all'))
+  expect(await screen.findByTestId('projects-link-p2')).toBeInTheDocument()
+})
+
+test('professor list: attention flags in words, the next date, needing action first then unread', async () => {
+  projectsBackend(
+    [makeProject({ id: 'p1', title: 'Calme' }), makeProject({ id: 'p2', title: 'Messages' }), makeProject({ id: 'p3', title: 'Urgent' })],
+    {
+      attention: {
+        p1: { next_due_at: '2099-02-01T10:00:00Z' },
+        p2: { unread: 100 },
+        p3: {
+          needs_action: true,
+          report_awaiting_feedback: true,
+          overdue_milestones: 2,
+          past_scheduled_meetings: 1,
+          unread: 1,
+          next_due_at: '2099-02-01T10:00:00Z',
+          next_meeting_at: '2099-01-01T10:00:00Z',
+        },
+      },
+    },
+  )
+  const { container } = renderApp('/workspace/org-a/projects')
+  expect(await screen.findByTestId('projects-flag-report-p3')).toHaveTextContent('Rapport à relire')
+  expect(screen.getByTestId('projects-flag-overdue-p3')).toHaveTextContent('2 jalons en retard')
+  expect(screen.getByTestId('projects-flag-meetings-p3')).toHaveTextContent('1 réunion à clore')
+  expect(screen.getByTestId('projects-flag-unread-p3')).toHaveTextContent('1 message non lu')
+  expect(screen.getByTestId('projects-flag-unread-p2')).toHaveTextContent('Plus de 99 messages non lus')
+  expect(screen.getByTestId('projects-next-p3')).toHaveTextContent('Prochaine réunion')
+  expect(screen.getByTestId('projects-next-p1')).toHaveTextContent('Prochaine échéance')
+  expect(screen.queryByTestId('projects-flags-p1')).not.toBeInTheDocument()
+  expect(Array.from(screen.getByTestId('projects-list').children, (li) => li.getAttribute('data-testid'))).toEqual([
+    'projects-item-p3',
+    'projects-item-p2',
+    'projects-item-p1',
+  ])
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+})
+
+test('professor list: the flags are read again after feedback on a project', async () => {
+  const attention: Record<string, Partial<ProfessorAttention>> = { p1: { needs_action: true, report_awaiting_feedback: true } }
+  projectsBackend([makeProject({ id: 'p1', title: 'PFE IA' })], {
+    attention,
+    reports: [
+      {
+        id: 'r1',
+        project_id: 'p1',
+        rev: 1,
+        note_md: '',
+        submitted_by: 'stu-1',
+        submitted_by_name: 'Amina Bennani',
+        files: [],
+        feedback: [],
+        created_at: '2026-11-15T10:00:00Z',
+      },
+    ],
+  })
+  renderApp('/workspace/org-a/projects')
+  expect(await screen.findByTestId('projects-flag-report-p1')).toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('projects-link-p1'))
+  await screen.findByTestId('project-header-title')
+  attention.p1 = {}
+  fireEvent.click(screen.getByTestId('project-back'))
+  await waitFor(() => expect(screen.queryByTestId('projects-flag-report-p1')).not.toBeInTheDocument())
+  expect(screen.getByTestId('projects-link-p1')).toBeInTheDocument()
 })
 
 test('professor creates a project with students from the modal and lands on it', async () => {
@@ -1196,6 +1351,7 @@ test('unsaved text survives a change of tab', async () => {
 
 test('discussion: the tab counts unread messages and only its opening marks them read', async () => {
   const { calls } = projectsBackend([makeProject({ id: 'p1', title: 'PFE IA' })], {
+    attention: { p1: { unread: 2 } },
     chatUnread: 2,
     chatMessages: [
       {
@@ -1210,8 +1366,12 @@ test('discussion: the tab counts unread messages and only its opening marks them
       },
     ],
   })
-  renderApp('/workspace/org-a/projects/p1')
+  const { app } = renderApp('/workspace/org-a/projects')
+  expect(await screen.findByTestId('projects-flag-unread-p1')).toHaveTextContent('2 messages non lus')
+  const listKey = ['projects', 'list', 'active', '', '']
+  fireEvent.click(screen.getByTestId('projects-link-p1'))
   expect(await screen.findByTestId('project-tabs-tab-discussion-badge')).toHaveTextContent('2')
+  expect(app.queryClient.getQueryState(listKey)?.isInvalidated).toBe(false)
   // Longer than the read mark's delay.
   await act(() => new Promise((resolve) => setTimeout(resolve, 1200)))
   expect(calls('PUT /app/chat/channels/ch-p1/read')).toHaveLength(0)
@@ -1219,6 +1379,7 @@ test('discussion: the tab counts unread messages and only its opening marks them
   await openTab('discussion')
   await waitFor(() => expect(calls('PUT /app/chat/channels/ch-p1/read')).toHaveLength(1), { timeout: 3000 })
   await waitFor(() => expect(screen.queryByTestId('project-tabs-tab-discussion-badge')).not.toBeInTheDocument())
+  expect(app.queryClient.getQueryState(listKey)?.isInvalidated).toBe(true)
 })
 
 test('close a meeting: the minutes are recorded and it is held; a draft stays until cancelled', async () => {

@@ -1,11 +1,12 @@
 // Professor projects & internships list (M12-T01b):
-// /workspace/$orgId/projects, with state/kind filters, cursor pagination and
-// the create dialog. One project's page is in workspace/projects/.
+// /workspace/$orgId/projects: active projects by default, state/kind filters and
+// search kept in the URL, attention flags, cursor pagination and the create dialog. One project's page is in workspace/projects/.
 // Spec: docs/specs/projects.md.
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { FormError } from '../admin/period-ui'
+import { SEARCH_DEBOUNCE_MS } from '../app/search-box'
 import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import { PageHeader } from '../layouts/PageHeader'
@@ -16,9 +17,12 @@ import { EmptyState } from '../ui/EmptyState'
 import { ChipRow, FilterChip } from '../ui/FilterChip'
 import { Icon } from '../ui/Icon'
 import { Modal } from '../ui/Modal'
+import { SearchField } from '../ui/SearchField'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
 import { ProfessorShell } from '../workspace/ProfessorShell'
+import { byAttention } from '../workspace/projects/attention-order'
+import { ProfessorAttentionFlags } from '../workspace/projects/ListAttention'
 import { emptyForm, type ProjectFormValues } from '../workspace/projects/project-form'
 import { ProjectDates } from '../workspace/projects/ProjectDates'
 import { ProjectFields } from '../workspace/projects/ProjectFields'
@@ -29,10 +33,12 @@ import {
   MAX_PROJECT_STUDENTS,
   PROJECT_KINDS,
   PROJECT_STATES,
+  PROJECT_SEARCH_MAX,
   projectError,
+  projectSearchTerm,
   projectsQuery,
   type ProjectKind,
-  type ProjectState,
+  type ProjectListState,
   type StudentOption,
 } from '../workspace/projects-api'
 
@@ -41,15 +47,56 @@ const listRoute = getRouteApi('/workspace/$orgId/projects/')
 export function ProjectsPage() {
   const { t } = useI18n()
   const { orgId } = listRoute.useParams()
-  const { state, kind } = listRoute.useSearch()
+  const { state, kind, q } = listRoute.useSearch()
   const navigate = useNavigate()
   const impersonating = Boolean(useQuery({ ...meQuery, enabled: false }).data?.impersonator_id)
-  const list = useInfiniteQuery(projectsQuery({ state, kind }))
   const [createOpen, setCreateOpen] = useState(false)
 
-  const items = list.data?.pages.flatMap((p) => p.projects) ?? []
-  const setSearch = (next: { state?: ProjectState; kind?: ProjectKind }) =>
-    void navigate({ to: '/workspace/$orgId/projects', params: { orgId }, search: next })
+  // The field holds what is typed; the URL holds what is searched, once it rests.
+  const [text, setText] = useState(q ?? '')
+  const [sent, setSent] = useState(q)
+  const [seen, setSeen] = useState(q)
+  if (q !== seen) {
+    setSeen(q)
+    // Changed from outside (back, a link): the field follows.
+    if (q !== sent) {
+      setSent(q)
+      setText(q ?? '')
+    }
+  }
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
+
+  const setSearch = (next: { state?: ProjectListState; kind?: ProjectKind; q?: string }, replace = false) => {
+    clearTimeout(timer.current)
+    setSent(next.q)
+    void navigate({ to: '/workspace/$orgId/projects', params: { orgId }, search: next, replace })
+  }
+  // A filter changed while the text is still resting takes it along.
+  const filter = (next: { state?: ProjectListState; kind?: ProjectKind }) => setSearch({ ...next, q: projectSearchTerm(text) })
+  const type = (value: string) => {
+    setText(value)
+    clearTimeout(timer.current)
+    const term = projectSearchTerm(value)
+    if (term !== q) timer.current = setTimeout(() => setSearch({ state, kind, q: term }, true), SEARCH_DEBOUNCE_MS)
+  }
+
+  const list = useInfiniteQuery({
+    ...projectsQuery({ state: state === 'all' ? undefined : (state ?? 'active'), kind, q }),
+    placeholderData: keepPreviousData,
+  })
+  const items = byAttention(list.data?.pages.flatMap((p) => p.projects) ?? [])
+  const empty = !list.isPlaceholderData && list.isSuccess && items.length === 0
+  // An empty list without a search: are there projects at all?
+  const any = useInfiniteQuery({ ...projectsQuery(), enabled: empty && !q })
+  const loading = list.isPending || (list.isPlaceholderData && items.length === 0) || (empty && any.isLoading)
+  const emptyText = q
+    ? ({ id: 'projects-no-result', title: 'projects.list.noResult', hint: 'projects.list.noResultHint' } as const)
+    : any.data?.pages[0]?.projects.length === 0
+      ? ({ id: 'projects-empty', title: 'projects.empty', hint: 'projects.emptyHint' } as const)
+      : !state && !kind
+        ? ({ id: 'projects-none-active', title: 'projects.list.noneActive', hint: 'projects.list.noneActiveHint' } as const)
+        : ({ id: 'projects-no-match', title: 'projects.list.noMatch', hint: 'projects.list.noMatchHint' } as const)
 
   return (
     <ProfessorShell orgId={orgId} active="projects">
@@ -71,31 +118,43 @@ export function ProjectsPage() {
       />
 
       <div data-testid="projects-filters" className="mb-4 flex flex-col gap-2">
+        <SearchField
+          testId="projects-search"
+          label={t('projects.list.search')}
+          placeholder={t('projects.list.search')}
+          clearLabel={t('projects.list.searchClear')}
+          variant="bordered"
+          size="lg"
+          className="w-full sm:max-w-md"
+          dir="auto"
+          maxLength={PROJECT_SEARCH_MAX}
+          value={text}
+          onChange={type}
+        />
         <ChipRow testId="projects-state-filter" label={t('projects.filter.state')}>
-          <FilterChip
-            testId="projects-state-all"
-            pressed={!state}
-            onClick={() => setSearch({ kind })}
-          >
+          {PROJECT_STATES.map((s) => {
+            const value = s === 'active' ? undefined : s
+            return (
+              <FilterChip
+                key={s}
+                testId={`projects-state-${s}`}
+                pressed={state === value}
+                onClick={() => filter({ state: state === value ? undefined : value, kind })}
+              >
+                {t(`projects.state.${s}`)}
+              </FilterChip>
+            )
+          })}
+          <FilterChip testId="projects-state-all" pressed={state === 'all'} onClick={() => filter({ state: 'all', kind })}>
             {t('projects.filter.allStates')}
           </FilterChip>
-          {PROJECT_STATES.map((s) => (
-            <FilterChip
-              key={s}
-              testId={`projects-state-${s}`}
-              pressed={state === s}
-              onClick={() => setSearch({ state: state === s ? undefined : s, kind })}
-            >
-              {t(`projects.state.${s}`)}
-            </FilterChip>
-          ))}
         </ChipRow>
 
         <ChipRow testId="projects-kind-filter" label={t('projects.filter.kind')}>
           <FilterChip
             testId="projects-kind-all"
             pressed={!kind}
-            onClick={() => setSearch({ state })}
+            onClick={() => filter({ state })}
           >
             {t('projects.filter.allKinds')}
           </FilterChip>
@@ -104,7 +163,7 @@ export function ProjectsPage() {
               key={k}
               testId={`projects-kind-${k}`}
               pressed={kind === k}
-              onClick={() => setSearch({ state, kind: kind === k ? undefined : k })}
+              onClick={() => filter({ state, kind: kind === k ? undefined : k })}
             >
               {t(`projects.kind.${k}`)}
             </FilterChip>
@@ -112,17 +171,24 @@ export function ProjectsPage() {
         </ChipRow>
       </div>
 
-      {list.isPending ? (
+      {loading ? (
         <SkeletonText testId="projects-loading" lines={4} />
       ) : list.isError ? (
         <FormError testId="projects-error" message={t(projectError(list.error).key)} />
       ) : items.length === 0 ? (
         <Card testId="projects-empty-card">
           <EmptyState
-            testId="projects-empty"
-            icon="folder"
-            title={t('projects.empty')}
-            description={t('projects.emptyHint')}
+            testId={emptyText.id}
+            icon={q ? 'search' : 'folder'}
+            title={t(emptyText.title)}
+            description={t(emptyText.hint)}
+            action={
+              emptyText.id !== 'projects-empty' && state !== 'all' ? (
+                <Button testId="projects-show-all" variant="secondary" size="sm" onClick={() => filter({ state: 'all', kind })}>
+                  {t('projects.list.showAll')}
+                </Button>
+              ) : undefined
+            }
           />
         </Card>
       ) : (
@@ -170,11 +236,12 @@ export function ProjectsPage() {
                       ? t('projects.students.empty')
                       : p.students.map((s) => s.display_name).join(' · ')}
                   </div>
+                  <ProfessorAttentionFlags testId="projects" id={p.id} attention={p.attention} />
                 </Card>
               </li>
             ))}
           </ul>
-          {list.hasNextPage && (
+          {list.hasNextPage && !list.isPlaceholderData && (
             <Button
               testId="projects-load-more"
               variant="secondary"

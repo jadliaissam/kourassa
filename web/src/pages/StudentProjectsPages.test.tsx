@@ -5,7 +5,7 @@ import { FakeXhr, installFakeXhr } from '../test/fakeXhr'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import type { ChatMessage } from '../app/chat-api'
-import type { MilestoneStatus, Project, ProjectMeeting, ProjectMilestone, ProjectReport, ReportFeedbackStatus } from '../workspace/projects-api'
+import type { MilestoneStatus, Project, StudentAttention, ProjectMeeting, ProjectMilestone, ProjectReport, ReportFeedbackStatus } from '../workspace/projects-api'
 
 const STUDENT: Account = {
   ...PROFESSOR,
@@ -53,14 +53,26 @@ const P2: Project = {
   students: [{ account_id: 'stu-1', display_name: 'Amina Bennani', linked_at: '2026-11-01T10:00:00Z' }],
 }
 
+const NO_ATTENTION: StudentAttention = {
+  overdue_milestones: 0,
+  revision_requested: false,
+  no_report: false,
+  needs_action: false,
+  next_due_at: null,
+  next_meeting_at: null,
+  unread: 0,
+}
+
+const listed = (project: Project, attention: Partial<StudentAttention> = {}) => ({ ...project, attention: { ...NO_ATTENTION, ...attention } })
+
 test('student projects list: shows linked projects, pagination, and navigates to detail', async () => {
   fakeApi({
     account: STUDENT,
     routes: {
       'GET /app/me/projects': (_init, url) => {
         const cursor = url.searchParams.get('cursor')
-        if (!cursor) return json(200, { projects: [P1], next: 'c2' })
-        return json(200, { projects: [P2], next: '' })
+        if (!cursor) return json(200, { projects: [listed(P1)], next: 'c2' })
+        return json(200, { projects: [listed(P2)], next: '' })
       },
       'GET /app/me/projects/p1': () => json(200, { project: P1 }),
       'GET /app/me/projects/p1/milestones': () => json(200, { milestones: [] }),
@@ -578,7 +590,7 @@ const chatOf = (unread = 0) => ({
 })
 
 const p1Routes = (extra: { milestones?: ProjectMilestone[]; reports?: ProjectReport[]; project?: Project; unread?: number } = {}) => ({
-  'GET /app/me/projects': () => json(200, { projects: [extra.project ?? P1], next: '' }),
+  'GET /app/me/projects': () => json(200, { projects: [listed(extra.project ?? P1)], next: '' }),
   'GET /app/me/projects/p1': () => json(200, { project: extra.project ?? P1 }),
   'GET /app/me/projects/p1/milestones': () => json(200, { milestones: extra.milestones ?? [] }),
   'GET /app/me/projects/p1/meetings': () => json(200, { meetings: [] }),
@@ -614,11 +626,49 @@ test('student projects: the only project opens in place of the list, without a w
 })
 
 test('student projects: one project on a page that has a next one stays a list', async () => {
-  fakeApi({ account: STUDENT, routes: { 'GET /app/me/projects': () => json(200, { projects: [P1], next: 'c2' }) } })
+  fakeApi({ account: STUDENT, routes: { 'GET /app/me/projects': () => json(200, { projects: [listed(P1)], next: 'c2' }) } })
   const { app } = renderApp('/home/projects')
   expect(await screen.findByTestId('student-projects-link-p1')).toBeInTheDocument()
   expect(screen.getByTestId('student-projects-load-more')).toBeInTheDocument()
   expect(app.router.state.location.pathname).toBe('/home/projects')
+})
+
+test('student projects list: flags in words, the next date, needing action first', async () => {
+  fakeApi({
+    account: STUDENT,
+    routes: {
+      'GET /app/me/projects': () =>
+        json(200, {
+          projects: [
+            listed(P2, { next_meeting_at: '2099-01-01T10:00:00Z' }),
+            listed(P1, {
+              needs_action: true,
+              overdue_milestones: 1,
+              revision_requested: true,
+              no_report: true,
+              unread: 3,
+              next_due_at: '2099-02-01T10:00:00Z',
+            }),
+          ],
+          next: '',
+        }),
+    },
+  })
+  const { app, container } = renderApp('/home/projects')
+  expect(await screen.findByTestId('student-projects-flag-overdue-p1')).toHaveTextContent('1 jalon en retard')
+  expect(screen.getByTestId('student-projects-flag-revision-p1')).toHaveTextContent('Révision demandée')
+  expect(screen.getByTestId('student-projects-flag-no-report-p1')).toHaveTextContent('Aucun rapport déposé')
+  expect(screen.getByTestId('student-projects-flag-unread-p1')).toHaveTextContent('3 messages non lus')
+  expect(screen.getByTestId('student-projects-next-p1')).toHaveTextContent('Prochaine échéance')
+  expect(screen.getByTestId('student-projects-next-p2')).toHaveTextContent('Prochaine réunion')
+  expect(Array.from(screen.getByTestId('student-projects-list').children, (li) => li.getAttribute('data-testid'))).toEqual([
+    'student-projects-item-p1',
+    'student-projects-item-p2',
+  ])
+  // Two projects stay a list.
+  expect(app.router.state.location.pathname).toBe('/home/projects')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
 })
 
 test('student overview: revision asked, overdue milestone, and the way to each tab', async () => {

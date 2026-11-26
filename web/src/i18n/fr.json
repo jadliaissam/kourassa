@@ -2635,6 +2635,34 @@
   "projects.kind.internship": "Stage",
   "projects.kind.pfe": "PFE",
   "projects.kind.project": "Projet",
+  "projects.list.attention": "À suivre",
+  "projects.list.flagMeetings": {
+    "one": "{count} réunion à clore",
+    "other": "{count} réunions à clore"
+  },
+  "projects.list.flagNoReport": "Aucun rapport déposé",
+  "projects.list.flagOverdue": {
+    "one": "{count} jalon en retard",
+    "other": "{count} jalons en retard"
+  },
+  "projects.list.flagReport": "Rapport à relire",
+  "projects.list.flagRevision": "Révision demandée",
+  "projects.list.flagUnread": {
+    "one": "{count} message non lu",
+    "other": "{count} messages non lus"
+  },
+  "projects.list.flagUnreadMany": "Plus de 99 messages non lus",
+  "projects.list.nextDue": "Prochaine échéance : {date}",
+  "projects.list.nextMeeting": "Prochaine réunion : {date}",
+  "projects.list.noMatch": "Aucun projet avec ces filtres",
+  "projects.list.noMatchHint": "Changez l’état ou le type.",
+  "projects.list.noResult": "Aucun projet trouvé",
+  "projects.list.noResultHint": "Essayez un autre titre ou nom d’étudiant, ou changez les filtres.",
+  "projects.list.noneActive": "Aucun projet actif",
+  "projects.list.noneActiveHint": "Les projets terminés ou archivés restent accessibles.",
+  "projects.list.search": "Chercher par titre ou étudiant",
+  "projects.list.searchClear": "Effacer la recherche",
+  "projects.list.showAll": "Voir tous les états",
   "projects.new": "Nouveau projet",
   "projects.noDescription": "Aucune description.",
   "projects.overview": "Informations du projet",

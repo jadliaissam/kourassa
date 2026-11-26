@@ -324,6 +324,18 @@ Code: `web/src/workspace/projects/` (one file per tab; `ProjectHeader`, `Project
 - Descriptions, agendas, minutes, notes and comments are rendered as Markdown (lazy renderer, `markdown.md`).
 - Read-only (archived project, impersonation): a banner; no add, edit or close controls.
 
+## Project lists (PX-T06)
+
+Code: `web/src/pages/ProjectsPages.tsx`, `web/src/pages/StudentProjectsPages.tsx`, `web/src/workspace/projects/ListAttention.tsx` and `attention-order.ts`.
+
+- **Professor filters** (`/workspace/$orgId/projects`): `state`, `kind` and `q` in the URL. No `state` shows the active projects; `completed`, `archived` and `all` are the other values (`active` is read as no `state`, so older links work).
+- **Search:** title or student name, sent after a 200 ms rest once it has 2 characters (up to 100); typing replaces the history entry. Kind and state still apply.
+- **Empty states:** no project at all; none active (default view); no search result; none with these filters. All but the first offer "all states" when not already shown.
+- **Student list:** every linked project, no filters or search; one project and no further page opens directly.
+- **Each card:** title, students (professor) or supervisor (student), the earlier of the next due date and the next meeting, and the `attention` flags as icon and text. Professor: report to review, overdue milestones, meetings to close, unread. Student: overdue milestones, revision asked, no report yet, unread.
+- **Order:** over the loaded pages, projects with `needs_action`, then those with unread messages only, then the rest; server order within each group. "Show more" never reorders the cards of a group, but a loaded project of an earlier group is placed above the later groups.
+- **Freshness:** the lists are read again on each visit; project changes, sent or deleted messages and the discussion's read mark also invalidate them.
+
 ## Student screens (PX-T04)
 
 Code: `web/src/pages/StudentProjectsPages.tsx` (list), `web/src/workspace/projects/student/` (page, one file per tab). Routes `/home/projects` and `/home/projects/$projectId`.

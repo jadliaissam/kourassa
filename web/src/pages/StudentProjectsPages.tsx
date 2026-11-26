@@ -1,5 +1,6 @@
 // Student projects & internships (M12-T01b): /home/projects, the linked
-// projects with cursor pagination. With exactly one, it opens directly. The
+// projects with their attention flags (those needing action first) and cursor
+// pagination. With exactly one, it opens directly. The
 // project's page is in workspace/projects/student/. Spec: docs/specs/projects.md.
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { Link, Navigate } from '@tanstack/react-router'
@@ -13,13 +14,15 @@ import { Card } from '../ui/Card'
 import { EmptyState } from '../ui/EmptyState'
 import { SkeletonText } from '../ui/Skeleton'
 import { myProjectsQuery, projectError } from '../workspace/projects-api'
+import { byAttention } from '../workspace/projects/attention-order'
+import { StudentAttentionFlags } from '../workspace/projects/ListAttention'
 import { ProjectDates } from '../workspace/projects/ProjectDates'
 import { KIND_TONE, STATE_TONE } from '../workspace/projects/tones'
 
 export function StudentProjectsPage() {
   const { t } = useI18n()
   const list = useInfiniteQuery(myProjectsQuery)
-  const items = list.data?.pages.flatMap((p) => p.projects) ?? []
+  const items = byAttention(list.data?.pages.flatMap((p) => p.projects) ?? [])
   // The only project (no further page) opens in place of the list. Decided on a
   // fresh read, not on a cached list that is being read again.
   const only = items.length === 1 && !list.hasNextPage && !list.isError ? items[0]! : null
@@ -77,6 +80,7 @@ export function StudentProjectsPage() {
                   <p data-testid={`student-projects-supervisor-${p.id}`} dir="auto" className="text-body-sm text-fg-secondary">
                     {p.supervisor_name}
                   </p>
+                  <StudentAttentionFlags testId="student-projects" id={p.id} attention={p.attention} />
                   {(p.company_name || p.starts_on || p.ends_on) && (
                     <div data-testid={`student-projects-meta-${p.id}`} className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-fg-muted">
                       {p.company_name && (
