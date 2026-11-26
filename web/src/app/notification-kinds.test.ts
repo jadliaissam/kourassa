@@ -300,3 +300,28 @@ test.each([
   expect(shownOf(x, { ...PROFESSOR, active_org_id: null }).target).toBeNull()
   expect(shownOf({ ...x, payload: { ...payload, phd: '' } }, STUDENT).target).toBeNull()
 })
+
+// M13-T03b: the phd.report bell notification (events: submitted, updated, reviewed).
+test.each([
+  ['submitted', 'fileText', 'Nouveau rapport annuel 2025-2026 dans Thèse IA', 'تقرير سنوي جديد 2025-2026 في Thèse IA'],
+  ['updated', 'fileText', 'Rapport annuel 2025-2026 mis à jour dans Thèse IA', 'تم تحديث التقرير السنوي 2025-2026 في Thèse IA'],
+  ['reviewed', 'check', 'Rapport annuel 2025-2026 évalué dans Thèse IA', 'تم تقييم التقرير السنوي 2025-2026 في Thèse IA'],
+])('phd.report %s: fr and ar sentence, student and professor links', (event, icon, fr, ar) => {
+  const x: Notification = {
+    id: 'n-phd-report',
+    kind: 'phd.report',
+    class_id: null,
+    payload: { phd: 'phd-1', phd_title: 'Thèse IA', report: 'rep-1', year_label: '2025-2026', event },
+    created_at: '2026-11-26T10:00:00Z',
+    read_at: null,
+  }
+  const shown = shownOf(x, STUDENT)
+  expect(shown.icon).toBe(icon)
+  expect(translate('fr', shown.key, { phd: 'Thèse IA', item: shown.item })).toBe(fr)
+  expect(translate('ar', shown.key, { phd: 'Thèse IA', item: shown.item })).toBe(ar)
+  expect(shown.target).toEqual({ to: '/home/phd/$phdId', params: { phdId: 'phd-1' } })
+  expect(shownOf(x, { ...PROFESSOR, active_org_id: 'org-a' }).target).toEqual({
+    to: '/workspace/$orgId/phd/$phdId',
+    params: { orgId: 'org-a', phdId: 'phd-1' },
+  })
+})

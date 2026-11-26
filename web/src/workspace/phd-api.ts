@@ -2,6 +2,7 @@
 // Professor CRUD + co-supervisor links + comments, and student reads + comments.
 import { infiniteQueryOptions, queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api, isApiError, request } from '../api/client'
+import { uploadFile, type FileView, type UploadProgress } from '../api/files'
 import { errorMessageKey } from '../api/messages'
 import { zonedDay } from '../app/calendar-api'
 import type { MessageKey } from '../i18n/messages'
@@ -21,6 +22,9 @@ export type PhdStageStatus = (typeof PHD_STAGE_STATUSES)[number]
 export const MAX_PHD_COSUPERVISORS = 3
 export const MAX_PHD_STAGES = 100
 export const PHD_QUERY_MIN = 2
+export const MAX_PHD_REPORTS = 20
+export const MAX_PHD_REPORT_FILES = 5
+export const MAX_PHD_REPORT_TEXT = 10000
 
 export interface PhdStudentSummary {
   id: string
@@ -164,6 +168,7 @@ export const phdKeys = {
   detail: (id: string) => ['phd', 'detail', id] as const,
   stages: (id: string) => ['phd', 'stages', id] as const,
   comments: (id: string) => ['phd', 'comments', id] as const,
+  reports: (id: string) => ['phd', 'reports', id] as const,
   students: (q: string) => ['phd', 'students', q] as const,
   professors: (q: string) => ['phd', 'professors', q] as const,
 }
@@ -174,6 +179,7 @@ export const myPhdKeys = {
   detail: (id: string) => ['me', 'phd', 'detail', id] as const,
   stages: (id: string) => ['me', 'phd', 'stages', id] as const,
   comments: (id: string) => ['me', 'phd', 'comments', id] as const,
+  reports: (id: string) => ['me', 'phd', 'reports', id] as const,
 }
 
 function buildListQuery(filters: PhdFilters, cursor: string): string {
@@ -430,4 +436,129 @@ export function phdStageError(err: unknown): { field: PhdStageField | null; key:
 export function isPhdStageOverdue(stage: PhdStage, timeZone: string | null): boolean {
   if (!timeZone || stage.status === 'done' || !stage.due_on) return false
   return stage.due_on < zonedDay(Date.now(), timeZone)
+}
+
+// Yearly progress reports (M13-T03b; docs/specs/phd.md).
+export type PhdReportState = 'submitted' | 'reviewed'
+
+export interface PhdReportFile {
+  id: string
+  name: string
+  mime: string
+  size: number
+}
+
+export interface PhdReport {
+  id: string
+  phd_id: string
+  year_label: string
+  summary_md: string
+  state: PhdReportState
+  reviewer_note_md: string
+  reviewed_at: string | null
+  reviewed_by: string | null
+  reviewer_name: string
+  files: PhdReportFile[]
+  created_at: string
+  updated_at: string
+}
+
+export interface PhdReportCreateInput {
+  year_label: string
+  summary_md: string
+  file_ids: string[]
+}
+
+export interface PhdReportPatchInput {
+  summary_md?: string
+  file_ids?: string[]
+}
+
+export type PhdReportField = 'year_label' | 'summary_md' | 'file_ids' | 'reviewer_note_md'
+
+export const phdReportsQuery = (id: string) =>
+  queryOptions({
+    queryKey: phdKeys.reports(id),
+    queryFn: async ({ signal }) =>
+      (await api.get<{ reports: PhdReport[] }>(`/app/phd/${encodeURIComponent(id)}/reports`, { signal })).reports,
+  })
+
+export const myPhdReportsQuery = (id: string) =>
+  queryOptions({
+    queryKey: myPhdKeys.reports(id),
+    queryFn: async ({ signal }) =>
+      (await api.get<{ reports: PhdReport[] }>(`/app/me/phd/${encodeURIComponent(id)}/reports`, { signal })).reports,
+  })
+
+export const uploadPhdReportFile = (file: File, onProgress?: UploadProgress): Promise<FileView> =>
+  uploadFile({ purpose: 'phd_report', file }, undefined, onProgress)
+
+export const phdReportFileUrl = (phdId: string, fileId: string): string =>
+  `/app/phd/${encodeURIComponent(phdId)}/reports/files/${encodeURIComponent(fileId)}/download`
+
+export const myPhdReportFileUrl = (phdId: string, fileId: string): string =>
+  `/app/me/phd/${encodeURIComponent(phdId)}/reports/files/${encodeURIComponent(fileId)}/download`
+
+export async function submitPhdReport(qc: QueryClient, phdId: string, input: PhdReportCreateInput): Promise<PhdReport> {
+  const { report } = await api.post<{ report: PhdReport }>(`/app/me/phd/${encodeURIComponent(phdId)}/reports`, input)
+  await qc.invalidateQueries({ queryKey: myPhdKeys.reports(phdId) })
+  return report
+}
+
+export async function updatePhdReport(
+  qc: QueryClient,
+  phdId: string,
+  reportId: string,
+  input: PhdReportPatchInput,
+): Promise<PhdReport> {
+  const { report } = await request<{ report: PhdReport }>(
+    'PATCH',
+    `/app/me/phd/${encodeURIComponent(phdId)}/reports/${encodeURIComponent(reportId)}`,
+    { body: input },
+  )
+  await qc.invalidateQueries({ queryKey: myPhdKeys.reports(phdId) })
+  return report
+}
+
+export async function reviewPhdReport(qc: QueryClient, phdId: string, reportId: string, note: string): Promise<PhdReport> {
+  const { report } = await request<{ report: PhdReport }>(
+    'PUT',
+    `/app/phd/${encodeURIComponent(phdId)}/reports/${encodeURIComponent(reportId)}/review`,
+    { body: { reviewer_note_md: note } },
+  )
+  await qc.invalidateQueries({ queryKey: phdKeys.reports(phdId) })
+  return report
+}
+
+const REPORT_FIELD_ERRORS: Record<string, { field: PhdReportField; key: MessageKey }> = {
+  invalid_year_label: { field: 'year_label', key: 'phd.reports.error.yearLabel' },
+  report_exists: { field: 'year_label', key: 'phd.reports.error.exists' },
+  invalid_summary: { field: 'summary_md', key: 'phd.reports.error.summary' },
+  invalid_files: { field: 'file_ids', key: 'phd.reports.error.files' },
+  invalid_file_id: { field: 'file_ids', key: 'phd.reports.error.fileId' },
+  invalid_note: { field: 'reviewer_note_md', key: 'phd.reports.error.note' },
+}
+
+const REPORT_GENERAL_ERRORS: Partial<Record<string, MessageKey>> = {
+  report_limit: 'phd.reports.error.limit',
+  report_reviewed: 'phd.reports.error.reviewed',
+  phd_archived: 'phd.error.archived',
+  org_archived: 'phd.error.orgArchived',
+  supervisor_inactive: 'phd.error.supervisorInactive',
+  upload_missing: 'files.error.upload_missing',
+  upload_mismatch: 'files.error.upload_mismatch',
+  file_too_large: 'files.error.file_too_large',
+  files_not_configured: 'files.error.files_not_configured',
+  invalid_name: 'files.error.invalid_name',
+  invalid_size: 'files.error.invalid_size',
+  type_not_allowed: 'files.error.type_not_allowed',
+  upload_refused: 'files.error.upload_refused',
+}
+
+export function phdReportError(err: unknown): { field: PhdReportField | null; key: MessageKey } {
+  if (isApiError(err)) {
+    const f = REPORT_FIELD_ERRORS[err.code]
+    if (f) return f
+  }
+  return { field: null, key: errorMessageKey(err, REPORT_GENERAL_ERRORS) }
 }
