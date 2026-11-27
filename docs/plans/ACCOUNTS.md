@@ -12,6 +12,10 @@ Not started; the first task is the design.
    backup first) and seed minimal data: the platform admin, one institution with
    a semester, one professor, one course and class, three students.
 
+**Also in this release** (owner request 2026-11-27): names in Arabic and French,
+shown in the language in use. Plan: `NAMES.md` (after the schema tasks here and
+before the student Google sign-in task).
+
 ## What it touches (to be designed before any code)
 Today a student account carries its institution (`accounts.org_id`, unique
 `(org_id, lower(email))` and `(org_id, google_sub)`; ROADMAP 2.4). The change
