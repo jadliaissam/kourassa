@@ -337,3 +337,18 @@ test('attendance.session_cancelled: the sentence fr/ar, the start and the class 
   expect(shown.target).toEqual({ ...classPage, hash: 'attendance' })
   expect(shownOf(x, PROFESSOR).target).toBeNull()
 })
+
+test.each([
+  ['export', 'approved', 'Votre demande d’export des données a été réalisée'],
+  ['export', 'rejected', 'Votre demande d’export des données a été refusée'],
+  ['deletion', 'approved', 'Votre demande de suppression a été acceptée : la suppression est programmée'],
+  ['deletion', 'rejected', 'Votre demande de suppression a été refusée'],
+  ['deletion', 'cancelled', 'La suppression que vous aviez demandée a été annulée'],
+])('data_request.decided %s %s: the professor opens the request, a student gets no link', (kind, state, fr) => {
+  const x = { ...n('data_request.decided', {}), class_id: null, payload: { request: 'r1', kind, state } }
+  const prof = shownOf(x, { ...PROFESSOR, active_org_id: 'org-a' })
+  expect(translate('fr', prof.key, {})).toBe(fr)
+  expect(translate('ar', prof.key, {})).not.toBe(fr)
+  expect(prof.target).toEqual({ to: '/workspace/$orgId/data-requests/$requestId', params: { orgId: 'org-a', requestId: 'r1' } })
+  expect(shownOf(x, STUDENT).target).toBeNull()
+})

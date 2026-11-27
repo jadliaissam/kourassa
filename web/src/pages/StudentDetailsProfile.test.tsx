@@ -37,7 +37,7 @@ const D: MemberDetails = {
 }
 const G: MemberGrades = { listed: true, rules: { scale: 20, pass_mark: 10 }, categories: [], columns: [], final: null, final_rounded: null, passed: null, quizzes: [] }
 const P: StudentProfile = {
-  member: { id: 'm1', display_name: 'Achraf Naciri', email: 'a@etu.test', joined_at: '2026-10-11T10:00:00Z', groups: [{ id: 'td2', kind: 'td', name: 'TD2' }], matched: false, muted: false, account_active: true },
+  member: { id: 'm1', account_id: 'acc1', display_name: 'Achraf Naciri', email: 'a@etu.test', joined_at: '2026-10-11T10:00:00Z', groups: [{ id: 'td2', kind: 'td', name: 'TD2' }], matched: false, muted: false, account_active: true },
   alert: {
     risk_enabled: true,
     flags: [{ rule: 'absences', reasons: ['count'], numbers: { absent: 6, count: 2 }, records: [] }],
