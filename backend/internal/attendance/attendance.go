@@ -438,7 +438,9 @@ func sessionClosed() error { return httpx.Conflict("session_closed", "this sessi
 
 // sessionCancelled refuses any change to a cancelled session (H-T01s): it is
 // final.
-func sessionCancelled() error { return httpx.Conflict("session_cancelled", "this session is cancelled") }
+func sessionCancelled() error {
+	return httpx.Conflict("session_cancelled", "this session is cancelled")
+}
 
 // update answers PUT .../sessions/{sessionId}: minutes (the length from the
 // start, so the end) and late_after_minutes before or during the session;

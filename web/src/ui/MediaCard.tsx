@@ -94,7 +94,7 @@ export function MediaCard({ testId, slot, name, url, present = url !== null, inh
           'grid shrink-0 place-items-center overflow-hidden rounded-xl border',
           slot === 'logo' ? 'size-24' : 'aspect-[3/1] w-full max-w-120',
           shown ? 'border-border' : 'border-dashed border-border-strong',
-          shown && slot === 'logo' && 'bg-white',
+          shown && slot === 'logo' && 'bg-qr-light',
         )}
       >
         {shown ? (

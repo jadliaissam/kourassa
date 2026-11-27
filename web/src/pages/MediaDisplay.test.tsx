@@ -70,7 +70,7 @@ test('the student home: the org logo and banner, and each card’s own, on a whi
   })
   const { container } = renderApp('/home')
   expect(await screen.findByTestId('home-class-logo-k1', undefined, SLOW)).toHaveAttribute('src', url('class-logo'))
-  expect(screen.getByTestId('home-class-logo-k1')).toHaveClass('bg-white', 'border')
+  expect(screen.getByTestId('home-class-logo-k1')).toHaveClass('bg-qr-light', 'border')
   expect(screen.getByTestId('home-class-logo-k1')).toHaveAttribute('loading', 'lazy')
   expect(screen.getByTestId('home-class-banner-k1')).toHaveClass('aspect-[4/1]')
   expect(screen.getByTestId('home-org-banner')).toHaveAttribute('src', url('org-banner'))

@@ -563,7 +563,6 @@ func (f fixture) req(h http.Handler, method, path, body string, c *http.Cookie) 
 	return authztest.Request(h, method, path, body, c)
 }
 
-
 // A generated session cancelled stays cancelled through generation runs, a
 // slot change and the prune; the list shows it until a day past its end.
 func TestCancelTimetable(t *testing.T) {
@@ -692,4 +691,3 @@ func TestCancelPlans(t *testing.T) {
 		}
 	}
 }
-

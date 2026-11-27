@@ -45,7 +45,7 @@ export function MediaImage({ testId, url, queryKey, banner, lazy, className, fal
         banner
           ? 'aspect-[3/1] h-auto max-h-40 w-full rounded-xl object-cover md:max-h-56'
           : // A white tile in both themes: a dark logo would vanish.
-            'shrink-0 rounded-lg border border-border bg-white object-contain',
+            'shrink-0 rounded-lg border border-border bg-qr-light object-contain',
         className,
       )}
     />

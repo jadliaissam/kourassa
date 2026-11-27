@@ -96,7 +96,9 @@ func TestAdoptMediaFileScope(t *testing.T) {
 		return file{id, p.ObjectKey}
 	}
 	orgKey := func(id uuid.UUID) string { return "orgs/" + a.Org.ID.String() + "/" + id.String() + ".upload" }
-	profKey := func(id uuid.UUID) string { return "professors/" + a.Professor.ID.String() + "/" + id.String() + ".upload" }
+	profKey := func(id uuid.UUID) string {
+		return "professors/" + a.Professor.ID.String() + "/" + id.String() + ".upload"
+	}
 	orgLogo := create(&a.Org.ID, a.Professor.ID, "org_logo", orgKey)
 	courseLogo := create(nil, a.Professor.ID, "course_logo", profKey)
 	roster := create(&a.Org.ID, a.Professor.ID, "roster", orgKey)

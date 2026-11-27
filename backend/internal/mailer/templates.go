@@ -150,10 +150,10 @@ var RequiredData = map[string][]string{
 	// The owner of an archived class, 30 days before its purge (M3-T19c).
 	"class_purge_notice": {"class", "date", "url"},
 	// note is optional (the professor's decision note).
-	"justification_approved":     {"class", "professor", "url"},
-	"justification_rejected":     {"class", "professor", "url"},
-	"feedback":                   {"org", "author", "author_email", "page", "app_sha", "body", "screenshot", "url"},
-	"contact":                    {"name", "email", "role", "message"},
+	"justification_approved": {"class", "professor", "url"},
+	"justification_rejected": {"class", "professor", "url"},
+	"feedback":               {"org", "author", "author_email", "page", "app_sha", "body", "screenshot", "url"},
+	"contact":                {"name", "email", "role", "message"},
 	// A notification's email (M7-T01d1): kind picks the sentence; item (a
 	// quiz, lab, section or assignment title) is printed by the kinds that
 	// have one and is empty for the others.
