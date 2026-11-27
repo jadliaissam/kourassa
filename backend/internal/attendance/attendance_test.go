@@ -22,7 +22,6 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/classes"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
 	"github.com/jadliaissam/kourassa/backend/internal/courses"
-	"github.com/jadliaissam/kourassa/backend/internal/datarights"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
@@ -60,7 +59,6 @@ func newFixture(t *testing.T) fixture {
 	classes.New(api).Routes(reg)
 	courses.New(api).Routes(reg)
 	academic.New(api).Routes(reg)
-	datarights.New(api, datarights.Config{Auth: authn}).Routes(reg)
 	svc := attendance.New(api, attendance.Config{BaseURL: "https://kourassa.test"})
 	// Hours in the past: app_due_attendance_sessions lists only sessions due by
 	// the database's own clock, so the tests move this one within it.

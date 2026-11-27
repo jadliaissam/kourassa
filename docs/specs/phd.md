@@ -297,7 +297,8 @@ Errors: `400 bad_limit`, `bad_cursor`; `403 forbidden`; `404 not_found`.
 
 Code: `backend/internal/datarights/export.go`, queries `ExportPhdRecords`, `ExportPhdStages`, `ExportPhdYearlyReports`, `ExportPhdDeliverables`, `ExportPhdComments` (and `ExportNotifications`, which now names a PhD notification's item) in `internal/db/queries/datarights.sql`. No migration: purge and merge were already covered by `00145` and `00148`.
 
-### Student export (`GET /app/me/export`)
+### Student export (`GET /app/me/export`, withdrawn: DR-T03s)
+The route is removed; the collection below is kept, unrouted (`datarights.Archive`), and tested (`data-rights.md`).
 Five lists in `data.json` and as CSV, each bounded at the export's row limit like the others (`truncated`), every free-text CSV cell neutralized against formulas (`cell`: a leading `=`, `+`, `-`, `@`, tab or CR gets a `'`; `data.json` keeps the text as stored). Only her records (`phd_records.student_id = account`, active org; RLS backs it) and what hangs on them; never an id, an email, another student's record, nor another person's comment. Audit meta (`student.data_exported`) counts each list. `README.txt` (fr, ar) names them.
 - `phd_records.csv` (title, supervisor, cosupervisors, laboratory, specialty, enrollment_year, state, started_on, defended_on, abstract, created_at): oldest first. Supervisor and co-supervisors by display name (co-supervisors joined by `; `, in link order), as `projects.csv` names the supervisor.
 - `phd_stages.csv` (phd, position, title, description, status, due_on, completed_at): **decided: in it** (the owner wants the export complete). A stage is a record of her thesis progress (status, completion date), as `project_meetings.csv` carries the supervisor-written meetings of her projects. `position` is 1-based in the CSV and in `data.json`.

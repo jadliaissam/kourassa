@@ -10,8 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
+	"github.com/jadliaissam/kourassa/backend/internal/datarights"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/testdb"
@@ -443,5 +446,50 @@ func TestPasswordResetCancelsDeletion(t *testing.T) {
 	f.forgot("nora@etu.test")
 	if tokens := f.resetTokens(t, "nora@etu.test"); len(tokens) != 0 {
 		t.Errorf("%d links after the 7 days", len(tokens))
+	}
+}
+
+// TestStaffDeletionStaysScheduled (DR-T03s): no route schedules a staff
+// deletion any more, but one already pending keeps its rules: the login
+// fails like a wrong password (audited deletion_scheduled) and never
+// cancels it, "mot de passe oublié" sends no link, and the sweeper purges
+// the account after the grace.
+func TestStaffDeletionStaysScheduled(t *testing.T) {
+	f := newStudentFixture(t)
+	ctx := context.Background()
+	f.signup("ABCD2345", "Lina", "lina@etu.test", "a long password")
+	var id uuid.UUID
+	if err := f.owner.QueryRow(ctx, `UPDATE accounts SET status = 'pending_deletion', deletion_requested_at = now() - interval '1 day', deletion_source = 'staff'
+		WHERE email = 'lina@etu.test' AND kind = 'student' RETURNING id`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.login("lina@etu.test", "a long password"); rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "invalid_credentials") {
+		t.Errorf("login: %d %s", rec.Code, rec.Body)
+	}
+	var failed int
+	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action = 'auth.login_failed' AND target_id = $1 AND meta->>'reason' = 'deletion_scheduled'`, id).Scan(&failed); err != nil || failed != 1 {
+		t.Errorf("audit: %d %v", failed, err)
+	}
+	if _, err := f.owner.Exec(ctx, `DELETE FROM jobs`); err != nil {
+		t.Fatal(err)
+	}
+	f.forgot("lina@etu.test")
+	if tokens := f.resetTokens(t, "lina@etu.test"); len(tokens) != 0 {
+		t.Errorf("%d reset links for a staff deletion", len(tokens))
+	}
+	var status string
+	var source *string
+	if err := f.owner.QueryRow(ctx, `SELECT status, deletion_source FROM accounts WHERE id = $1`, id).Scan(&status, &source); err != nil || status != "pending_deletion" || source == nil || *source != "staff" {
+		t.Fatalf("still scheduled: %s %v %v", status, source, err)
+	}
+	if _, err := f.owner.Exec(ctx, `UPDATE accounts SET deletion_requested_at = now() - interval '7 days 2 minutes' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := datarights.New(f.api, datarights.Config{}).PurgeDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM accounts WHERE id = $1`, id).Scan(&n); err != nil || n != 0 {
+		t.Errorf("not purged: %d %v", n, err)
 	}
 }

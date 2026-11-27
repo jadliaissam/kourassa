@@ -1,6 +1,9 @@
-// Package datarights serves the student's data rights (M1-T23): the export
-// of their own data (M1-T23a); account deletion comes with M1-T23b.
-// Spec: docs/specs/data-rights.md.
+// Package datarights holds the student's data rights (M1-T23): the export
+// of their own data (M1-T23a) and the purge of a pending account deletion
+// (M1-T23b). The data download and deletion requests are withdrawn from the
+// product (DR-T03s): no route serves them. The export's collection is kept,
+// unrouted, with its tests, so the data it covers stays complete for when
+// the feature is planned again. Spec: docs/specs/data-rights.md.
 package datarights
 
 import (
@@ -9,8 +12,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"errors"
-	"log/slog"
-	"net/http"
+	"io"
 	"strconv"
 	"strings"
 	"time"
@@ -19,9 +21,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/jadliaissam/kourassa/backend/internal/audit"
-	"github.com/jadliaissam/kourassa/backend/internal/auth"
-	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/files"
@@ -31,41 +30,21 @@ import (
 // rowLimit bounds each list of the export; a cut list says so (truncated).
 const rowLimit = 10000
 
-// Service serves the data rights routes on the request pool.
+// Service runs the deletion sweeper and holds the export's collection.
 type Service struct {
-	pool    *pgxpool.Pool
-	store   files.Store // nil: file storage not configured
-	authn   *auth.Service
-	baseURL string
-	now     func() time.Time
+	pool  *pgxpool.Pool
+	store files.Store // nil: file storage not configured
+	now   func() time.Time
 }
 
 // Config is what a Service needs besides the pool.
 type Config struct {
-	Store   files.Store   // where the purge removes the student's files
-	Auth    *auth.Service // clears the cookie of a deletion request
-	BaseURL string        // links in the emails
+	Store files.Store // where the purge removes the student's files
 }
 
 // New returns a Service.
 func New(pool *pgxpool.Pool, c Config) *Service {
-	return &Service{pool: pool, store: c.Store, authn: c.Auth, baseURL: c.BaseURL, now: time.Now}
-}
-
-// Routes registers the student's data rights routes.
-func (s *Service) Routes(reg *authz.Registry) {
-	reg.Handle("GET /app/me/export", authz.Student, s.export)
-	reg.Handle("POST /app/me/deletion", authz.Student, s.requestDeletion)
-	// Staff requests (DR-T01s): the professor asks, the platform admin does.
-	reg.Handle("POST /app/data-requests", authz.Professor, s.createRequest)
-	reg.Handle("GET /app/data-requests", authz.Professor, s.listRequests)
-	reg.Handle("POST /app/data-requests/{id}/withdraw", authz.Professor, s.withdrawRequest)
-	reg.Handle("GET /app/admin/orgs/{id}/data-requests", authz.Platform, s.adminListRequests)
-	reg.Handle("POST /app/admin/orgs/{id}/data-requests/{requestId}/reject", authz.Platform, s.adminRejectRequest)
-	reg.Handle("GET /app/admin/orgs/{id}/students/{studentId}/data-rights", authz.Platform, s.adminStudentDataRights)
-	reg.Handle("POST /app/admin/orgs/{id}/students/{studentId}/export", authz.Platform, s.adminExport)
-	reg.Handle("POST /app/admin/orgs/{id}/students/{studentId}/deletion", authz.Platform, s.adminScheduleDeletion)
-	reg.Handle("DELETE /app/admin/orgs/{id}/students/{studentId}/deletion", authz.Platform, s.adminCancelDeletion)
+	return &Service{pool: pool, store: c.Store, now: time.Now}
 }
 
 // Export is the export's data.json: everything the CSV files hold, and the
@@ -553,59 +532,23 @@ func feedback(snapshot, scores []byte, itemPoints float64) (*rubrics.RubricFeedb
 	return rubrics.Feedback(snap, sc, itemPoints), nil
 }
 
-// export answers GET /app/me/export: a zip of data.json and one CSV per
-// list, of the student's own data in their org, streamed at once (bounded:
-// no job, no stored file). Audited (student.data_exported, counts only). An
-// impersonation is refused: the export writes its audit row, and an admin
-// reads a student's data only through the audited screens.
-func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
-	a, _ := auth.ActorFrom(r.Context())
-	if err := authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: a.ActiveOrgID}, authz.Update); err != nil {
-		return err
-	}
+// Archive writes the student's export (README.txt, data.json and the CSV
+// files) to w, read in the student's own scope (her org, her account, role
+// student, read-only), so RLS gives exactly what she would get. No route
+// calls it while the export is withdrawn (DR-T03s); the tests do, so every
+// later table keeps its place in the export. It checks nothing itself: a
+// caller that serves it must authorize the actor (the student herself, or
+// the audited admin path) and audit student.data_exported before the
+// stream, as the withdrawn handlers did.
+func (s *Service) Archive(ctx context.Context, w io.Writer, student, org uuid.UUID) (Export, error) {
 	var out Export
-	err := db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) (err error) {
-		out, err = s.collect(r.Context(), tx, a.AccountID, a.ActiveOrgID)
-		if err != nil {
-			return err
-		}
-		return audit.Org(r.Context(), dbq.New(tx), a, a.ActiveOrgID, "student.data_exported", "account", a.AccountID, exportCounts(out))
-	})
-	if err != nil {
+	if err := db.InTx(ctx, s.pool, db.Scope{OrgID: org, AccountID: student, Role: db.RoleStudent, ReadOnly: true}, func(tx pgx.Tx) (err error) {
+		out, err = s.collect(ctx, tx, student, org)
 		return err
+	}); err != nil {
+		return Export{}, err
 	}
-	stream(w, r, out)
-	return nil
-}
-
-// exportCounts is the audit meta of an export: each list's length and
-// whether one was cut.
-func exportCounts(out Export) map[string]any {
-	return map[string]any{
-		"classes": len(out.Classes), "attendance": len(out.Attendance), "justifications": len(out.Justifications),
-		"attempts": len(out.Attempts), "grades": len(out.Grades), "lab_answers": len(out.LabAnswers), "lab_help_requests": len(out.LabHelp),
-		"answer_grades": len(out.AnswerGrades), "assignment_revisions": len(out.AssignmentRevisions), "assignment_feedback": len(out.AssignmentFeedback),
-		"assignment_files": len(out.AssignmentFiles), "assignment_extensions": len(out.AssignmentExtensions), "assignment_annotations": len(out.AssignmentAnnotations),
-		"notifications": len(out.Notifications), "notification_prefs": len(out.NotificationPrefs), "absence_alerts": len(out.AbsenceAlerts),
-		"chat_messages": len(out.ChatMessages), "chat_reactions": len(out.ChatReactions), "item_progress": len(out.ItemProgress), "badges": len(out.Badges),
-		"projects": len(out.Projects), "project_meetings": len(out.ProjectMeetings), "project_reports": len(out.ProjectReports),
-		"project_milestones": len(out.ProjectMilestones),
-		"phd_records":        len(out.PhdRecords), "phd_stages": len(out.PhdStages), "phd_yearly_reports": len(out.PhdYearlyReports),
-		"phd_deliverables": len(out.PhdDeliverables), "phd_comments": len(out.PhdComments), "truncated": len(out.Truncated) > 0,
-	}
-}
-
-// stream sends the export's zip, after its audit row is committed.
-func stream(w http.ResponseWriter, r *http.Request, out Export) {
-	name := "kourassa-export-" + out.GeneratedAt.Format("2006-01-02") + ".zip"
-	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
-	w.Header().Set("Cache-Control", "no-store")
-	// The status and some bytes are out: an error (most often the client
-	// gone) is logged, never answered (it would land inside the zip).
-	if err := writeZip(w, out); err != nil {
-		slog.WarnContext(r.Context(), "datarights: export stream failed", "err", err)
-	}
+	return out, writeZip(w, out)
 }
 
 func (s *Service) collect(ctx context.Context, tx pgx.Tx, account, org uuid.UUID) (Export, error) {
@@ -1124,7 +1067,7 @@ data.json: بياناتك في هذه المؤسسة: الحساب والملف 
 `
 
 // writeZip writes the archive: README.txt, data.json and the CSV files.
-func writeZip(w http.ResponseWriter, e Export) error {
+func writeZip(w io.Writer, e Export) error {
 	z := zip.NewWriter(w)
 	file := func(name string) (*csv.Writer, error) {
 		f, err := z.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate, Modified: e.GeneratedAt})

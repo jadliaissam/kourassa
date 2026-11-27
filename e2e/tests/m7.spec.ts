@@ -1,7 +1,7 @@
 import { expect, request, test, type Browser, type Page } from '@playwright/test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { ensureOrg, ensureSemester, findMail, invite, mailDir, requireAdminEnv, signIn, unzip } from './helpers'
+import { ensureOrg, ensureSemester, findMail, invite, mailDir, requireAdminEnv, signIn } from './helpers'
 
 test.beforeAll(requireAdminEnv)
 
@@ -16,9 +16,7 @@ test.beforeAll(requireAdminEnv)
 //    deleted; the iCal URL answers without a cookie and a regenerated one
 //    stops the old.
 // 3. Absence limit 4 through the API (warning, limit, the professor told, an
-//    excuse re-arms); the screens are absence-alerts.spec's. The student's
-//    export holds notifications.csv, notification_prefs.csv and
-//    absence_alerts.csv.
+//    excuse re-arms); the screens are absence-alerts.spec's.
 // Deletion and purge are the backend's tests (m7_data_test.go,
 // deletion_test.go, purge_test.go); the timetable's and the feed's screens
 // are timetable.spec's and calendar-feed.spec's.
@@ -344,7 +342,7 @@ test('the calendar: own extensions, the timetable’s planned sessions; the iCal
   await app.dispose()
 })
 
-test('absence limit 4 (warning, limit, re-arm) and the export: notifications and preferences', async ({ page, browser }) => {
+test('absence limit 4 (warning, limit, re-arm): notifications', async ({ page, browser }) => {
   test.skip(!mailDir, 'needs E2E_MAIL_DIR (API with MAILER=dir) to create the accounts')
   test.setTimeout(120_000)
   const x = await setup(page, browser, 'L3 BD Absences')
@@ -354,7 +352,7 @@ test('absence limit 4 (warning, limit, re-arm) and the export: notifications and
   const members = ((await (await prof.request.get(`${root}/members`)).json()) as { members: { id: string }[] }).members
   const member = members[0]!.id
 
-  // The screens are absence-alerts.spec's; here the API, then the export.
+  // The screens are absence-alerts.spec's; here the API.
   await x.put(`${root}/email-settings`, { absence_limit: 4 })
   const absent = async () => {
     const id = (await x.post<{ session: { id: string } }>(`${root}/attendance/sessions`, {})).session.id
@@ -378,26 +376,4 @@ test('absence limit 4 (warning, limit, re-arm) and the export: notifications and
   expect(await kinds(s)).toEqual(['absence.limit', 'absence.limit', 'absence.warning'])
   expect(await kinds(prof)).toEqual(['absence.limit_reached', 'absence.limit_reached'])
 
-  // Data rights: a preference of hers, then the export.
-  await emailPref(s, 'absence', true)
-  const res = await s.request.get('/app/me/export')
-  expect(res.status()).toBe(200)
-  expect(res.headers()['content-type']).toBe('application/zip')
-  const zip = unzip(await res.body())
-  expect([...zip.keys()]).toEqual(expect.arrayContaining(['data.json', 'notifications.csv', 'notification_prefs.csv', 'absence_alerts.csv']))
-  const csv = (name: string) => zip.get(name)!.replace(/^﻿/, '').trim().split(/\r?\n/)
-  const notifications = csv('notifications.csv')
-  expect(notifications[0]).toBe('class,kind,item,created_at,read_at')
-  const alerts = notifications.slice(1).filter((l) => l.split(',')[1]!.startsWith('absence.'))
-  expect(alerts.map((l) => l.split(',')[1]).sort()).toEqual(['absence.limit', 'absence.limit', 'absence.warning'])
-  expect(alerts.every((l) => l.startsWith('L3 BD Absences,'))).toBe(true)
-  const prefs = csv('notification_prefs.csv')
-  expect(prefs[0]).toBe('category,email,updated_at')
-  expect(prefs.slice(1).map((l) => l.split(',').slice(0, 2).join(','))).toEqual(['absence,true'])
-  expect(csv('absence_alerts.csv').slice(1).map((l) => l.split(',')[1]).sort()).toEqual(['limit', 'warning'])
-  const data = JSON.parse(zip.get('data.json')!) as { notifications: { kind: string }[]; notification_prefs: { category: string; email: boolean }[] }
-  expect(data.notifications.filter((n) => n.kind.startsWith('absence.'))).toHaveLength(3)
-  expect(data.notification_prefs).toEqual([expect.objectContaining({ category: 'absence', email: true })])
-  // Nothing of the professor's in hers.
-  expect(zip.get('notifications.csv')).not.toContain('limit_reached')
 })

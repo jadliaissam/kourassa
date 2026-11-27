@@ -180,11 +180,6 @@ func TestStudentExportProjectChat(t *testing.T) {
 			t.Errorf("the chat messages or milestones hold the name %q", leak)
 		}
 	}
-	var meta string
-	if err := f.owner.QueryRow(ctx, `SELECT meta::text FROM audit_log WHERE action = 'student.data_exported' ORDER BY at DESC, id DESC LIMIT 1`).Scan(&meta); err != nil ||
-		!strings.Contains(meta, `"chat_messages": 6`) || !strings.Contains(meta, `"project_milestones": 2`) {
-		t.Errorf("audit meta: %s %v", meta, err)
-	}
 }
 
 // TestStudentDeletionProjectChat (PX-T01s, survey of the purge for

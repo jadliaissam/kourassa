@@ -93,26 +93,6 @@ export async function request<T>(method: Method, path: string, { body, signal, h
   }
 }
 
-/**
- * A file the server answers to a POST (an action that cannot be a plain link):
- * the whole body, and the name in `Content-Disposition`.
- */
-export async function postDownload(path: string): Promise<{ blob: Blob; filename: string }> {
-  let res: Response
-  let blob: Blob
-  try {
-    res = await fetch(path, { method: 'POST', credentials: 'same-origin' })
-    if (!res.ok) throw await errorFrom(res)
-    // A stream cut short is a failed request, not a file.
-    blob = await res.blob()
-  } catch (err) {
-    if (isApiError(err)) throw err
-    throw new ApiError(0, NETWORK_ERROR, err instanceof Error ? err.message : 'network error')
-  }
-  const filename = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? ''
-  return { blob, filename }
-}
-
 export const api = {
   get: <T>(path: string, opts?: Omit<RequestOptions, 'body'>) => request<T>('GET', path, opts),
   post: <T>(path: string, body?: unknown, opts?: Omit<RequestOptions, 'body'>) => request<T>('POST', path, { ...opts, body }),

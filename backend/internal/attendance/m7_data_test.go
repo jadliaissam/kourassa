@@ -124,9 +124,4 @@ func TestStudentExportM7(t *testing.T) {
 			t.Errorf("the export holds %q", leak)
 		}
 	}
-	var meta string
-	if err := f.owner.QueryRow(ctx, `SELECT meta::text FROM audit_log WHERE action = 'student.data_exported' ORDER BY at DESC, id DESC LIMIT 1`).Scan(&meta); err != nil ||
-		!strings.Contains(meta, `"notifications": 3`) || !strings.Contains(meta, `"notification_prefs": 2`) || !strings.Contains(meta, `"absence_alerts": 1`) {
-		t.Errorf("audit meta: %s %v", meta, err)
-	}
 }

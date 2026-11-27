@@ -23,6 +23,7 @@ const resetBase = "https://kourassa.test"
 type resetFixture struct {
 	h     http.Handler
 	owner *pgxpool.Pool
+	api   *pgxpool.Pool
 	world *authztest.World
 	svc   *auth.Service
 	ip    int
@@ -48,7 +49,7 @@ func newResetFixture(t *testing.T) *resetFixture {
 	reg.Handle("POST /public/password/forgot", authz.Public, svc.HandleForgot)
 	reg.Handle("POST /public/password/reset", authz.Public, svc.HandleReset)
 	reg.Handle("POST /app/admin/professors/{accountId}/password-reset", authz.Platform, svc.HandleAdminReset)
-	f := &resetFixture{h: mux, owner: owner, svc: svc, world: authztest.NewWorld(t, svc, owner)}
+	f := &resetFixture{h: mux, owner: owner, api: api, svc: svc, world: authztest.NewWorld(t, svc, owner)}
 	// A known password for A's professor.
 	if _, err := owner.Exec(context.Background(), `UPDATE accounts SET password_hash = NULL WHERE id = $1`, f.world.A.Professor.ID); err != nil {
 		t.Fatal(err)

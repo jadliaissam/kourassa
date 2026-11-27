@@ -50,10 +50,7 @@ func (s *Service) profileRoutes(reg *authz.Registry) {
 
 // ProfileMember is the profile's header.
 type ProfileMember struct {
-	ID uuid.UUID `json:"id"`
-	// AccountID is the student's account: what a data request names
-	// (DR-T01s, POST /app/data-requests).
-	AccountID   uuid.UUID  `json:"account_id"`
+	ID          uuid.UUID  `json:"id"`
 	DisplayName string     `json:"display_name"`
 	Email       string     `json:"email"`
 	JoinedAt    time.Time  `json:"joined_at"`
@@ -291,7 +288,7 @@ func (s *Service) profile(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 		return err
 	}
 	out := Profile{ServerTime: now, Activity: []Event{}}
-	out.Member = ProfileMember{ID: m.ID, AccountID: m.AccountID, DisplayName: m.DisplayName, Email: m.Email, JoinedAt: m.JoinedAt, Groups: []GroupRef{},
+	out.Member = ProfileMember{ID: m.ID, DisplayName: m.DisplayName, Email: m.Email, JoinedAt: m.JoinedAt, Groups: []GroupRef{},
 		Muted: timeOf(m.MutedAt) != nil, AccountActive: m.AccountStatus == "active"}
 	if m.HasRoster {
 		out.Member.Matched = &m.RosterMatched

@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page, type WebSocketRoute } from '@playwright/test'
-import { ensureOrg, ensureSemester, invite, joinAs, mailDir, requireAdminEnv, signIn, unzip } from './helpers'
+import { ensureOrg, ensureSemester, invite, joinAs, mailDir, requireAdminEnv, signIn } from './helpers'
 
 test.beforeAll(requireAdminEnv)
 
@@ -13,7 +13,7 @@ test.beforeAll(requireAdminEnv)
 //    in one; "en train d'écrire"; the professor deletes a message
 //    (tombstone), handles a report from the bell and mutes a student, who
 //    still writes privately; chat off hides the channel, on brings the
-//    history back. The student's export holds chat_messages.csv.
+//    history back.
 // Each item's details (refusals, retries, reconnects, read-only modes) are
 // the chat specs' (chat, chat-dm, chat-attachments, chat-moderation,
 // chat-unread) and the backend's tests. Every test here creates accounts
@@ -57,36 +57,6 @@ async function watchSocket(p: Page): Promise<() => boolean> {
     })
   })
   return () => live.length > 0 && live.at(-1)!.subscribed
-}
-
-/** The rows of a CSV (RFC 4180: quoted fields, doubled quotes, commas and line breaks inside quotes). */
-function parseCSV(text: string): string[][] {
-  const rows: string[][] = []
-  let row: string[] = []
-  let field = ''
-  let quoted = false
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i]!
-    if (quoted) {
-      if (c === '"' && text[i + 1] === '"') {
-        field += '"'
-        i++
-      } else if (c === '"') quoted = false
-      else field += c
-    } else if (c === '"') quoted = true
-    else if (c === ',') {
-      row.push(field)
-      field = ''
-    } else if (c === '\n' || c === '\r') {
-      if (c === '\r' && text[i + 1] === '\n') i++
-      row.push(field)
-      rows.push(row)
-      row = []
-      field = ''
-    } else field += c
-  }
-  if (field !== '' || row.length > 0) rows.push([...row, field])
-  return rows
 }
 
 interface Setup {
@@ -219,7 +189,7 @@ test('the class channel live, a private conversation, a photo and a PDF; another
   expect((await youssef.request.get(`/app/chat/channels/${classChannel}/messages`)).status()).toBe(404)
 })
 
-test('unread in two tabs, typing, delete, a report from the bell, mute, chat off and on, the export', async ({ page, browser }) => {
+test('unread in two tabs, typing, delete, a report from the bell, mute, chat off and on', async ({ page, browser }) => {
   test.skip(!mailDir, 'needs E2E_MAIL_DIR (API with MAILER=dir) to create the accounts')
   test.setTimeout(180_000)
   const { prof, orgId, newClass } = await setup(page, browser)
@@ -316,23 +286,4 @@ test('unread in two tabs, typing, delete, a report from the bell, mute, chat off
     await expect(tombstones(s, 'student-chat')).toHaveText(['Message supprimé par l’enseignant'])
   }
 
-  // Youssef's export: his own messages only (the deleted one without its text, the private one), never Amina's.
-  const res = await youssef.request.get('/app/me/export')
-  expect(res.status()).toBe(200)
-  const zip = unzip(await res.body())
-  const csv = parseCSV(zip.get('chat_messages.csv')!.replace(/^\uFEFF/, ''))
-  expect(csv[0]).toEqual(['class', 'channel', 'sent_at', 'body', 'file', 'deleted_at', 'deleted_by'])
-  const rows = csv.slice(1)
-  expect(rows.map((r) => [r[0], r[1], r[3], r[6]])).toEqual([
-    ['L2 Chimie', 'class', '', 'professor'],
-    ['L2 Chimie', 'class', 'Propos à signaler', ''],
-    ['L2 Chimie', 'dm', 'Madame je suis désolé.', ''],
-  ])
-  const data = JSON.parse(zip.get('data.json')!) as { chat_messages: { channel: string; body: string; deleted_by: string }[] }
-  expect(data.chat_messages.map((m) => m.body)).toEqual(['', 'Propos à signaler', 'Madame je suis désolé.'])
-  for (const name of ['chat_messages.csv', 'data.json']) {
-    expect(zip.get(name)).not.toContain('Je reviens vers vous')
-    expect(zip.get(name)).not.toContain('Message hors sujet')
-    expect(zip.get(name)).not.toContain('Amina')
-  }
 })

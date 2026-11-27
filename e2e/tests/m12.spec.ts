@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { ensureOrg, ensureSemester, invite, joinAs, mailDir, requireAdminEnv, signIn, unzip } from './helpers'
+import { ensureOrg, ensureSemester, invite, joinAs, mailDir, requireAdminEnv, signIn } from './helpers'
 
 test.beforeAll(requireAdminEnv)
 
@@ -11,12 +11,10 @@ test.beforeAll(requireAdminEnv)
 // 4. Student uploads a report version; professor posts needs_revision
 //    feedback; student sees the feedback.
 // 5. Professor and student exchange messages in the project discussion card.
-// 6. Student data export includes projects.csv, project_meetings.csv, and
-//    project_reports.csv.
 
 const stamp = () => Date.now()
 
-test('M12 journey: project, milestones, meetings, reports, feedback, chat, data rights', async ({ page, browser }) => {
+test('M12 journey: project, milestones, meetings, reports, feedback, chat', async ({ page, browser }) => {
   test.skip(!mailDir, 'needs E2E_MAIL_DIR (API with MAILER=dir) to create the accounts')
   test.setTimeout(180_000)
 
@@ -157,11 +155,4 @@ test('M12 journey: project, milestones, meetings, reports, feedback, chat, data 
   await student.getByTestId('student-project-chat-send').click()
   await expect(student.getByTestId('student-project-chat-list')).toContainText('Merci professeur !')
 
-  // 6. Student data export includes projects.csv, project_meetings.csv, project_reports.csv.
-  const exp = await student.request.get('/app/me/export')
-  expect(exp.status()).toBe(200)
-  const files = unzip(await exp.body())
-  expect(files.get('projects.csv')).toContain('PFE Vision M12')
-  expect(files.get('project_meetings.csv')).toContain('Lancement PFE')
-  expect(files.get('project_reports.csv')).toContain('rapport-v1.pdf')
 })
