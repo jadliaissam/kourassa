@@ -8,6 +8,7 @@ import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import { cn } from '../ui/cn'
 import { Icon } from '../ui/Icon'
+import { MediaImage } from '../ui/MediaImage'
 import { Menu, MenuItem } from '../ui/Menu'
 import { myOrgsQuery } from './workspace-api'
 
@@ -72,7 +73,13 @@ function HeaderOrg({ testId, orgId }: { testId: string; orgId: string }) {
   if (!current) return null
   const face = (
     <>
-      <Icon testId={`${testId}-icon`} name="building" size={16} />
+      <MediaImage
+        testId={`${testId}-logo`}
+        url={current.logo_url}
+        queryKey={myOrgsQuery.queryKey}
+        className="size-5 rounded-xs"
+        fallback={<Icon testId={`${testId}-icon`} name="building" size={16} />}
+      />
       <span data-testid={`${testId}-name`} className="truncate max-md:sr-only">
         {current.name}
       </span>
@@ -101,6 +108,7 @@ function HeaderOrg({ testId, orgId }: { testId: string; orgId: string }) {
       {(close) =>
         orgs.map((o) => (
           <MenuItem key={o.id} testId={`${testId}-option-${o.id}`} checked={o.id === orgId} close={close} onSelect={() => go(o.id)}>
+            <MediaImage testId={`${testId}-option-${o.id}-logo`} url={o.logo_url} queryKey={myOrgsQuery.queryKey} className="size-5 rounded-xs" />
             <span data-testid={`${testId}-option-${o.id}-name`} className="truncate">
               {o.name}
             </span>

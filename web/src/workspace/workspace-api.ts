@@ -9,6 +9,7 @@ export interface MyOrg {
   name: string
   slug: string
   timezone: string
+  logo_url?: string | null
 }
 
 export const myOrgsQuery = queryOptions({

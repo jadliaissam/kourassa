@@ -9,6 +9,9 @@ export interface JoinClass {
   class_title: string
   org_name: string
   professor_name: string
+  org_logo_url?: string | null
+  /** The class's banner, else its course's, else the org's (MD-T01s). */
+  banner_url?: string | null
 }
 
 export const joinClassQuery = (code: string) => ({

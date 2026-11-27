@@ -2,9 +2,11 @@ import type { ReactNode } from 'react'
 import { cn } from '../ui/cn'
 
 interface PageHeaderProps {
-  /** Parts: `-crumbs`, `-row`, `-text`, `-title`, `-aside`, `-description`, `-meta`, `-actions`. */
+  /** Parts: `-crumbs`, `-row`, `-text`, `-lockup`, `-title`, `-aside`, `-description`, `-meta`, `-actions`. */
   testId: string
   title: string
+  /** Before the title: the entity's logo (MD-T03). */
+  logo?: ReactNode
   description?: string
   /** Buttons aligned to the inline end (wrap below the title on phones). */
   actions?: ReactNode
@@ -32,7 +34,7 @@ interface PageHeaderProps {
  * (22px on phones) with its subtitle 2px below in `fg-muted`, and the
  * actions at the end (bottom-aligned, or centered beside a meta line), gap 12. The next block sits 18px below.
  */
-export function PageHeader({ testId, title, description, actions, breadcrumb, titleAside, meta, metaSize = 'sm', titleSize = 'default', align }: PageHeaderProps) {
+export function PageHeader({ testId, title, logo, description, actions, breadcrumb, titleAside, meta, metaSize = 'sm', titleSize = 'default', align }: PageHeaderProps) {
   const centered = (align ?? (meta && meta.length > 0 ? 'center' : 'end')) === 'center'
   return (
     <header data-testid={testId} className="mb-4.5">
@@ -44,12 +46,16 @@ export function PageHeader({ testId, title, description, actions, breadcrumb, ti
       <div data-testid={`${testId}-row`} className={cn('flex flex-wrap justify-between gap-3', centered ? 'items-center' : 'items-end')}>
         <div className="min-w-0 flex-1 max-md:basis-full" data-testid={`${testId}-text`}>
           <div data-testid={`${testId}-heading`} className="flex flex-wrap items-center gap-2.5">
-            <h1
-              data-testid={`${testId}-title`}
-              className={cn('min-w-0 font-display text-balance', titleSize === 'lg' ? 'text-title-1-m md:text-display md:leading-[1.1]' : 'text-title-1-m md:text-title-1')}
-            >
-              {title}
-            </h1>
+            {/* One box, so a long title wraps beside the logo, not under it. */}
+            <div data-testid={`${testId}-lockup`} className="flex min-w-0 items-center gap-3">
+              {logo}
+              <h1
+                data-testid={`${testId}-title`}
+                className={cn('min-w-0 font-display text-balance', titleSize === 'lg' ? 'text-title-1-m md:text-display md:leading-[1.1]' : 'text-title-1-m md:text-title-1')}
+              >
+                {title}
+              </h1>
+            </div>
             {titleAside && (
               <div data-testid={`${testId}-aside`} className="flex flex-wrap items-center gap-1.5">
                 {titleAside}

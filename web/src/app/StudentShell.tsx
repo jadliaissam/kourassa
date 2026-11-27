@@ -1,7 +1,9 @@
-import { useInfiniteQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
+import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import type { NavItem } from '../layouts/AppShell'
+import { MediaImage } from '../ui/MediaImage'
 import { myPhdRecordsQuery } from '../workspace/phd-api'
 import { myProjectsQuery } from '../workspace/projects-api'
 import { useChatNavBadge } from './chat-hooks'
@@ -27,6 +29,8 @@ export function StudentShell({ testId, activeId, children }: { testId: string; a
   const { t } = useI18n()
   // The chat's unread messages over the student's classes (M8-T05b).
   const unread = useChatNavBadge()
+  // Read from the cache: the header's account menu keeps it.
+  const orgLogo = useQuery({ ...meQuery, enabled: false }).data?.active_org_logo_url
   // The list pages' own queries and cache (PX-T07). A failed read is not tried
   // again on every page (retryOnMount), so the tabs do not come and go.
   const projects = useInfiniteQuery({ ...myProjectsQuery, staleTime: NAV_STALE_MS, retryOnMount: false })
@@ -44,7 +48,12 @@ export function StudentShell({ testId, activeId, children }: { testId: string; a
   ]
   const nav = items.filter((item) => item !== false)
   return (
-    <SignedInShell testId={testId} nav={nav} activeId={activeId}>
+    <SignedInShell
+      testId={testId}
+      nav={nav}
+      activeId={activeId}
+      headerStart={orgLogo && <MediaImage testId={`${testId}-topbar-org-logo`} url={orgLogo} queryKey={meQuery.queryKey} className="size-8" />}
+    >
       {children}
     </SignedInShell>
   )

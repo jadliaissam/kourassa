@@ -3,6 +3,8 @@ import { api } from '../api/client'
 
 export interface InviteLink {
   org_name: string
+  org_logo_url?: string | null
+  org_banner_url?: string | null
   email: string
   locale: 'fr' | 'ar'
   expires_at: string

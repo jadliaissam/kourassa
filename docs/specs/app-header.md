@@ -16,7 +16,8 @@ Code: `web/src/layouts/AppShell.tsx`, `web/src/app/SignedInShell.tsx`, `web/src/
   - **Account** (`-topbar-user`): the 34 px `Avatar` in the accent (`self`) tone with the initials (`-topbar-user-initials`), opening a menu with the name and address, "Mon compte" (`/account`), "Envoyer un avis" (professors) and "Se déconnecter".
 - Initials take whole graphemes (`Intl.Segmenter`, NFC), skip the Arabic article (الجدلي → ج).
 
-- **Org logo (MD-T01s data, MD-T03 display):** the header reads the active org's logo from `GET /app/me` (`active_org_logo_url`, also `active_org_banner_url`) and the switcher each org's from `GET /app/me/orgs` (`logo_url`); see [`files.md`](files.md) "Logos and banners".
+- **Org logo (MD-T01s data, MD-T03 display):** the professor's org button and switcher read each org's logo from `GET /app/me/orgs` (`logo_url`); the student header reads `GET /app/me` (`active_org_logo_url`, and the home `active_org_banner_url`); see [`files.md`](files.md) "Logos and banners".
+  Professors: a 20 px logo replaces the building icon of the org button (the icon stays without one) and shows before each org in the switcher. Students: a 32 px logo tile after the brand (`-topbar-org-logo`), without the org's name, which no student answer carries.
 
 ## Rail (from 768 px) and bottom nav (phones)
 - `${shell}-rail` (`<nav aria-label>`): a 64 px column on the inline start, `20px 0` padding, gap 6, sticky under the header (and the banner), `z-10` (above the page, under the header). Items (`-rail-item-${id}`, + `-icon`, `-label`, `-badge`): 44 px r12 tiles with a 20 px icon; inactive `fg-muted` with a hover tint; the active one is a white tile with a 1 px border and an accent icon (`aria-current="page"`).

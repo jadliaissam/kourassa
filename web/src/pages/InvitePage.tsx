@@ -11,6 +11,7 @@ import type { MessageKey } from '../i18n/messages'
 import { AuthLayout } from '../layouts/AuthLayout'
 import { Button } from '../ui/Button'
 import { Input } from '../ui/Input'
+import { MediaImage } from '../ui/MediaImage'
 import { PasswordInput } from '../ui/PasswordInput'
 import { MIN_PASSWORD } from '../workspace/password'
 import { acceptInvite, lookupInvite, type AcceptResult, type InviteLink } from '../workspace/invite-api'
@@ -53,10 +54,14 @@ export function InvitePage() {
         <p data-testid="invite-loading" className="text-sm text-fg-muted">
           {t('inviteAccept.loading')}
         </p>
-      ) : lookup.isError ? (
+      ) : !lookup.data ? (
         <InviteError testId="invite-error" message={t(linkError(lookup.error))} />
       ) : (
-        <InviteForm token={token} link={lookup.data} />
+        <>
+          <MediaImage testId="invite-org-banner" url={lookup.data.org_banner_url} queryKey={['invite', token]} banner />
+          <MediaImage testId="invite-org-logo" url={lookup.data.org_logo_url} queryKey={['invite', token]} className="size-14 self-center" />
+          <InviteForm token={token} link={lookup.data} />
+        </>
       )}
     </AuthLayout>
   )

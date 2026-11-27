@@ -14,6 +14,7 @@ import { Badge } from '../ui/Badge'
 import { buttonClasses } from '../ui/button-styles'
 import { EmptyState } from '../ui/EmptyState'
 import { Icon } from '../ui/Icon'
+import { MediaImage } from '../ui/MediaImage'
 import { SkeletonText } from '../ui/Skeleton'
 
 /**
@@ -29,6 +30,7 @@ export function HomePage() {
   return (
     <StudentShell testId="home-shell" activeId="classes">
       <PageHeader testId="home-header" title={t('home.title')} actions={classes.data?.length ? <JoinLink testId="home-join" /> : undefined} />
+      <MediaImage testId="home-org-banner" url={me?.active_org_banner_url} queryKey={meQuery.queryKey} banner className="mb-4" />
       {me && !me.email_verified && (
         <p data-testid="home-verify" role="status" className="mb-4 rounded-lg bg-brand-subtle px-3 py-2 text-sm text-accent">
           {t('student.verifyBanner')}{' '}
@@ -114,9 +116,13 @@ function ClassCard({ c }: { c: MyClass }) {
         params={{ classId: id }}
         className="flex h-full flex-col gap-2 rounded-2xl border border-border bg-surface p-4 shadow-sm transition-[box-shadow,translate] duration-150 ease-out hover:shadow-md focus-visible:shadow-md motion-safe:hover:-translate-y-0.5 motion-reduce:transition-none"
       >
+        <MediaImage testId={`home-class-banner-${id}`} url={c.media?.banner_url} queryKey={myClassesKey} banner lazy className="aspect-[4/1] rounded-lg" />
         <span data-testid={`home-class-head-${id}`} className="flex items-start justify-between gap-2">
-          <span data-testid={`home-class-title-${id}`} className="font-semibold">
-            {c.title}
+          <span data-testid={`home-class-name-${id}`} className="flex min-w-0 items-center gap-2">
+            <MediaImage testId={`home-class-logo-${id}`} url={c.media?.logo_url} queryKey={myClassesKey} lazy className="size-8" />
+            <span data-testid={`home-class-title-${id}`} className="min-w-0 font-semibold">
+              {c.title}
+            </span>
           </span>
           <Badge testId={`home-class-status-${id}`} tone={c.status === 'active' ? 'success' : 'warning'}>
             {c.status === 'active' ? t('home.classActive') : t('home.classPending')}
