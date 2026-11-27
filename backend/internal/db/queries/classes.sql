@@ -18,7 +18,8 @@ SELECT * FROM classes WHERE id = @id AND org_id = @org_id AND owner_id = @owner_
 -- The owner's classes in the org with their course and semester, newest
 -- first; keyset on (created_at, id).
 -- name: ListClasses :many
-SELECT c.*, co.title AS course_title, s.label AS semester_label
+SELECT c.*, co.title AS course_title, s.label AS semester_label,
+       co.owner_id AS course_owner_id, co.logo_file_id AS course_logo_file_id, co.banner_file_id AS course_banner_file_id
 FROM classes c
 JOIN courses co ON co.id = c.course_id
 JOIN semesters s ON s.id = c.semester_id AND s.org_id = c.org_id
@@ -103,3 +104,12 @@ SELECT p.purged::boolean AS purged, coalesce(p.object_key, '')::text AS object_k
 -- A group with timetable slots is not deleted (M7-T06a: 409 group_has_slots).
 -- name: GroupHasTimetableSlots :one
 SELECT EXISTS (SELECT 1 FROM timetable_slots WHERE group_id = @group_id AND class_id = @class_id AND org_id = @org_id)::boolean;
+
+-- A class's logo or banner (MD-T01s): slot is 'logo' or 'banner', the other
+-- slot is kept; a null file_id empties it. The caller holds the row lock.
+-- name: SetClassMedia :one
+UPDATE classes SET
+  logo_file_id = CASE WHEN @slot::text = 'logo' THEN sqlc.narg(file_id)::uuid ELSE logo_file_id END,
+  banner_file_id = CASE WHEN @slot::text = 'banner' THEN sqlc.narg(file_id)::uuid ELSE banner_file_id END
+WHERE id = @id AND org_id = @org_id AND owner_id = @owner_id
+RETURNING *;

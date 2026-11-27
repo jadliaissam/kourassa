@@ -35,3 +35,12 @@ RETURNING *;
 SELECT ('class:' || d.id::text)::text AS topic
 FROM app_course_class_ids(@course_id::uuid, @owner_id::uuid) AS d (id)
 ORDER BY 1;
+
+-- A course's logo or banner (MD-T01s): slot is 'logo' or 'banner', the other
+-- slot is kept; a null file_id empties it. The caller holds the row lock.
+-- name: SetCourseMedia :one
+UPDATE courses SET
+  logo_file_id = CASE WHEN @slot::text = 'logo' THEN sqlc.narg(file_id)::uuid ELSE logo_file_id END,
+  banner_file_id = CASE WHEN @slot::text = 'banner' THEN sqlc.narg(file_id)::uuid ELSE banner_file_id END
+WHERE id = @id AND owner_id = @owner_id
+RETURNING *;

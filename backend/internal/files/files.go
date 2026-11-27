@@ -109,8 +109,9 @@ const LabSubmissionMaxBytes = 10 << 20
 const ImageMaxBytes = 10 << 20
 
 const (
-	// LogoMaxBytes caps a logo whatever the org's limit.
-	LogoMaxBytes = 2 << 20
+	// LogoMaxBytes caps a logo (an org's, a course's, a class's) whatever
+	// the org's limit (2 MiB before MD-T01s).
+	LogoMaxBytes = 512 << 10
 	// uploadTTL is how long a signed upload stays usable.
 	uploadTTL = 15 * time.Minute
 	// downloadTTL is how long a signed download URL works; the redirect to it
@@ -386,9 +387,9 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) error {
 	a := actor(r)
 	var f dbq.File
 	switch in.Purpose {
-	case PurposeOrgLogo:
+	case PurposeOrgLogo, PurposeOrgBanner:
 		if in.OrgID == nil {
-			return httpx.BadRequest("invalid_org_id", "org_id is required for an org logo")
+			return httpx.BadRequest("invalid_org_id", "org_id is required for an org logo or banner")
 		}
 		if err := authz.Authorize(a, authz.Resource{Category: authz.PlatformData}, authz.Create); err != nil {
 			return err
@@ -406,16 +407,14 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) error {
 			if o.ArchivedAt != nil {
 				return ErrOrgArchived
 			}
-			l := s.OrgLimits(o)
-			l.MaxBytes = min(l.MaxBytes, LogoMaxBytes)
-			l.Types = LogoTypes
-			if err := l.check(ext, in.Size); err != nil {
+			slot, _ := mediaSlot(in.Purpose)
+			if err := mediaLimits(s.OrgLimits(o), slot).check(ext, in.Size); err != nil {
 				return err
 			}
 			id := db.NewID()
 			f, err = q.CreateFile(r.Context(), dbq.CreateFileParams{
-				ID: id, OwnerKind: OwnerOrg, OrgID: &org, OwnerID: a.AccountID, Purpose: PurposeOrgLogo,
-				ObjectKey: "orgs/" + org.String() + "/" + id.String(), Name: name, Mime: ContentType(ext), Size: in.Size,
+				ID: id, OwnerKind: OwnerOrg, OrgID: &org, OwnerID: a.AccountID, Purpose: in.Purpose,
+				ObjectKey: MediaUploadKey(OrgObjectKey(org, id)), Name: name, Mime: ContentType(ext), Size: in.Size,
 			})
 			return err
 		})
@@ -562,8 +561,9 @@ func errClassReadOnly(reason string) error {
 func authorizeRead(a auth.Actor, f dbq.File) error {
 	switch {
 	case f.OwnerKind == OwnerOrg && f.OrgID != nil:
-		// An org logo is org settings, which the platform admin manages.
-		if f.Purpose == PurposeOrgLogo && a.Kind == db.RolePlatformAdmin {
+		// An org logo or banner is org settings, which the platform admin
+		// manages.
+		if (f.Purpose == PurposeOrgLogo || f.Purpose == PurposeOrgBanner) && a.Kind == db.RolePlatformAdmin {
 			return authz.Authorize(a, authz.Resource{Category: authz.PlatformData}, authz.Read)
 		}
 		// A roster lists students: its uploader only (an impersonation of

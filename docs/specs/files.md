@@ -23,7 +23,8 @@ Code: `backend/internal/files` (`store.go`: `Store` + the S3/SigV4 implementatio
 |---|---|---|
 | Env (defaults) | `UPLOAD_MAX_BYTES` (default 25 MiB, max 1 GiB) | `UPLOAD_TYPES` (default `pdf, doc, docx, xls, xlsx, ppt, pptx, odt, ods, odp, rtf, txt, csv, md, png, jpg, jpeg, gif, webp, zip, 7z, rar, tar, gz`; no video) |
 | Org override (org settings, M0-T10) | `orgs.upload_max_bytes` | `orgs.upload_types` |
-| Org logo | min(org/env size, 2 MiB) | `png, jpg, jpeg, webp` (fixed; no SVG, it can carry script) |
+| Org logo | min(org/env size, 512 KiB) (2 MiB before MD-T01s) | `png, jpg, jpeg, webp` (fixed; no SVG, it can carry script); decoded at set (Logos and banners below) |
+| Logos and banners (MD-T01s) | logo min(org/env size, 512 KiB), banner min(org/env size, 1 MiB) | `png, jpg, jpeg, webp` (fixed, whatever `upload_types`) |
 | Chat attachment (M8-T03a) | min(org/env size, 10 MiB) | the org's (or env) types |
 
 The type is the file name's extension (lowercased); its `Content-Type` comes from a fixed table in `files.go` (unknown extensions: `application/octet-stream`). Professor files (later) use the env limits.
@@ -77,7 +78,7 @@ The API needs the four `S3_*` values; the browser talks to the storage directly,
    ]
    ```
 5. **Hard gate before production moves to R2:** run the storage tests against R2 and require them to pass:
-   `S3_TEST_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com S3_TEST_BUCKET=kourassa-files S3_TEST_ACCESS_KEY_ID=… S3_TEST_SECRET_ACCESS_KEY=… go test ./internal/files -run 'Presigned' -v` (from `backend/`; writes a few small objects under `t/`; with `S3_TEST_BUCKET` set the bucket is not created). If R2 does not check the signed `content-length`, the size limit would only be checked by the browser and the API's declared size, and any client could store larger objects: do not switch until it passes (or the design changes, e.g. a size check before taking the file plus deletion of oversized objects). Run the same command once against the CapRover MinIO too.
+   `S3_TEST_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com S3_TEST_BUCKET=kourassa-files S3_TEST_ACCESS_KEY_ID=… S3_TEST_SECRET_ACCESS_KEY=… go test ./internal/files -run 'Presigned' -v` (from `backend/`; writes a few small objects under `t/`; with `S3_TEST_BUCKET` set the bucket is not created). If R2 does not check the signed `content-length`, the size limit would only be checked by the browser and the API's declared size, and any client could store larger objects: do not switch until it passes (or the design changes, e.g. a size check before taking the file plus deletion of oversized objects). Since MD-T01s the run also checks the logos' and banners' hour-bucketed GET with `response-cache-control` (`TestPresignedMediaGet`). Run the same command once against the CapRover MinIO too.
 
 ## Tests
 - `internal/files/store_test.go`: AWS signature example; storage refuses other size/type; GET works, expires, refuses tampering (MinIO; `S3_TEST_ENDPOINT`, set by `make backend-test` and the CI backend job, which starts MinIO; skipped locally when unset, fatal in CI).
@@ -129,7 +130,7 @@ Migration `00111_course_copy_shared.sql`; code `internal/courses/copy.go` (`copy
 ## Unreferenced org files (M3-T19e)
 Code: `internal/files/cleanup.go` (`CleanUnreferenced`), migration `00062_unreferenced_files.sql` (definers `app_unreferenced_org_files`, ids and orgs only, and `app_delete_unreferenced_file`; indexes on the references).
 - The sweeper task `files.clean_unreferenced` (hourly, `files.CleanEvery`) deletes each **org file** (`org_id` set) that nothing points to any more and that is older than 24 h (`files.UnreferencedGrace`: an upload is signed before the form that uses it is sent): a replaced logo or profile photo; a roster, a justification's file or a feedback screenshot uploaded and never used.
-- "Points to": `orgs.logo_file_id`, `accounts.photo_file_id`, `roster_imports.file_id`, `absence_justifications.file_id`, `feedback.file_id`, `course_files.file_id`, and since M4 `lab_files.file_id`, `lab_exercises.file_id`, `lab_revision_files.file_id`, since M5 `assignment_revision_files.file_id`, since M8-T03a `chat_messages.file_id` (00093). Every file reference is a foreign key, so these are all of them; a table added later with a file reference must be added to both functions.
+- "Points to": `orgs.logo_file_id`, `accounts.photo_file_id`, `roster_imports.file_id`, `absence_justifications.file_id`, `feedback.file_id`, `course_files.file_id`, and since M4 `lab_files.file_id`, `lab_exercises.file_id`, `lab_revision_files.file_id`, since M5 `assignment_revision_files.file_id`, since M8-T03a `chat_messages.file_id` (00093), since MD-T01s `orgs.banner_file_id`, `courses.logo_file_id`, `courses.banner_file_id`, `classes.logo_file_id`, `classes.banner_file_id` (00153). Every file reference is a foreign key, so these are all of them; a table added later with a file reference must be added to both functions.
 - Each file in its org's scope and its own transaction: `app_delete_unreferenced_file` checks it again under the file's row lock (a consumer that took it first keeps it; one taking it after fails on the missing row) and returns its key; a `files.delete_object` job is queued in the same transaction. Audit `file.removed` (no actor, the file's org, `{reason: "unreferenced"}`).
 - Professors' course files are not touched here (their own cleanup, below).
 - Open (review, accepted for now): a consumer using a file signed more than 24 h earlier may lose the race to the cleanup and get a 500 rather than `invalid_file_id`; a discarded roster import keeps its file (the import row still points to it) until the class is purged; the hourly scan reads every org file and its references (fine at pilot size).
@@ -151,3 +152,64 @@ a draft), it handles two cases, each in its owner's scope:
 
 Both cases are audited without an actor (`course.file_removed`,
 `course.upload_abandoned`).
+
+From MD-T01s the second case also covers a course logo or banner upload
+(`course_logo`, `course_banner`) signed and never set on a course.
+
+## Logos and banners (MD-T01s)
+Plan: `docs/plans/MEDIA.md` (decisions 1–13). Migration `00153_media.sql`; code `internal/files/media.go` (purposes, limits, image check, URLs, the class fallback), `internal/orgs` (banner), `internal/courses/media.go`, `internal/classes/media.go`; queries `orgs.sql`, `courses.sql`, `classes.sql`, `join.sql`, `students.sql`, `course_files.sql`.
+
+### Data
+- Six slots, each optional: `orgs.logo_file_id` (M0-T21) and `orgs.banner_file_id`, `courses.logo_file_id`, `courses.banner_file_id`, `classes.logo_file_id`, `classes.banner_file_id`. Nullable, foreign keys to `files` (added `NOT VALID`, then validated), partial indexes `WHERE … IS NOT NULL`. `kourassa_app` gets `UPDATE (logo_file_id, banner_file_id)` on `courses` and `classes` (it has `UPDATE` on all of `orgs`).
+- Purposes and owners: `org_logo`, `org_banner` (org files, `orgs/{org}/{id}`, uploaded by the platform admin); `course_logo`, `course_banner` (professor files, `professors/{owner}/{id}`, the course's owner); `class_logo`, `class_banner` (org files of the class's org, uploaded by the class's owner). A slot holds only an uploaded file of its purpose, of the org (org), of the course's owner (course) or of the class's org uploaded by the class's owner (class), checked when it is set and again under the entity's row lock. `ref_count` counts the slots that point at the file.
+- **Upload key and shown key.** A media upload is signed for `<its key>.upload` (the browser's presigned PUT covers that key only, for 15 minutes). When a slot takes the file, the server writes the bytes it checked to the file's own key (`orgs/{org}/{id}`, `professors/{owner}/{id}`), which no presigned PUT ever covers, points the row at it (`object_key`, `UPDATE` granted for this) and queues the upload key's object for deletion (`files.delete_object`). Sending other bytes with a still-valid PUT afterwards changes nothing that is shown; a PUT after that deletion leaves an orphan object that no row names (storage only, never served). An org logo set before MD-T01s already sits at its own key.
+- Shown keys are always the server-made ones above, so a URL is signed from the slot's file id and the entity's org or course owner, without reading the `files` row (a collaborator or a student cannot read it under RLS anyway).
+- Media are never copied: section and question copies, copies from a shared course and new classes do not take them.
+
+### Limits and the image check
+| Slot | Size (signed) | Checked at set |
+|---|---|---|
+| Logo | at most 512 KiB | each side 32–512 px |
+| Banner | at most 1 MiB | width 900–1500 px, width / height within 1 % of 3 |
+
+Types: `png`, `jpg`, `jpeg`, `webp` only (no SVG: script; no GIF: animation and size), whatever the org's `upload_types`. The browser resizes and re-encodes first (MD-T02); the server does not re-encode (Go has no WebP encoder), so a file sent around the browser keeps its metadata (staff's own, accepted).
+
+The check runs whenever a slot takes a file that is not already in it: setting the slot's current file again skips it; a file set before MD-T01s (an org logo) is checked when it is set again into an empty slot or in place of another. After `CheckUploaded`, the API reads the object (at most its signed size, at most 1 MiB) and decodes it: the **header first** (`image.DecodeConfig`), so out-of-bounds dimensions are refused before any pixel is decoded (no decompression bomb), then the whole image. For a WebP, whose `DecodeConfig` reports the VP8X canvas, the API also reads the first VP8 or VP8L frame header: a frame whose size differs from the canvas, an animation or a file without a frame is refused before any decode. Formats: PNG, JPEG, WebP (`golang.org/x/image/webp`). Errors: `400 invalid_image` (not a PNG, JPEG or WebP image, a corrupt one, a WebP whose canvas and frame differ, or a format other than its extension's: HTML bytes named `.png`, a JPEG named `.png`), `400 image_dimensions` (outside the bounds above).
+
+### Routes
+| Route | Access | Behaviour |
+|---|---|---|
+| `POST /app/files` `{purpose: "org_banner", org_id, name, size}` | Platform | As `org_logo`: `201 {file, upload}`; `404` unknown org, `409 org_archived`. |
+| `PUT /app/admin/orgs/{id}/banner` `{file_id}` | Platform | The logo's rules: an `org_banner` file of this org (`400 invalid_file_id`), in the bucket (`409 upload_missing`, `upload_mismatch`), the image check, `409 org_archived`. The same file again changes nothing. `200 {org}`. |
+| `DELETE /app/admin/orgs/{id}/banner` | Platform | Idempotent, allowed on an archived org. `200 {org}`. |
+| `POST /app/courses/{id}/media/{slot}/upload` `{name, size}` | Professor, the course's owner | `slot` is `logo` or `banner` (anything else `404 not_found`). `201 {file, upload}` (file purpose `course_<slot>`). A collaborator of any role `403 forbidden`; another professor or an unknown course `404 not_found`. |
+| `PUT /app/courses/{id}/media/{slot}` `{file_id}` | Professor, owner | `file_id` is the owner's `course_<slot>` file (`400 invalid_file_id`); bucket and image checks. The previous file is released. The same file again changes nothing. `200 {course}` (as `GET /app/courses/{id}`'s course, without the counters). |
+| `DELETE /app/courses/{id}/media/{slot}` | Professor, owner | Idempotent. `200 {course}`. |
+| `POST /app/classes/{id}/media/{slot}/upload` `{name, size}` | Professor, the class's owner, active org | `201 {file, upload}` (file purpose `class_<slot>`, an org file of the class's org); `409 class_read_only`; another professor's class `404`. |
+| `PUT /app/classes/{id}/media/{slot}` `{file_id}` | Professor, owner | `file_id` is a `class_<slot>` file of the class's org uploaded by the caller (`400 invalid_file_id`); bucket and image checks; `409 class_read_only` (checked again under the class's lock). `200 {class}`. |
+| `DELETE /app/classes/{id}/media/{slot}` | Professor, owner | Idempotent, **allowed on a read-only class** (to take an unsuitable image down). `200 {class}`. |
+
+Common errors: `400 invalid_name`, `invalid_size`, `type_not_allowed`, `file_too_large`, `invalid_file_id`, `invalid_image`, `image_dimensions`; `409 upload_missing`, `upload_mismatch`; `503 files_not_configured` (sign and set; a removal works without storage). Read-only impersonation reads everything and is refused every write (`403 read_only_impersonation`); students and the admin get `403` on the professor routes, professors and students on the admin ones.
+
+### URLs in the answers
+- A slot is shown through a **presigned GET in the entity's own answer** (`logo_url`, `banner_url`; `null` when the slot is empty or storage is not configured): whoever may read the entity sees its images, nobody else, and no per-image call is made. The URL is signed at the start of the current UTC hour, valid 2 hours, with `response-cache-control=private, max-age=3600` (`files.MediaURL`): the same URL for the whole hour, so the browser caches the image; a new one the next hour. It is a bearer URL: a removed image stays reachable for up to 2 h by whoever already holds its URL (decorative content only).
+- **Orgs** (every admin org answer: list, get, create, update, archive, logo and banner routes): `banner_file_id` next to `logo_file_id`, and `logo_url`, `banner_url`.
+- **Courses** (every course answer: `GET /app/courses` mine and `shared=1`, get, create, update, syllabus, the media routes): `logo_url`, `banner_url`.
+- **Classes** (every professor class answer: list, get, create, every settings route, the media routes): its own `logo_url`, `banner_url`, and `media: {logo_url, logo_from, banner_url, banner_from}` after the fallback, per slot **class → course → none** (`*_from` is `"class"`, `"course"` or `null`, set only when the URL is). A class never falls back to the org's media.
+- **Students:** `GET /app/me/classes` and `GET /app/me/classes/{id}` carry the same `media` per class. The class's own slots are read with the class; the course's through `app_member_class_media(p_org, p_account)` (SECURITY DEFINER: `class_id`, the course's owner and its two slots for the account's **pending or active** memberships in that org only; a removed or rejected member, another org's student and an outsider get no row). `POST /app/join`'s answer has no `media` (the home refetches its list).
+- **`GET /app/me`** (every account answer): `active_org_logo_url`, `active_org_banner_url` (`null` without an active org).
+- **`GET /app/me/orgs`:** each org's `logo_url`.
+- **`POST /public/classes/lookup`** (join and signup pages): `class` adds `org_logo_url` and `banner_url`, the banner per slot class → course → **org** (the org is the context there); `app_class_by_join_code` (redefined) returns the media ids, only while joining is open.
+- **`POST /public/invites/lookup`:** `invite` adds `org_logo_url`, `org_banner_url`; `app_invite_by_token` (redefined) returns the org's media ids.
+
+### Cleanup, purge, usage
+- Replacing or removing releases the old file's reference.
+- Org and class media are org files: the hourly `files.clean_unreferenced` removes them once nothing uses them and their row is over 24 h old (the grace keys on the file's `created_at`, not on when it stopped being used: a replaced or removed file uploaded more than 24 h earlier goes at the next hourly run) (`app_unreferenced_org_files` and `app_delete_unreferenced_file` check the five new columns too). A class purge deletes the class row, so its media become unreferenced and that sweep takes them. They count in the org's usage.
+- A set that checked an upload (the checked copy written at the file's own key) and was then refused or failed leaves the row at its upload key. Deleting a row at a `.upload` key, by any path, also removes that copy: the `files.delete_object` job for a `<key>.upload` also deletes `<key>` when no row names it (an adopted row does, so its copy stays).
+- Course media are professor files: a release that leaves no reference deletes the row and queues `files.delete_object` in the same transaction (Round 102); an upload signed and never set goes with the unconfirmed course files (`courses.clean_orphan_files`, `course.upload_abandoned`). They count in the professor's usage.
+
+### Audit and data rights
+`org.banner_set`, `org.banner_removed` (meta `{file_id}`); `course.media_set`, `course.media_removed` (org_id NULL), `class.media_set`, `class.media_removed` (the class's org); meta `{slot, file_id}`: ids only. No realtime event: others see a change on their next read. Media are institutional content, not a student's data: not in the student export, untouched by a student's deletion or merge.
+
+### Tests
+`internal/files/media_test.go` (MinIO): sign, set, replace, remove per entity and slot; who may; the refusals (svg, gif, too large, HTML named `.png`, a 20000 × 20000 header, a wrong banner ratio, missing or mismatched upload, read-only class, archived org, removal allowed on both); the fallback in the professor's and the student's reads; a pending student sees media, a rejected or removed one, another org's student and an outsider do not; the join lookup only while joining is open; the invite lookup; the hour-bucketed URL; a re-PUT with the upload's presigned URL after the set not changing what is shown; the cleanup (a replaced class banner over 24 h old swept, a replaced course logo deleted with its object at once, an abandoned course-media upload removed, a purged class's media swept; `TestMediaCheckedCopySwept`: a checked copy whose set was refused leaves the bucket with its row, by the org sweep and by the course cleanup); audit meta. `internal/db/media_rls_test.go` `TestAdoptMediaFileScope`: `app_adopt_media_file` moves nothing for another org, another professor (also in the same org), no GUCs, a non-media purpose, a key that is not exactly the file's own key plus `.upload`, or a file already at its own key. `media_internal_test.go` `TestCheckImage` (each bound, the format mismatches, a 20000 × 20000 header, WebP canvas and frame mismatches); `store_test.go` `TestPresignedMediaGet` (in the R2 hard gate's `-run 'Presigned'`): the hour-bucketed URL is served with `Cache-Control: private, max-age=3600` and expires.

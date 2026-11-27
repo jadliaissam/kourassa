@@ -9,7 +9,7 @@ Code: `backend/internal/auth`. Tenancy side (which role runs the queries, RLS on
 |---|---|
 | `POST /app/auth/login` `{email, password}` | `200 {"account": {...}}` and the session cookie. `401 invalid_credentials` for an unknown email, a wrong password, an account without a password and a disabled account alike. `429 rate_limited` with `Retry-After`. `400 bad_request` unless the body is one `application/json` object (max 64 KiB, no unknown fields). |
 | `POST /app/auth/logout` | `204`, the session row is deleted and the cookie cleared (both names during the rename's rollout, M8-T09), with `Clear-Site-Data: "cache", "storage"` (`web-app.md`). Harmless without a session. Other devices keep theirs. During an impersonation it also ends the admin's parked session ([`impersonation.md`](impersonation.md)). |
-| `GET /app/me` | `200 {"account": {id, kind, email, display_name, locale, theme, active_org_id, impersonator_id}}`, `401 unauthenticated` without a valid session. `impersonator_id` is null outside an impersonation. `active_org_timezone` (M7-T09) is the active org's IANA zone, read whatever the org's state (archived too), null without an active org; every account answer (login, signup, the org switch, impersonation) carries it. |
+| `GET /app/me` | `200 {"account": {id, kind, email, display_name, locale, theme, active_org_id, impersonator_id}}`, `401 unauthenticated` without a valid session. `impersonator_id` is null outside an impersonation. `active_org_timezone` (M7-T09) is the active org's IANA zone, read whatever the org's state (archived too), null without an active org; every account answer (login, signup, the org switch, impersonation) carries it. `active_org_logo_url` and `active_org_banner_url` (MD-T01s) likewise: the active org's media as hour-bucketed presigned GETs, `null` when unset, without an active org or without storage (`files.md` "Logos and banners"). |
 | `POST /app/auth/reauth`, `POST /app/auth/impersonation/stop` | Re-authentication and the end of an impersonation: [`impersonation.md`](impersonation.md). |
 
 Routes are registered through `authz.Registry` (see [`authz.md`](authz.md)),
@@ -65,7 +65,7 @@ Owner rule (Round 87): students sign up and log in with only an email and a pass
 
 | Route | Behaviour |
 |---|---|
-| `GET /app/me/orgs` (Professor) | `{orgs: [{id, name, slug, timezone}]}`: the professor's **active** memberships in orgs that are not archived, by name (at most 100). |
+| `GET /app/me/orgs` (Professor) | `{orgs: [{id, name, slug, timezone, logo_url}]}` (`logo_url` MD-T01s, `null` when none): the professor's **active** memberships in orgs that are not archived, by name (at most 100). |
 | `POST /app/me/active-org` `{org_id}` (Professor) | Sets `sessions.active_org_id` after checking an active membership and that the org is not archived; `404 not_found` otherwise (another org's id is not confirmed). Answers like `GET /app/me`. Refused while impersonating (a write). |
 
 - A login starts in the professor's only active org; with several (or none) the session has no active org until one is chosen.

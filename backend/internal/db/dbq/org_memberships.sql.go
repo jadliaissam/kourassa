@@ -105,7 +105,7 @@ func (q *Queries) ListMembershipsOfProfessor(ctx context.Context, professorID uu
 }
 
 const listMyOrgs = `-- name: ListMyOrgs :many
-SELECT o.id, o.name, o.slug, o.timezone
+SELECT o.id, o.name, o.slug, o.timezone, o.logo_file_id
 FROM org_memberships m JOIN orgs o ON o.id = m.org_id
 WHERE m.professor_id = $1 AND m.status = 'active' AND o.archived_at IS NULL
 ORDER BY lower(o.name), o.id
@@ -113,10 +113,11 @@ LIMIT 100
 `
 
 type ListMyOrgsRow struct {
-	ID       uuid.UUID
-	Name     string
-	Slug     string
-	Timezone string
+	ID         uuid.UUID
+	Name       string
+	Slug       string
+	Timezone   string
+	LogoFileID *uuid.UUID
 }
 
 // The org switcher's list: the professor's active memberships in orgs that are
@@ -136,6 +137,7 @@ func (q *Queries) ListMyOrgs(ctx context.Context, professorID uuid.UUID) ([]List
 			&i.Name,
 			&i.Slug,
 			&i.Timezone,
+			&i.LogoFileID,
 		); err != nil {
 			return nil, err
 		}

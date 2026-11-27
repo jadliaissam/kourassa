@@ -18,6 +18,8 @@ type MyOrg struct {
 	Name     string    `json:"name"`
 	Slug     string    `json:"slug"`
 	Timezone string    `json:"timezone"`
+	// LogoURL shows the org's logo in the switcher (MD-T01s); null: none.
+	LogoURL *string `json:"logo_url"`
 }
 
 // HandleMyOrgs answers GET /app/me/orgs: the professor's active memberships
@@ -30,7 +32,11 @@ func (s *Service) HandleMyOrgs(w http.ResponseWriter, r *http.Request) error {
 	err := db.InTx(r.Context(), s.pool, scope, func(tx pgx.Tx) error {
 		rows, err := dbq.New(tx).ListMyOrgs(r.Context(), a.AccountID)
 		for _, o := range rows {
-			out = append(out, MyOrg{ID: o.ID, Name: o.Name, Slug: o.Slug, Timezone: o.Timezone})
+			m := MyOrg{ID: o.ID, Name: o.Name, Slug: o.Slug, Timezone: o.Timezone}
+			if s.media != nil {
+				m.LogoURL = s.media.OrgMediaURL(o.ID, o.LogoFileID)
+			}
+			out = append(out, m)
 		}
 		return err
 	})

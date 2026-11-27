@@ -556,6 +556,8 @@ type Class struct {
 	AllocatedCoursMinutes   *int32
 	AllocatedTdMinutes      *int32
 	AllocatedTpMinutes      *int32
+	LogoFileID              *uuid.UUID
+	BannerFileID            *uuid.UUID
 }
 
 type ClassEngagement struct {
@@ -619,14 +621,16 @@ type ContactDaily struct {
 }
 
 type Course struct {
-	ID          uuid.UUID
-	OwnerID     uuid.UUID
-	Title       string
-	Description string
-	Language    string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
-	SyllabusMd  string
+	ID           uuid.UUID
+	OwnerID      uuid.UUID
+	Title        string
+	Description  string
+	Language     string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	SyllabusMd   string
+	LogoFileID   *uuid.UUID
+	BannerFileID *uuid.UUID
 }
 
 type CourseCollaborator struct {
@@ -1015,6 +1019,7 @@ type Org struct {
 	GradeEmailEnabled bool
 	ArchivedAt        *time.Time
 	CreatedAt         time.Time
+	BannerFileID      *uuid.UUID
 }
 
 type OrgAiBudget struct {

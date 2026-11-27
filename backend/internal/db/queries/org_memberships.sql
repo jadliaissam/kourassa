@@ -34,7 +34,7 @@ SELECT EXISTS (
 -- not archived, by name.
 -- name: ListMyOrgs :many
 -- scope-exempt: a professor lists their own memberships; the own_memberships policy limits it
-SELECT o.id, o.name, o.slug, o.timezone
+SELECT o.id, o.name, o.slug, o.timezone, o.logo_file_id
 FROM org_memberships m JOIN orgs o ON o.id = m.org_id
 WHERE m.professor_id = @professor_id AND m.status = 'active' AND o.archived_at IS NULL
 ORDER BY lower(o.name), o.id

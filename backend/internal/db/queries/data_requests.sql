@@ -96,7 +96,10 @@ FROM (
   -- The page first (the org's index, in order), then its two accounts.
   SELECT x.id, x.student_id, x.requested_by, x.kind, x.reason, x.state, x.decision_note, x.decided_at, x.cancelled_at, x.created_at
   FROM student_data_requests x
-  WHERE x.org_id = @org_id
+  -- created_at < 'infinity' (always true) names the org index's predicate: only this
+  -- all-states list can use that index, so the one-state list (below) never
+  -- scans it and filters (00153).
+  WHERE x.org_id = @org_id AND x.created_at < 'infinity'::timestamptz
     AND (sqlc.narg(before_id)::uuid IS NULL OR (x.created_at, x.id) < (sqlc.narg(before_at)::timestamptz, sqlc.narg(before_id)::uuid))
   ORDER BY x.created_at DESC, x.id DESC
   LIMIT @lim

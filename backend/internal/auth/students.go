@@ -200,6 +200,36 @@ type JoinClass struct {
 	ClassTitle    string `json:"class_title"`
 	OrgName       string `json:"org_name"`
 	ProfessorName string `json:"professor_name"`
+	// OrgLogoURL and BannerURL (MD-T01s): the org's logo, and the banner
+	// of the class, else its course, else its org; null when none.
+	OrgLogoURL *string `json:"org_logo_url"`
+	BannerURL  *string `json:"banner_url"`
+}
+
+// joinClass is the lookup's answer for c, its media signed.
+func (s *Service) joinClass(c dbq.ClassByJoinCodeRow) JoinClass {
+	j := JoinClass{ClassTitle: c.ClassTitle, OrgName: c.OrgName, ProfessorName: c.ProfessorName}
+	if s.media == nil {
+		return j
+	}
+	j.OrgLogoURL = s.media.OrgMediaURL(c.OrgID, mediaID(c.OrgLogoFileID))
+	j.BannerURL = s.media.OrgMediaURL(c.OrgID, mediaID(c.ClassBannerFileID))
+	if j.BannerURL == nil {
+		j.BannerURL = s.media.ProfessorMediaURL(c.CourseOwnerID, mediaID(c.CourseBannerFileID))
+	}
+	if j.BannerURL == nil {
+		j.BannerURL = s.media.OrgMediaURL(c.OrgID, mediaID(c.OrgBannerFileID))
+	}
+	return j
+}
+
+// mediaID parses a media id a definer returns as text ("" for none).
+func mediaID(s string) *uuid.UUID {
+	id, err := uuid.Parse(s)
+	if err != nil {
+		return nil
+	}
+	return &id
 }
 
 func (s *Service) classByCode(ctx context.Context, code string) (row dbq.ClassByJoinCodeRow, err error) {
@@ -235,7 +265,7 @@ func (s *Service) HandleJoinLookup(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	return httpx.JSON(w, http.StatusOK, map[string]JoinClass{"class": {ClassTitle: c.ClassTitle, OrgName: c.OrgName, ProfessorName: c.ProfessorName}})
+	return httpx.JSON(w, http.StatusOK, map[string]JoinClass{"class": s.joinClass(c)})
 }
 
 type signupBody struct {

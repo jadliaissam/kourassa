@@ -92,6 +92,8 @@ func (s *Service) Routes(reg *authz.Registry) {
 	s.sectionRoutes(reg)
 	s.itemRoutes(reg)
 	s.fileRoutes(reg)
+	// The logo and the banner (MD-T01s, media.go).
+	s.mediaRoutes(reg)
 	s.questionRoutes(reg)
 	// The AI question drafts (M9-T04a, drafts.go).
 	s.draftRoutes(reg)
@@ -120,6 +122,11 @@ type View struct {
 	// GET /app/courses/{id} only (UX6-T04: the tabs' counters).
 	QuestionCount *int32 `json:"question_count,omitempty"`
 	ClassCount    *int   `json:"class_count,omitempty"`
+	// LogoURL and BannerURL show the course's logo and banner (MD-T01s,
+	// files.MediaURL: hour-bucketed presigned GETs) on every course answer,
+	// collaborators' included; null when unset or without storage.
+	LogoURL   *string `json:"logo_url"`
+	BannerURL *string `json:"banner_url"`
 }
 
 // CourseOwner is the professor who owns a shared course.
@@ -128,13 +135,14 @@ type CourseOwner struct {
 	DisplayName string    `json:"display_name"`
 }
 
-func view(c dbq.Course) View {
-	return View{ID: c.ID, Title: c.Title, Description: c.Description, Language: c.Language, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt}
+func (s *Service) view(c dbq.Course) View {
+	return View{ID: c.ID, Title: c.Title, Description: c.Description, Language: c.Language, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
+		LogoURL: s.files.ProfessorMediaURL(c.OwnerID, c.LogoFileID), BannerURL: s.files.ProfessorMediaURL(c.OwnerID, c.BannerFileID)}
 }
 
 // full is view with the syllabus.
-func full(c dbq.Course) View {
-	v := view(c)
+func (s *Service) full(c dbq.Course) View {
+	v := s.view(c)
 	v.SyllabusMD = &c.SyllabusMd
 	return v
 }
@@ -245,7 +253,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, q *
 			return err
 		}
 		for _, x := range got {
-			v := view(x.Course)
+			v := s.view(x.Course)
 			v.Access = x.Role
 			v.Owner = &CourseOwner{ID: x.Course.OwnerID, DisplayName: x.OwnerName}
 			rows = append(rows, v)
@@ -257,7 +265,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, q *
 			return err
 		}
 		for _, c := range got {
-			v := view(c)
+			v := s.view(c)
 			v.Access = RoleOwner
 			rows = append(rows, v)
 			last = append(last, c)
@@ -295,7 +303,7 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	if err := audit.Platform(r.Context(), q, a, "course.created", "course", c.ID, nil); err != nil {
 		return err
 	}
-	v := view(c)
+	v := s.view(c)
 	v.Access = RoleOwner
 	return httpx.JSON(w, http.StatusCreated, map[string]View{"course": v})
 }
@@ -321,7 +329,7 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, a auth.Actor, ca A
 	if err != nil {
 		return notFoundIfNoRows(err)
 	}
-	v, err := fullFor(r.Context(), q, ca, c)
+	v, err := s.fullFor(r.Context(), q, ca, c)
 	if err != nil {
 		return err
 	}
@@ -373,8 +381,8 @@ func (s *Service) linkedClasses(w http.ResponseWriter, r *http.Request, a auth.A
 }
 
 // fullFor is full with the caller's access and, on a shared course, its owner.
-func fullFor(ctx context.Context, q *dbq.Queries, ca Access, c dbq.Course) (View, error) {
-	v := full(c)
+func (s *Service) fullFor(ctx context.Context, q *dbq.Queries, ca Access, c dbq.Course) (View, error) {
+	v := s.full(c)
 	v.Access = ca.Role
 	if !ca.IsOwner() {
 		name, err := q.ProfessorName(ctx, c.OwnerID)
@@ -426,7 +434,7 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, c
 			return err
 		}
 	}
-	v, err := fullFor(ctx, q, ca, c)
+	v, err := s.fullFor(ctx, q, ca, c)
 	if err != nil {
 		return err
 	}
@@ -476,7 +484,7 @@ func (s *Service) setSyllabus(w http.ResponseWriter, r *http.Request, a auth.Act
 			return err
 		}
 	}
-	v, err := fullFor(ctx, q, ca, c)
+	v, err := s.fullFor(ctx, q, ca, c)
 	if err != nil {
 		return err
 	}

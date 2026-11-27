@@ -147,7 +147,8 @@ func download(t *testing.T, h http.Handler, id uuid.UUID, c *http.Cookie) *httpt
 	return authztest.Request(h, "GET", "/app/files/"+id.String(), "", c)
 }
 
-var png = []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR fake logo bytes")
+// png is a real 64 × 64 PNG: a logo is decoded when it is set (MD-T01s).
+var png = imagePNG(64, 64)
 
 // The whole logo journey: sign, upload to the bucket, set, download, replace,
 // remove; with references, usage and audit along the way.
@@ -232,8 +233,9 @@ func TestOrgLogoJourney(t *testing.T) {
 	}
 
 	// Replace: the new logo gains the reference, the old one loses it.
-	second := f.sign(t, orgA, "logo.webp", 3)
-	if code := send(t, second.Upload, []byte("abc")); code != http.StatusOK {
+	small := imagePNG(48, 48)
+	second := f.sign(t, orgA, "logo.png", len(small))
+	if code := send(t, second.Upload, small); code != http.StatusOK {
 		t.Fatalf("second upload: HTTP %d", code)
 	}
 	if rec := f.setLogo(w.AdminC, orgA, second.File.ID); rec.Code != http.StatusOK {
@@ -268,7 +270,8 @@ func TestUploadLimits(t *testing.T) {
 		return authztest.Request(f.h, "POST", "/app/files", body, c)
 	}
 	for _, tc := range []struct{ name, body, code string }{
-		{"logo over 2 MiB", logoBody(orgA, "big.png", files.LogoMaxBytes+1), "file_too_large"},
+		{"logo over 512 KiB", logoBody(orgA, "big.png", files.LogoMaxBytes+1), "file_too_large"},
+		{"gif logo", logoBody(orgA, "logo.gif", 10), "type_not_allowed"},
 		{"svg logo", logoBody(orgA, "logo.svg", 10), "type_not_allowed"},
 		{"pdf logo", logoBody(orgA, "logo.pdf", 10), "type_not_allowed"},
 		{"no extension", logoBody(orgA, "logo", 10), "type_not_allowed"},
@@ -302,12 +305,13 @@ func TestUploadLimits(t *testing.T) {
 		t.Errorf("at the org limit: %d %s", rec.Code, rec.Body)
 	}
 	// The signed type holds at the bucket: an upload claiming another type is refused.
-	up := f.sign(t, orgA, "a.jpg", len(png))
+	head := png[:50] // under the org's 100 bytes
+	up := f.sign(t, orgA, "a.jpg", len(head))
 	if up.Upload.Headers["Content-Type"] != "image/jpeg" {
 		t.Fatalf("jpg signed as %q", up.Upload.Headers["Content-Type"])
 	}
 	up.Upload.Headers["Content-Type"] = "text/html"
-	if code := send(t, up.Upload, png); code != http.StatusForbidden {
+	if code := send(t, up.Upload, head); code != http.StatusForbidden {
 		t.Errorf("other type: HTTP %d, want 403", code)
 	}
 }

@@ -40,16 +40,33 @@ func DeleteObjectHandler(store Store, pool *pgxpool.Pool) jobs.Handler {
 		if store == nil {
 			return errors.New("files: delete_object: no storage configured")
 		}
+		// A media upload's key (MediaUploadKey) also takes the checked copy
+		// CheckMedia may have written at the file's own key before a set that
+		// then failed or was refused: the row still named the upload key, so
+		// nothing else would ever delete that copy. Each key goes only once
+		// no row names it (an adopted row names the copy, which then stays).
+		keys := []string{p.Key}
+		if own, ok := strings.CutSuffix(p.Key, mediaUploadSuffix); ok && own != "" {
+			keys = append(keys, own)
+		}
 		return db.InTx(ctx, pool, db.Scope{}, func(tx pgx.Tx) error {
 			q := dbq.New(tx)
-			if err := q.LockFileObjects(ctx, []string{p.Key}); err != nil {
+			if err := q.LockFileObjects(ctx, keys); err != nil {
 				return err
 			}
-			used, err := q.FileObjectInUse(ctx, p.Key)
-			if err != nil || used {
-				return err
+			for _, k := range keys {
+				used, err := q.FileObjectInUse(ctx, k)
+				if err != nil {
+					return err
+				}
+				if used {
+					continue
+				}
+				if err := store.Delete(ctx, k); err != nil {
+					return err
+				}
 			}
-			return store.Delete(ctx, p.Key)
+			return nil
 		})
 	}
 }

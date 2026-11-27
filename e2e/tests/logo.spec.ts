@@ -7,8 +7,8 @@ import { ensureOrg, requireAdminEnv, signIn } from './helpers'
 // files_not_configured: R2 credentials not set yet, gate G6).
 const SLUG = 'e2e-org'
 
-// A 1x1 transparent PNG.
-const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
+// A 64 × 64 PNG: a logo is decoded when it is set, each side 32–512 px (MD-T01s).
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAV0lEQVR4nOzPMQ0AMAgAwaapjgpDMbKYGBFAcj/9eu9Hns3dHgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACACVADACIdAcN46oL0AAAAAElFTkSuQmCC', 'base64')
 
 test.beforeAll(requireAdminEnv)
 
@@ -29,7 +29,7 @@ test('the admin uploads an org logo, sees it, and removes it', async ({ page }) 
   // redirect and the presigned GET all worked).
   const img = page.getByTestId('org-logo-image')
   await expect(img).toBeVisible()
-  await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth)).toBe(1)
+  await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth)).toBe(64)
 
   // Still there after a reload.
   await page.reload()

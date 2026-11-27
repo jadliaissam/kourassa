@@ -65,9 +65,12 @@ SELECT d.owner_id::uuid AS owner_id, d.file_id::uuid AS file_id
 FROM app_unconfirmed_course_files(@before::timestamptz, @lim::integer) AS d (owner_id, file_id);
 
 -- An upload never confirmed (no course links it), past the grace: its row
--- goes; the caller queues the object's deletion.
+-- goes; the caller queues the object's deletion. A course logo or banner
+-- upload never set on a course too (MD-T01s).
 -- name: DeleteUnconfirmedCourseFile :one
 DELETE FROM files f
-WHERE f.id = @id AND f.org_id IS NULL AND f.owner_id = @owner_id AND f.purpose = 'course_file' AND f.ref_count = 0
-  AND f.created_at < @before AND NOT EXISTS (SELECT 1 FROM course_files cf WHERE cf.file_id = f.id)
+WHERE f.id = @id AND f.org_id IS NULL AND f.owner_id = @owner_id AND f.purpose IN ('course_file', 'course_logo', 'course_banner') AND f.ref_count = 0
+  AND f.created_at < @before AND NOT EXISTS (SELECT 1 FROM course_files cf WHERE cf.owner_id = @owner_id AND cf.file_id = f.id)
+  AND NOT EXISTS (SELECT 1 FROM courses x WHERE x.owner_id = @owner_id AND x.logo_file_id = f.id)
+  AND NOT EXISTS (SELECT 1 FROM courses x WHERE x.owner_id = @owner_id AND x.banner_file_id = f.id)
 RETURNING f.object_key;

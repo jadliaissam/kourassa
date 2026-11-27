@@ -14,7 +14,7 @@ import (
 const createOrg = `-- name: CreateOrg :one
 INSERT INTO orgs (id, name, slug, timezone, locale_default)
 VALUES ($1, $2, $3, $4, $5)
-RETURNING id, name, slug, timezone, locale_default, logo_file_id, upload_max_bytes, upload_types, grade_email_enabled, archived_at, created_at
+RETURNING id, name, slug, timezone, locale_default, logo_file_id, upload_max_bytes, upload_types, grade_email_enabled, archived_at, created_at, banner_file_id
 `
 
 type CreateOrgParams struct {
@@ -46,12 +46,13 @@ func (q *Queries) CreateOrg(ctx context.Context, arg CreateOrgParams) (Org, erro
 		&i.GradeEmailEnabled,
 		&i.ArchivedAt,
 		&i.CreatedAt,
+		&i.BannerFileID,
 	)
 	return i, err
 }
 
 const getOrg = `-- name: GetOrg :one
-SELECT id, name, slug, timezone, locale_default, logo_file_id, upload_max_bytes, upload_types, grade_email_enabled, archived_at, created_at FROM orgs WHERE id = $1
+SELECT id, name, slug, timezone, locale_default, logo_file_id, upload_max_bytes, upload_types, grade_email_enabled, archived_at, created_at, banner_file_id FROM orgs WHERE id = $1
 `
 
 func (q *Queries) GetOrg(ctx context.Context, id uuid.UUID) (Org, error) {
@@ -69,12 +70,13 @@ func (q *Queries) GetOrg(ctx context.Context, id uuid.UUID) (Org, error) {
 		&i.GradeEmailEnabled,
 		&i.ArchivedAt,
 		&i.CreatedAt,
+		&i.BannerFileID,
 	)
 	return i, err
 }
 
 const getOrgForUpdate = `-- name: GetOrgForUpdate :one
-SELECT id, name, slug, timezone, locale_default, logo_file_id, upload_max_bytes, upload_types, grade_email_enabled, archived_at, created_at FROM orgs WHERE id = $1 FOR UPDATE
+SELECT id, name, slug, timezone, locale_default, logo_file_id, upload_max_bytes, upload_types, grade_email_enabled, archived_at, created_at, banner_file_id FROM orgs WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) GetOrgForUpdate(ctx context.Context, id uuid.UUID) (Org, error) {
@@ -92,12 +94,13 @@ func (q *Queries) GetOrgForUpdate(ctx context.Context, id uuid.UUID) (Org, error
 		&i.GradeEmailEnabled,
 		&i.ArchivedAt,
 		&i.CreatedAt,
+		&i.BannerFileID,
 	)
 	return i, err
 }
 
 const listOrgs = `-- name: ListOrgs :many
-SELECT id, name, slug, timezone, locale_default, logo_file_id, upload_max_bytes, upload_types, grade_email_enabled, archived_at, created_at FROM orgs
+SELECT id, name, slug, timezone, locale_default, logo_file_id, upload_max_bytes, upload_types, grade_email_enabled, archived_at, created_at, banner_file_id FROM orgs
 WHERE ($1::text = 'all' OR ($1::text = 'archived') = (archived_at IS NOT NULL))
   AND ($2::uuid IS NULL OR (lower(name), id) > (lower($3::text), $2::uuid))
 ORDER BY lower(name), id
@@ -141,6 +144,7 @@ func (q *Queries) ListOrgs(ctx context.Context, arg ListOrgsParams) ([]Org, erro
 			&i.GradeEmailEnabled,
 			&i.ArchivedAt,
 			&i.CreatedAt,
+			&i.BannerFileID,
 		); err != nil {
 			return nil, err
 		}
@@ -156,7 +160,7 @@ const setOrgArchived = `-- name: SetOrgArchived :one
 UPDATE orgs
 SET archived_at = CASE WHEN $1::boolean THEN coalesce(archived_at, now()) ELSE NULL END
 WHERE id = $2
-RETURNING id, name, slug, timezone, locale_default, logo_file_id, upload_max_bytes, upload_types, grade_email_enabled, archived_at, created_at
+RETURNING id, name, slug, timezone, locale_default, logo_file_id, upload_max_bytes, upload_types, grade_email_enabled, archived_at, created_at, banner_file_id
 `
 
 type SetOrgArchivedParams struct {
@@ -180,13 +184,45 @@ func (q *Queries) SetOrgArchived(ctx context.Context, arg SetOrgArchivedParams) 
 		&i.GradeEmailEnabled,
 		&i.ArchivedAt,
 		&i.CreatedAt,
+		&i.BannerFileID,
+	)
+	return i, err
+}
+
+const setOrgBanner = `-- name: SetOrgBanner :one
+UPDATE orgs SET banner_file_id = $1 WHERE id = $2
+RETURNING id, name, slug, timezone, locale_default, logo_file_id, upload_max_bytes, upload_types, grade_email_enabled, archived_at, created_at, banner_file_id
+`
+
+type SetOrgBannerParams struct {
+	BannerFileID *uuid.UUID
+	ID           uuid.UUID
+}
+
+// The org's banner (MD-T01s), set and removed like the logo.
+func (q *Queries) SetOrgBanner(ctx context.Context, arg SetOrgBannerParams) (Org, error) {
+	row := q.db.QueryRow(ctx, setOrgBanner, arg.BannerFileID, arg.ID)
+	var i Org
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Slug,
+		&i.Timezone,
+		&i.LocaleDefault,
+		&i.LogoFileID,
+		&i.UploadMaxBytes,
+		&i.UploadTypes,
+		&i.GradeEmailEnabled,
+		&i.ArchivedAt,
+		&i.CreatedAt,
+		&i.BannerFileID,
 	)
 	return i, err
 }
 
 const setOrgLogo = `-- name: SetOrgLogo :one
 UPDATE orgs SET logo_file_id = $1 WHERE id = $2
-RETURNING id, name, slug, timezone, locale_default, logo_file_id, upload_max_bytes, upload_types, grade_email_enabled, archived_at, created_at
+RETURNING id, name, slug, timezone, locale_default, logo_file_id, upload_max_bytes, upload_types, grade_email_enabled, archived_at, created_at, banner_file_id
 `
 
 type SetOrgLogoParams struct {
@@ -209,6 +245,7 @@ func (q *Queries) SetOrgLogo(ctx context.Context, arg SetOrgLogoParams) (Org, er
 		&i.GradeEmailEnabled,
 		&i.ArchivedAt,
 		&i.CreatedAt,
+		&i.BannerFileID,
 	)
 	return i, err
 }
@@ -219,7 +256,7 @@ SET name = $1, slug = $2, timezone = $3, locale_default = $4,
     upload_max_bytes = $5, upload_types = $6::text[],
     grade_email_enabled = $7
 WHERE id = $8
-RETURNING id, name, slug, timezone, locale_default, logo_file_id, upload_max_bytes, upload_types, grade_email_enabled, archived_at, created_at
+RETURNING id, name, slug, timezone, locale_default, logo_file_id, upload_max_bytes, upload_types, grade_email_enabled, archived_at, created_at, banner_file_id
 `
 
 type UpdateOrgSettingsParams struct {
@@ -257,6 +294,7 @@ func (q *Queries) UpdateOrgSettings(ctx context.Context, arg UpdateOrgSettingsPa
 		&i.GradeEmailEnabled,
 		&i.ArchivedAt,
 		&i.CreatedAt,
+		&i.BannerFileID,
 	)
 	return i, err
 }

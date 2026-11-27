@@ -175,7 +175,7 @@ func (q *Queries) ListAbsenceAlerts(ctx context.Context, arg ListAbsenceAlertsPa
 }
 
 const lockSessionClass = `-- name: LockSessionClass :one
-SELECT c.id, c.org_id, c.course_id, c.semester_id, c.owner_id, c.title, c.join_code, c.join_enabled, c.join_auto_approve, c.projector_show_names, c.default_session_minutes, c.default_late_after_minutes, c.qr_step_seconds, c.grade_release, c.grading_config, c.archived_at, c.purge_at, c.created_at, c.updated_at, c.purge_notice_at, c.email_announcements, c.email_grades, c.email_absence, c.email_activity, c.email_join_decisions, c.absence_limit, c.chat_class_enabled, c.chat_dm_enabled, c.ai_org_key_enabled, c.ai_language, c.join_code_created_at, c.join_code_uses, c.attendance_auto_open, c.notify_on_release, c.late_penalty_unit, c.late_penalty_amount, c.late_penalty_period, c.late_penalty_cap, c.allocated_cours_minutes, c.allocated_td_minutes, c.allocated_tp_minutes FROM classes c
+SELECT c.id, c.org_id, c.course_id, c.semester_id, c.owner_id, c.title, c.join_code, c.join_enabled, c.join_auto_approve, c.projector_show_names, c.default_session_minutes, c.default_late_after_minutes, c.qr_step_seconds, c.grade_release, c.grading_config, c.archived_at, c.purge_at, c.created_at, c.updated_at, c.purge_notice_at, c.email_announcements, c.email_grades, c.email_absence, c.email_activity, c.email_join_decisions, c.absence_limit, c.chat_class_enabled, c.chat_dm_enabled, c.ai_org_key_enabled, c.ai_language, c.join_code_created_at, c.join_code_uses, c.attendance_auto_open, c.notify_on_release, c.late_penalty_unit, c.late_penalty_amount, c.late_penalty_period, c.late_penalty_cap, c.allocated_cours_minutes, c.allocated_td_minutes, c.allocated_tp_minutes, c.logo_file_id, c.banner_file_id FROM classes c
 JOIN attendance_sessions s ON s.class_id = c.id AND s.org_id = c.org_id
 WHERE s.id = $1 AND s.org_id = $2 AND c.org_id = $2
 FOR SHARE OF c
@@ -235,6 +235,8 @@ func (q *Queries) LockSessionClass(ctx context.Context, arg LockSessionClassPara
 		&i.AllocatedCoursMinutes,
 		&i.AllocatedTdMinutes,
 		&i.AllocatedTpMinutes,
+		&i.LogoFileID,
+		&i.BannerFileID,
 	)
 	return i, err
 }
@@ -330,7 +332,7 @@ func (q *Queries) SessionRecordMembers(ctx context.Context, arg SessionRecordMem
 const setClassAbsenceLimit = `-- name: SetClassAbsenceLimit :one
 UPDATE classes SET absence_limit = $1, updated_at = now()
 WHERE id = $2 AND org_id = $3 AND owner_id = $4
-RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release, late_penalty_unit, late_penalty_amount, late_penalty_period, late_penalty_cap, allocated_cours_minutes, allocated_td_minutes, allocated_tp_minutes
+RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release, late_penalty_unit, late_penalty_amount, late_penalty_period, late_penalty_cap, allocated_cours_minutes, allocated_td_minutes, allocated_tp_minutes, logo_file_id, banner_file_id
 `
 
 type SetClassAbsenceLimitParams struct {
@@ -390,6 +392,8 @@ func (q *Queries) SetClassAbsenceLimit(ctx context.Context, arg SetClassAbsenceL
 		&i.AllocatedCoursMinutes,
 		&i.AllocatedTdMinutes,
 		&i.AllocatedTpMinutes,
+		&i.LogoFileID,
+		&i.BannerFileID,
 	)
 	return i, err
 }

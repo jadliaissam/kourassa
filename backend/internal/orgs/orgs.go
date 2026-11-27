@@ -65,8 +65,11 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("PUT /app/admin/orgs/{id}", authz.Platform, s.HandleUpdate)
 	reg.Handle("POST /app/admin/orgs/{id}/archive", authz.Platform, s.handleSetArchived(true))
 	reg.Handle("POST /app/admin/orgs/{id}/unarchive", authz.Platform, s.handleSetArchived(false))
-	reg.Handle("PUT /app/admin/orgs/{id}/logo", authz.Platform, s.HandleSetLogo)
-	reg.Handle("DELETE /app/admin/orgs/{id}/logo", authz.Platform, s.HandleRemoveLogo)
+	reg.Handle("PUT /app/admin/orgs/{id}/logo", authz.Platform, s.handleSetMedia(files.SlotLogo))
+	reg.Handle("DELETE /app/admin/orgs/{id}/logo", authz.Platform, s.handleRemoveMedia(files.SlotLogo))
+	// The banner (MD-T01s), the logo's rules.
+	reg.Handle("PUT /app/admin/orgs/{id}/banner", authz.Platform, s.handleSetMedia(files.SlotBanner))
+	reg.Handle("DELETE /app/admin/orgs/{id}/banner", authz.Platform, s.handleRemoveMedia(files.SlotBanner))
 }
 
 // View is an org as the admin console sees it.
@@ -81,15 +84,23 @@ type View struct {
 	GradeEmailEnabled bool      `json:"grade_email_enabled"`
 	// LogoFileID is the logo, served by GET /app/files/{id}; null: none.
 	LogoFileID *uuid.UUID `json:"logo_file_id"`
+	// BannerFileID is the banner (MD-T01s); null: none.
+	BannerFileID *uuid.UUID `json:"banner_file_id"`
+	// LogoURL and BannerURL show them (files.MediaURL: hour-bucketed
+	// presigned GETs); null when unset or without storage.
+	LogoURL    *string    `json:"logo_url"`
+	BannerURL  *string    `json:"banner_url"`
 	ArchivedAt *time.Time `json:"archived_at"`
 	CreatedAt  time.Time  `json:"created_at"`
 }
 
-func viewOf(o dbq.Org) View {
+func (s *Service) viewOf(o dbq.Org) View {
 	return View{
 		ID: o.ID, Name: o.Name, Slug: o.Slug, Timezone: o.Timezone, LocaleDefault: o.LocaleDefault,
 		UploadMaxBytes: o.UploadMaxBytes, UploadTypes: o.UploadTypes, GradeEmailEnabled: o.GradeEmailEnabled,
-		LogoFileID: o.LogoFileID, ArchivedAt: o.ArchivedAt, CreatedAt: o.CreatedAt,
+		LogoFileID: o.LogoFileID, BannerFileID: o.BannerFileID,
+		LogoURL: s.files.OrgMediaURL(o.ID, o.LogoFileID), BannerURL: s.files.OrgMediaURL(o.ID, o.BannerFileID),
+		ArchivedAt: o.ArchivedAt, CreatedAt: o.CreatedAt,
 	}
 }
 
@@ -263,7 +274,7 @@ func (s *Service) HandleList(w http.ResponseWriter, r *http.Request) error {
 			resp.Next = cursor(rows[i-1])
 			break
 		}
-		resp.Orgs = append(resp.Orgs, viewOf(o))
+		resp.Orgs = append(resp.Orgs, s.viewOf(o))
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, resp)
@@ -295,7 +306,7 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return httpx.JSON(w, http.StatusCreated, map[string]View{"org": viewOf(org)})
+	return httpx.JSON(w, http.StatusCreated, map[string]View{"org": s.viewOf(org)})
 }
 
 // HandleGet answers GET /app/admin/orgs/{id}.
@@ -313,7 +324,7 @@ func (s *Service) HandleGet(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	return httpx.JSON(w, http.StatusOK, map[string]View{"org": viewOf(org)})
+	return httpx.JSON(w, http.StatusOK, map[string]View{"org": s.viewOf(org)})
 }
 
 // changedFields lists the settings that differ between before and after, for
@@ -374,7 +385,7 @@ func (s *Service) HandleUpdate(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return httpx.JSON(w, http.StatusOK, map[string]View{"org": viewOf(org)})
+	return httpx.JSON(w, http.StatusOK, map[string]View{"org": s.viewOf(org)})
 }
 
 // handleSetArchived answers POST /app/admin/orgs/{id}/archive and /unarchive.
@@ -408,7 +419,7 @@ func (s *Service) handleSetArchived(archived bool) httpx.HandlerFunc {
 		if err != nil {
 			return err
 		}
-		return httpx.JSON(w, http.StatusOK, map[string]View{"org": viewOf(org)})
+		return httpx.JSON(w, http.StatusOK, map[string]View{"org": s.viewOf(org)})
 	}
 }
 
@@ -422,112 +433,145 @@ func (s *Service) orgTx(ctx context.Context, a auth.Actor, id uuid.UUID, act aut
 	return db.InTx(ctx, s.pool, scope, func(tx pgx.Tx) error { return fn(dbq.New(tx)) })
 }
 
-type logoRequest struct {
+type mediaRequest struct {
 	FileID uuid.UUID `json:"file_id"`
 }
 
-// HandleSetLogo answers PUT /app/admin/orgs/{id}/logo {file_id}: file_id is an
-// org_logo file of this org (POST /app/files) whose upload is done. The file
-// is checked in the bucket on first use, gains a reference and the previous
-// logo loses one. Setting the current logo again changes nothing.
-func (s *Service) HandleSetLogo(w http.ResponseWriter, r *http.Request) error {
-	id, err := pathID(r)
-	if err != nil {
-		return err
+// mediaOf is the org's file id in slot.
+func mediaOf(o dbq.Org, slot string) *uuid.UUID {
+	if slot == files.SlotBanner {
+		return o.BannerFileID
 	}
-	var in logoRequest
-	if err := httpx.DecodeJSON(w, r, &in); err != nil {
-		return err
+	return o.LogoFileID
+}
+
+// setMedia writes slot (nil empties it).
+func setMedia(ctx context.Context, q *dbq.Queries, id uuid.UUID, slot string, file *uuid.UUID) (dbq.Org, error) {
+	if slot == files.SlotBanner {
+		return q.SetOrgBanner(ctx, dbq.SetOrgBannerParams{ID: id, BannerFileID: file})
 	}
-	a := actor(r)
-	var f dbq.File
-	err = s.orgTx(r.Context(), a, id, authz.Read, func(q *dbq.Queries) error {
-		o, err := q.GetOrg(r.Context(), id)
+	return q.SetOrgLogo(ctx, dbq.SetOrgLogoParams{ID: id, LogoFileID: file})
+}
+
+// handleSetMedia answers PUT /app/admin/orgs/{id}/logo|banner {file_id}:
+// file_id is an org_logo (org_banner) file of this org (POST /app/files)
+// whose upload is done. The file is checked in the bucket and decoded
+// (files.CheckMedia, MD-T01s), gains a reference and the previous one loses
+// one. Setting the current file again changes nothing.
+func (s *Service) handleSetMedia(slot string) httpx.HandlerFunc {
+	purpose := files.MediaPurpose("org", slot)
+	return func(w http.ResponseWriter, r *http.Request) error {
+		id, err := pathID(r)
 		if err != nil {
-			return notFoundIfNoRows(err)
-		}
-		if o.ArchivedAt != nil {
-			return files.ErrOrgArchived
-		}
-		f, err = q.GetOrgFile(r.Context(), dbq.GetOrgFileParams{ID: in.FileID, OrgID: &id})
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && f.Purpose != files.PurposeOrgLogo) {
-			return httpx.BadRequest("invalid_file_id", "file_id is not a logo uploaded for this org")
-		}
-		return err
-	})
-	if err != nil {
-		return err
-	}
-	// Outside the transactions: a round trip to the bucket.
-	if err := s.files.CheckUploaded(r.Context(), f); err != nil {
-		return err
-	}
-	var org dbq.Org
-	err = s.orgTx(r.Context(), a, id, authz.Update, func(q *dbq.Queries) error {
-		before, err := q.GetOrgForUpdate(r.Context(), id)
-		if err != nil {
-			return notFoundIfNoRows(err)
-		}
-		if before.ArchivedAt != nil { // archived since the check above
-			return files.ErrOrgArchived
-		}
-		if before.LogoFileID != nil && *before.LogoFileID == f.ID {
-			org = before
-			return nil
-		}
-		if err := q.MarkFileUploaded(r.Context(), dbq.MarkFileUploadedParams{ID: f.ID, OrgID: &id}); err != nil {
 			return err
 		}
-		if err := addRef(r.Context(), q, f.ID, id, 1); err != nil {
+		var in mediaRequest
+		if err := httpx.DecodeJSON(w, r, &in); err != nil {
 			return err
 		}
-		if before.LogoFileID != nil {
-			if err := addRef(r.Context(), q, *before.LogoFileID, id, -1); err != nil {
+		a := actor(r)
+		var f dbq.File
+		var current dbq.Org
+		err = s.orgTx(r.Context(), a, id, authz.Read, func(q *dbq.Queries) error {
+			current, err = q.GetOrg(r.Context(), id)
+			if err != nil {
+				return notFoundIfNoRows(err)
+			}
+			if current.ArchivedAt != nil {
+				return files.ErrOrgArchived
+			}
+			f, err = q.GetOrgFile(r.Context(), dbq.GetOrgFileParams{ID: in.FileID, OrgID: &id})
+			if errors.Is(err, pgx.ErrNoRows) || (err == nil && (f.Purpose != purpose || !files.MediaKeyOK(f))) {
+				return files.ErrInvalidMediaFile
+			}
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		// Outside the transactions: round trips to the bucket. The current
+		// file again is not read again.
+		if cur := mediaOf(current, slot); cur == nil || *cur != f.ID {
+			if err := s.files.CheckMedia(r.Context(), f); err != nil {
 				return err
 			}
 		}
-		if org, err = q.SetOrgLogo(r.Context(), dbq.SetOrgLogoParams{ID: id, LogoFileID: &f.ID}); err != nil {
+		var org dbq.Org
+		err = s.orgTx(r.Context(), a, id, authz.Update, func(q *dbq.Queries) error {
+			before, err := q.GetOrgForUpdate(r.Context(), id)
+			if err != nil {
+				return notFoundIfNoRows(err)
+			}
+			if before.ArchivedAt != nil { // archived since the check above
+				return files.ErrOrgArchived
+			}
+			old := mediaOf(before, slot)
+			if old != nil && *old == f.ID {
+				org = before
+				return nil
+			}
+			if err := q.MarkFileUploaded(r.Context(), dbq.MarkFileUploadedParams{ID: f.ID, OrgID: &id}); err != nil {
+				return err
+			}
+			// The checked copy CheckMedia wrote (no presigned PUT covers it).
+			if err := files.AdoptMedia(r.Context(), q, f); err != nil {
+				return err
+			}
+			if err := addRef(r.Context(), q, f.ID, id, 1); err != nil {
+				return err
+			}
+			if old != nil {
+				if err := addRef(r.Context(), q, *old, id, -1); err != nil {
+					return err
+				}
+			}
+			if org, err = setMedia(r.Context(), q, id, slot, &f.ID); err != nil {
+				return err
+			}
+			return audit.Org(r.Context(), q, a, id, "org."+slot+"_set", "org", id, map[string]any{"file_id": f.ID})
+		})
+		if err != nil {
 			return err
 		}
-		return audit.Org(r.Context(), q, a, id, "org.logo_set", "org", id, map[string]any{"file_id": f.ID})
-	})
-	if err != nil {
-		return err
+		return httpx.JSON(w, http.StatusOK, map[string]View{"org": s.viewOf(org)})
 	}
-	return httpx.JSON(w, http.StatusOK, map[string]View{"org": viewOf(org)})
 }
 
-// HandleRemoveLogo answers DELETE /app/admin/orgs/{id}/logo; idempotent (a
-// repeat changes nothing and is not audited). The file stays in the bucket
-// with one reference less.
-func (s *Service) HandleRemoveLogo(w http.ResponseWriter, r *http.Request) error {
-	id, err := pathID(r)
-	if err != nil {
-		return err
-	}
-	a := actor(r)
-	var org dbq.Org
-	err = s.orgTx(r.Context(), a, id, authz.Update, func(q *dbq.Queries) error {
-		before, err := q.GetOrgForUpdate(r.Context(), id)
+// handleRemoveMedia answers DELETE /app/admin/orgs/{id}/logo|banner;
+// idempotent (a repeat changes nothing and is not audited), allowed on an
+// archived org. The file keeps its row with one reference less (the hourly
+// cleanup takes it a day later).
+func (s *Service) handleRemoveMedia(slot string) httpx.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		id, err := pathID(r)
 		if err != nil {
-			return notFoundIfNoRows(err)
-		}
-		if before.LogoFileID == nil {
-			org = before
-			return nil
-		}
-		if err := addRef(r.Context(), q, *before.LogoFileID, id, -1); err != nil {
 			return err
 		}
-		if org, err = q.SetOrgLogo(r.Context(), dbq.SetOrgLogoParams{ID: id}); err != nil {
+		a := actor(r)
+		var org dbq.Org
+		err = s.orgTx(r.Context(), a, id, authz.Update, func(q *dbq.Queries) error {
+			before, err := q.GetOrgForUpdate(r.Context(), id)
+			if err != nil {
+				return notFoundIfNoRows(err)
+			}
+			old := mediaOf(before, slot)
+			if old == nil {
+				org = before
+				return nil
+			}
+			if err := addRef(r.Context(), q, *old, id, -1); err != nil {
+				return err
+			}
+			if org, err = setMedia(r.Context(), q, id, slot, nil); err != nil {
+				return err
+			}
+			return audit.Org(r.Context(), q, a, id, "org."+slot+"_removed", "org", id, map[string]any{"file_id": *old})
+		})
+		if err != nil {
 			return err
 		}
-		return audit.Org(r.Context(), q, a, id, "org.logo_removed", "org", id, map[string]any{"file_id": *before.LogoFileID})
-	})
-	if err != nil {
-		return err
+		return httpx.JSON(w, http.StatusOK, map[string]View{"org": s.viewOf(org)})
 	}
-	return httpx.JSON(w, http.StatusOK, map[string]View{"org": viewOf(org)})
 }
 
 // addRef moves an org file's reference count by delta; the file must be an

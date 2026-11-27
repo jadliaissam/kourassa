@@ -15,16 +15,28 @@ import (
 const classByJoinCode = `-- name: ClassByJoinCode :one
 
 SELECT d.class_id::uuid AS class_id, d.org_id::uuid AS org_id, d.class_title::text AS class_title,
-       d.org_name::text AS org_name, d.professor_name::text AS professor_name
-FROM app_class_by_join_code($1::text) AS d (class_id, org_id, class_title, org_name, professor_name)
+       d.org_name::text AS org_name, d.professor_name::text AS professor_name,
+       -- The media ids (MD-T01s, migration 00153), empty for none.
+       coalesce(d.org_logo_file_id::text, '')::text AS org_logo_file_id,
+       coalesce(d.org_banner_file_id::text, '')::text AS org_banner_file_id,
+       coalesce(d.class_banner_file_id::text, '')::text AS class_banner_file_id,
+       d.course_owner_id::uuid AS course_owner_id,
+       coalesce(d.course_banner_file_id::text, '')::text AS course_banner_file_id
+FROM app_class_by_join_code($1::text) AS d (class_id, org_id, class_title, org_name, professor_name,
+  org_logo_file_id, org_banner_file_id, class_banner_file_id, course_owner_id, course_banner_file_id)
 `
 
 type ClassByJoinCodeRow struct {
-	ClassID       uuid.UUID
-	OrgID         uuid.UUID
-	ClassTitle    string
-	OrgName       string
-	ProfessorName string
+	ClassID            uuid.UUID
+	OrgID              uuid.UUID
+	ClassTitle         string
+	OrgName            string
+	ProfessorName      string
+	OrgLogoFileID      string
+	OrgBannerFileID    string
+	ClassBannerFileID  string
+	CourseOwnerID      uuid.UUID
+	CourseBannerFileID string
 }
 
 // Student accounts (M1-T04a): signup, email verification, login lookup.
@@ -38,6 +50,11 @@ func (q *Queries) ClassByJoinCode(ctx context.Context, code string) (ClassByJoin
 		&i.ClassTitle,
 		&i.OrgName,
 		&i.ProfessorName,
+		&i.OrgLogoFileID,
+		&i.OrgBannerFileID,
+		&i.ClassBannerFileID,
+		&i.CourseOwnerID,
+		&i.CourseBannerFileID,
 	)
 	return i, err
 }

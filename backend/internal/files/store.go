@@ -1,6 +1,7 @@
 package files
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -26,6 +27,14 @@ type Store interface {
 	// PresignGet returns a URL that reads key until ttl elapses, answered
 	// with the given Content-Disposition.
 	PresignGet(key string, ttl time.Duration, disposition string) string
+	// PresignMedia returns a GET of key signed as of signedAt (a logo's or
+	// banner's URL is signed at the start of the hour, so it stays the same
+	// all hour), valid ttl from then, answered with cacheControl as its
+	// Cache-Control (MD-T01s).
+	PresignMedia(key string, signedAt time.Time, ttl time.Duration, cacheControl string) string
+	// Put stores data at key with contentType, from the API itself: a logo's
+	// or banner's checked copy (MD-T01s), at most 1 MiB.
+	Put(ctx context.Context, key string, data []byte, contentType string) error
 	// Stat returns the stored object's size and type, or ErrNotFound.
 	Stat(ctx context.Context, key string) (Object, error)
 	// Open streams the object's bytes to the API (a file the server parses,
@@ -111,6 +120,37 @@ func (s *S3) PresignGet(key string, ttl time.Duration, disposition string) strin
 		q.Set("response-content-disposition", disposition)
 	}
 	return s.presign(http.MethodGet, key, s.now(), ttl, nil, q)
+}
+
+// PresignMedia implements Store.
+func (s *S3) PresignMedia(key string, signedAt time.Time, ttl time.Duration, cacheControl string) string {
+	q := url.Values{}
+	if cacheControl != "" {
+		q.Set("response-cache-control", cacheControl)
+	}
+	return s.presign(http.MethodGet, key, signedAt, ttl, nil, q)
+}
+
+// Put implements Store with a presigned PUT sent by the API.
+func (s *S3) Put(ctx context.Context, key string, data []byte, contentType string) error {
+	p := s.PresignPut(key, int64(len(data)), contentType, time.Minute)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, p.URL, bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	for k, v := range p.Headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("files: put: %w", err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("files: put: HTTP %d", resp.StatusCode)
+	}
+	return nil
 }
 
 // Stat implements Store with a presigned HEAD.

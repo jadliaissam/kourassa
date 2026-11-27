@@ -142,7 +142,7 @@ func TestUnreferencedOrgFiles(t *testing.T) {
 		WHERE c.contype = 'f' AND c.confrelid = 'files'::regclass`).Scan(&refs); err != nil {
 		t.Fatal(err)
 	}
-	if want := "absence_justifications.file_id accounts.photo_file_id assignment_revision_files.file_id chat_messages.file_id course_files.file_id feedback.file_id lab_exercises.file_id lab_files.file_id lab_revision_files.file_id orgs.logo_file_id phd_yearly_report_files.file_id project_report_files.file_id roster_imports.file_id"; refs != want {
+	if want := "absence_justifications.file_id accounts.photo_file_id assignment_revision_files.file_id chat_messages.file_id classes.banner_file_id classes.logo_file_id course_files.file_id courses.banner_file_id courses.logo_file_id feedback.file_id lab_exercises.file_id lab_files.file_id lab_revision_files.file_id orgs.banner_file_id orgs.logo_file_id phd_yearly_report_files.file_id project_report_files.file_id roster_imports.file_id"; refs != want {
 		t.Errorf("file references: %q\nthe cleanup checks: %q (add the new one to 00062's functions)", refs, want)
 	}
 	// Once: a second run finds nothing more.

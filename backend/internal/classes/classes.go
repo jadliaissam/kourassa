@@ -26,6 +26,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 )
@@ -44,6 +45,9 @@ const (
 // Service serves the class routes on the request pool.
 type Service struct {
 	pool *pgxpool.Pool
+	// files signs and checks the class's logo and banner (MD-T01s); nil:
+	// no media (URLs null, uploads files_not_configured).
+	files *files.Service
 	// baseURL (PUBLIC_BASE_URL) builds the links in the join emails.
 	baseURL string
 	// now reads the re-authentication window of a member's deletion
@@ -56,6 +60,10 @@ func New(pool *pgxpool.Pool) *Service { return &Service{pool: pool} }
 
 // WithBaseURL sets the site's address for the links in emails.
 func (s *Service) WithBaseURL(u string) *Service { s.baseURL = u; return s }
+
+// WithFiles gives the service the files service for the class's logo and
+// banner (MD-T01s).
+func (s *Service) WithFiles(fs *files.Service) *Service { s.files = fs; return s }
 
 // Routes registers the professor's class routes and the join flow's.
 func (s *Service) Routes(reg *authz.Registry) {
@@ -86,6 +94,8 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("PUT /app/classes/{id}/attendance-settings", authz.Professor, s.run(authz.Update, s.setAttendance))
 	s.joinRoutes(reg)
 	s.detailRoutes(reg)
+	// The logo and the banner (MD-T01s, media.go).
+	s.mediaRoutes(reg)
 }
 
 // Settings are the class's editable settings (ROADMAP 2.6).
@@ -142,6 +152,12 @@ type View struct {
 	// students (UX6-T01s); on by default (the bell always went out). Set by
 	// PUT /app/classes/{id}/materials/settings only.
 	NotifyOnRelease bool `json:"notify_on_release"`
+	// LogoURL and BannerURL show the class's own logo and banner (MD-T01s,
+	// files.MediaURL); null when unset or without storage. Media is what the
+	// class shows after the fallback (class, else course, else none).
+	LogoURL   *string     `json:"logo_url"`
+	BannerURL *string     `json:"banner_url"`
+	Media     files.Media `json:"media"`
 }
 
 func settingsOf(c dbq.Class) Settings {
@@ -150,8 +166,11 @@ func settingsOf(c dbq.Class) Settings {
 		c.AllocatedCoursMinutes, c.AllocatedTdMinutes, c.AllocatedTpMinutes}
 }
 
-func view(c dbq.Class, course, semester string) View {
-	return View{c.ID, settingsOf(c), course, semester, c.JoinCode, c.ArchivedAt, c.PurgeAt, c.CreatedAt, c.UpdatedAt, emailOf(c), c.AbsenceLimit, c.ChatClassEnabled, c.ChatDmEnabled, c.AiLanguage, c.AttendanceAutoOpen, c.NotifyOnRelease}
+// view is c's answer with its course (title and media) and semester label.
+func (s *Service) view(c dbq.Class, course dbq.Course, semester string) View {
+	return View{c.ID, settingsOf(c), course.Title, semester, c.JoinCode, c.ArchivedAt, c.PurgeAt, c.CreatedAt, c.UpdatedAt, emailOf(c), c.AbsenceLimit, c.ChatClassEnabled, c.ChatDmEnabled, c.AiLanguage, c.AttendanceAutoOpen, c.NotifyOnRelease,
+		s.files.OrgMediaURL(c.OrgID, c.LogoFileID), s.files.OrgMediaURL(c.OrgID, c.BannerFileID),
+		s.files.ClassMedia(c.OrgID, c.LogoFileID, c.BannerFileID, course.OwnerID, course.LogoFileID, course.BannerFileID)}
 }
 
 // Defaults are the settings a new class starts with (ROADMAP 2.6).
@@ -232,21 +251,22 @@ func (in *Settings) normalize() error {
 }
 
 // links checks the course (the actor's own; owner RLS backs it) and the
-// semester (of the active org) and returns their names.
-func links(ctx context.Context, q *dbq.Queries, a auth.Actor, in Settings) (course, semester string, err error) {
+// semester (of the active org) and returns the course and the semester's
+// label.
+func links(ctx context.Context, q *dbq.Queries, a auth.Actor, in Settings) (dbq.Course, string, error) {
 	c, err := q.GetCourse(ctx, dbq.GetCourseParams{ID: in.CourseID, OwnerID: a.AccountID})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", "", httpx.BadRequest("invalid_course", "course_id is not one of your courses")
+		return c, "", httpx.BadRequest("invalid_course", "course_id is not one of your courses")
 	} else if err != nil {
-		return "", "", err
+		return c, "", err
 	}
 	sem, err := q.GetSemesterInOrg(ctx, dbq.GetSemesterInOrgParams{ID: in.SemesterID, OrgID: a.ActiveOrgID})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", "", httpx.BadRequest("invalid_semester", "semester_id is not a semester of this org")
+		return c, "", httpx.BadRequest("invalid_semester", "semester_id is not a semester of this org")
 	} else if err != nil {
-		return "", "", err
+		return c, "", err
 	}
-	return c.Title, sem.Label, nil
+	return c, sem.Label, nil
 }
 
 // NewJoinCode returns a random code of JoinCodeAlphabet.
@@ -355,8 +375,10 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 			CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt, PurgeNoticeAt: c.PurgeNoticeAt,
 			EmailAnnouncements: c.EmailAnnouncements, EmailGrades: c.EmailGrades, EmailAbsence: c.EmailAbsence,
 			EmailActivity: c.EmailActivity, EmailJoinDecisions: c.EmailJoinDecisions,
-			AllocatedCoursMinutes: c.AllocatedCoursMinutes, AllocatedTdMinutes: c.AllocatedTdMinutes, AllocatedTpMinutes: c.AllocatedTpMinutes}
-		out.Classes = append(out.Classes, view(cl, c.CourseTitle, c.SemesterLabel))
+			AllocatedCoursMinutes: c.AllocatedCoursMinutes, AllocatedTdMinutes: c.AllocatedTdMinutes, AllocatedTpMinutes: c.AllocatedTpMinutes,
+			LogoFileID: c.LogoFileID, BannerFileID: c.BannerFileID}
+		course := dbq.Course{Title: c.CourseTitle, OwnerID: c.CourseOwnerID, LogoFileID: c.CourseLogoFileID, BannerFileID: c.CourseBannerFileID}
+		out.Classes = append(out.Classes, s.view(cl, course, c.SemesterLabel))
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, out)
@@ -402,7 +424,7 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request, a auth.Actor, t
 	if err := audit.Org(ctx, q, a, a.ActiveOrgID, "class.created", "class", c.ID, map[string]any{"course": c.CourseID, "semester": c.SemesterID}); err != nil {
 		return err
 	}
-	return httpx.JSON(w, http.StatusCreated, map[string]View{"class": view(c, course, semester)})
+	return httpx.JSON(w, http.StatusCreated, map[string]View{"class": s.view(c, course, semester)})
 }
 
 func classID(r *http.Request) (uuid.UUID, error) {
@@ -420,17 +442,17 @@ func notFoundIfNoRows(err error) error {
 	return err
 }
 
-// names loads the course title and semester label of c.
-func names(ctx context.Context, q *dbq.Queries, a auth.Actor, c dbq.Class) (string, string, error) {
+// names loads the course (its title and media) and the semester label of c.
+func names(ctx context.Context, q *dbq.Queries, a auth.Actor, c dbq.Class) (dbq.Course, string, error) {
 	course, err := q.GetCourse(ctx, dbq.GetCourseParams{ID: c.CourseID, OwnerID: a.AccountID})
 	if err != nil {
-		return "", "", err
+		return course, "", err
 	}
 	sem, err := q.GetSemesterInOrg(ctx, dbq.GetSemesterInOrgParams{ID: c.SemesterID, OrgID: c.OrgID})
 	if err != nil {
-		return "", "", err
+		return course, "", err
 	}
-	return course.Title, sem.Label, nil
+	return course, sem.Label, nil
 }
 
 func (s *Service) get(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
@@ -449,7 +471,7 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, a auth.Actor, tx p
 		return err
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	return httpx.JSON(w, http.StatusOK, map[string]View{"class": view(c, course, semester)})
+	return httpx.JSON(w, http.StatusOK, map[string]View{"class": s.view(c, course, semester)})
 }
 
 // locked loads the actor's class for a change and refuses a read-only one.
@@ -524,7 +546,7 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, t
 			}
 		}
 	}
-	return httpx.JSON(w, http.StatusOK, map[string]View{"class": view(c, course, semester)})
+	return httpx.JSON(w, http.StatusOK, map[string]View{"class": s.view(c, course, semester)})
 }
 
 // changed lists the JSON names of the settings that differ.
@@ -590,7 +612,7 @@ func (s *Service) regenerate(w http.ResponseWriter, r *http.Request, a auth.Acto
 	if err != nil {
 		return err
 	}
-	return httpx.JSON(w, http.StatusOK, map[string]View{"class": view(c, course, semester)})
+	return httpx.JSON(w, http.StatusOK, map[string]View{"class": s.view(c, course, semester)})
 }
 
 // setArchived answers POST /app/classes/{id}/archive|unarchive (M1-T22).
@@ -635,6 +657,6 @@ func (s *Service) setArchived(archive bool) handler {
 		if err != nil {
 			return err
 		}
-		return httpx.JSON(w, http.StatusOK, map[string]View{"class": view(c, course, semester)})
+		return httpx.JSON(w, http.StatusOK, map[string]View{"class": s.view(c, course, semester)})
 	}
 }

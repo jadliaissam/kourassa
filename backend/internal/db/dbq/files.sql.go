@@ -52,6 +52,19 @@ func (q *Queries) AddProfessorFileRef(ctx context.Context, arg AddProfessorFileR
 	return result.RowsAffected(), nil
 }
 
+const adoptMediaFile = `-- name: AdoptMediaFile :one
+SELECT coalesce(app_adopt_media_file($1::uuid), '')::text AS from_key
+`
+
+// A logo's or banner's row moves to its checked copy (MD-T01s; SECURITY
+// DEFINER, migration 00153): the upload key it left, empty when none.
+func (q *Queries) AdoptMediaFile(ctx context.Context, id uuid.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, adoptMediaFile, id)
+	var from_key string
+	err := row.Scan(&from_key)
+	return from_key, err
+}
+
 const chatFileChannel = `-- name: ChatFileChannel :one
 SELECT channel_id FROM chat_messages WHERE file_id = $1 AND org_id = $2 AND deleted_at IS NULL
 `
