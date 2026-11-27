@@ -55,9 +55,6 @@ type MyClass struct {
 	// Timezone is the IANA zone of the class's org (M7-T09): the web reads
 	// and writes the class's dates in it.
 	Timezone string `json:"timezone"`
-	// AINotice: the students see the AI notice (M9-T07): the class's switch
-	// (on by default), and only when AI is set up on the server.
-	AINotice bool `json:"ai_notice"`
 }
 
 // OpenLab is a lab in progress for the student.
@@ -204,7 +201,7 @@ func notHere(ctx context.Context, q *dbq.Queries, code string) error {
 // myClasses answers GET /app/me/classes: the student's pending and active
 // classes, newest first, with their groups.
 func (s *Service) myClasses(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
-	out, err := listMine(r.Context(), dbq.New(tx), a, nil, s.aiOn)
+	out, err := listMine(r.Context(), dbq.New(tx), a, nil)
 	if err != nil {
 		return err
 	}
@@ -219,7 +216,7 @@ func (s *Service) myClass(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 	if err != nil {
 		return httpx.NotFound("not_found")
 	}
-	out, err := listMine(r.Context(), dbq.New(tx), a, &id, s.aiOn)
+	out, err := listMine(r.Context(), dbq.New(tx), a, &id)
 	if err != nil {
 		return err
 	}
@@ -254,7 +251,7 @@ func (s *Service) mySyllabus(w http.ResponseWriter, r *http.Request, a auth.Acto
 	return httpx.JSON(w, http.StatusOK, map[string]Syllabus{"syllabus": {row.CourseTitle, row.SyllabusMd, row.UpdatedAt}})
 }
 
-func listMine(ctx context.Context, q *dbq.Queries, a auth.Actor, classID *uuid.UUID, aiOn bool) ([]MyClass, error) {
+func listMine(ctx context.Context, q *dbq.Queries, a auth.Actor, classID *uuid.UUID) ([]MyClass, error) {
 	rows, err := q.MyClasses(ctx, dbq.MyClassesParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, ClassID: classID, Now: time.Now()})
 	if err != nil {
 		return nil, err
@@ -274,7 +271,7 @@ func listMine(ctx context.Context, q *dbq.Queries, a auth.Actor, classID *uuid.U
 			return nil, err
 		}
 		out = append(out, MyClass{MemberID: x.MemberID, ClassID: x.ClassID, Title: x.Title, ProfessorName: x.ProfessorName,
-			Status: x.Status, JoinedAt: x.JoinedAt, Groups: groups, OpenQuizzes: open, OpenLabs: labs, Timezone: x.OrgTimezone, AINotice: aiOn && x.AiNoticeEnabled,
+			Status: x.Status, JoinedAt: x.JoinedAt, Groups: groups, OpenQuizzes: open, OpenLabs: labs, Timezone: x.OrgTimezone,
 			ReadOnly: ReadOnly(dbq.Class{ArchivedAt: x.ClassArchivedAt}, dbq.Org{ArchivedAt: x.OrgArchivedAt}, x.OwnerStatus)})
 	}
 	return out, nil

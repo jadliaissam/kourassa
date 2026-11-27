@@ -17,7 +17,6 @@ import { PageHeader } from '../layouts/PageHeader'
 import { Badge } from '../ui/Badge'
 import { EmptyState } from '../ui/EmptyState'
 import { Icon } from '../ui/Icon'
-import { cn } from '../ui/cn'
 import { SkeletonText } from '../ui/Skeleton'
 import { Tabs } from '../ui/Tabs'
 import { useIsPhone } from '../ui/useIsPhone'
@@ -166,17 +165,11 @@ function StudentClassPageIn({ classId }: { classId: string }) {
             </p>
           )}
           {cls.data.status === 'pending' ? (
-            <>
-              <p data-testid="student-class-pending" role="status" className="rounded-lg bg-warning-subtle px-3 py-2 text-sm text-warning-fg">
-                {t('studentClass.pending')}
-              </p>
-              {cls.data.ai_notice && <AiNotice className="mt-4" />}
-            </>
+            <p data-testid="student-class-pending" role="status" className="rounded-lg bg-warning-subtle px-3 py-2 text-sm text-warning-fg">
+              {t('studentClass.pending')}
+            </p>
           ) : (
-            <>
-              {cls.data.ai_notice && <AiNotice className="mb-4" />}
-              <ClassContent classId={classId} readOnly={cls.data.read_only} />
-            </>
+            <ClassContent classId={classId} readOnly={cls.data.read_only} />
           )}
         </>
       )}
@@ -383,17 +376,6 @@ function Section({ id, children }: { id: 'attendance' | 'grades'; children: Reac
         {children}
       </div>
     </section>
-  )
-}
-
-/** The class's AI notice (M9-T07): the professor may use an AI assistant; the grade stays theirs. */
-function AiNotice({ className }: { className: string }) {
-  const { t } = useI18n()
-  return (
-    <p data-testid="student-class-ai-notice" className={cn('flex items-start gap-2 rounded-lg bg-brand-subtle px-3 py-2 text-sm text-fg', className)}>
-      <Icon testId="student-class-ai-notice-icon" name="info" className="mt-0.5 size-4 shrink-0 text-accent" />
-      <span data-testid="student-class-ai-notice-text">{t('studentClass.aiNotice')}</span>
-    </p>
   )
 }
 

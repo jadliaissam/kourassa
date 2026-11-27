@@ -2,80 +2,63 @@ package classes_test
 
 import (
 	"net/http"
+	"strings"
 	"testing"
-
-	"github.com/jadliaissam/kourassa/backend/internal/authz"
-	"github.com/jadliaissam/kourassa/backend/internal/authz/authztest"
-	"github.com/jadliaissam/kourassa/backend/internal/classes"
 )
 
-// TestClassAISettings (M9-T07): a class starts with French comments and the
-// students' AI notice on; the owner sets either (a partial body keeps the
-// other), an unchanged save writes nothing, a change is audited with the
-// changed values only; the student's class view carries the notice; another
-// professor 404, a student 403, impersonation 403, a read-only class 409.
+// TestClassAISettings (M9-T07): a class starts with French comments; the
+// owner sets the language, an unchanged save writes nothing, a change is
+// audited with the new language only. The students' AI notice is gone
+// (AI-T01s): no ai_notice_enabled on the class, no ai_notice on the
+// student's class view, and a body that still sends it is 400 bad_request.
+// Another professor 404, a student 403, impersonation 403, a read-only class
+// 409.
 func TestClassAISettings(t *testing.T) {
 	f := newFixture(t)
 	w := f.world
 	c := f.create(t, w.ProfA, body("L3", f.course(t, w.ProfA, "Algo"), f.semA, ""))
 	path := "/app/classes/" + c.ID.String()
 	ep := path + "/ai-settings"
-	if c.AILanguage != "fr" || !c.AINoticeEnabled {
-		t.Fatalf("defaults: %q %v", c.AILanguage, c.AINoticeEnabled)
+	if c.AILanguage != "fr" {
+		t.Fatalf("default language: %q", c.AILanguage)
 	}
 	if !c.NotifyOnRelease { // UX6-T01s: the release bell is on by default; the class read carries the switch
 		t.Error("notify_on_release is off by default")
 	}
 	f.member(t, w.A.Org.ID, c.ID, w.StudentA.ID)
-	mine := func() classes.MyClass {
-		t.Helper()
-		rec := f.do("GET", "/app/me/classes/"+c.ID.String(), "", w.StudentAC)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("student view: %d %s", rec.Code, rec.Body)
-		}
-		return decode[struct{ Class classes.MyClass }](t, rec).Class
+	if rec := f.do("GET", "/app/me/classes/"+c.ID.String(), "", w.StudentAC); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "ai_notice") {
+		t.Errorf("student view: %d %s", rec.Code, rec.Body)
 	}
-	if !mine().AINotice {
-		t.Error("the notice is on by default for the students")
+	if rec := f.do("GET", path, "", w.ProfA); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "ai_notice") {
+		t.Errorf("class read: %d %s", rec.Code, rec.Body)
 	}
 
 	rec := f.do("PUT", ep, `{"ai_language":"ar"}`, w.ProfA)
-	if got := decode[one](t, rec).Class; rec.Code != http.StatusOK || got.AILanguage != "ar" || !got.AINoticeEnabled || got.Title != "L3" {
+	if got := decode[one](t, rec).Class; rec.Code != http.StatusOK || got.AILanguage != "ar" || got.Title != "L3" || strings.Contains(rec.Body.String(), "ai_notice") {
 		t.Fatalf("language: %d %s", rec.Code, rec.Body)
 	}
-	rec = f.do("PUT", ep, `{"ai_notice_enabled":false}`, w.ProfA)
-	if got := decode[one](t, rec).Class; got.AILanguage != "ar" || got.AINoticeEnabled {
-		t.Fatalf("notice off: %+v", got)
-	}
-	if mine().AINotice {
-		t.Error("the notice is off for the students")
-	}
-	if rec := f.do("PUT", ep, `{"ai_notice_enabled":true}`, w.ProfA); rec.Code != http.StatusOK {
-		t.Fatalf("notice on again: %d", rec.Code)
-	}
-	// AI not set up on the server (no AI_KEYRING): no notice, whatever the switch.
-	mux := http.NewServeMux()
-	classes.New(f.api).Routes(authz.NewRegistry(mux, f.authn))
-	rec = authztest.Request(mux, "GET", "/app/me/classes/"+c.ID.String(), "", w.StudentAC)
-	if rec.Code != http.StatusOK || decode[struct{ Class classes.MyClass }](t, rec).Class.AINotice {
-		t.Errorf("AI off: %d %s", rec.Code, rec.Body)
-	}
-	if rec := f.do("PUT", ep, `{"ai_notice_enabled":false}`, w.ProfA); rec.Code != http.StatusOK {
-		t.Fatalf("notice off again: %d", rec.Code)
-	}
-	if got := decode[one](t, f.do("GET", path, "", w.ProfA)).Class; got.AILanguage != "ar" || got.AINoticeEnabled {
+	if got := decode[one](t, f.do("GET", path, "", w.ProfA)).Class; got.AILanguage != "ar" {
 		t.Errorf("get: %+v", got)
 	}
 	// Unchanged: nothing written.
-	if rec := f.do("PUT", ep, `{"ai_language":"ar","ai_notice_enabled":false}`, w.ProfA); rec.Code != http.StatusOK {
+	if rec := f.do("PUT", ep, `{"ai_language":"ar"}`, w.ProfA); rec.Code != http.StatusOK {
 		t.Errorf("unchanged: %d", rec.Code)
 	}
+	if rec := f.do("PUT", ep, `{"ai_language":"en"}`, w.ProfA); rec.Code != http.StatusOK {
+		t.Errorf("en: %d", rec.Code)
+	}
 	got := f.audits(t, "class.ai_settings_changed")
-	if len(got) != 4 || got[0] != `{"ai_language": "ar"}` || got[1] != `{"ai_notice_enabled": false}` || got[2] != `{"ai_notice_enabled": true}` {
+	if len(got) != 2 || got[0] != `{"ai_language": "ar"}` || got[1] != `{"ai_language": "en"}` {
 		t.Errorf("audits: %v", got)
 	}
-	for _, b := range []string{`{}`, `{"ai_language":"es"}`, `{"ai_language":null}`, `{"ai_notice_enabled":"yes"}`, `{"ai_notice_enabled":null}`, `{"ai_language":"en","ai_notice_enabled":null}`, `{"nope":true}`, `[]`} {
+	for _, b := range []string{`{}`, `{"ai_language":"es"}`, `{"ai_language":null}`, `{"nope":true}`, `[]`} {
 		if rec := f.do("PUT", ep, b, w.ProfA); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d %s", b, rec.Code, rec.Body)
+		}
+	}
+	// The removed notice switch, as an open tab from before still sends it.
+	for _, b := range []string{`{"ai_notice_enabled":false}`, `{"ai_language":"fr","ai_notice_enabled":true}`} {
+		if rec := f.do("PUT", ep, b, w.ProfA); rec.Code != http.StatusBadRequest || errCode(rec) != "bad_request" {
 			t.Errorf("%s: %d %s", b, rec.Code, rec.Body)
 		}
 	}
@@ -103,7 +86,7 @@ func TestClassAISettings(t *testing.T) {
 	if rec := f.do("PUT", ep, `{"ai_language":"en"}`, w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "class_read_only" {
 		t.Errorf("archived: %d %s", rec.Code, rec.Body)
 	}
-	if got := f.audits(t, "class.ai_settings_changed"); len(got) != 4 {
+	if got := f.audits(t, "class.ai_settings_changed"); len(got) != 2 {
 		t.Errorf("refusals audited: %v", got)
 	}
 }

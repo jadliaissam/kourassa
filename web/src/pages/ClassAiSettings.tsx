@@ -1,9 +1,8 @@
 // The class's AI settings (M9-T07; docs/specs/ai.md "Class AI settings"):
-// the language of the AI's grading comments for the class, and the notice
-// the class's students see on their class page (on by default, the owner's
-// switch). Saved on each change, like the email switches. Hidden when AI is
-// not set up on the server (the keys answer 503 ai_unavailable); read-only on
-// an archived class and under impersonation (the server refuses both too).
+// the language of the AI's grading comments for the class, saved on each
+// change like the email switches. Hidden when AI is not set up on the server
+// (the keys answer 503 ai_unavailable); read-only on an archived class and
+// under impersonation (the server refuses both too).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef } from 'react'
 import { aiKeysQuery, isAiOff } from '../app/ai-api'
@@ -11,7 +10,6 @@ import { errorMessageKey } from '../api/messages'
 import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import type { MessageKey } from '../i18n/messages'
-import { Switch } from '../ui/Switch'
 import { Select } from '../ui/Select'
 import { useToast } from '../ui/toast-context'
 import { CLASS_AI_LANGUAGES, classKeys, setClassAi, type ClassAiLanguage, type SchoolClass } from '../workspace/classes-api'
@@ -22,7 +20,7 @@ const LANGUAGE: Record<ClassAiLanguage, MessageKey> = {
   en: 'classAi.language.en',
 }
 
-type Change = { ai_language?: ClassAiLanguage; ai_notice_enabled?: boolean }
+type Change = { ai_language: ClassAiLanguage }
 
 export function ClassAiSettings({ cls }: { cls: SchoolClass }) {
   const { t } = useI18n()
@@ -78,14 +76,6 @@ export function ClassAiSettings({ cls }: { cls: SchoolClass }) {
         value={cls.ai_language ?? 'fr'}
         options={CLASS_AI_LANGUAGES.map((l) => ({ value: l, label: t(LANGUAGE[l]) }))}
         onChange={(e) => change({ ai_language: e.target.value as ClassAiLanguage })}
-      />
-      <Switch
-        testId="class-ai-notice"
-        label={t('classAi.noticeLabel')}
-        hint={t('classAi.noticeHint')}
-        checked={cls.ai_notice_enabled ?? true}
-        disabled={readOnly}
-        onChange={(e) => change({ ai_notice_enabled: e.target.checked })}
       />
     </section>
   )

@@ -47,7 +47,7 @@ RETURNING *;
 
 -- The class's AI settings (M9-T07).
 -- name: SetClassAI :one
-UPDATE classes SET ai_language = @ai_language, ai_notice_enabled = @ai_notice_enabled, updated_at = now()
+UPDATE classes SET ai_language = @ai_language, updated_at = now()
 WHERE id = @id AND org_id = @org_id AND owner_id = @owner_id
 RETURNING *;
 

@@ -545,7 +545,6 @@ type Class struct {
 	ChatDmEnabled           bool
 	AiOrgKeyEnabled         bool
 	AiLanguage              string
-	AiNoticeEnabled         bool
 	JoinCodeCreatedAt       time.Time
 	JoinCodeUses            int32
 	AttendanceAutoOpen      bool

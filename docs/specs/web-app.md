@@ -86,7 +86,7 @@ Code: `web/src/{api,auth,app,pages}`, routes in `web/src/router.tsx`.
   - Présence (always): check-in, absence count, absences and justifications.
   - Notes (always).
 - Badges: Discussion, the unread messages of the class channel and the private conversation. Quiz: open quizzes with an attempt in progress or none made. Devoirs: no submission and the due date (or the student's extension) not passed. TP: open or reopened for the student. Présence: open sessions without the student's record. A read-only class has nothing to do. "Ouvert maintenant" lists the same items, each leading to its tab (a lab to its page), and is absent when there is none.
-- The AI notice, the read-only note and the header stay above the tabs on every tab.
+- The read-only note and the header stay above the tabs on every tab.
 - Loading: what decides the tabs, the badges and the overview is read before any of them is drawn (one skeleton, no layout shift). Grades, absences and the leaderboard load in their own tab.
 - A panel is mounted only while its tab shows, so the discussion is marked read only while visible. Devoirs and Présence, once opened, stay mounted (hidden) so a typed submission or check-in code is not lost.
 
