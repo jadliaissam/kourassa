@@ -13,6 +13,7 @@ import { Button } from '../ui/Button'
 import { EmptyState } from '../ui/EmptyState'
 import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
+import { MediaImage } from '../ui/MediaImage'
 import { Modal } from '../ui/Modal'
 import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
@@ -170,14 +171,17 @@ function CoursesTable({ orgId, shared }: { orgId: string; shared: boolean }) {
               key: 'title',
               header: t('course.field.title'),
               cell: (c) => (
-                <Link
-                  data-testid={`${p}-link-${c.id}`}
-                  to="/workspace/$orgId/courses/$courseId"
-                  params={{ orgId, courseId: c.id }}
-                  className="font-medium text-fg transition-colors duration-150 hover:text-accent motion-reduce:transition-none"
-                >
-                  {c.title}
-                </Link>
+                <span data-testid={`${p}-title-${c.id}`} className="inline-flex items-center gap-2">
+                  <MediaImage testId={`${p}-logo-${c.id}`} url={c.logo_url} queryKey={coursesListQuery(shared).queryKey} lazy className="size-7" />
+                  <Link
+                    data-testid={`${p}-link-${c.id}`}
+                    to="/workspace/$orgId/courses/$courseId"
+                    params={{ orgId, courseId: c.id }}
+                    className="font-medium text-fg transition-colors duration-150 hover:text-accent motion-reduce:transition-none"
+                  >
+                    {c.title}
+                  </Link>
+                </span>
               ),
             },
             ...(shared
@@ -346,6 +350,7 @@ function CourseDetail({ course }: { course: Course }) {
 
   const content = (
     <>
+      <MediaImage testId="course-cover" url={course.banner_url} queryKey={courseQuery(course.id).queryKey} banner className="mt-4" />
       <CourseContent courseId={course.id} />
       <SyllabusCard course={course} />
       <CourseMedia course={course} />
@@ -357,6 +362,7 @@ function CourseDetail({ course }: { course: Course }) {
       <PageHeader
         testId="course-header"
         title={course.title}
+        logo={<MediaImage testId="course-header-logo" url={course.logo_url} queryKey={courseQuery(course.id).queryKey} className="size-10" />}
         breadcrumb={
           <Breadcrumb
             testId="course-crumbs"

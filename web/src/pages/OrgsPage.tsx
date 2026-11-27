@@ -3,7 +3,7 @@ import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
 import { useState, type FormEvent } from 'react'
 import { AdminShell } from '../admin/AdminShell'
 import { orgSaveError } from '../admin/org-form'
-import { createOrg, orgsListQuery, slugify, timeZones, type Org, type OrgStatus } from '../admin/orgs-api'
+import { createOrg, orgKeys, orgsListQuery, slugify, timeZones, type Org, type OrgStatus } from '../admin/orgs-api'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
 import { PageHeader } from '../layouts/PageHeader'
@@ -12,6 +12,7 @@ import { Button } from '../ui/Button'
 import { EmptyState } from '../ui/EmptyState'
 import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
+import { MediaImage } from '../ui/MediaImage'
 import { Modal } from '../ui/Modal'
 import { Select } from '../ui/Select'
 import { Skeleton } from '../ui/Skeleton'
@@ -78,14 +79,17 @@ export function OrgsPage() {
               key: 'name',
               header: t('orgs.col.name'),
               cell: (o) => (
-                <Link
-                  data-testid={`orgs-link-${o.slug}`}
-                  to="/admin/orgs/$orgId"
-                  params={{ orgId: o.id }}
-                  className="font-medium text-fg transition-colors duration-150 hover:text-accent motion-reduce:transition-none"
-                >
-                  {o.name}
-                </Link>
+                <span data-testid={`orgs-name-${o.slug}`} className="inline-flex items-center gap-2">
+                  <MediaImage testId={`orgs-logo-${o.slug}`} url={o.logo_url} queryKey={orgKeys.list(status)} lazy className="size-7" />
+                  <Link
+                    data-testid={`orgs-link-${o.slug}`}
+                    to="/admin/orgs/$orgId"
+                    params={{ orgId: o.id }}
+                    className="font-medium text-fg transition-colors duration-150 hover:text-accent motion-reduce:transition-none"
+                  >
+                    {o.name}
+                  </Link>
+                </span>
               ),
             },
             {

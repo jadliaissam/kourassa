@@ -3,6 +3,7 @@ import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { formatDuration } from '../i18n/format'
 import { useI18n } from '../i18n/i18n-context'
+import { meQuery } from '../auth/session'
 import type { MessageKey } from '../i18n/messages'
 import { useFormat } from '../i18n/time-zone'
 import { useSocket, useSocketState } from '../realtime/socket-context'
@@ -12,9 +13,11 @@ import { CodeChars } from '../ui/CodeChars'
 import { cn } from '../ui/cn'
 import { Icon } from '../ui/Icon'
 import { Kbd } from '../ui/Kbd'
+import { MediaImage } from '../ui/MediaImage'
 import { RingTimer } from '../ui/charts'
 import { Skeleton } from '../ui/Skeleton'
 import { leaveProjector, nextRefreshMs, projectorQuery, type ProjectorState } from '../workspace/attendance-api'
+import { classQuery } from '../workspace/classes-api'
 
 // The projector (M1-T12): full screen, for the classroom. The QR code and
 // the typed code rotate every step (the query refetches at the step's end),
@@ -61,6 +64,9 @@ export function ProjectorPage() {
   const socket = useSocket()
   const query = useQuery(projectorQuery(socket, sessionId))
   const p = query.data
+  // The projector's own state carries no media: the org's logo and the class's.
+  const orgLogo = useQuery(meQuery).data?.active_org_logo_url
+  const classLogo = useQuery(classQuery(classId)).data?.media?.logo_url
   // A new connection has no projector channel (it is not a subscribed
   // topic, so the socket's refetch skips it): ask again, which attaches.
   const { status } = useSocketState()
@@ -123,16 +129,22 @@ export function ProjectorPage() {
   return (
     <main data-testid="projector" className="flex min-h-dvh flex-col gap-6 bg-projection-bg p-6 text-projection-fg md:px-12 md:py-9">
       <header data-testid="projector-head" className="flex flex-wrap items-start justify-between gap-4">
-        <div data-testid="projector-heading" className="min-w-0">
-          <h1 data-testid="projector-title" className="font-display text-title-1-m md:text-title-1 lg:text-display">
-            {p ? p.class_title : t('projector.heading')}
-          </h1>
-          {p && (
-            <p data-testid="projector-group" className="mt-1 text-title-3 text-projection-fg-muted">
-              {group}
-              {times}
-            </p>
-          )}
+        <div data-testid="projector-brand" className="flex min-w-0 items-center gap-4">
+          <MediaImage testId="projector-org-logo" url={orgLogo} queryKey={meQuery.queryKey} className="size-12 md:size-16" />
+          <div data-testid="projector-heading" className="min-w-0">
+            <div data-testid="projector-name" className="flex min-w-0 items-center gap-3">
+              <MediaImage testId="projector-class-logo" url={classLogo} queryKey={classQuery(classId).queryKey} className="size-10 md:size-12" />
+              <h1 data-testid="projector-title" className="min-w-0 font-display text-title-1-m md:text-title-1 lg:text-display">
+                {p ? p.class_title : t('projector.heading')}
+              </h1>
+            </div>
+            {p && (
+              <p data-testid="projector-group" className="mt-1 text-title-3 text-projection-fg-muted">
+                {group}
+                {times}
+              </p>
+            )}
+          </div>
         </div>
         <div data-testid="projector-actions" className="flex flex-wrap items-center gap-2">
           <Button testId="projector-fullscreen" variant="projection-outline" className={tool} icon="expand" onClick={fullscreen}>

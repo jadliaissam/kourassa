@@ -6,9 +6,12 @@ import { api } from '../api/client'
 import { calendarKey } from '../app/calendar-api'
 import '../attendance/session-event'
 import { events } from '../realtime/registry'
+import type { ClassMediaView } from '../workspace/classes-api'
 
 export interface MyClass {
   member_id: string
+  /** The class's images after the fallback to its course's (MD-T01s). */
+  media?: ClassMediaView
   class_id: string
   title: string
   professor_name: string

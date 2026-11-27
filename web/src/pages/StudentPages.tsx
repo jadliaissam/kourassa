@@ -13,6 +13,7 @@ import { AuthLayout } from '../layouts/AuthLayout'
 import { Button } from '../ui/Button'
 import { buttonClasses } from '../ui/button-styles'
 import { Input } from '../ui/Input'
+import { MediaImage } from '../ui/MediaImage'
 import { PasswordInput } from '../ui/PasswordInput'
 import { SkeletonText } from '../ui/Skeleton'
 import { useFieldErrors } from '../ui/useFieldErrors'
@@ -39,17 +40,24 @@ function Notice({ testId, tone, children }: { testId: string; tone: 'ok' | 'erro
   )
 }
 
-/** The class a join code opens: title, professor, institution. */
-function ClassCard({ testId, cls }: { testId: string; cls: JoinClass }) {
+/** The class a join code opens: title, professor, institution, with the institution's logo and the banner. */
+function ClassCard({ testId, code, cls }: { testId: string; code: string; cls: JoinClass }) {
   const { t } = useI18n()
+  const { queryKey } = joinClassQuery(code)
   return (
-    <div data-testid={testId} className="rounded-xl border border-border bg-surface-muted px-4 py-3">
-      <p data-testid={`${testId}-title`} className="font-semibold">
-        {cls.class_title}
-      </p>
-      <p data-testid={`${testId}-meta`} className="text-sm text-fg-muted">
-        {t('student.classBy', { professor: cls.professor_name, org: cls.org_name })}
-      </p>
+    <div data-testid={testId} className="flex flex-col gap-3 rounded-xl border border-border bg-surface-muted px-4 py-3">
+      <MediaImage testId={`${testId}-banner`} url={cls.banner_url} queryKey={queryKey} banner className="rounded-lg" />
+      <div data-testid={`${testId}-row`} className="flex items-center gap-3">
+        <MediaImage testId={`${testId}-logo`} url={cls.org_logo_url} queryKey={queryKey} className="size-10" />
+        <div data-testid={`${testId}-text`} className="min-w-0">
+          <p data-testid={`${testId}-title`} className="font-semibold">
+            {cls.class_title}
+          </p>
+          <p data-testid={`${testId}-meta`} className="text-sm text-fg-muted">
+            {t('student.classBy', { professor: cls.professor_name, org: cls.org_name })}
+          </p>
+        </div>
+      </div>
     </div>
   )
 }
@@ -81,7 +89,7 @@ export function JoinPage() {
           {t(isApiError(cls.error) && cls.error.code === 'invalid_code' ? 'student.invalidCode' : errorMessageKey(cls.error))}
         </Notice>
       )}
-      {cls.data && <ClassCard testId="join-class" cls={cls.data} />}
+      {cls.data && <ClassCard testId="join-class" code={code!} cls={cls.data} />}
       {cls.data && !me && (
         <div data-testid="join-actions" className="flex flex-col gap-2">
           <Link data-testid="join-signup" to="/signup" search={{ code }} className={buttonClasses('primary', 'md')}>
@@ -225,13 +233,13 @@ export function SignupPage() {
         </Notice>
       ) : cls.isPending ? (
         <SkeletonText testId="signup-loading" lines={2} />
-      ) : cls.isError ? (
+      ) : !cls.data ? (
         <Notice testId="signup-invalid" tone="error">
           {t('student.invalidCode')}
         </Notice>
       ) : (
         <>
-          <ClassCard testId="signup-class" cls={cls.data} />
+          <ClassCard testId="signup-class" code={code} cls={cls.data} />
           <form data-testid="signup-form" onSubmit={submit} className="flex flex-col gap-4">
             <Input testId="signup-name" label={t('student.name')} autoComplete="name" required maxLength={200} value={name} onChange={(e) => setName(e.target.value)} />
             <Input

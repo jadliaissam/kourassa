@@ -7,13 +7,14 @@ import { errorMessageKey } from '../api/messages'
 import { ClassTimeZone } from '../app/ClassTimeZone'
 import { TimeZoneProvider } from '../i18n/TimeZoneProvider'
 import { StudentShell } from '../app/StudentShell'
-import { myClassesQuery, myClassQuery, mySyllabusQuery } from '../auth/student-classes-api'
+import { myClassesKey, myClassesQuery, myClassQuery, mySyllabusQuery } from '../auth/student-classes-api'
 import { myEngagementQuery } from '../auth/student-engagement-api'
 import { myMaterialsQuery } from '../auth/student-materials-api'
 import { myQuizzesQuery, myResultsQuery } from '../auth/student-quizzes-api'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
 import { PageHeader } from '../layouts/PageHeader'
+import { MediaImage } from '../ui/MediaImage'
 import { Badge } from '../ui/Badge'
 import { EmptyState } from '../ui/EmptyState'
 import { Icon } from '../ui/Icon'
@@ -149,6 +150,7 @@ function StudentClassPageIn({ classId }: { classId: string }) {
           <PageHeader
             testId="student-class-header"
             title={cls.data.title}
+            logo={<MediaImage testId="student-class-logo" url={cls.data.media?.logo_url} queryKey={myClassesKey} className="size-10" />}
             description={cls.data.professor_name}
             actions={
               <Badge testId="student-class-status" tone={cls.data.status === 'active' ? 'success' : 'warning'}>
@@ -165,11 +167,14 @@ function StudentClassPageIn({ classId }: { classId: string }) {
             </p>
           )}
           {cls.data.status === 'pending' ? (
-            <p data-testid="student-class-pending" role="status" className="rounded-lg bg-warning-subtle px-3 py-2 text-sm text-warning-fg">
-              {t('studentClass.pending')}
-            </p>
+            <>
+              <MediaImage testId="student-class-banner" url={cls.data.media?.banner_url} queryKey={myClassesKey} banner className="mb-4" />
+              <p data-testid="student-class-pending" role="status" className="rounded-lg bg-warning-subtle px-3 py-2 text-sm text-warning-fg">
+                {t('studentClass.pending')}
+              </p>
+            </>
           ) : (
-            <ClassContent classId={classId} readOnly={cls.data.read_only} />
+            <ClassContent classId={classId} readOnly={cls.data.read_only} banner={cls.data.media?.banner_url} />
           )}
         </>
       )}
@@ -181,7 +186,7 @@ function StudentClassPageIn({ classId }: { classId: string }) {
 const KEPT: readonly StudentClassTab[] = ['assignments', 'attendance']
 
 /** An active member's class: the tabs the class has, and the one on show. */
-function ClassContent({ classId, readOnly }: { classId: string; readOnly: boolean }) {
+function ClassContent({ classId, readOnly, banner }: { classId: string; readOnly: boolean; banner?: string | null }) {
   const { t } = useI18n()
   const fmt = useFormat()
   const navigate = useNavigate()
@@ -270,6 +275,7 @@ function ClassContent({ classId, readOnly }: { classId: string; readOnly: boolea
       case 'overview':
         return (
           <>
+            <MediaImage testId="student-class-banner" url={banner} queryKey={myClassesKey} banner className="mb-4" />
             <AnnouncementsCard data={announcements} />
             <StudentOpenNow classId={classId} todo={todo} />
             <MyPoints data={points} />

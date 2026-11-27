@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link, useLocation, useNavigate, useRouter } from '@tanstack/react-router'
-import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useEffect, useState, type FormEvent, Fragment } from 'react'
 import { BackLink, ConfirmModal, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
@@ -15,6 +15,7 @@ import { Checkbox } from '../ui/Checkbox'
 import { EmptyState } from '../ui/EmptyState'
 import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
+import { MediaImage } from '../ui/MediaImage'
 import { Modal } from '../ui/Modal'
 import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
@@ -194,6 +195,7 @@ export function ClassesPage() {
               header: t('class.field.title'),
               cell: (c) => (
                 <span data-testid={`classes-title-${c.id}`} className="inline-flex items-center gap-2">
+                <MediaImage testId={`classes-logo-${c.id}`} url={c.media?.logo_url} queryKey={classesQuery.queryKey} lazy className="size-7" />
                 <Link
                   data-testid={`classes-link-${c.id}`}
                   to="/workspace/$orgId/classes/$classId"
@@ -362,7 +364,10 @@ export function ClassPage() {
     void navigate({ to: '/workspace/$orgId/classes/$classId', params: { orgId, classId }, search: { tab: id === 'overview' ? undefined : (id as ClassTab) }, replace: true })
   const contentOf = (c: SchoolClass, id: ClassTab) =>
     id === 'overview' ? (
-      <ClassOverview key={c.id} cls={c} readOnly={readOnly} />
+      <Fragment key={c.id}>
+        <MediaImage testId="class-cover" url={c.media?.banner_url} queryKey={classQuery(c.id).queryKey} banner className="mb-4" />
+        <ClassOverview cls={c} readOnly={readOnly} />
+      </Fragment>
     ) : id === 'settings' ? (
       <SettingsTab key={c.id} cls={c} orgId={orgId} readOnly={readOnly || Boolean(overview.data?.read_only)} />
     ) : id === 'announcements' ? (
@@ -422,6 +427,7 @@ export function ClassPage() {
               />
             }
             title={cls.data.title}
+            logo={<MediaImage testId="class-header-logo" url={cls.data.media?.logo_url} queryKey={classQuery(classId).queryKey} className="size-10" />}
             metaSize="md"
             titleSize="lg"
             align="end"

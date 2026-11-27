@@ -25,6 +25,9 @@ export interface Account {
   pinned_sections?: string[] | null
   /** The active org's IANA zone (M7-T09), whatever the org's state; null without an active org. */
   active_org_timezone?: string | null
+  /** The active org's logo and banner, presigned (MD-T01s); null: none. */
+  active_org_logo_url?: string | null
+  active_org_banner_url?: string | null
 }
 
 interface AccountResponse {

@@ -2,9 +2,11 @@ import { useQuery } from '@tanstack/react-query'
 import { getRouteApi, Link } from '@tanstack/react-router'
 import { FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
+import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import { Button } from '../ui/Button'
 import { buttonClasses } from '../ui/button-styles'
+import { MediaImage } from '../ui/MediaImage'
 import { SkeletonText } from '../ui/Skeleton'
 import { gridQuery } from '../workspace/attendance-api'
 import { groupsQuery } from '../workspace/class-members-api'
@@ -24,6 +26,7 @@ export function SignInSheetPage() {
   const { orgId, classId } = route.useParams()
   const { group = '' } = route.useSearch()
   const cls = useQuery(classQuery(classId))
+  const orgLogo = useQuery(meQuery).data?.active_org_logo_url
   const groups = useQuery(groupsQuery(classId)).data ?? []
   const grid = useQuery(gridQuery(classId, group))
   const g = groups.find((x) => x.id === group)
@@ -39,6 +42,7 @@ export function SignInSheetPage() {
         </Link>
       </div>
       <header data-testid="sheet-head" className="flex flex-col gap-1 border-b-2 border-current pb-3">
+        <MediaImage testId="sheet-org-logo" url={orgLogo} queryKey={meQuery.queryKey} className="mb-2 size-16" />
         <h1 data-testid="sheet-title" className="text-2xl font-semibold">
           {t('sheet.title')} — {cls.data?.title ?? ''}
         </h1>
