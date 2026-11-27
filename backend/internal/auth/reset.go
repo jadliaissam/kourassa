@@ -69,9 +69,8 @@ func (s *Service) issueReset(ctx context.Context, tx pgx.Tx, acct dbq.Account, r
 
 // HandleForgot answers POST /public/password/forgot {email}. The answer is
 // the same 202 whether or not the address has an account (no enumeration);
-// an email goes out to the active global account (professors and the admin)
-// or, without one, to each active student account of the address (one per
-// org, M1-T04a), at most once per ResetCooldown each.
+// an email goes out to the address's account when it is active (or a student
+// in her own deletion's grace), at most once per ResetCooldown.
 func (s *Service) HandleForgot(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
 	if err := s.limitReset(w, r); err != nil {
@@ -99,14 +98,7 @@ func (s *Service) HandleForgot(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		if acct.Status != "active" {
-			return s.forgotStudents(ctx, tx, email)
-		}
-		// The address may also have student accounts: they get their links too.
-		if err := s.forgotStudents(ctx, tx, email); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `SELECT set_config('app.account_id', '', true), set_config('app.org_id', '', true)`); err != nil {
-			return err
+			return nil
 		}
 		recent, err := q.RecentPasswordReset(ctx, dbq.RecentPasswordResetParams{AccountID: acct.ID, Since: s.now().Add(-ResetCooldown)})
 		if err != nil || recent {
@@ -150,8 +142,8 @@ func resettable(acct dbq.Account, now time.Time) bool {
 	return false
 }
 
-// forgotStudents sends a reset link to each active student account of email,
-// and to one frozen for deletion within its grace (M1-T23b).
+// forgotStudents sends a reset link to the student account of email when it
+// is active, or frozen for deletion within its grace (M1-T23b).
 func (s *Service) forgotStudents(ctx context.Context, tx pgx.Tx, email string) error {
 	q := dbq.New(tx)
 	rows, err := q.StudentLogins(ctx, email)

@@ -42,44 +42,20 @@ const (
 	// verifyDailyAttempts caps wrong codes per account per day, across
 	// resends: without it, a code a minute makes guessing practical.
 	verifyDailyAttempts = 20
-	// maxStudentLogins bounds the password checks one login can cause.
-	maxStudentLogins = 5
-	maxNameLen       = 200
+	maxNameLen          = 200
 )
 
-// OrgChoice is one of a student's orgs, offered when a password matched
-// accounts in several.
-type OrgChoice struct {
-	ID   uuid.UUID `json:"id"`
-	Name string    `json:"name"`
-}
-
-// ChooseOrgError: the email and password matched several student accounts;
-// the login is repeated with one of Orgs.
-type ChooseOrgError struct{ Orgs []OrgChoice }
-
-func (e *ChooseOrgError) Error() string { return "choose an org" }
-
-// loginStudent is Login for an address without a global account (or whose
-// global password did not match: fallback, which leaves the failure's audit
-// to the caller): its student accounts (at most maxStudentLogins) are
-// checked, and the active ones whose password matches are the candidates;
-// org picks one.
-func (s *Service) loginStudent(ctx context.Context, email, password string, org uuid.UUID, c Client, fallback bool) (Session, Actor, error) {
+// loginStudent is Login for an address without a global account: the one
+// student account that may hold it.
+func (s *Service) loginStudent(ctx context.Context, email, password string, c Client) (Session, Actor, error) {
 	var rows []dbq.StudentLoginsRow
 	if err := db.InTx(ctx, s.pool, db.Scope{ReadOnly: true}, func(tx pgx.Tx) (err error) {
 		rows, err = dbq.New(tx).StudentLogins(ctx, email)
 		return err
 	}); err != nil {
-		return Session{}, Actor{}, fmt.Errorf("find student accounts: %w", err)
-	}
-	if len(rows) > maxStudentLogins {
-		rows = rows[:maxStudentLogins]
+		return Session{}, Actor{}, fmt.Errorf("find student account: %w", err)
 	}
 	if len(rows) == 0 {
-		if fallback {
-			return Session{}, Actor{}, ErrInvalidCredentials
-		}
 		// The same work as a real check: no account enumeration by timing.
 		if err := s.hasher.VerifyDummy(ctx, password); err != nil {
 			return Session{}, Actor{}, err
@@ -87,64 +63,38 @@ func (s *Service) loginStudent(ctx context.Context, email, password string, org 
 		s.auditLoginFailure(ctx, nil, "unknown_account")
 		return Session{}, Actor{}, ErrInvalidCredentials
 	}
-	var match []dbq.StudentLoginsRow
-	var frozen *dbq.StudentLoginsRow
-	checked := 0
-	for _, r := range rows {
-		if org != uuid.Nil && r.OrgID != org {
-			continue
-		}
-		if r.PasswordHash == "" {
-			continue // a Google-only account (M1-T04b)
-		}
-		checked++
-		ok, err := s.hasher.Verify(ctx, password, r.PasswordHash)
-		if errors.Is(err, errBadHash) {
-			slog.ErrorContext(ctx, "stored password hash is malformed", "account", r.ID)
-			continue
-		} else if err != nil {
-			return Session{}, Actor{}, fmt.Errorf("verify password of %s: %w", r.ID, err)
-		}
-		// A student who asked for deletion (M1-T23b) signs in to cancel it.
-		if ok && (r.Status == "active" || r.Status == "pending_deletion") {
-			match = append(match, r)
-		} else if ok && r.Status == "deletion_scheduled" && frozen == nil {
-			// A deletion the staff scheduled (DR-T01s): no sign-in during it,
-			// and signing in never cancels it; it fails like a wrong password.
-			frozen = &r
-		}
-	}
-	if checked == 0 {
-		// An org_id matching none of the accounts: the same work as an
-		// unknown address, so the answer's timing tells nothing.
+	r := rows[0]
+	ok := false
+	if r.PasswordHash == "" { // a Google-only account (M1-T04b)
 		if err := s.hasher.VerifyDummy(ctx, password); err != nil {
 			return Session{}, Actor{}, err
 		}
-	}
-	switch len(match) {
-	case 0:
-		switch {
-		case fallback:
-		case frozen != nil:
-			s.auditLoginFailure(ctx, &dbq.Account{ID: frozen.ID}, "deletion_scheduled")
-		default:
-			s.auditLoginFailure(ctx, &dbq.Account{ID: rows[0].ID}, "bad_password")
+	} else {
+		var err error
+		ok, err = s.hasher.Verify(ctx, password, r.PasswordHash)
+		if errors.Is(err, errBadHash) {
+			slog.ErrorContext(ctx, "stored password hash is malformed", "account", r.ID)
+		} else if err != nil {
+			return Session{}, Actor{}, fmt.Errorf("verify password of %s: %w", r.ID, err)
 		}
+	}
+	// A student who asked for deletion (M1-T23b) signs in to cancel it. A
+	// deletion the staff scheduled (DR-T01s): no sign-in during it, and
+	// signing in never cancels it; it fails like a wrong password.
+	if !ok || (r.Status != "active" && r.Status != "pending_deletion") {
+		reason := "bad_password"
+		if ok && r.Status == "deletion_scheduled" {
+			reason = "deletion_scheduled"
+		}
+		s.auditLoginFailure(ctx, &dbq.Account{ID: r.ID}, reason)
 		return Session{}, Actor{}, ErrInvalidCredentials
-	case 1:
-	default:
-		orgs := make([]OrgChoice, 0, len(match))
-		for _, m := range match {
-			orgs = append(orgs, OrgChoice{ID: m.OrgID, Name: m.OrgName})
-		}
-		return Session{}, Actor{}, &ChooseOrgError{Orgs: orgs}
 	}
-	if match[0].Status == "pending_deletion" {
-		if err := s.cancelDeletion(ctx, match[0].ID, match[0].OrgID); err != nil {
+	if r.Status == "pending_deletion" {
+		if err := s.cancelDeletion(ctx, r.ID, r.OrgID); err != nil {
 			return Session{}, Actor{}, err
 		}
 	}
-	acct, err := s.studentAccount(ctx, match[0].ID, match[0].OrgID)
+	acct, err := s.studentAccount(ctx, r.ID, r.OrgID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Session{}, Actor{}, ErrInvalidCredentials // purged meanwhile
 	} else if err != nil {
@@ -279,8 +229,8 @@ type signupBody struct {
 // HandleSignup answers POST /public/students/signup {code, name, email,
 // password, locale}: a student account in the org of the class the code
 // opens, unverified, signed in, with the verification email queued. 201
-// {account}. An address that already has an account in that org: 409
-// email_taken (log in instead).
+// {account}. An address that already has an account, of any kind in any org:
+// 409 email_taken (log in, or use another address).
 func (s *Service) HandleSignup(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
 	if err := s.limitSignup(w, r); err != nil {
@@ -316,9 +266,11 @@ func (s *Service) HandleSignup(w http.ResponseWriter, r *http.Request) error {
 		var err error
 		acct, err = q.CreatePasswordAccount(ctx, dbq.CreatePasswordAccountParams{ID: db.NewID(), Kind: db.RoleStudent, OrgID: &class.OrgID,
 			Email: in.Email, PasswordHash: &hash, DisplayName: in.Name, Locale: &locale})
+		// The unique indexes on the address decide (a race too): this scope
+		// cannot see other orgs' accounts to ask first.
 		var pe *pgconn.PgError
 		if errors.As(err, &pe) && pe.Code == "23505" {
-			return httpx.Conflict("email_taken", "this address already has an account here: log in instead")
+			return httpx.Conflict("email_taken", "this address already has an account: log in, or use another address")
 		} else if err != nil {
 			return err
 		}

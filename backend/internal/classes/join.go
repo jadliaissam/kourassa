@@ -89,8 +89,8 @@ func (s *Service) joinRoutes(reg *authz.Registry) {
 // join answers POST /app/join {code}: 200 {class: MyClass}. The student's
 // address must be verified (403 email_not_verified); the code must open a
 // class of the student's org whose joining is open (404 invalid_code; another
-// org's class: 409 other_org, an account there is needed); a read-only class
-// refuses (409 class_read_only); a removed member may not come back (409
+// org's class: 409 other_org, an account there, with another address, is
+// needed); a read-only class refuses (409 class_read_only); a removed member may not come back (409
 // member_removed). An active or pending member gets their membership back
 // unchanged, except a pending one once the class approves automatically.
 func (s *Service) join(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
@@ -191,7 +191,7 @@ func (s *Service) join(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 }
 
 // notHere tells a code of another org's class (409 other_org, with its
-// name: the student needs an account there) from an unknown one. It reads
+// name: the student needs an account there, with another address) from an unknown one. It reads
 // through the SECURITY DEFINER lookup on the request's own transaction.
 func notHere(ctx context.Context, q *dbq.Queries, code string) error {
 	c, err := q.ClassByJoinCode(ctx, code)
@@ -200,7 +200,7 @@ func notHere(ctx context.Context, q *dbq.Queries, code string) error {
 	} else if err != nil {
 		return err
 	}
-	return httpx.Conflict("other_org", "this class belongs to "+c.OrgName+": create an account there")
+	return httpx.Conflict("other_org", "this class belongs to "+c.OrgName+": create an account there with another address")
 }
 
 // myClasses answers GET /app/me/classes: the student's pending and active

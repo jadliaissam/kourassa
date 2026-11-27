@@ -187,10 +187,9 @@ func hashToken(token string) []byte {
 
 // Login checks the email and password of a professor or platform admin and,
 // on success, starts a session; an address with no such account is checked
-// against the students' accounts (loginStudent; org picks one of several).
-// Every failure returns ErrInvalidCredentials after hashing work, and is
-// audited (IDs only).
-func (s *Service) Login(ctx context.Context, email, password string, org uuid.UUID, c Client) (Session, Actor, error) {
+// against the students' accounts (loginStudent). Every failure returns
+// ErrInvalidCredentials after hashing work, and is audited (IDs only).
+func (s *Service) Login(ctx context.Context, email, password string, c Client) (Session, Actor, error) {
 	email = strings.TrimSpace(email)
 	var acct *dbq.Account
 	err := db.InTx(ctx, s.pool, db.Scope{}, func(tx pgx.Tx) error {
@@ -206,7 +205,7 @@ func (s *Service) Login(ctx context.Context, email, password string, org uuid.UU
 	}
 
 	if acct == nil {
-		return s.loginStudent(ctx, email, password, org, c, false)
+		return s.loginStudent(ctx, email, password, c)
 	}
 	reason := ""
 	switch {
@@ -234,14 +233,6 @@ func (s *Service) Login(ctx context.Context, email, password string, org uuid.UU
 			reason = "bad_password"
 		case acct.Status != "active":
 			reason = "inactive"
-		}
-	}
-	if reason == "bad_password" || reason == "no_password" {
-		// The address may also have student accounts (a professor who signed
-		// up as a student): their password is a different one.
-		sess, a, err := s.loginStudent(ctx, email, password, org, c, true)
-		if !errors.Is(err, ErrInvalidCredentials) {
-			return sess, a, err
 		}
 	}
 	if reason != "" {

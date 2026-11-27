@@ -17,6 +17,8 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/authz/authztest"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
+	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/invites"
 	"github.com/jadliaissam/kourassa/backend/internal/testdb"
 )
@@ -647,6 +649,37 @@ func TestAcceptRefusesNonProfessorsAndDisabled(t *testing.T) {
 	}
 	if rec := f.accept(tok, "", ""); errCode(rec) != "not_a_professor" {
 		t.Errorf("admin address: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// A student's address, of this org or another, is never invited (A-T01s):
+// not on create, not on resend, and not accepted when the student signed up
+// after the invite went out.
+func TestStudentAddressIsRefused(t *testing.T) {
+	f := newFixture(t)
+	a, b := f.world.A, f.world.B
+	for _, org := range []uuid.UUID{a.Org.ID, b.Org.ID} {
+		rec := f.admin("POST", path(org), `{"email":"`+strings.ToUpper(f.world.StudentA.Email)+`"}`)
+		if rec.Code != http.StatusConflict || errCode(rec) != "not_a_professor" || strings.Contains(rec.Body.String(), a.Org.Name) {
+			t.Errorf("create: %d %s", rec.Code, rec.Body)
+		}
+	}
+
+	inv := view(t, f.admin("POST", path(b.Org.ID), `{"email":"later@univ.test"}`))
+	tok := f.token(t)
+	if _, err := dbq.New(f.owner).CreateAccount(context.Background(), dbq.CreateAccountParams{
+		ID: db.NewID(), Kind: db.RoleStudent, OrgID: &a.Org.ID, Email: "Later@univ.test", DisplayName: "Later"}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.admin("POST", path(b.Org.ID)+"/"+inv.ID.String()+"/resend", ""); errCode(rec) != "not_a_professor" {
+		t.Errorf("resend: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.accept(tok, "Later", "long-enough-pw"); rec.Code != http.StatusConflict || errCode(rec) != "not_a_professor" {
+		t.Errorf("accept: %d %s", rec.Code, rec.Body)
+	}
+	var n int
+	if err := f.owner.QueryRow(context.Background(), `SELECT count(*) FROM accounts WHERE lower(email) = 'later@univ.test'`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("accounts: %d %v", n, err)
 	}
 }
 

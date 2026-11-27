@@ -487,7 +487,7 @@ func TestStudentDeletion(t *testing.T) {
 	}
 
 	// Logging in cancels.
-	if _, _, err := f.authn.Login(ctx, email, "motdepasse-amina", uuid.Nil, auth.Client{}); err != nil {
+	if _, _, err := f.authn.Login(ctx, email, "motdepasse-amina", auth.Client{}); err != nil {
 		t.Fatalf("login during the grace: %v", err)
 	}
 	var status string
@@ -510,7 +510,7 @@ func TestStudentDeletion(t *testing.T) {
 	if _, err := f.owner.Exec(ctx, `UPDATE accounts SET deletion_requested_at = now() - interval '7 days 30 seconds' WHERE id = $1`, acct); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := f.authn.Login(ctx, email, "motdepasse-amina", uuid.Nil, auth.Client{}); err == nil {
+	if _, _, err := f.authn.Login(ctx, email, "motdepasse-amina", auth.Client{}); err == nil {
 		t.Error("a login after the 7 days cancelled")
 	}
 	if err := f.owner.QueryRow(ctx, `SELECT status FROM accounts WHERE id = $1`, acct).Scan(&status); err != nil || status != "pending_deletion" {

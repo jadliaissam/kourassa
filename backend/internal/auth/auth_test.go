@@ -732,6 +732,11 @@ func TestSeedAdmin(t *testing.T) {
 			t.Errorf("SeedAdmin(%q, %q) = %v, %v; want an error", c.email, c.pw, created, err)
 		}
 	}
+	// A student holds the address: said, not skipped in silence.
+	e.account(db.RoleStudent, "taken@example.test", testPassword)
+	if created, err := SeedAdmin(ctx, e.owner, e.hasher, "Taken@example.test", testPassword); err == nil || created {
+		t.Errorf("SeedAdmin over a student's address = %v, %v; want an error", created, err)
+	}
 }
 
 // Students log in through the same endpoint (M1-T04a): an address without a
