@@ -314,11 +314,18 @@ func eligible(ctx context.Context, x adminReq, email, requested string) (locale 
 	acct, err := x.q.GetGlobalAccountByEmail(ctx, email)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
+		student, err := isStudentEmail(ctx, x.tx, email)
+		if err != nil {
+			return "", false, err
+		}
+		if student {
+			return "", true, errNotAProfessor()
+		}
 		return locale, false, nil
 	case err != nil:
 		return "", false, err
 	case acct.Kind != db.RoleProfessor:
-		return "", true, httpx.Conflict("not_a_professor", "this address belongs to an account that is not a professor")
+		return "", true, errNotAProfessor()
 	case acct.Status != "active":
 		return "", true, httpx.Conflict("account_disabled", "this professor's account is disabled")
 	}
@@ -330,6 +337,19 @@ func eligible(ctx context.Context, x adminReq, email, requested string) (locale 
 		return "", true, httpx.Conflict("already_member", "this professor is already a member of the org")
 	}
 	return acct.Locale, true, nil
+}
+
+// errNotAProfessor refuses an address held by the admin or by a student of
+// any institution (which one is never said): one account per address.
+func errNotAProfessor() error {
+	return httpx.Conflict("not_a_professor", "this address belongs to an account that is not a professor: the person needs another address")
+}
+
+// isStudentEmail asks a definer function (migration 00154): the request's
+// scope does not see the students of every org.
+func isStudentEmail(ctx context.Context, q dbq.DBTX, email string) (student bool, err error) {
+	err = q.QueryRow(ctx, `SELECT app_email_is_student($1)`, email).Scan(&student)
+	return student, err
 }
 
 // openInvite locks the invite in the URL and requires it to be neither
@@ -602,6 +622,12 @@ func (s *Service) HandleAccept(w http.ResponseWriter, r *http.Request) error {
 		acct, err = q.GetGlobalAccountByEmail(ctx, inv.Email)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
+			// A student may have signed up with the address since the invite.
+			if student, err := isStudentEmail(ctx, tx, inv.Email); err != nil {
+				return err
+			} else if student {
+				return errNotAProfessor()
+			}
 			if hash == "" {
 				// The account went away between the two looks.
 				return httpx.Conflict("account_changed", "reload the invite page")
@@ -613,7 +639,8 @@ func (s *Service) HandleAccept(w http.ResponseWriter, r *http.Request) error {
 			})
 			var pe *pgconn.PgError
 			if errors.As(err, &pe) && pe.Code == "23505" {
-				// The same address accepted another org's invite at the same moment.
+				// The address got an account at the same moment (another org's
+				// invite, or a student signup): the reload says which.
 				return httpx.Conflict("account_changed", "reload the invite page")
 			}
 			if err != nil {
@@ -626,7 +653,7 @@ func (s *Service) HandleAccept(w http.ResponseWriter, r *http.Request) error {
 			// over it; the page reloads and offers to sign in.
 			return httpx.Conflict("account_changed", "reload the invite page")
 		case acct.Kind != db.RoleProfessor:
-			return httpx.Conflict("not_a_professor", "this address belongs to an account that is not a professor")
+			return errNotAProfessor()
 		case acct.Status != "active":
 			return httpx.Conflict("account_disabled", "this professor's account is disabled")
 		}

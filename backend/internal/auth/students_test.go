@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -176,62 +178,53 @@ func TestStudentSignupVerifyLogin(t *testing.T) {
 		t.Errorf("resend when verified: %d", rec.Code)
 	}
 
-	// Login with email and password; then the same address in a second org:
-	// with one matching password, the login picks it; with two, a picker.
-	if rec := f.login("amina@etu.test", "a long password"); rec.Code != http.StatusOK {
+	// Login with email and password.
+	if rec := f.login("amina@etu.test", "a long password"); rec.Code != http.StatusOK || decodeMe(t, rec).Account.ActiveOrgID != w.A.Org.ID.String() {
 		t.Fatalf("login: %d %s", rec.Code, rec.Body)
-	}
-	if rec := f.signup("WXYZ6789", "Amina B", "amina@etu.test", "another password"); rec.Code != http.StatusCreated {
-		t.Fatalf("second org signup: %d %s", rec.Code, rec.Body)
-	}
-	if rec := f.login("amina@etu.test", "another password"); rec.Code != http.StatusOK || decodeMe(t, rec).Account.ActiveOrgID != w.B.Org.ID.String() {
-		t.Errorf("login to org B: %d %s", rec.Code, rec.Body)
-	}
-	if _, err := f.owner.Exec(context.Background(), `UPDATE accounts SET password_hash = (SELECT password_hash FROM accounts WHERE lower(email) = 'amina@etu.test' AND org_id = $1) WHERE lower(email) = 'amina@etu.test'`, w.A.Org.ID); err != nil {
-		t.Fatal(err)
-	}
-	rec = f.login("amina@etu.test", "a long password")
-	var pick struct {
-		Error struct{ Code string }
-		Orgs  []struct{ ID, Name string }
-	}
-	_ = json.Unmarshal(rec.Body.Bytes(), &pick)
-	if rec.Code != http.StatusConflict || pick.Error.Code != "choose_org" || len(pick.Orgs) != 2 || sessionCookie(rec) != nil {
-		t.Fatalf("picker: %d %s", rec.Code, rec.Body)
-	}
-	b, _ := json.Marshal(map[string]string{"email": "amina@etu.test", "password": "a long password", "org_id": w.B.Org.ID.String()})
-	if rec := f.req(nil, "POST", "/app/auth/login", string(b)); rec.Code != http.StatusOK || decodeMe(t, rec).Account.ActiveOrgID != w.B.Org.ID.String() {
-		t.Errorf("picked org B: %d %s", rec.Code, rec.Body)
 	}
 	if rec := f.login("amina@etu.test", "wrong password!"); rec.Code != http.StatusUnauthorized {
 		t.Errorf("wrong password: %d", rec.Code)
 	}
-	// An org_id with no account of the address: refused, after hashing work.
-	b, _ = json.Marshal(map[string]string{"email": "amina@etu.test", "password": "a long password", "org_id": "00000000-0000-0000-0000-00000000abcd"})
-	start := time.Now()
-	if rec := f.req(nil, "POST", "/app/auth/login", string(b)); rec.Code != http.StatusUnauthorized {
-		t.Errorf("unknown org_id: %d", rec.Code)
+}
+
+// One account per address, whatever its kind or org (A-T01s): sign-up with a
+// professor's, the admin's or another org's student address is refused, in any
+// letter case, and two sign-ups at once give one account.
+func TestSignupOneAccountPerEmail(t *testing.T) {
+	f := newStudentFixture(t)
+	w := f.world
+	if rec := f.signup(f.codeA, "Amina", "amina@etu.test", "a long password"); rec.Code != http.StatusCreated {
+		t.Fatalf("signup: %d %s", rec.Code, rec.Body)
 	}
-	d := time.Since(start)
-	// The hashing work is one argon2id verification: measured here, on this
-	// machine (a fixed bound, once 5 ms, fails on a fast one), the fastest of
-	// three; the answer must take at least half of it.
-	h := auth.NewHasher(1)
-	ctx := context.Background()
-	enc, err := h.Hash(ctx, "a long password")
-	if err != nil {
-		t.Fatal(err)
-	}
-	verify := time.Duration(1 << 62)
-	for range 3 {
-		s := time.Now()
-		if _, err := h.Verify(ctx, "another password", enc); err != nil {
-			t.Fatal(err)
+	for name, email := range map[string]string{
+		"another org's student": "AMINA@etu.test",
+		"a professor":           strings.ToUpper(w.B.Professor.Email),
+		"the admin":             w.Admin.Email,
+	} {
+		rec := f.signup(f.codeB, "Other", email, "another password")
+		if rec.Code != http.StatusConflict || code0(rec) != "email_taken" || sessionCookie(rec) != nil || strings.Contains(rec.Body.String(), w.A.Org.Name) {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
 		}
-		verify = min(verify, time.Since(s))
 	}
-	if d < verify/2 {
-		t.Errorf("unknown org_id answered in %v, a verification takes %v: no hashing work", d, verify)
+
+	recs := make([]*httptest.ResponseRecorder, 2)
+	var wg sync.WaitGroup
+	for i, code := range []string{f.codeA, f.codeB} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			recs[i] = f.signup(code, "Race", "race@etu.test", "a long password")
+		}()
+	}
+	wg.Wait()
+	got := []int{recs[0].Code, recs[1].Code}
+	slices.Sort(got)
+	if !slices.Equal(got, []int{http.StatusCreated, http.StatusConflict}) {
+		t.Errorf("two sign-ups at once: %v %s %s", got, recs[0].Body, recs[1].Body)
+	}
+	var n int
+	if err := f.owner.QueryRow(context.Background(), `SELECT count(*) FROM accounts WHERE lower(email) = 'race@etu.test'`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("accounts of the raced address: %d %v", n, err)
 	}
 }
 
@@ -336,17 +329,6 @@ func TestSignupRefusals(t *testing.T) {
 		if rec := f.signup("ABCD2345", "N", "a@etu.test", "a long password"); rec.Code != http.StatusNotFound {
 			t.Errorf("%s: %d", q, rec.Code)
 		}
-	}
-	// A professor's address can also have a student account (separate): its
-	// own password reaches it, and forgot-password sends both links.
-	if rec := f.signup("WXYZ6789", "Prof", f.world.A.Professor.Email, "a student password"); rec.Code != http.StatusCreated {
-		t.Errorf("professor's address: %d %s", rec.Code, rec.Body)
-	}
-	if rec := f.login(f.world.A.Professor.Email, "a student password"); rec.Code != http.StatusOK || decodeMe(t, rec).Account.Kind != "student" {
-		t.Errorf("student login on a professor's address: %d %s", rec.Code, rec.Body)
-	}
-	if rec := f.login(f.world.A.Professor.Email, "neither password"); rec.Code != http.StatusUnauthorized {
-		t.Errorf("wrong password on a professor's address: %d", rec.Code)
 	}
 	// The per-IP limit.
 	var last *httptest.ResponseRecorder

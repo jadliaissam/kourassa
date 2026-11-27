@@ -46,7 +46,13 @@ func SeedAdmin(ctx context.Context, owner *pgxpool.Pool, hasher *Hasher, email, 
 	})
 	var pe *pgconn.PgError
 	if errors.As(err, &pe) && pe.Code == "23505" {
-		return false, nil // another instance seeded it first
+		// Another instance seeded it first, or the address is a student's.
+		if _, err := q.GetGlobalAccountByEmail(ctx, email); errors.Is(err, pgx.ErrNoRows) {
+			return false, errors.New("seed admin: this address belongs to a student account: use another one")
+		} else if err != nil {
+			return false, fmt.Errorf("seed admin: %w", err)
+		}
+		return false, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("seed admin: %w", err)
