@@ -1,9 +1,7 @@
 # Google sign-in for professors and students (owner, 2026-11-26)
 
 Delivers `M0-T15` and `M1-T04b` (ROADMAP). Not started. Ships in the second
-release, built on the one-account-per-email model (`ACCOUNTS.md`), not on the
-per-institution student accounts described below where they differ (owner,
-2026-11-26). Client
+release, after the one-account-per-email tasks (`ACCOUNTS.md`). Client
 created by the owner (Google project `kourassa`) with the callbacks
 `https://kourassa-web.captain-3.duckdns.org/app/auth/google/callback` and
 `http://localhost:5173/app/auth/google/callback`.
@@ -22,11 +20,13 @@ created by the owner (Google project `kourassa`) with the callbacks
 - **Professors:** global accounts, created only by invitation. They sign in
   with Google, and may accept an invitation with Google when the Google email
   equals the invited one. Google never creates a professor.
-- **Students:** one account per org. A new student signs up with Google only
-  from a class join link or code, which fixes the org. An existing one signs
-  in; the same identity in several orgs gets the picker. A Google-created
-  account may add a password later; a password account may link Google.
-- An email with both a professor and a student account gets the picker.
+- **Students:** one account, in one institution. A Google sign-in with a known
+  email signs into that account, whatever its type. With an unknown email it
+  is a new student (owner, 2026-11-27), created from a class join link or code,
+  which fixes the institution; without one, the page asks for the class link.
+  An email with an open professor invitation is sent to the invitation
+  instead. A Google-created account may add a password later; a password
+  account may link Google. No account picker: one email, one account.
 - The platform admin keeps password sign-in only.
 - The sign-in rules that already apply to passwords apply here too: disabled
   accounts, pending deletion (a student's own is cancelled by signing in; a
@@ -38,13 +38,13 @@ created by the owner (Google project `kourassa`) with the callbacks
 
 ## Tasks
 - **G-T01s** (server): start and callback, token verification against a fake
-  provider in tests, professor sign-in and invite acceptance, account resolver
-  and picker, audit, rate limits, config (`.env.example`).
+  provider in tests, professor sign-in and invite acceptance, account resolver,
+  audit, rate limits, config (`.env.example`).
 - **G-T02s** (server): student sign-up from a join link, sign-in; linking,
   unlinking and adding a password for professors and students;
   re-authentication,
   data export / merge / purge of the link.
-- **G-T03** (screens): buttons on sign-in, sign-up and invitation; picker;
+- **G-T03** (screens): buttons on sign-in, sign-up and invitation;
   account page; `fr`/`ar`, errors.
 - **G-T04**: end-to-end journey against the fake provider, release note.
 
