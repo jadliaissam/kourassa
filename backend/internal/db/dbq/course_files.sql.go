@@ -31,8 +31,10 @@ func (q *Queries) DeleteProfessorFile(ctx context.Context, arg DeleteProfessorFi
 
 const deleteUnconfirmedCourseFile = `-- name: DeleteUnconfirmedCourseFile :one
 DELETE FROM files f
-WHERE f.id = $1 AND f.org_id IS NULL AND f.owner_id = $2 AND f.purpose = 'course_file' AND f.ref_count = 0
-  AND f.created_at < $3 AND NOT EXISTS (SELECT 1 FROM course_files cf WHERE cf.file_id = f.id)
+WHERE f.id = $1 AND f.org_id IS NULL AND f.owner_id = $2 AND f.purpose IN ('course_file', 'course_logo', 'course_banner') AND f.ref_count = 0
+  AND f.created_at < $3 AND NOT EXISTS (SELECT 1 FROM course_files cf WHERE cf.owner_id = $2 AND cf.file_id = f.id)
+  AND NOT EXISTS (SELECT 1 FROM courses x WHERE x.owner_id = $2 AND x.logo_file_id = f.id)
+  AND NOT EXISTS (SELECT 1 FROM courses x WHERE x.owner_id = $2 AND x.banner_file_id = f.id)
 RETURNING f.object_key
 `
 
@@ -43,7 +45,8 @@ type DeleteUnconfirmedCourseFileParams struct {
 }
 
 // An upload never confirmed (no course links it), past the grace: its row
-// goes; the caller queues the object's deletion.
+// goes; the caller queues the object's deletion. A course logo or banner
+// upload never set on a course too (MD-T01s).
 func (q *Queries) DeleteUnconfirmedCourseFile(ctx context.Context, arg DeleteUnconfirmedCourseFileParams) (string, error) {
 	row := q.db.QueryRow(ctx, deleteUnconfirmedCourseFile, arg.ID, arg.OwnerID, arg.Before)
 	var object_key string

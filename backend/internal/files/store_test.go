@@ -195,6 +195,43 @@ func TestPresignedGetAndExpiry(t *testing.T) {
 	}
 }
 
+// TestPresignedMediaGet (MD-T01s, part of the R2 hard gate): a logo's URL
+// signed at the start of the hour serves the object with the signed
+// Cache-Control during its 2 hours, and not after; tampering with the
+// Cache-Control is refused.
+func TestPresignedMediaGet(t *testing.T) {
+	s := testStore(t)
+	key := randomKey(t)
+	body := []byte("logo bytes")
+	p := s.PresignPut(key, int64(len(body)), "image/png", time.Minute)
+	if r := do(t, p.Method, p.URL, body, p.Headers); r.StatusCode != http.StatusOK {
+		t.Fatalf("upload: HTTP %d %s", r.StatusCode, r.body)
+	}
+	hour := time.Now().UTC().Truncate(time.Hour)
+	u := s.PresignMedia(key, hour, 2*time.Hour, "private, max-age=3600")
+	r := do(t, http.MethodGet, u, nil, nil)
+	if r.StatusCode != http.StatusOK || r.body != string(body) || r.Header.Get("Content-Type") != "image/png" {
+		t.Fatalf("get: HTTP %d %q %q", r.StatusCode, r.body, r.Header.Get("Content-Type"))
+	}
+	if cc := r.Header.Get("Cache-Control"); cc != "private, max-age=3600" {
+		t.Errorf("cache-control %q", cc)
+	}
+	if again := s.PresignMedia(key, hour, 2*time.Hour, "private, max-age=3600"); again != u {
+		t.Error("the same hour signs another URL")
+	}
+	// Signed three hours ago for two: expired.
+	if r := do(t, http.MethodGet, s.PresignMedia(key, hour.Add(-3*time.Hour), 2*time.Hour, "private, max-age=3600"), nil, nil); r.StatusCode != http.StatusForbidden {
+		t.Errorf("expired media URL: HTTP %d, want 403", r.StatusCode)
+	}
+	tampered := strings.Replace(u, "max-age%3D3600", "max-age%3D99999", 1)
+	if tampered == u {
+		t.Fatalf("no cache-control in %s", u)
+	}
+	if r := do(t, http.MethodGet, tampered, nil, nil); r.StatusCode != http.StatusForbidden {
+		t.Errorf("tampered cache-control: HTTP %d, want 403", r.StatusCode)
+	}
+}
+
 // TestDelete: a deleted object is gone (Stat, and its presigned GET); a
 // second delete of the same key is no error (M1-T23b purge retries).
 func TestDelete(t *testing.T) {

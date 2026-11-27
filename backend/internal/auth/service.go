@@ -120,6 +120,24 @@ type Service struct {
 	// the limit ends the session (HandleReauth).
 	reauthFails *Limiter
 	now         func() time.Time
+	// media signs the orgs' and courses' logo and banner URLs (MD-T01s);
+	// nil: none.
+	media MediaSigner
+}
+
+// MediaSigner signs the URL of an org's image (an org's or a class's slot)
+// or a professor's (a course's slot), nil for an empty slot or without
+// storage: the files service (files imports auth).
+type MediaSigner interface {
+	OrgMediaURL(org uuid.UUID, file *uuid.UUID) *string
+	ProfessorMediaURL(owner uuid.UUID, file *uuid.UUID) *string
+}
+
+// WithMedia gives the service the signer of the media URLs in the account
+// answers, the org list and the join lookup (MD-T01s).
+func (s *Service) WithMedia(m MediaSigner) *Service {
+	s.media = m
+	return s
 }
 
 // New returns a Service on pool, the request pool (every query runs through

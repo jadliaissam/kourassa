@@ -1884,7 +1884,7 @@ const setClassLatePenalty = `-- name: SetClassLatePenalty :one
 UPDATE classes SET late_penalty_unit = $1, late_penalty_amount = ($2::float8)::numeric(6,2),
   late_penalty_period = $3, late_penalty_cap = ($4::float8)::numeric(6,2), updated_at = now()
 WHERE id = $5 AND org_id = $6 AND owner_id = $7
-RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release, late_penalty_unit, late_penalty_amount, late_penalty_period, late_penalty_cap, allocated_cours_minutes, allocated_td_minutes, allocated_tp_minutes
+RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release, late_penalty_unit, late_penalty_amount, late_penalty_period, late_penalty_cap, allocated_cours_minutes, allocated_td_minutes, allocated_tp_minutes, logo_file_id, banner_file_id
 `
 
 type SetClassLatePenaltyParams struct {
@@ -1951,6 +1951,8 @@ func (q *Queries) SetClassLatePenalty(ctx context.Context, arg SetClassLatePenal
 		&i.AllocatedCoursMinutes,
 		&i.AllocatedTdMinutes,
 		&i.AllocatedTpMinutes,
+		&i.LogoFileID,
+		&i.BannerFileID,
 	)
 	return i, err
 }

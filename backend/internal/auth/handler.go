@@ -75,6 +75,11 @@ type accountView struct {
 	// whatever the org's state (an archived org is still read): the web
 	// shows the account's dates in it. Null without an active org.
 	ActiveOrgTimezone *string `json:"active_org_timezone"`
+	// ActiveOrgLogoURL and ActiveOrgBannerURL show the active org's logo
+	// and banner (MD-T01s); null when unset, without an active org or
+	// without storage.
+	ActiveOrgLogoURL   *string `json:"active_org_logo_url"`
+	ActiveOrgBannerURL *string `json:"active_org_banner_url"`
 }
 
 // writeAccount answers with the account view of a, its active org's zone
@@ -90,6 +95,10 @@ func (s *Service) writeAccount(w http.ResponseWriter, ctx context.Context, statu
 			o, err := dbq.New(tx).GetOrg(ctx, a.ActiveOrgID)
 			if err == nil {
 				v.ActiveOrgTimezone = &o.Timezone
+				if s.media != nil {
+					v.ActiveOrgLogoURL = s.media.OrgMediaURL(o.ID, o.LogoFileID)
+					v.ActiveOrgBannerURL = s.media.OrgMediaURL(o.ID, o.BannerFileID)
+				}
 			}
 			return err
 		})

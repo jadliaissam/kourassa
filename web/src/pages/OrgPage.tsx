@@ -36,7 +36,7 @@ import { useToast } from '../ui/toast-context'
 const route = getRouteApi('/admin/orgs/$orgId')
 const MB = 1024 * 1024
 /** The server's logo limits (files.LogoMaxBytes, files.LogoTypes), checked here first. */
-const LOGO_MAX_BYTES = 2 * MB
+const LOGO_MAX_BYTES = 512 * 1024
 const LOGO_TYPES = ['png', 'jpg', 'jpeg', 'webp']
 
 const FILE_ERRORS: Partial<Record<string, MessageKey>> = {
@@ -49,6 +49,8 @@ const FILE_ERRORS: Partial<Record<string, MessageKey>> = {
   invalid_size: 'files.error.invalid_size',
   invalid_name: 'files.error.invalid_name',
   org_archived: 'org.logo.archived',
+  invalid_image: 'org.logo.invalid_image',
+  image_dimensions: 'org.logo.image_dimensions',
 }
 
 export function OrgPage() {

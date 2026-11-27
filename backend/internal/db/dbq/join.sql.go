@@ -199,12 +199,60 @@ func (q *Queries) LockJoinClass(ctx context.Context, arg LockJoinClassParams) (u
 	return id, err
 }
 
+const memberClassMedia = `-- name: MemberClassMedia :many
+SELECT d.class_id::uuid AS class_id, d.course_owner_id::uuid AS course_owner_id,
+       coalesce(d.course_logo_file_id::text, '')::text AS course_logo_file_id,
+       coalesce(d.course_banner_file_id::text, '')::text AS course_banner_file_id
+FROM app_member_class_media($1::uuid, $2::uuid) AS d (class_id, course_owner_id, course_logo_file_id, course_banner_file_id)
+`
+
+type MemberClassMediaParams struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+}
+
+type MemberClassMediaRow struct {
+	ClassID            uuid.UUID
+	CourseOwnerID      uuid.UUID
+	CourseLogoFileID   string
+	CourseBannerFileID string
+}
+
+// The course media of the student's pending and active classes in the org
+// (MD-T01s; SECURITY DEFINER, migration 00153: courses are owner-RLS). Ids
+// as text, empty for none.
+func (q *Queries) MemberClassMedia(ctx context.Context, arg MemberClassMediaParams) ([]MemberClassMediaRow, error) {
+	rows, err := q.db.Query(ctx, memberClassMedia, arg.OrgID, arg.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MemberClassMediaRow
+	for rows.Next() {
+		var i MemberClassMediaRow
+		if err := rows.Scan(
+			&i.ClassID,
+			&i.CourseOwnerID,
+			&i.CourseLogoFileID,
+			&i.CourseBannerFileID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const myClasses = `-- name: MyClasses :many
 SELECT m.id AS member_id, m.status, m.joined_at, c.id AS class_id, c.title, a.display_name AS professor_name,
        coalesce((SELECT jsonb_agg(jsonb_build_object('id', g.id, 'kind', g.kind, 'name', g.name) ORDER BY g.kind, g.name)
                  FROM member_groups mg JOIN class_groups g ON g.id = mg.group_id AND g.org_id = mg.org_id
                  WHERE mg.member_id = m.id AND mg.org_id = m.org_id), '[]')::jsonb AS groups,
        c.archived_at AS class_archived_at, o.archived_at AS org_archived_at, o.timezone AS org_timezone,
+       c.logo_file_id AS class_logo_file_id, c.banner_file_id AS class_banner_file_id,
        (CASE WHEN a.status <> 'active' THEN a.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
        -- The quizzes open now for this student (M3-T10), each with its close plus the student's extension.
        coalesce((SELECT jsonb_agg(jsonb_build_object('id', q.id, 'closes_at', q.closes_at + make_interval(secs => coalesce(e.extension_s, 0))) ORDER BY q.closes_at)
@@ -249,19 +297,21 @@ type MyClassesParams struct {
 }
 
 type MyClassesRow struct {
-	MemberID        uuid.UUID
-	Status          string
-	JoinedAt        time.Time
-	ClassID         uuid.UUID
-	Title           string
-	ProfessorName   string
-	Groups          []byte
-	ClassArchivedAt *time.Time
-	OrgArchivedAt   *time.Time
-	OrgTimezone     string
-	OwnerStatus     string
-	OpenQuizzes     []byte
-	OpenLabs        []byte
+	MemberID          uuid.UUID
+	Status            string
+	JoinedAt          time.Time
+	ClassID           uuid.UUID
+	Title             string
+	ProfessorName     string
+	Groups            []byte
+	ClassArchivedAt   *time.Time
+	OrgArchivedAt     *time.Time
+	OrgTimezone       string
+	ClassLogoFileID   *uuid.UUID
+	ClassBannerFileID *uuid.UUID
+	OwnerStatus       string
+	OpenQuizzes       []byte
+	OpenLabs          []byte
 }
 
 // A student's classes (pending and active), newest first, with their groups;
@@ -292,6 +342,8 @@ func (q *Queries) MyClasses(ctx context.Context, arg MyClassesParams) ([]MyClass
 			&i.ClassArchivedAt,
 			&i.OrgArchivedAt,
 			&i.OrgTimezone,
+			&i.ClassLogoFileID,
+			&i.ClassBannerFileID,
 			&i.OwnerStatus,
 			&i.OpenQuizzes,
 			&i.OpenLabs,

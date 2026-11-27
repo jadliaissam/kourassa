@@ -52,6 +52,9 @@ type Config struct {
 	// Auth hashes new passwords and signs in a professor who accepts (nil:
 	// acceptance is not served, as in tests of the admin routes only).
 	Auth *auth.Service
+	// Media signs the org's logo and banner URLs on the invite page
+	// (MD-T01s, the files service); nil: none.
+	Media auth.MediaSigner
 }
 
 // Service serves the invite routes on the request pool.
@@ -406,6 +409,10 @@ type Link struct {
 	// HasAccount: the address already has a Kourassa account, so acceptance
 	// asks for no password (the professor signs in as usual).
 	HasAccount bool `json:"has_account"`
+	// OrgLogoURL and OrgBannerURL show the org's logo and banner on the
+	// invite page (MD-T01s); null when none.
+	OrgLogoURL   *string `json:"org_logo_url"`
+	OrgBannerURL *string `json:"org_banner_url"`
 }
 
 // errLink is how an unusable link is answered: 404 for a token that was never
@@ -422,6 +429,8 @@ type Found struct {
 	ID    uuid.UUID
 	OrgID uuid.UUID
 	Link  Link
+	// The org's logo and banner files (MD-T01s); nil: none.
+	OrgLogoFileID, OrgBannerFileID *uuid.UUID
 }
 
 // Lookup resolves a token in the caller's transaction (any scope: the definer
@@ -439,9 +448,11 @@ func Lookup(ctx context.Context, q dbq.DBTX, token string, now time.Time) (Found
 	if token == "" || len(token) > 100 {
 		return f, errLink("invite_not_found")
 	}
-	err := q.QueryRow(ctx, `SELECT id, org_id, email, locale, expires_at, accepted_at, revoked_at, org_name, org_archived
+	err := q.QueryRow(ctx, `SELECT id, org_id, email, locale, expires_at, accepted_at, revoked_at, org_name, org_archived,
+		org_logo_file_id, org_banner_file_id
 		FROM app_invite_by_token($1)`, hashToken(token)).
-		Scan(&f.ID, &f.OrgID, &f.Link.Email, &f.Link.Locale, &f.Link.ExpiresAt, &accepted, &revoked, &f.Link.OrgName, &orgArchived)
+		Scan(&f.ID, &f.OrgID, &f.Link.Email, &f.Link.Locale, &f.Link.ExpiresAt, &accepted, &revoked, &f.Link.OrgName, &orgArchived,
+			&f.OrgLogoFileID, &f.OrgBannerFileID)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return f, errLink("invite_not_found")
@@ -490,6 +501,10 @@ func (s *Service) HandleLookup(w http.ResponseWriter, r *http.Request) error {
 	})
 	if err != nil {
 		return err
+	}
+	if m := s.cfg.Media; m != nil {
+		f.Link.OrgLogoURL = m.OrgMediaURL(f.OrgID, f.OrgLogoFileID)
+		f.Link.OrgBannerURL = m.OrgMediaURL(f.OrgID, f.OrgBannerFileID)
 	}
 	return httpx.JSON(w, http.StatusOK, map[string]Link{"invite": f.Link})
 }

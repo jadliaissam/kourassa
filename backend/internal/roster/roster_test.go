@@ -47,6 +47,15 @@ func (s *memStore) PresignPut(key string, _ int64, ct string, ttl time.Duration)
 	return files.Presigned{Method: "PUT", URL: "mem://" + key, Headers: map[string]string{"Content-Type": ct}, ExpiresAt: time.Now().Add(ttl)}
 }
 func (s *memStore) PresignGet(key string, _ time.Duration, _ string) string { return "mem://" + key }
+func (s *memStore) PresignMedia(key string, _ time.Time, _ time.Duration, _ string) string {
+	return "mem://" + key
+}
+func (s *memStore) Put(_ context.Context, key string, data []byte, ct string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.objs[key] = memObj{b: data, ct: ct}
+	return nil
+}
 func (s *memStore) Stat(_ context.Context, key string) (files.Object, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

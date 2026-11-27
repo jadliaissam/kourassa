@@ -49,7 +49,7 @@ const createCourse = `-- name: CreateCourse :one
 
 INSERT INTO courses (id, owner_id, title, description, language)
 VALUES ($1, $2, $3, $4, $5)
-RETURNING id, owner_id, title, description, language, created_at, updated_at, syllabus_md
+RETURNING id, owner_id, title, description, language, created_at, updated_at, syllabus_md, logo_file_id, banner_file_id
 `
 
 type CreateCourseParams struct {
@@ -79,12 +79,14 @@ func (q *Queries) CreateCourse(ctx context.Context, arg CreateCourseParams) (Cou
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.SyllabusMd,
+		&i.LogoFileID,
+		&i.BannerFileID,
 	)
 	return i, err
 }
 
 const getCourse = `-- name: GetCourse :one
-SELECT id, owner_id, title, description, language, created_at, updated_at, syllabus_md FROM courses WHERE id = $1 AND owner_id = $2
+SELECT id, owner_id, title, description, language, created_at, updated_at, syllabus_md, logo_file_id, banner_file_id FROM courses WHERE id = $1 AND owner_id = $2
 `
 
 type GetCourseParams struct {
@@ -104,12 +106,14 @@ func (q *Queries) GetCourse(ctx context.Context, arg GetCourseParams) (Course, e
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.SyllabusMd,
+		&i.LogoFileID,
+		&i.BannerFileID,
 	)
 	return i, err
 }
 
 const getCourseForUpdate = `-- name: GetCourseForUpdate :one
-SELECT id, owner_id, title, description, language, created_at, updated_at, syllabus_md FROM courses WHERE id = $1 AND owner_id = $2 FOR NO KEY UPDATE
+SELECT id, owner_id, title, description, language, created_at, updated_at, syllabus_md, logo_file_id, banner_file_id FROM courses WHERE id = $1 AND owner_id = $2 FOR NO KEY UPDATE
 `
 
 type GetCourseForUpdateParams struct {
@@ -129,12 +133,14 @@ func (q *Queries) GetCourseForUpdate(ctx context.Context, arg GetCourseForUpdate
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.SyllabusMd,
+		&i.LogoFileID,
+		&i.BannerFileID,
 	)
 	return i, err
 }
 
 const listCourses = `-- name: ListCourses :many
-SELECT id, owner_id, title, description, language, created_at, updated_at, syllabus_md FROM courses
+SELECT id, owner_id, title, description, language, created_at, updated_at, syllabus_md, logo_file_id, banner_file_id FROM courses
 WHERE owner_id = $1
   AND ($2::uuid IS NULL OR (created_at, id) < ($3::timestamptz, $2::uuid))
 ORDER BY created_at DESC, id DESC
@@ -172,6 +178,8 @@ func (q *Queries) ListCourses(ctx context.Context, arg ListCoursesParams) ([]Cou
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.SyllabusMd,
+			&i.LogoFileID,
+			&i.BannerFileID,
 		); err != nil {
 			return nil, err
 		}
@@ -183,10 +191,50 @@ func (q *Queries) ListCourses(ctx context.Context, arg ListCoursesParams) ([]Cou
 	return items, nil
 }
 
+const setCourseMedia = `-- name: SetCourseMedia :one
+UPDATE courses SET
+  logo_file_id = CASE WHEN $1::text = 'logo' THEN $2::uuid ELSE logo_file_id END,
+  banner_file_id = CASE WHEN $1::text = 'banner' THEN $2::uuid ELSE banner_file_id END
+WHERE id = $3 AND owner_id = $4
+RETURNING id, owner_id, title, description, language, created_at, updated_at, syllabus_md, logo_file_id, banner_file_id
+`
+
+type SetCourseMediaParams struct {
+	Slot    string
+	FileID  *uuid.UUID
+	ID      uuid.UUID
+	OwnerID uuid.UUID
+}
+
+// A course's logo or banner (MD-T01s): slot is 'logo' or 'banner', the other
+// slot is kept; a null file_id empties it. The caller holds the row lock.
+func (q *Queries) SetCourseMedia(ctx context.Context, arg SetCourseMediaParams) (Course, error) {
+	row := q.db.QueryRow(ctx, setCourseMedia,
+		arg.Slot,
+		arg.FileID,
+		arg.ID,
+		arg.OwnerID,
+	)
+	var i Course
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.Title,
+		&i.Description,
+		&i.Language,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SyllabusMd,
+		&i.LogoFileID,
+		&i.BannerFileID,
+	)
+	return i, err
+}
+
 const setCourseSyllabus = `-- name: SetCourseSyllabus :one
 UPDATE courses SET syllabus_md = $1, updated_at = now()
 WHERE id = $2 AND owner_id = $3
-RETURNING id, owner_id, title, description, language, created_at, updated_at, syllabus_md
+RETURNING id, owner_id, title, description, language, created_at, updated_at, syllabus_md, logo_file_id, banner_file_id
 `
 
 type SetCourseSyllabusParams struct {
@@ -207,6 +255,8 @@ func (q *Queries) SetCourseSyllabus(ctx context.Context, arg SetCourseSyllabusPa
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.SyllabusMd,
+		&i.LogoFileID,
+		&i.BannerFileID,
 	)
 	return i, err
 }
@@ -214,7 +264,7 @@ func (q *Queries) SetCourseSyllabus(ctx context.Context, arg SetCourseSyllabusPa
 const updateCourse = `-- name: UpdateCourse :one
 UPDATE courses SET title = $1, description = $2, language = $3, updated_at = now()
 WHERE id = $4 AND owner_id = $5
-RETURNING id, owner_id, title, description, language, created_at, updated_at, syllabus_md
+RETURNING id, owner_id, title, description, language, created_at, updated_at, syllabus_md, logo_file_id, banner_file_id
 `
 
 type UpdateCourseParams struct {
@@ -243,6 +293,8 @@ func (q *Queries) UpdateCourse(ctx context.Context, arg UpdateCourseParams) (Cou
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.SyllabusMd,
+		&i.LogoFileID,
+		&i.BannerFileID,
 	)
 	return i, err
 }

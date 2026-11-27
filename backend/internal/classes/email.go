@@ -134,7 +134,7 @@ func (s *Service) setEmail(w http.ResponseWriter, r *http.Request, a auth.Actor,
 	if err := told.Tell(ctx, q); err != nil {
 		return err
 	}
-	return httpx.JSON(w, http.StatusOK, map[string]View{"class": view(c, course, semester)})
+	return httpx.JSON(w, http.StatusOK, map[string]View{"class": s.view(c, course, semester)})
 }
 
 // absenceLimit reads the body's absence_limit: set reports whether it was

@@ -303,13 +303,15 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// The account answers and the join lookup carry the orgs' media URLs (MD-T01s).
+	authn.WithMedia(fs)
 	mat := materials.New(pool)
 	crs := courses.New(pool).WithFiles(fs).WithVideoProviders(cfg.VideoProviders)
 	dr := datarights.New(pool, datarights.Config{Store: fs.Store(), Auth: authn, BaseURL: cfg.PublicBaseURL})
 	quizAttempts := attempts.New(pool)
 	quizSvc := quizzes.New(pool)
 	grd := grading.New(pool).WithBaseURL(cfg.PublicBaseURL)
-	cls := classes.New(pool).WithBaseURL(cfg.PublicBaseURL)
+	cls := classes.New(pool).WithBaseURL(cfg.PublicBaseURL).WithFiles(fs)
 	ntf := notify.New(pool)
 	// The notifications' emails link back to the site (M7-T01d1).
 	notify.SetBaseURL(cfg.PublicBaseURL)
@@ -335,7 +337,7 @@ func run(ctx context.Context) error {
 	bctx, stopBackground := context.WithCancel(ctx)
 	bgDone := bg.start(bctx)
 	chatSvc := chat.New(pool, chat.Config{SendRate: cfg.ChatSendRate}).WithFiles(fs)
-	err = serve(ctx, ln, server.New(cfg, pool, server.Services{Auth: authn, Orgs: orgs.New(pool, fs), Files: fs, Academic: academic.New(pool), Invites: invites.New(pool, invites.Config{BaseURL: cfg.PublicBaseURL, TrustProxyHeaders: cfg.TrustProxyHeaders, LookupPerMin: cfg.InviteLookupRatePerMin, Auth: authn}), Professors: professors.New(pool), Realtime: hub, AdminHome: adminhome.New(pool, cfg.Revision, hub.Connections), StudentMerge: studentmerge.New(pool), Engagement: eng, Risk: risk.New(pool), Search: search.New(pool), Overview: overview.New(pool), Courses: crs, Classes: cls, Roster: roster.New(pool, fs).WithBaseURL(cfg.PublicBaseURL), Attendance: att, Participation: participation.New(pool), Feedback: feedback.New(pool, fs, feedback.Config{BaseURL: cfg.PublicBaseURL, PerHour: cfg.FeedbackRatePerHour}), Profiles: profiles.New(pool, fs), DataRights: dr, Materials: mat, Grading: grd, Quizzes: quizSvc, Labs: labSvc, Assignments: assignments.New(pool).WithFiles(fs), Rubrics: rubrics.New(pool), AI: aiSvc, Notify: ntf, Announcements: ann, Chat: chatSvc, Students: students.New(pool, chatSvc), Projects: projects.New(pool).WithFiles(fs).WithChat(chatSvc), PhD: phd.New(pool).WithFiles(fs), Calendar: calendar.New(pool).WithFeed(calendar.FeedConfig{BaseURL: cfg.PublicBaseURL, PerHour: cfg.CalendarFeedRatePerHour, PerIPHour: cfg.CalendarFeedIPRatePerHour, TrustProxyHeaders: cfg.TrustProxyHeaders}), Attempts: quizAttempts, Contact: contact.New(pool, contact.Config{PerHour: cfg.ContactRatePerHour, MaxPerDay: cfg.ContactMaxPerDay, TrustProxyHeaders: cfg.TrustProxyHeaders}), Reports: reports.New(reports.Config{PerMin: cfg.ReportRatePerMin, TrustProxyHeaders: cfg.TrustProxyHeaders})}), hub.Shutdown)
+	err = serve(ctx, ln, server.New(cfg, pool, server.Services{Auth: authn, Orgs: orgs.New(pool, fs), Files: fs, Academic: academic.New(pool), Invites: invites.New(pool, invites.Config{BaseURL: cfg.PublicBaseURL, TrustProxyHeaders: cfg.TrustProxyHeaders, LookupPerMin: cfg.InviteLookupRatePerMin, Auth: authn, Media: fs}), Professors: professors.New(pool), Realtime: hub, AdminHome: adminhome.New(pool, cfg.Revision, hub.Connections), StudentMerge: studentmerge.New(pool), Engagement: eng, Risk: risk.New(pool), Search: search.New(pool), Overview: overview.New(pool), Courses: crs, Classes: cls, Roster: roster.New(pool, fs).WithBaseURL(cfg.PublicBaseURL), Attendance: att, Participation: participation.New(pool), Feedback: feedback.New(pool, fs, feedback.Config{BaseURL: cfg.PublicBaseURL, PerHour: cfg.FeedbackRatePerHour}), Profiles: profiles.New(pool, fs), DataRights: dr, Materials: mat, Grading: grd, Quizzes: quizSvc, Labs: labSvc, Assignments: assignments.New(pool).WithFiles(fs), Rubrics: rubrics.New(pool), AI: aiSvc, Notify: ntf, Announcements: ann, Chat: chatSvc, Students: students.New(pool, chatSvc), Projects: projects.New(pool).WithFiles(fs).WithChat(chatSvc), PhD: phd.New(pool).WithFiles(fs), Calendar: calendar.New(pool).WithFeed(calendar.FeedConfig{BaseURL: cfg.PublicBaseURL, PerHour: cfg.CalendarFeedRatePerHour, PerIPHour: cfg.CalendarFeedIPRatePerHour, TrustProxyHeaders: cfg.TrustProxyHeaders}), Attempts: quizAttempts, Contact: contact.New(pool, contact.Config{PerHour: cfg.ContactRatePerHour, MaxPerDay: cfg.ContactMaxPerDay, TrustProxyHeaders: cfg.TrustProxyHeaders}), Reports: reports.New(reports.Config{PerMin: cfg.ReportRatePerMin, TrustProxyHeaders: cfg.TrustProxyHeaders})}), hub.Shutdown)
 	stopBackground()
 	select {
 	case <-bgDone:

@@ -256,7 +256,7 @@ func (q *Queries) ListCollaborators(ctx context.Context, arg ListCollaboratorsPa
 }
 
 const listSharedCourses = `-- name: ListSharedCourses :many
-SELECT c.id, c.owner_id, c.title, c.description, c.language, c.created_at, c.updated_at, c.syllabus_md, cc.role, a.display_name AS owner_name
+SELECT c.id, c.owner_id, c.title, c.description, c.language, c.created_at, c.updated_at, c.syllabus_md, c.logo_file_id, c.banner_file_id, cc.role, a.display_name AS owner_name
 FROM course_collaborators cc
 JOIN courses c ON c.id = cc.course_id AND c.owner_id = cc.owner_id
 JOIN accounts a ON a.id = c.owner_id AND a.org_id IS NULL
@@ -305,6 +305,8 @@ func (q *Queries) ListSharedCourses(ctx context.Context, arg ListSharedCoursesPa
 			&i.Course.CreatedAt,
 			&i.Course.UpdatedAt,
 			&i.Course.SyllabusMd,
+			&i.Course.LogoFileID,
+			&i.Course.BannerFileID,
 			&i.Role,
 			&i.OwnerName,
 		); err != nil {

@@ -77,3 +77,8 @@ SELECT coalesce(app_delete_unreferenced_file(@id::uuid, @org_id::uuid, @before::
 -- its message deleted.
 -- name: ChatFileChannel :one
 SELECT channel_id FROM chat_messages WHERE file_id = @file_id AND org_id = @org_id AND deleted_at IS NULL;
+
+-- A logo's or banner's row moves to its checked copy (MD-T01s; SECURITY
+-- DEFINER, migration 00153): the upload key it left, empty when none.
+-- name: AdoptMediaFile :one
+SELECT coalesce(app_adopt_media_file(@id::uuid), '')::text AS from_key;

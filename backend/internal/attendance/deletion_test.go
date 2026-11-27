@@ -35,6 +35,12 @@ func (s *deletedStore) PresignPut(string, int64, string, time.Duration) files.Pr
 	return files.Presigned{}
 }
 func (s *deletedStore) PresignGet(string, time.Duration, string) string { return "" }
+func (s *deletedStore) PresignMedia(key string, _ time.Time, _ time.Duration, _ string) string {
+	return "mem://" + key
+}
+func (s *deletedStore) Put(_ context.Context, key string, data []byte, ct string) error {
+	return nil
+}
 func (s *deletedStore) Stat(context.Context, string) (files.Object, error) {
 	return files.Object{}, files.ErrNotFound
 }

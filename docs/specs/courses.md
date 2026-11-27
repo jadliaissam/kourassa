@@ -19,6 +19,8 @@ Errors: `400 invalid_title`, `invalid_description`, `invalid_language`, `bad_cur
 
 Audit (org_id NULL: the course is not an org's): `course.created`, `course.updated` (meta: changed field names).
 
+**Logo and banner (MD-T01s, [`files.md`](files.md) "Logos and banners"):** `POST /app/courses/{id}/media/{slot}/upload`, `PUT` and `DELETE /app/courses/{id}/media/{slot}` (`slot` `logo` or `banner`): the owner only, like the title (a collaborator of any role `403`, another professor `404`). Columns `courses.logo_file_id`, `courses.banner_file_id` (`UPDATE` granted). Every course answer (mine and shared lists, get, create, update, syllabus, the media routes) carries `logo_url` and `banner_url`, so collaborators see them. A class without its own falls back to its course's (class answers' `media`). Media are never copied with sections or questions. Audit `course.media_set`, `course.media_removed` (meta `{slot, file_id}`).
+
 ## Web
 - `/workspace/$orgId/courses`: table (title → its page, language, last change), "load more", "Nouveau cours" dialog (title, description, language defaulting to the interface's). Owner rule (Round 75): after a create, the list without filters.
 - `/workspace/$orgId/courses/$courseId`: back link, edit form (save stays on the page), "not found" message for another professor's course.

@@ -16,6 +16,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 	"github.com/jadliaissam/kourassa/backend/internal/mailer"
 	"github.com/jadliaissam/kourassa/backend/internal/notify"
@@ -55,6 +56,10 @@ type MyClass struct {
 	// Timezone is the IANA zone of the class's org (M7-T09): the web reads
 	// and writes the class's dates in it.
 	Timezone string `json:"timezone"`
+	// Media is the class's logo and banner after the fallback (MD-T01s:
+	// class, else course, else none) on GET /app/me/classes[/{id}]; absent
+	// on POST /app/join's answer.
+	Media *files.Media `json:"media,omitempty"`
 }
 
 // OpenLab is a lab in progress for the student.
@@ -201,7 +206,7 @@ func notHere(ctx context.Context, q *dbq.Queries, code string) error {
 // myClasses answers GET /app/me/classes: the student's pending and active
 // classes, newest first, with their groups.
 func (s *Service) myClasses(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
-	out, err := listMine(r.Context(), dbq.New(tx), a, nil)
+	out, err := s.listMine(r.Context(), dbq.New(tx), a, nil)
 	if err != nil {
 		return err
 	}
@@ -216,7 +221,7 @@ func (s *Service) myClass(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 	if err != nil {
 		return httpx.NotFound("not_found")
 	}
-	out, err := listMine(r.Context(), dbq.New(tx), a, &id)
+	out, err := s.listMine(r.Context(), dbq.New(tx), a, &id)
 	if err != nil {
 		return err
 	}
@@ -251,10 +256,26 @@ func (s *Service) mySyllabus(w http.ResponseWriter, r *http.Request, a auth.Acto
 	return httpx.JSON(w, http.StatusOK, map[string]Syllabus{"syllabus": {row.CourseTitle, row.SyllabusMd, row.UpdatedAt}})
 }
 
-func listMine(ctx context.Context, q *dbq.Queries, a auth.Actor, classID *uuid.UUID) ([]MyClass, error) {
+func (s *Service) listMine(ctx context.Context, q *dbq.Queries, a auth.Actor, classID *uuid.UUID) ([]MyClass, error) {
 	rows, err := q.MyClasses(ctx, dbq.MyClassesParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, ClassID: classID, Now: time.Now()})
 	if err != nil {
 		return nil, err
+	}
+	// The courses' media (MD-T01s): one definer call for the whole list,
+	// only when a class lacks a slot of its own and storage is on.
+	courses := map[uuid.UUID]dbq.MemberClassMediaRow{}
+	need := false
+	for _, x := range rows {
+		need = need || x.ClassLogoFileID == nil || x.ClassBannerFileID == nil
+	}
+	if need && s.files.MediaEnabled() {
+		media, err := q.MemberClassMedia(ctx, dbq.MemberClassMediaParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID})
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range media {
+			courses[m.ClassID] = m
+		}
 	}
 	out := make([]MyClass, 0, len(rows))
 	for _, x := range rows {
@@ -270,9 +291,13 @@ func listMine(ctx context.Context, q *dbq.Queries, a auth.Actor, classID *uuid.U
 		if err := json.Unmarshal(x.OpenLabs, &labs); err != nil {
 			return nil, err
 		}
+		cm := courses[x.ClassID]
+		media := s.files.ClassMedia(a.ActiveOrgID, x.ClassLogoFileID, x.ClassBannerFileID,
+			cm.CourseOwnerID, files.MediaID(cm.CourseLogoFileID), files.MediaID(cm.CourseBannerFileID))
 		out = append(out, MyClass{MemberID: x.MemberID, ClassID: x.ClassID, Title: x.Title, ProfessorName: x.ProfessorName,
 			Status: x.Status, JoinedAt: x.JoinedAt, Groups: groups, OpenQuizzes: open, OpenLabs: labs, Timezone: x.OrgTimezone,
-			ReadOnly: ReadOnly(dbq.Class{ArchivedAt: x.ClassArchivedAt}, dbq.Org{ArchivedAt: x.OrgArchivedAt}, x.OwnerStatus)})
+			ReadOnly: ReadOnly(dbq.Class{ArchivedAt: x.ClassArchivedAt}, dbq.Org{ArchivedAt: x.OrgArchivedAt}, x.OwnerStatus),
+			Media:    &media})
 	}
 	return out, nil
 }

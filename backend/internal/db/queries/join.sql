@@ -37,6 +37,7 @@ SELECT m.id AS member_id, m.status, m.joined_at, c.id AS class_id, c.title, a.di
                  FROM member_groups mg JOIN class_groups g ON g.id = mg.group_id AND g.org_id = mg.org_id
                  WHERE mg.member_id = m.id AND mg.org_id = m.org_id), '[]')::jsonb AS groups,
        c.archived_at AS class_archived_at, o.archived_at AS org_archived_at, o.timezone AS org_timezone,
+       c.logo_file_id AS class_logo_file_id, c.banner_file_id AS class_banner_file_id,
        (CASE WHEN a.status <> 'active' THEN a.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
        -- The quizzes open now for this student (M3-T10), each with its close plus the student's extension.
        coalesce((SELECT jsonb_agg(jsonb_build_object('id', q.id, 'closes_at', q.closes_at + make_interval(secs => coalesce(e.extension_s, 0))) ORDER BY q.closes_at)
@@ -95,3 +96,12 @@ FROM done JOIN accounts a ON a.id = done.account_id AND a.org_id IS NOT NULL; --
 -- name: ClassSyllabus :one
 SELECT d.course_title::text AS course_title, d.syllabus_md::text AS syllabus_md, d.updated_at::timestamptz AS updated_at
 FROM app_class_syllabus(@class_id::uuid, @org_id::uuid, @account_id::uuid) AS d (course_title, syllabus_md, updated_at);
+
+-- The course media of the student's pending and active classes in the org
+-- (MD-T01s; SECURITY DEFINER, migration 00153: courses are owner-RLS). Ids
+-- as text, empty for none.
+-- name: MemberClassMedia :many
+SELECT d.class_id::uuid AS class_id, d.course_owner_id::uuid AS course_owner_id,
+       coalesce(d.course_logo_file_id::text, '')::text AS course_logo_file_id,
+       coalesce(d.course_banner_file_id::text, '')::text AS course_banner_file_id
+FROM app_member_class_media(@org_id::uuid, @account_id::uuid) AS d (class_id, course_owner_id, course_logo_file_id, course_banner_file_id);

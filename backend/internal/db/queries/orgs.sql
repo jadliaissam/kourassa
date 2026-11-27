@@ -38,3 +38,8 @@ RETURNING *;
 -- name: SetOrgLogo :one
 UPDATE orgs SET logo_file_id = sqlc.narg(logo_file_id) WHERE id = @id
 RETURNING *;
+
+-- The org's banner (MD-T01s), set and removed like the logo.
+-- name: SetOrgBanner :one
+UPDATE orgs SET banner_file_id = sqlc.narg(banner_file_id) WHERE id = @id
+RETURNING *;
