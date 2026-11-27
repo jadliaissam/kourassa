@@ -11,7 +11,7 @@ test.beforeAll(requireAdminEnv)
 //    bank with tag IA, the rest discarded; in the speed grader "Suggérer"
 //    gives one level per criterion and a comment, "Appliquer" fills the
 //    form and only the professor's save publishes the grade; the class's
-//    students see the AI notice until it is turned off; the usage card
+//    students see no AI notice (AI-T01s); the usage card
 //    counts the month; a key pointing to a private address is refused.
 // 2. The admin sets an org key and its budget and turns it on for one class;
 //    a professor without a key of their own can use AI in that class only,
@@ -157,15 +157,12 @@ test('a professor with the three keys generates questions, gets a grading sugges
   await expect(prof.getByTestId('grader-status')).toHaveText('Enregistré')
   await expect.poll(async () => (await grading()).value).toBe(16)
 
-  // 4. The class's student sees the AI notice; turned off, it is gone.
-  await student.goto(`/home/classes/${cls.id}`)
-  await expect(student.getByTestId('student-class-ai-notice')).toBeVisible()
+  // 4. The class's comment language; the students see no AI notice (AI-T01s).
   await prof.goto(`/workspace/${w.orgId}/classes/${cls.id}?tab=settings`)
   await prof.getByTestId('class-ai-language').selectOption('ar')
   await expect.poll(async () => ((await (await prof.request.get(`/app/classes/${cls.id}`)).json()) as { class: { ai_language: string } }).class.ai_language).toBe('ar')
-  await prof.getByTestId('class-ai-notice').click()
-  await expect.poll(async () => ((await (await prof.request.get(`/app/classes/${cls.id}`)).json()) as { class: { ai_notice_enabled: boolean } }).class.ai_notice_enabled).toBe(false)
-  await student.reload()
+  await expect(prof.getByTestId('class-ai-notice')).toHaveCount(0)
+  await student.goto(`/home/classes/${cls.id}`)
   await expect(student.getByTestId('student-class-header-title')).toHaveText('L3 M9')
   await expect(student.getByTestId('student-class-ai-notice')).toHaveCount(0)
 

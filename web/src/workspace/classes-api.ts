@@ -46,8 +46,6 @@ export interface SchoolClass extends ClassSettings {
   absence_limit: number | null
   /** The AI's grading comments' language (M9-T07). Set by PUT …/ai-settings only. */
   ai_language?: ClassAiLanguage
-  /** The students see the AI notice (on by default; shown only where AI is set up). Set by PUT …/ai-settings only. */
-  ai_notice_enabled?: boolean
   /** The sweeper opens the class's planned sessions at their start (UX5-T01s, off by default). Set by PUT …/attendance-settings only. */
   attendance_auto_open?: boolean
   /** Releasing a section or chapter tells the students (UX6-T01s); on by default. */
@@ -152,10 +150,10 @@ export const setClassEmail = async (id: string, change: Partial<ClassEmail>) =>
   (await api.put<{ class: SchoolClass }>(`/app/classes/${encodeURIComponent(id)}/email-settings`, change)).class
 
 /**
- * Sets the class's AI comment language and/or the students' AI notice
- * (M9-T07); the answer is the class. The caller applies it (only the latest change's answer).
+ * Sets the class's AI comment language (M9-T07); the answer is the class.
+ * The caller applies it (only the latest change's answer).
  */
-export const setClassAi = async (id: string, change: { ai_language?: ClassAiLanguage; ai_notice_enabled?: boolean }) =>
+export const setClassAi = async (id: string, change: { ai_language: ClassAiLanguage }) =>
   (await api.put<{ class: SchoolClass }>(`/app/classes/${encodeURIComponent(id)}/ai-settings`, change)).class
 
 /**

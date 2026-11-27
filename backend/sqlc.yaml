@@ -3,7 +3,11 @@
 version: "2"
 sql:
   - engine: postgresql
-    schema: internal/db/migrations
+    # schema/retired.sql: the columns still in the database that the code no
+    # longer names, read after the migrations (never run).
+    schema:
+      - internal/db/migrations
+      - internal/db/schema/retired.sql
     queries: internal/db/queries
     gen:
       go:

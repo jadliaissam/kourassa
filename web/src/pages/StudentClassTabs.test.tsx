@@ -23,7 +23,6 @@ const CLASS = {
   joined_at: '',
   groups: [],
   read_only: false,
-  ai_notice: true,
   timezone: 'Africa/Casablanca',
 }
 const QUIZ = {
@@ -104,7 +103,7 @@ describe('desktop', () => {
 
   const tabIds = () => screen.getAllByRole('tab').map((el) => el.getAttribute('data-testid')!.replace('student-class-tabs-tab-', ''))
 
-  test('the overview first: every tab the class has, its badges and what is open now; the AI notice stays on every tab', async () => {
+  test('the overview first: every tab the class has, its badges and what is open now; no AI notice on any tab', async () => {
     backend()
     const r = renderApp('/home/classes/k1')
     await loaded()
@@ -128,7 +127,7 @@ describe('desktop', () => {
     fireEvent.click(screen.getByTestId('student-open-quiz-z1'))
     expect(await screen.findByTestId('student-quiz-z1')).toBeInTheDocument()
     expect(r.app.router.state.location.search).toEqual({ tab: 'quizzes' })
-    expect(screen.getByTestId('student-class-ai-notice')).toBeInTheDocument()
+    expect(screen.queryByTestId('student-class-ai-notice')).toBeNull()
 
     fireEvent.click(screen.getByTestId('student-class-tabs-tab-overview'))
     await waitFor(() => expect(r.app.router.state.location.href).toBe('/home/classes/k1'))

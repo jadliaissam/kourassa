@@ -4,12 +4,12 @@ import { ensureOrg, ensureSemester, invite, joinAs, mailDir, requireAdminEnv, si
 test.beforeAll(requireAdminEnv)
 
 // A class's AI settings (M9-T07; docs/specs/ai.md "Class AI settings"): the
-// class's student sees the AI notice by default; the professor turns it off
-// on the class's Overview and it is gone; the comment language is saved.
-// Needs AI_KEYRING (the notice shows only where AI is set up) and the mail
+// comment language is saved on the class's Overview. The students' AI notice
+// and its switch are gone (AI-T01s): the class's student never sees it.
+// Needs AI_KEYRING (the card shows only where AI is set up) and the mail
 // catcher.
 
-test('the students see the AI notice until the professor turns it off', async ({ page, browser }) => {
+test('the professor sets the comment language; the students see no AI notice', async ({ page, browser }) => {
   test.skip(!mailDir, 'needs E2E_MAIL_DIR (API with MAILER=dir) to create the accounts')
   test.setTimeout(120_000)
   await signIn(page, '/admin')
@@ -33,22 +33,17 @@ test('the students see the AI notice until the professor turns it off', async ({
 
   const student = await joinAs(browser, cls.join_code, 'Salma Idrissi', `ai-class-s-${stamp}@e2e.test`)
   await student.goto(`/home/classes/${cls.id}`)
-  await expect(student.getByTestId('student-class-ai-notice-text')).toHaveText(
-    'Votre enseignant peut utiliser un assistant IA pour préparer des questions et l’aider à corriger. La note finale est toujours décidée par votre enseignant.',
-  )
-
-  // The professor: Arabic comments, then the notice off.
-  await prof.goto(`/workspace/${orgId}/classes/${cls.id}?tab=settings`)
-  await expect(prof.getByTestId('class-ai-notice')).toBeChecked()
-  await prof.getByTestId('class-ai-language').selectOption('ar')
-  await expect.poll(async () => ((await (await prof.request.get(`/app/classes/${cls.id}`)).json()) as { class: { ai_language: string } }).class.ai_language).toBe('ar')
-  await prof.getByTestId('class-ai-notice').click()
-  await expect(prof.getByTestId('class-ai-notice')).not.toBeChecked()
-  await expect.poll(async () => ((await (await prof.request.get(`/app/classes/${cls.id}`)).json()) as { class: { ai_notice_enabled: boolean } }).class.ai_notice_enabled).toBe(false)
-
-  await student.reload()
   await expect(student.getByTestId('student-class-header-title')).toHaveText('L3 IA')
   await expect(student.getByTestId('student-class-ai-notice')).toHaveCount(0)
+
+  // The professor: Arabic comments; no notice switch, no notice field.
+  await prof.goto(`/workspace/${orgId}/classes/${cls.id}?tab=settings`)
+  await expect(prof.getByTestId('class-ai-language')).toBeVisible()
+  await expect(prof.getByTestId('class-ai-notice')).toHaveCount(0)
+  await prof.getByTestId('class-ai-language').selectOption('ar')
+  await expect.poll(async () => ((await (await prof.request.get(`/app/classes/${cls.id}`)).json()) as { class: { ai_language: string } }).class.ai_language).toBe('ar')
+  expect(Object.keys(((await (await prof.request.get(`/app/classes/${cls.id}`)).json()) as { class: object }).class)).not.toContain('ai_notice_enabled')
+  expect((await prof.request.put(`/app/classes/${cls.id}/ai-settings`, { data: { ai_notice_enabled: false } })).status()).toBe(400)
 
   // In Arabic, the professor's card follows the language.
   await prof.getByTestId(/-shell-topbar-language$/).click()
