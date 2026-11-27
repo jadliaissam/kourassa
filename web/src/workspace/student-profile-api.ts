@@ -25,6 +25,8 @@ export interface ProfileCount {
 export interface StudentProfile {
   member: {
     id: string
+    /** The student's account: what a data request names (DR-T01s). */
+    account_id: string
     display_name: string
     email: string
     joined_at: string
