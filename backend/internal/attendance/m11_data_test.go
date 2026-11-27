@@ -114,10 +114,6 @@ func TestStudentExportM11(t *testing.T) {
 			t.Errorf("the export holds %q", leak)
 		}
 	}
-	var n string
-	if err := f.owner.QueryRow(ctx, `SELECT meta->>'badges' FROM audit_log WHERE action = 'student.data_exported' ORDER BY at DESC LIMIT 1`).Scan(&n); err != nil || n != "2" {
-		t.Errorf("audit's badges: %q %v", n, err)
-	}
 }
 
 // TestStudentDeletionM11 (M11-T04a): her deletion leaves the "former" member

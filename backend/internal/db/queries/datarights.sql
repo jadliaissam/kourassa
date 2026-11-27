@@ -104,18 +104,14 @@ FROM (
 ORDER BY x.published_at, x.aid, x.source
 LIMIT @lim;
 
--- Account deletion (M1-T23b).
-
--- The student asks: frozen for 7 days (no session; logging in cancels).
--- name: RequestStudentDeletion :one
-UPDATE accounts SET status = 'pending_deletion', deletion_requested_at = now()
-WHERE id = @id AND org_id = @org_id AND kind = 'student' AND status = 'active'
-RETURNING deletion_requested_at;
+-- Account deletion (M1-T23b). No route asks for one while the data
+-- requests are withdrawn (DR-T03s); one already pending keeps these rules.
 
 -- A login during the 7 days cancels; after them (the purge starts a minute
 -- later, and deletes the files first) it no longer can, and the login fails.
 -- A deletion the staff scheduled (DR-T01s, deletion_source 'staff') is
--- never cancelled here: only the admin cancels it.
+-- never cancelled here; no route schedules or cancels one any more
+-- (DR-T03s).
 -- name: CancelStudentDeletion :execrows
 UPDATE accounts SET status = 'active', deletion_requested_at = NULL
 WHERE id = @id AND org_id = @org_id AND kind = 'student' AND status = 'pending_deletion'

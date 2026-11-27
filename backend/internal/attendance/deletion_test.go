@@ -63,11 +63,11 @@ type statsBody struct {
 	Trend []attendance.TrendPoint `json:"trend"`
 }
 
-// TestStudentDeletion (M1-T23b acceptance): a student asks (re-auth and
-// their email typed), is frozen (sessions end), and logging in cancels; asked
-// again and 7 days later, the purge leaves no PII in any table (a scan of
-// every text column), the files leave the storage, and the class's stats
-// are unchanged ("Ancien étudiant #1" in place of the name).
+// TestStudentDeletion (M1-T23b acceptance): a pending deletion (frozen,
+// sessions ended) is cancelled by logging in; frozen again and 7 days
+// later, the purge leaves no PII in any table (a scan of every text
+// column), the files leave the storage, and the class's stats are
+// unchanged ("Ancien étudiant #1" in place of the name).
 func TestStudentDeletion(t *testing.T) {
 	f := newFixture(t)
 	w := f.world
@@ -469,47 +469,21 @@ func TestStudentDeletion(t *testing.T) {
 	}
 	bookBefore := book()
 
-	// Asking: the email typed, after a re-authentication on this session.
-	ask := func(c *http.Cookie, confirm string) (int, string) {
-		rec := f.do("POST", "/app/me/deletion", fmt.Sprintf(`{"confirm":%q}`, confirm), c)
-		return rec.Code, errCode(rec)
-	}
-	reauth := func() {
-		if _, err := f.owner.Exec(ctx, `UPDATE sessions SET reauthenticated_at = now() WHERE account_id = $1`, acct); err != nil {
+	// Frozen as a deletion leaves an account (no route asks for one while
+	// the data requests are withdrawn, DR-T03s): pending, every session
+	// ended.
+	freeze := func() {
+		t.Helper()
+		if _, err := f.owner.Exec(ctx, `UPDATE accounts SET status = 'pending_deletion', deletion_requested_at = now() WHERE id = $1`, acct); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.owner.Exec(ctx, `DELETE FROM sessions WHERE account_id = $1`, acct); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if code, e := ask(amina, email); code != http.StatusForbidden || e != "reauth_required" {
-		t.Errorf("without a re-authentication: %d %s", code, e)
-	}
-	reauth()
-	if code, e := ask(amina, "someone@else.test"); code != http.StatusBadRequest || e != "confirm_mismatch" {
-		t.Errorf("another email: %d %s", code, e)
-	}
-	if code, e := ask(w.ProfA, email); code != http.StatusForbidden {
-		t.Errorf("a professor: %d %s", code, e)
-	}
-	rec := f.do("POST", "/app/me/deletion", fmt.Sprintf(`{"confirm":%q}`, strings.ToUpper(" "+email+" ")), amina)
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("ask: %d %s", rec.Code, rec.Body)
-	}
-	cleared := false
-	for _, c := range rec.Result().Cookies() {
-		if c.MaxAge >= 0 {
-			t.Errorf("a cookie set, not cleared: %v", c)
-		}
-		cleared = cleared || c.Name == auth.CookieName
-	}
-	if !cleared {
-		t.Errorf("session cookie not cleared: %v", rec.Result().Cookies())
-	}
+	freeze()
 	if rec := f.do("GET", "/app/me/classes", "", amina); rec.Code != http.StatusUnauthorized {
 		t.Errorf("frozen: the session still works (%d)", rec.Code)
-	}
-	var mails int
-	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM jobs WHERE payload->>'template' = 'account_deletion_requested' AND payload->>'to' = $1`, email).Scan(&mails)
-	if mails != 1 || f.audits(t, "student.deletion_requested") != 1 {
-		t.Errorf("email %d, audit %d", mails, f.audits(t, "student.deletion_requested"))
 	}
 
 	// Logging in cancels.
@@ -522,15 +496,7 @@ func TestStudentDeletion(t *testing.T) {
 	}
 
 	// Asked again; not purged before the 7 days, purged after.
-	sess, _, err := f.authn.Login(ctx, email, "motdepasse-amina", uuid.Nil, auth.Client{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	amina = &http.Cookie{Name: auth.CookieName, Value: sess.Token}
-	reauth()
-	if code, e := ask(amina, email); code != http.StatusAccepted {
-		t.Fatalf("ask again: %d %s", code, e)
-	}
+	freeze()
 	store := &deletedStore{}
 	dr := datarights.New(f.api, datarights.Config{Store: store})
 	if err := dr.PurgeDue(ctx); err != nil {

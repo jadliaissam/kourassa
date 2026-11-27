@@ -169,10 +169,6 @@ func TestStudentExportM10(t *testing.T) {
 			t.Errorf("the export holds %q", leak)
 		}
 	}
-	var n string
-	if err := f.owner.QueryRow(ctx, `SELECT meta->>'item_progress' FROM audit_log WHERE action = 'student.data_exported' ORDER BY at DESC LIMIT 1`).Scan(&n); err != nil || n != "1" {
-		t.Errorf("audit's item_progress: %q %v", n, err)
-	}
 	// The definer answers for the transaction's own account only: in Amina's
 	// scope it gives her own row and nothing for Badr's account (who has one);
 	// without a scope it gives nothing.

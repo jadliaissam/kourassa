@@ -33,7 +33,6 @@ import { useRiskWritable } from './risk-hooks'
 import { ParticipationModal } from './ParticipationModal'
 import { JustificationsPanel } from './Justifications'
 import { MemberDeleteSection } from './MemberDeleteDialog'
-import { StudentDataRequests } from './StudentDataRequests'
 import { studentProfileQuery, type StudentProfile } from '../workspace/student-profile-api'
 import { ActivityFeed, AlertBanner, AttendanceStrip, CourseProgress, DiscussionStats, ProfileHeader, ProfileKpis, ProfileLoadError, ReminderHint, RemindButton, SectionNav, SensitiveZone, StudentNav } from './StudentProfileParts'
 import { sectionId, type ProfileSection } from './profile-sections'
@@ -48,7 +47,7 @@ import { sectionId, type ProfileSection } from './profile-sections'
 
 const SECTIONS: readonly ProfileSection[] = ['summary', 'attendance', 'grades', 'progress', 'identity', 'note']
 // Tailwind sees whole class names only: the phone order of a section in the single column.
-const PHONE_ORDER = ['', 'max-md:order-1', 'max-md:order-2', 'max-md:order-3', 'max-md:order-4', 'max-md:order-5', 'max-md:order-6', 'max-md:order-7', 'max-md:order-8', 'max-md:order-9', 'max-md:order-10', 'max-md:order-11', 'max-md:order-12', 'max-md:order-13', 'max-md:order-14', 'max-md:order-15']
+const PHONE_ORDER = ['', 'max-md:order-1', 'max-md:order-2', 'max-md:order-3', 'max-md:order-4', 'max-md:order-5', 'max-md:order-6', 'max-md:order-7', 'max-md:order-8', 'max-md:order-9', 'max-md:order-10', 'max-md:order-11', 'max-md:order-12', 'max-md:order-13', 'max-md:order-14']
 
 /** A section's place: its phone order, and the anchor the section nav scrolls to. */
 function Slot({ name, order, anchor, children }: { name: string; order: number; anchor?: ProfileSection; children: ReactNode }) {
@@ -198,7 +197,7 @@ function Details({
             <ProgressSection classId={classId} memberId={m.member_id} />
           </Slot>
           {canDelete && (
-            <Slot name="delete" order={15}>
+            <Slot name="delete" order={14}>
               <MemberDeleteSection orgId={orgId} classId={classId} memberId={m.member_id} name={m.name} />
             </Slot>
           )}
@@ -285,12 +284,6 @@ function Details({
           {profile && active && (
             <Slot name="zone" order={13}>
               <SensitiveZone orgId={orgId} classId={classId} memberId={m.member_id} name={m.name} muted={profile.member.muted} canMute={canMute} canWrite={writable} />
-            </Slot>
-          )}
-          {/* DR-T02: a request names the account, which only the profile (an active member) gives. */}
-          {profile && active && (
-            <Slot name="data" order={14}>
-              <StudentDataRequests orgId={orgId} studentId={profile.member.account_id} name={m.name} accountActive={profile.member.account_active} writable={cause === null && chat?.read_only === ''} />
             </Slot>
           )}
         </div>

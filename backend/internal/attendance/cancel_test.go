@@ -174,11 +174,8 @@ func TestCancelSession(t *testing.T) {
 		t.Errorf("student calendar: %+v %v", cal, err)
 	}
 	// The student's export: her record of it, marked, never the reason.
-	rec := f.do("GET", "/app/me/export", "", s1c)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("export: %d", rec.Code)
-	}
-	z, err := zip.NewReader(bytes.NewReader(rec.Body.Bytes()), int64(rec.Body.Len()))
+	body := exportZip(t, f, s1c)
+	z, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
 	if err != nil {
 		t.Fatal(err)
 	}

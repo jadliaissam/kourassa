@@ -24,7 +24,6 @@ type Target =
   | { to: '/workspace/$orgId/classes/$classId/students/$memberId'; params: { orgId: string; classId: string; memberId: string } }
   | { to: '/workspace/$orgId/projects/$projectId'; params: { orgId: string; projectId: string } }
   | { to: '/workspace/$orgId/phd/$phdId'; params: { orgId: string; phdId: string } }
-  | { to: '/workspace/$orgId/data-requests/$requestId'; params: { orgId: string; requestId: string } }
 
 export interface Shown {
   icon: IconName
@@ -38,15 +37,6 @@ export interface Shown {
   date?: string
   /** The class member the sentence names ({student}), looked up at display time (absence.limit_reached). */
   member?: string
-}
-
-/** data_request.decided, by the request's kind and its new state. */
-const DATA_REQUEST_KEYS: Record<string, MessageKey | undefined> = {
-  'export.approved': 'notifications.kind.dataExportApproved',
-  'export.rejected': 'notifications.kind.dataExportRejected',
-  'deletion.approved': 'notifications.kind.dataDeletionApproved',
-  'deletion.rejected': 'notifications.kind.dataDeletionRejected',
-  'deletion.cancelled': 'notifications.kind.dataDeletionCancelled',
 }
 
 const BADGE_KEYS: Record<string, MessageKey | undefined> = {
@@ -260,19 +250,6 @@ export function describe(n: Notification, account: Account): Shown {
           ? { to: '/home/phd/$phdId', params: { phdId } }
           : account.kind === 'professor' && phdId && account.active_org_id
             ? { to: '/workspace/$orgId/phd/$phdId', params: { orgId: account.active_org_id, phdId } }
-            : null,
-      }
-    }
-    case 'data_request.decided': {
-      // The professor's request about a student's data (DR-T02): ids and codes only, no name. The page finds the student.
-      const requestId = str(p.request)
-      return {
-        icon: 'fileText',
-        key: DATA_REQUEST_KEYS[`${str(p.kind)}.${str(p.state)}`] ?? 'notifications.kind.dataRequestDecided',
-        item: '',
-        target:
-          account.kind === 'professor' && requestId && account.active_org_id
-            ? { to: '/workspace/$orgId/data-requests/$requestId', params: { orgId: account.active_org_id, requestId } }
             : null,
       }
     }

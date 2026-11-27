@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { ensureOrg, ensureSemester, invite, joinAs, mailDir, requireAdminEnv, signIn, unzip } from './helpers'
+import { ensureOrg, ensureSemester, invite, joinAs, mailDir, requireAdminEnv, signIn } from './helpers'
 
 test.beforeAll(requireAdminEnv)
 
@@ -22,10 +22,10 @@ test.beforeAll(requireAdminEnv)
 //    badges.spec) awards Amina's first_checkin: live on her shelf. This step
 //    comes after the others and waits for the sweep (up to 6 minutes, so the
 //    journey takes about 1 to 6 minutes).
-// 7. Data rights, through the API where the screen is not the point: Amina's
-//    export holds badges.csv and her opt-in; the professor removes the badge
-//    (live on her shelf), then deletes her from the class (name and password
-//    re-authentication): she leaves the class and the leaderboard.
+// 7. Through the API where the screen is not the point: the professor
+//    removes the badge (live on her shelf), then deletes her from the class
+//    (name and password re-authentication): she leaves the class and the
+//    leaderboard. (The student's data export is withdrawn, DR-T03s.)
 // A rule saved at 0, the badge in the bell, the removal dialog and the
 // individual edges are in engagement.spec, badges.spec and risk.spec; the
 // 14-day return of a snooze is covered by the backend (no clock here).
@@ -35,7 +35,7 @@ const stamp = () => Date.now()
 const fr = (iso: string) => new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Africa/Casablanca' }).format(new Date(iso)).replace(/\.$/, '')
 const noOverflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)
 
-test('M11 journey: points, leaderboard, flags, badge, data rights', async ({ page, browser }) => {
+test('M11 journey: points, leaderboard, flags, badge, member removal', async ({ page, browser }) => {
   test.skip(!mailDir, 'needs E2E_MAIL_DIR (API with MAILER=dir) to create the accounts')
   test.setTimeout(720_000)
 
@@ -198,27 +198,6 @@ test('M11 journey: points, leaderboard, flags, badge, data rights', async ({ pag
   await amina.goto(`/home/classes/${cls.id}`)
   await expect(amina.getByTestId('student-badge-first_checkin')).toHaveAttribute('data-earned', 'true', { timeout: 380_000 })
   await expect(amina.getByTestId('student-badges-count')).toContainText('1 / 6')
-
-  // 7. Data rights. Her export holds the badge and the opt-in.
-  const res = await amina.request.get('/app/me/export')
-  expect(res.status()).toBe(200)
-  const zip = unzip(await res.body())
-  expect([...zip.keys()]).toEqual(expect.arrayContaining(['data.json', 'badges.csv', 'classes.csv']))
-  const csv = (name: string) => zip.get(name)!.replace(/^﻿/, '').trim().split(/\r?\n/)
-  const badges = csv('badges.csv')
-  expect(badges[0]).toBe('class,badge,earned_at')
-  expect(badges.slice(1).map((l) => l.split(',').slice(0, 2).join(','))).toEqual(['L3 Réseaux M11,first_checkin'])
-  const classes = csv('classes.csv')
-  const optin = classes[0]!.split(',').indexOf('leaderboard_optin')
-  expect(optin).toBeGreaterThanOrEqual(0)
-  expect(classes.slice(1).some((l) => l.includes('L3 Réseaux M11,') && l.split(',')[optin] === 'true')).toBe(true)
-  // The professor's flags and snooze note are not in a student's export: Sara's (flagged, snoozed with a note) holds none.
-  const saraZip = unzip(await (await sara.request.get('/app/me/export')).body())
-  for (const [name, text] of saraZip) {
-    expect(text, name).not.toContain('Justificatif attendu')
-    expect(text, name).not.toMatch(/snooze/i)
-    expect(text, name).not.toMatch(/risk|flag/i)
-  }
 
   // The professor removes the badge (live on her shelf), then deletes her from the class.
   expect((await prof.request.delete(`${base}/members/${aminaId}/badges/first_checkin`)).status()).toBeLessThan(300)

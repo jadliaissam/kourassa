@@ -138,12 +138,6 @@ func TestStudentExportM13(t *testing.T) {
 			t.Errorf("the export holds %q", leak)
 		}
 	}
-	var meta string
-	if err := f.owner.QueryRow(ctx, `SELECT meta::text FROM audit_log WHERE action = 'student.data_exported' ORDER BY at DESC, id DESC LIMIT 1`).Scan(&meta); err != nil ||
-		!strings.Contains(meta, `"phd_records": 1`) || !strings.Contains(meta, `"phd_stages": 2`) || !strings.Contains(meta, `"phd_yearly_reports": 1`) ||
-		!strings.Contains(meta, `"phd_deliverables": 2`) || !strings.Contains(meta, `"phd_comments": 1`) {
-		t.Errorf("audit meta: %s %v", meta, err)
-	}
 
 	// Merge: Amina's duplicate account (in another class) with its own PhD
 	// record; the kept account's export then holds both records and both

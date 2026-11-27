@@ -8,7 +8,7 @@ Code: web `web/src/pages/LandingPage.tsx` (route `/`, `router.tsx`); backend `ba
 - Sections:
   - **Hero:** the wordmark (Kourassa · كراسة), one `h1`, and two calls to action ("Je suis professeur" / "Je suis étudiant") that scroll to their sections.
   - **Professors:** classes and groups, QR attendance, attendance follow-up, and what comes next (materials, quizzes, the gradebook). Calls to action: "Demander un accès" opens the contact form with "Professeur" chosen (professors are invited by the admin, so there is no sign-up), and "Se connecter".
-  - **Students:** join with the professor's link, code or QR; check in from the phone; their attendance and justifications. Their data (export, deletion) has a tile only while `STUDENT_DATA_ACTIONS` is on (off since 2026-11-26, see `data-rights.md`). Calls to action: "Rejoindre une classe" (`/join`) and "Se connecter".
+  - **Students:** join with the professor's link, code or QR; check in from the phone; their attendance and justifications. No data (export, deletion) tile: withdrawn from the product (DR-T03s, `data-rights.md`). Calls to action: "Rejoindre une classe" (`/join`) and "Se connecter".
   - **Contact:** name, email, "Vous êtes" (professeur, étudiant, autre), message; then a thank-you note in place of the form.
 - The page is static: no request but the contact form's, so the first paint does not wait for the API beyond `/app/me`.
 - It ships in the main bundle (no lazy chunk); the app shell stays within the bundle budget.

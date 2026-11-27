@@ -54,6 +54,9 @@ type CrossTenantCase struct {
 	// Seed creates one row belonging to tn as the owner (RLS bypassed) and
 	// returns a handle the other funcs receive.
 	Seed func(ctx context.Context, q *dbq.Queries, tn Tenant) (any, error)
+	// SeedRaw replaces Seed for a table with no query left to write it
+	// (raw SQL as the owner).
+	SeedRaw func(ctx context.Context, owner dbq.DBTX, tn Tenant) (any, error)
 	// Read reports whether the seeded row is visible in tx.
 	Read func(ctx context.Context, tx pgx.Tx, h any) (bool, error)
 	// Insert tries to create a new row belonging to victim; it must fail.
@@ -76,7 +79,13 @@ func RunCrossTenant(t *testing.T, cases []CrossTenantCase) {
 			ctx := context.Background()
 			pool := New(t)
 			a, b := NewTenant(t, pool, "tenant-a"), NewTenant(t, pool, "tenant-b")
-			h, err := c.Seed(ctx, dbq.New(pool), b)
+			var h any
+			var err error
+			if c.SeedRaw != nil {
+				h, err = c.SeedRaw(ctx, pool, b)
+			} else {
+				h, err = c.Seed(ctx, dbq.New(pool), b)
+			}
 			if err != nil {
 				t.Fatalf("seed: %v", err)
 			}

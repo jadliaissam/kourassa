@@ -65,13 +65,3 @@ export const removeInstitutionalEmail = (qc: QueryClient) => save(qc, api.delete
 
 /** Stops the pending code; a verified address stays. */
 export const cancelInstitutionalCode = (qc: QueryClient) => save(qc, api.delete('/app/me/institutional-email/pending'))
-
-/**
- * Asks for the account's deletion (M1-T23b): a re-authentication with the
- * password, then the request with the email typed. The server ends every
- * session; the caller forgets this one.
- */
-export async function requestDeletion(password: string, confirm: string): Promise<{ deletion_at: string }> {
-  await api.post<undefined>('/app/auth/reauth', { password })
-  return api.post<{ deletion_at: string }>('/app/me/deletion', { confirm: confirm.trim() })
-}

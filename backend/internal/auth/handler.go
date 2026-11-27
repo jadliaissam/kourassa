@@ -234,10 +234,6 @@ func (s *Service) setCookie(w http.ResponseWriter, token string, expires time.Ti
 	})
 }
 
-// ClearCookie removes the session cookie (a route that ended the session
-// itself, such as a deletion request).
-func (s *Service) ClearCookie(w http.ResponseWriter) { s.clearCookie(w) }
-
 func (s *Service) clearCookie(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{
 		Name: s.cookieName(), Value: "", Path: "/", MaxAge: -1,

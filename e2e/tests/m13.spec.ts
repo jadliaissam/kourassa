@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from '@playwright/test'
-import { ensureOrg, ensureSemester, invite, joinAs, mailDir, requireAdminEnv, signIn, unzip } from './helpers'
+import { ensureOrg, ensureSemester, invite, joinAs, mailDir, requireAdminEnv, signIn } from './helpers'
 
 test.beforeAll(requireAdminEnv)
 
@@ -15,8 +15,7 @@ test.beforeAll(requireAdminEnv)
 // 4. The student adds a conference paper; the supervisor marks it accepted,
 //    then the student marks it published.
 // 5. The timeline holds all of it, newest first, on both sides.
-// 6. The student's data export holds the record, stages, report, publication
-//    and her own comment only. Purge and merge are covered by the backend tests.
+// Purge and merge are covered by the backend tests.
 // Needs the mail catcher: skipped before any sign-in against production.
 
 async function newProfessor(admin: Page, browser: Browser, orgId: string, email: string, name: string): Promise<Page> {
@@ -39,7 +38,7 @@ const getJson = async <T>(page: Page, url: string): Promise<T> => {
 const eventIds = (page: Page, prefix: string) =>
   page.getByTestId(new RegExp(`^${prefix}-event-`)).evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')))
 
-test('M13 journey: PhD record, comments, stages, yearly report, publication, timeline, data rights', async ({ page, browser }) => {
+test('M13 journey: PhD record, comments, stages, yearly report, publication, timeline', async ({ page, browser }) => {
   test.skip(!mailDir, 'needs E2E_MAIL_DIR (API with MAILER=dir) to create the accounts')
   test.setTimeout(240_000)
 
@@ -244,19 +243,4 @@ test('M13 journey: PhD record, comments, stages, yearly report, publication, tim
       .toEqual(events.map((e) => `${prefix}-event-${e.type}-${e.source_id}`))
   }
 
-  // 6. Data rights: the student's export.
-  const exp = await student.request.get('/app/me/export')
-  expect(exp.status()).toBe(200)
-  const files = unzip(await exp.body())
-  expect(files.get('phd_records.csv')).toContain(thesis)
-  expect(files.get('phd_records.csv')).toContain(supName)
-  expect(files.get('phd_records.csv')).toContain(coName)
-  expect(files.get('phd_stages.csv')).toContain(stage1)
-  expect(files.get('phd_yearly_reports.csv')).toContain('2025-2026')
-  expect(files.get('phd_yearly_reports.csv')).toContain('rapport-annuel.pdf')
-  expect(files.get('phd_deliverables.csv')).toContain(paper)
-  expect(files.get('phd_deliverables.csv')).toContain('published')
-  expect(files.get('phd_comments.csv')).toContain(fromStudent)
-  expect(files.get('phd_comments.csv')).not.toContain(fromSupervisor)
-  expect(files.get('phd_comments.csv')).not.toContain(fromCo)
 })

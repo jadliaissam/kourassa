@@ -13,6 +13,7 @@ import (
 )
 
 const cancelStudentDeletion = `-- name: CancelStudentDeletion :execrows
+
 UPDATE accounts SET status = 'active', deletion_requested_at = NULL
 WHERE id = $1 AND org_id = $2 AND kind = 'student' AND status = 'pending_deletion'
   AND deletion_source IS NULL AND deletion_requested_at > now() - interval '7 days'
@@ -23,10 +24,13 @@ type CancelStudentDeletionParams struct {
 	OrgID *uuid.UUID
 }
 
+// Account deletion (M1-T23b). No route asks for one while the data
+// requests are withdrawn (DR-T03s); one already pending keeps these rules.
 // A login during the 7 days cancels; after them (the purge starts a minute
 // later, and deletes the files first) it no longer can, and the login fails.
 // A deletion the staff scheduled (DR-T01s, deletion_source 'staff') is
-// never cancelled here: only the admin cancels it.
+// never cancelled here; no route schedules or cancels one any more
+// (DR-T03s).
 func (q *Queries) CancelStudentDeletion(ctx context.Context, arg CancelStudentDeletionParams) (int64, error) {
 	result, err := q.db.Exec(ctx, cancelStudentDeletion, arg.ID, arg.OrgID)
 	if err != nil {
@@ -2022,27 +2026,6 @@ func (q *Queries) PurgeStudent(ctx context.Context, accountID uuid.UUID) (uuid.U
 	var former uuid.UUID
 	err := row.Scan(&former)
 	return former, err
-}
-
-const requestStudentDeletion = `-- name: RequestStudentDeletion :one
-
-UPDATE accounts SET status = 'pending_deletion', deletion_requested_at = now()
-WHERE id = $1 AND org_id = $2 AND kind = 'student' AND status = 'active'
-RETURNING deletion_requested_at
-`
-
-type RequestStudentDeletionParams struct {
-	ID    uuid.UUID
-	OrgID *uuid.UUID
-}
-
-// Account deletion (M1-T23b).
-// The student asks: frozen for 7 days (no session; logging in cancels).
-func (q *Queries) RequestStudentDeletion(ctx context.Context, arg RequestStudentDeletionParams) (*time.Time, error) {
-	row := q.db.QueryRow(ctx, requestStudentDeletion, arg.ID, arg.OrgID)
-	var deletion_requested_at *time.Time
-	err := row.Scan(&deletion_requested_at)
-	return deletion_requested_at, err
 }
 
 const studentFileKeys = `-- name: StudentFileKeys :many

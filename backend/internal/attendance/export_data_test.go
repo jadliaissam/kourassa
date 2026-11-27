@@ -15,16 +15,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jadliaissam/kourassa/backend/internal/auth"
-	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/datarights"
 )
 
 // TestStudentExport (M1-T23a acceptance; here for the attendance fixture):
 // the export holds the student's own data in their org, never another
 // student's, nor the professor's private note or participation marks
-// (Round 102); CSV text never
-// starts a formula; audited; a student route only.
+// (Round 102); CSV text never starts a formula. No route serves it while
+// the data requests are withdrawn (DR-T03s): datarights.Archive is read.
 func TestStudentExport(t *testing.T) {
 	f := newFixture(t)
 	w := f.world
@@ -146,11 +144,8 @@ func TestStudentExport(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rec := f.do("GET", "/app/me/export", "", amina)
-	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/zip" || !strings.Contains(rec.Header().Get("Content-Disposition"), "attachment") {
-		t.Fatalf("export: %d %v", rec.Code, rec.Header())
-	}
-	z, err := zip.NewReader(bytes.NewReader(rec.Body.Bytes()), int64(rec.Body.Len()))
+	body := exportZip(t, f, amina)
+	z, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +251,7 @@ func TestStudentExport(t *testing.T) {
 	if _, err := f.owner.Exec(ctx, `UPDATE assessments SET grades_published_at = NULL WHERE id = $1`, qd.quiz); err != nil {
 		t.Fatal(err)
 	}
-	again := f.do("GET", "/app/me/export", "", amina).Body.Bytes()
+	again := exportZip(t, f, amina)
 	z2, err := zip.NewReader(bytes.NewReader(again), int64(len(again)))
 	if err != nil {
 		t.Fatal(err)
@@ -292,27 +287,5 @@ func TestStudentExport(t *testing.T) {
 	}
 	if !strings.Contains(files["account.csv"], "display_name,'=Amina") {
 		t.Errorf("formula not neutralized: %q", files["account.csv"])
-	}
-	if n := f.audits(t, "student.data_exported"); n != 2 {
-		t.Errorf("audit: %d", n)
-	}
-	// Refused: a professor, the admin, and an admin impersonating Amina
-	// (nothing audited).
-	for name, c := range map[string]*http.Cookie{"professor": w.ProfA, "admin": w.AdminC} {
-		if rec := f.do("GET", "/app/me/export", "", c); rec.Code != http.StatusForbidden {
-			t.Errorf("%s: %d", name, rec.Code)
-		}
-	}
-	const token = "export-impersonation-token"
-	if _, err := f.owner.Exec(ctx, `INSERT INTO sessions (id, account_id, token_hash, expires_at, active_org_id, impersonator_id, impersonation_reason)
-		SELECT gen_random_uuid(), m.account_id, sha256($1::bytea), now() + interval '1 hour', $2, $3, 'test' FROM class_members m WHERE m.id = $4`,
-		token, w.A.Org.ID, w.Admin.ID, aminaID); err != nil {
-		t.Fatal(err)
-	}
-	if rec := f.do("GET", "/app/me/export", "", &http.Cookie{Name: auth.CookieName, Value: token}); rec.Code != http.StatusForbidden || errCode(rec) != authz.CodeReadOnlyImpersonation {
-		t.Errorf("impersonation: %d %s", rec.Code, rec.Body)
-	}
-	if n := f.audits(t, "student.data_exported"); n != 2 {
-		t.Errorf("audit after the refusals: %d", n)
 	}
 }

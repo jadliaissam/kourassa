@@ -11,17 +11,6 @@ vi.mock('../api/resize-image', () => ({
   resizeImage: vi.fn(async () => new File(['small'], 'photo.webp', { type: 'image/webp' })),
 }))
 
-// The data cards are hidden from students; their code is still tested with the switch on.
-const dataActions = vi.hoisted(() => ({ shown: false }))
-vi.mock('../app/student-data-actions', () => ({
-  get STUDENT_DATA_ACTIONS() {
-    return dataActions.shown
-  },
-}))
-afterEach(() => {
-  dataActions.shown = false
-})
-
 // The Me tab's profile (M1-T07a).
 
 const STUDENT: Account = { ...PROFESSOR, id: 's1', kind: 'student', email: 'amina@gmail.test', display_name: 'Amina Benali', active_org_id: 'org-a', email_verified: true }
@@ -79,8 +68,6 @@ function backend(start: Partial<Profile> = {}) {
         body(init).code === '123456' ? set({ institutional_email: p.pending_email, pending_email: null }) : apiError(400, 'wrong_code'),
       'DELETE /app/me/institutional-email/pending': () => set({ pending_email: null }),
       'DELETE /app/me/institutional-email': () => set({ institutional_email: null, pending_email: null }),
-      'POST /app/auth/reauth': (init) => (body(init).password === 'bon-mot' ? new Response(null, { status: 204 }) : apiError(403, 'wrong_password')),
-      'POST /app/me/deletion': () => json(202, { deletion_at: '2026-11-12T10:00:00Z' }),
     },
   })
   return { ...api, profile: () => p }
@@ -94,7 +81,7 @@ test('name, phone and photo', async () => {
   // The profile sits above the devices, in the student shell.
   expect(screen.getByTestId('account-devices')).toBeInTheDocument()
   expect(screen.getByTestId('account-shell-tabbar-item-me')).toHaveAttribute('aria-current', 'page')
-  // Students are not offered the data export nor the deletion.
+  // Students are not offered the data export nor the deletion (withdrawn, DR-T03s).
   expect(screen.queryByTestId('profile-data')).not.toBeInTheDocument()
   expect(screen.queryByTestId('profile-delete')).not.toBeInTheDocument()
   expectEveryElementHasTestId(container)
@@ -163,38 +150,4 @@ test('the institutional email: a code, a wrong one, then verified; cancelling a 
   expect(calls('DELETE /app/me/institutional-email')).toHaveLength(0)
   fireEvent.click(screen.getByTestId('profile-email-remove'))
   expect(await screen.findByTestId('profile-email-input')).toBeInTheDocument()
-})
-
-test('with the data actions on: the export is a plain download of the zip', async () => {
-  dataActions.shown = true
-  backend()
-  const { container } = renderApp('/account')
-  expect(await screen.findByTestId('profile-data-export')).toHaveAttribute('href', '/app/me/export')
-  expect(screen.getByTestId('profile-data-export')).toHaveAttribute('download')
-  expectEveryElementHasTestId(container)
-  expectNoDuplicateTestIds(container)
-})
-
-test('deleting the account: the password, the email typed, then the login page says how to cancel', async () => {
-  dataActions.shown = true
-  const { calls } = backend()
-  const { app, container } = renderApp('/account')
-  fireEvent.click(await screen.findByTestId('profile-delete-open'))
-  const dialog = await screen.findByTestId('profile-delete-dialog')
-  expect(within(dialog).getByTestId('profile-delete-warning')).toHaveTextContent('forme anonyme')
-  expectEveryElementHasTestId(container)
-  expect(screen.getByTestId('profile-delete-submit')).toBeDisabled()
-  fireEvent.change(screen.getByTestId('profile-delete-password'), { target: { value: 'mauvais' } })
-  fireEvent.change(screen.getByTestId('profile-delete-email'), { target: { value: 'autre@gmail.test' } })
-  expect(screen.getByTestId('profile-delete-submit')).toBeDisabled()
-  fireEvent.change(screen.getByTestId('profile-delete-email'), { target: { value: ' AMINA@gmail.test ' } })
-  fireEvent.click(screen.getByTestId('profile-delete-submit'))
-  expect(await screen.findByTestId('profile-delete-error')).toHaveTextContent('Mot de passe incorrect')
-  expect(calls('POST /app/me/deletion')).toHaveLength(0)
-
-  fireEvent.change(screen.getByTestId('profile-delete-password'), { target: { value: 'bon-mot' } })
-  fireEvent.click(screen.getByTestId('profile-delete-submit'))
-  expect(await screen.findByTestId('login-deleted')).toHaveTextContent('réinitialisez votre mot de passe')
-  expect(body(calls('POST /app/me/deletion')[0]![1])).toEqual({ confirm: 'AMINA@gmail.test' })
-  await waitFor(() => expect(app.router.state.location.pathname).toBe('/login'))
 })

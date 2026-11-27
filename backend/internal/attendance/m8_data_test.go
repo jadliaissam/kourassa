@@ -156,9 +156,4 @@ func TestStudentExportM8(t *testing.T) {
 			t.Errorf("the chat messages hold the name %q", leak)
 		}
 	}
-	var meta string
-	if err := f.owner.QueryRow(ctx, `SELECT meta::text FROM audit_log WHERE action = 'student.data_exported' ORDER BY at DESC, id DESC LIMIT 1`).Scan(&meta); err != nil ||
-		!strings.Contains(meta, `"chat_messages": 7`) {
-		t.Errorf("audit meta: %s %v", meta, err)
-	}
 }

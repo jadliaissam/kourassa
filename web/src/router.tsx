@@ -64,8 +64,6 @@ export interface LoginSearch {
   expired?: true
   /** Set after a password reset: the page says the new password works. */
   reset?: true
-  /** Set after a deletion request (M1-T23b): signing in cancels it. */
-  deleted?: true
 }
 
 export const loginRoute = createRoute({
@@ -78,7 +76,6 @@ export const loginRoute = createRoute({
       returnTo: safeReturnTo(search.returnTo),
       expired: search.expired === true ? true : undefined,
       reset: search.reset === true ? true : undefined,
-      deleted: search.deleted === true ? true : undefined,
     }
   },
   beforeLoad: async ({ context, search }) => {
@@ -104,10 +101,6 @@ const adminHomeRoute = createRoute({
 })
 
 const ORG_STATUSES: OrgStatus[] = ['active', 'archived', 'all']
-
-// The data requests' filter; `open` is the default and stays out of the address.
-const ADMIN_REQUEST_STATES = ['approved', 'rejected', 'withdrawn', 'cancelled', 'all'] as const
-type AdminRequestState = (typeof ADMIN_REQUEST_STATES)[number]
 
 const adminOrgsRoute = createRoute({
   getParentRoute: () => adminRoute,
@@ -135,23 +128,6 @@ const adminStudentMergeRoute = createRoute({
   getParentRoute: () => adminOrgsRoute,
   path: '$orgId/student-merge',
   component: lazyRouteComponent(() => import('./pages/StudentMergePage'), 'StudentMergePage'),
-})
-
-// A student's data rights (DR-T02): the professors' requests, and one student's export and deletion.
-const adminDataRequestsRoute = createRoute({
-  getParentRoute: () => adminOrgsRoute,
-  path: '$orgId/data-requests',
-  // Every key is returned (see the login route): the router merges this over the raw query.
-  validateSearch: (search: Record<string, unknown>): { state?: AdminRequestState } => ({
-    state: ADMIN_REQUEST_STATES.includes(search.state as AdminRequestState) ? (search.state as AdminRequestState) : undefined,
-  }),
-  component: lazyRouteComponent(() => import('./pages/AdminDataRequestsPage'), 'AdminDataRequestsPage'),
-})
-
-const adminStudentDataRoute = createRoute({
-  getParentRoute: () => adminOrgsRoute,
-  path: '$orgId/students/$studentId/data-rights',
-  component: lazyRouteComponent(() => import('./pages/AdminStudentDataPage'), 'AdminStudentDataPage'),
 })
 
 const adminInvitesRoute = createRoute({
@@ -725,13 +701,6 @@ const workspacePhdDetailRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/PhdPages'), 'PhdDetailPage'),
 })
 
-// A professor's data request (DR-T02): where the bell's decision leads.
-const workspaceDataRequestRoute = createRoute({
-  getParentRoute: () => workspaceOrgRoute,
-  path: 'data-requests/$requestId',
-  component: lazyRouteComponent(() => import('./pages/DataRequestPage'), 'DataRequestPage'),
-})
-
 // Kit gallery and layout demos: dev server only. The condition is a build-time
 // constant, so production bundles contain neither the routes nor the pages.
 const devRoutes = import.meta.env.DEV
@@ -774,8 +743,6 @@ const routeTree = rootRoute.addChildren([
       adminOrgRoute,
       adminInvitesRoute,
       adminStudentMergeRoute,
-      adminDataRequestsRoute,
-      adminStudentDataRoute,
       adminYearsRoute.addChildren([adminYearsListRoute, adminYearRoute, adminSemesterRoute]),
     ]),
     adminProfessorsRoute.addChildren([adminProfessorsListRoute, adminProfessorRoute]),
@@ -823,7 +790,6 @@ const routeTree = rootRoute.addChildren([
       workspaceRubricsRoute.addChildren([workspaceRubricsListRoute, workspaceRubricNewRoute, workspaceRubricRoute]),
       workspaceProjectsRoute.addChildren([workspaceProjectsListRoute, workspaceProjectRoute]),
       workspacePhdRoute.addChildren([workspacePhdListRoute, workspacePhdDetailRoute]),
-      workspaceDataRequestRoute,
     ]),
   ]),
   ...devRoutes,

@@ -132,14 +132,28 @@ func seedM5Data(t *testing.T, f fixture, org, class, member uuid.UUID, tag strin
 	return d
 }
 
-// exportFiles downloads the student's export and reads its files.
+// exportZip is the export of the student signed in with c, as
+// datarights.Archive writes it (no route serves it while the data requests
+// are withdrawn, DR-T03s).
+func exportZip(t *testing.T, f fixture, c *http.Cookie) []byte {
+	t.Helper()
+	var account, org uuid.UUID
+	if err := f.owner.QueryRow(context.Background(), `SELECT a.id, a.org_id FROM sessions s JOIN accounts a ON a.id = s.account_id
+		WHERE s.token_hash = sha256($1::bytea)`, c.Value).Scan(&account, &org); err != nil {
+		t.Fatalf("export: the session: %v", err)
+	}
+	var buf bytes.Buffer
+	if _, err := datarights.New(f.api, datarights.Config{}).Archive(context.Background(), &buf, account, org); err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	return buf.Bytes()
+}
+
+// exportFiles reads the files of the student's export.
 func exportFiles(t *testing.T, f fixture, c *http.Cookie) (map[string]string, datarights.Export) {
 	t.Helper()
-	rec := f.do("GET", "/app/me/export", "", c)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("export: %d %s", rec.Code, rec.Body)
-	}
-	z, err := zip.NewReader(bytes.NewReader(rec.Body.Bytes()), int64(rec.Body.Len()))
+	body := exportZip(t, f, c)
+	z, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,13 +393,5 @@ func TestStudentExportM5(t *testing.T) {
 	if len(e.AnswerGrades) != 0 || len(e.AssignmentFeedback) != 0 || len(e.AssignmentRevisions) != 2 || len(e.AssignmentExtensions) != 1 ||
 		strings.Contains(files["answer_grades.csv"], "AMINA") || strings.Contains(files["assignment_feedback.csv"], "AMINA") {
 		t.Errorf("closed and withdrawn: %+v %+v", e.AnswerGrades, e.AssignmentFeedback)
-	}
-	if n := f.audits(t, "student.data_exported"); n != 6 {
-		t.Errorf("audit: %d", n)
-	}
-	var meta string
-	if err := f.owner.QueryRow(ctx, `SELECT meta::text FROM audit_log WHERE action = 'student.data_exported' ORDER BY at DESC, id DESC LIMIT 1`).Scan(&meta); err != nil ||
-		!strings.Contains(meta, `"assignment_files": 1`) || !strings.Contains(meta, `"assignment_extensions": 1`) || !strings.Contains(meta, `"answer_grades": 0`) {
-		t.Errorf("audit meta: %s %v", meta, err)
 	}
 }

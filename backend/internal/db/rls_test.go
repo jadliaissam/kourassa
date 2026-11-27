@@ -1801,21 +1801,24 @@ func TestCrossTenant(t *testing.T) {
 			},
 		},
 		{
-			// DR-T01s: B's professor asked; A's professor neither sees it nor
-			// writes one in B (the restrictive policy also keeps a professor
-			// to their own rows inside an org).
+			// DR-T01s, kept in the schema though withdrawn (DR-T03s): B's
+			// professor asked; A's professor neither sees it nor writes one in
+			// B (the restrictive policy also keeps a professor to their own
+			// rows inside an org).
 			Name: "student_data_requests",
-			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
-				st, err := seedStudent(ctx, q, b, "dr-"+b.Org.ID.String()+"@test")
+			SeedRaw: func(ctx context.Context, owner dbq.DBTX, b testdb.Tenant) (any, error) {
+				st, err := seedStudent(ctx, dbq.New(owner), b, "dr-"+b.Org.ID.String()+"@test")
 				if err != nil {
 					return nil, err
 				}
-				return q.CreateDataRequest(ctx, dbq.CreateDataRequestParams{ID: db.NewID(), OrgID: b.Org.ID, StudentID: st.ID,
-					RequestedBy: b.Professor.ID, Kind: "export", Reason: "r"})
+				id := db.NewID()
+				_, err = owner.Exec(ctx, `INSERT INTO student_data_requests (id, org_id, student_id, requested_by, kind, reason) VALUES ($1, $2, $3, $4, 'export', 'r')`,
+					id, b.Org.ID, st.ID, b.Professor.ID)
+				return id, err
 			},
 			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
 				var n int
-				err := tx.QueryRow(ctx, "SELECT count(*) FROM student_data_requests WHERE id = $1", h.(dbq.CreateDataRequestRow).ID).Scan(&n)
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM student_data_requests WHERE id = $1", h.(uuid.UUID)).Scan(&n)
 				return n == 1, err
 			},
 			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
@@ -1823,12 +1826,12 @@ func TestCrossTenant(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				_, err = dbq.New(tx).CreateDataRequest(ctx, dbq.CreateDataRequestParams{ID: db.NewID(), OrgID: b.Org.ID, StudentID: st.ID,
-					RequestedBy: b.Professor.ID, Kind: "export", Reason: "r"})
+				_, err = tx.Exec(ctx, `INSERT INTO student_data_requests (id, org_id, student_id, requested_by, kind, reason) VALUES ($1, $2, $3, $4, 'export', 'r')`,
+					db.NewID(), b.Org.ID, st.ID, b.Professor.ID)
 				return err
 			},
 			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
-				tag, err := tx.Exec(ctx, "UPDATE student_data_requests SET updated_at = now() WHERE id = $1", h.(dbq.CreateDataRequestRow).ID)
+				tag, err := tx.Exec(ctx, "UPDATE student_data_requests SET updated_at = now() WHERE id = $1", h.(uuid.UUID))
 				return tag.RowsAffected(), err
 			},
 		},
