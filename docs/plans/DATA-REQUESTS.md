@@ -3,6 +3,19 @@
 Students no longer see "download my data" or "delete my data" (`UI-T03`; the
 features stay). Staff get the actions instead.
 
+## Withdrawn from the current release (owner, 2026-11-27)
+
+Data download and account deletion requests are removed completely from this
+release, for students and for staff; they are planned again once the product
+is stable. This replaces the decisions below for now.
+
+- **DR-T03s** (after `MD-T04`, before `H-T05`): remove the student routes
+  (`/app/me/export`, `/app/me/deletion`), the staff request and admin action
+  routes and their screens, and the copy that offers them. Schema stays
+  (migration `00152`, unused). A deletion already pending keeps its present
+  rules (cancellable, and carried out on its date). Class member removal and
+  account merge are not part of this.
+
 ## Owner decisions
 1. A professor **cannot download**: they send a request that the admin carries
    out.

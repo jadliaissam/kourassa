@@ -6,7 +6,9 @@ Not started; the first task is the design.
 ## Owner decisions
 1. **An email belongs to exactly one account**, whatever its type: platform
    admin, professor or student.
-2. **A student has one account that can belong to several institutions.**
+2. **A student has one account that can belong to several institutions**, in
+   the same way as a professor (one account, a membership per institution,
+   the same institution switching; confirmed 2026-11-27).
 3. A professor who is also a student somewhere uses another email.
 4. The live database holds test data only: **wipe it with this release** (a
    backup first) and seed minimal data: the platform admin, one institution with
