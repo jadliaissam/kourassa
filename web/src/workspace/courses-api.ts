@@ -26,6 +26,9 @@ export interface Course {
   owner?: { id: string; display_name: string }
   /** The syllabus (M2-T01), Markdown: on one course's answers, not in the list. */
   syllabus_md?: string
+  /** The course's logo and banner (MD-T01s), presigned; null: none. */
+  logo_url?: string | null
+  banner_url?: string | null
   /** On one course's answer only (UX6-T04): the bank's active questions, and (owner only) the owner's classes that use the course. */
   question_count?: number
   class_count?: number

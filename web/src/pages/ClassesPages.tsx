@@ -54,6 +54,7 @@ import { AnnouncementsTab } from './ClassAnnouncements'
 import { DiscussionTab } from './ClassChat'
 import type { DiscussionNav, DiscussionPlace } from './discussion-nav'
 import { unreadBadge } from '../app/chat-hooks'
+import { ClassMedia } from '../workspace/ClassMedia'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import { myOrgsQuery } from '../workspace/workspace-api'
 import { overviewQuery, useRefreshOverviewOnChange, type ClassOverviewCounts } from '../workspace/overview-api'
@@ -363,7 +364,7 @@ export function ClassPage() {
     id === 'overview' ? (
       <ClassOverview key={c.id} cls={c} readOnly={readOnly} />
     ) : id === 'settings' ? (
-      <SettingsTab key={c.id} cls={c} />
+      <SettingsTab key={c.id} cls={c} orgId={orgId} readOnly={readOnly || Boolean(overview.data?.read_only)} />
     ) : id === 'announcements' ? (
       <AnnouncementsTab key={c.id} classId={c.id} readOnly={c.archived_at !== null} />
     ) : id === 'discussion' ? (
@@ -494,10 +495,11 @@ export function ClassPage() {
 }
 
 /** The class's configuration (UX2-T02, D8): the cards that sat on the Overview, moved as they were. */
-function SettingsTab({ cls }: { cls: SchoolClass }) {
+function SettingsTab({ cls, orgId, readOnly }: { cls: SchoolClass; orgId: string; readOnly: boolean }) {
   return (
     <div data-testid="class-settings" className="grid items-start gap-6 xl:grid-cols-2">
       <SettingsForm cls={cls} />
+      <ClassMedia cls={cls} orgId={orgId} readOnly={readOnly} />
       <ClassEmailSettings cls={cls} />
       <ClassAbsenceLimit cls={cls} />
       <ClassAiSettings cls={cls} />

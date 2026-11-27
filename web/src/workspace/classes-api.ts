@@ -30,7 +30,19 @@ export type ClassEmailCategory = (typeof CLASS_EMAIL_CATEGORIES)[number]
 /** The professor's switches for the notification emails to the class's students; all off by default. */
 export type ClassEmail = Record<ClassEmailCategory, boolean>
 
+/** A class's images after the fallback (class, then course), per slot (MD-T01s). */
+export interface ClassMediaView {
+  logo_url: string | null
+  logo_from: 'class' | 'course' | null
+  banner_url: string | null
+  banner_from: 'class' | 'course' | null
+}
+
 export interface SchoolClass extends ClassSettings {
+  /** The class's own logo and banner, presigned; null: none. */
+  logo_url?: string | null
+  banner_url?: string | null
+  media?: ClassMediaView
   id: string
   course_title: string
   semester_label: string

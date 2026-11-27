@@ -25,6 +25,7 @@ import { CourseClasses } from './CourseClasses'
 import { CourseContent } from './CourseContent'
 import { QuestionBank } from './QuestionBank'
 import { ShareCourseDialog } from './ShareCourseDialog'
+import { CourseMedia } from '../workspace/CourseMedia'
 import { ITEM_ERRORS, uploadCourseFile } from '../workspace/items-api'
 import {
   COURSE_LANGUAGES,
@@ -347,6 +348,7 @@ function CourseDetail({ course }: { course: Course }) {
     <>
       <CourseContent courseId={course.id} />
       <SyllabusCard course={course} />
+      <CourseMedia course={course} />
     </>
   )
   const language = t(`course.language.${course.language}`)

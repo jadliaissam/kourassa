@@ -2,6 +2,7 @@
 import { infiniteQueryOptions, queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 import { usageQuery } from '../api/files'
+import type { MediaSlot } from '../api/media-image'
 
 export interface Org {
   id: string
@@ -14,8 +15,12 @@ export interface Org {
   /** File extensions without the dot; null: the server default. */
   upload_types: string[] | null
   grade_email_enabled: boolean
-  /** The logo, served by fileUrl(id); null: none. */
+  /** The logo's file; null: none. */
   logo_file_id: string | null
+  banner_file_id?: string | null
+  /** Presigned URLs of the two images; null: none, or no file storage. */
+  logo_url?: string | null
+  banner_url?: string | null
   archived_at: string | null
   created_at: string
 }
@@ -82,15 +87,15 @@ export async function setOrgArchived(queryClient: QueryClient, id: string, archi
   return remember(queryClient, (await api.post<{ org: Org }>(`/app/admin/orgs/${encodeURIComponent(id)}/${action}`)).org)
 }
 
-/** Makes an uploaded org_logo file the org's logo. */
-export async function setOrgLogo(queryClient: QueryClient, id: string, fileId: string): Promise<Org> {
-  const { org } = await api.put<{ org: Org }>(`/app/admin/orgs/${encodeURIComponent(id)}/logo`, { file_id: fileId })
+/** Makes an uploaded org_logo or org_banner file the org's logo or banner. */
+export async function setOrgMedia(queryClient: QueryClient, id: string, slot: MediaSlot, fileId: string): Promise<Org> {
+  const { org } = await api.put<{ org: Org }>(`/app/admin/orgs/${encodeURIComponent(id)}/${slot}`, { file_id: fileId })
   void queryClient.invalidateQueries({ queryKey: usageQuery.queryKey })
   return remember(queryClient, org)
 }
 
-export async function removeOrgLogo(queryClient: QueryClient, id: string): Promise<Org> {
-  return remember(queryClient, (await api.delete<{ org: Org }>(`/app/admin/orgs/${encodeURIComponent(id)}/logo`)).org)
+export async function removeOrgMedia(queryClient: QueryClient, id: string, slot: MediaSlot): Promise<Org> {
+  return remember(queryClient, (await api.delete<{ org: Org }>(`/app/admin/orgs/${encodeURIComponent(id)}/${slot}`)).org)
 }
 
 /**
