@@ -1,8 +1,18 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, vi } from 'vitest'
 import type { Org } from '../admin/orgs-api'
 import { ADMIN, PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
+import { fakeCanvas } from '../test/fakeCanvas'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
+
+beforeEach(() => {
+  fakeCanvas()
+})
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
 
 function org(over: Partial<Org> & Pick<Org, 'id' | 'name' | 'slug'>): Org {
   return {
@@ -249,10 +259,12 @@ function logoBackend(opts: { sign?: () => Response; bucket?: () => Response; set
         const refused = opts.set?.()
         if (refused) return refused
         orgs[0]!.logo_file_id = (JSON.parse(String(init?.body)) as { file_id: string }).file_id
+        orgs[0]!.logo_url = 'https://bucket.example/logo'
         return json(200, { org: orgs[0] })
       },
       'DELETE /app/admin/orgs/org-a/logo': () => {
         orgs[0]!.logo_file_id = null
+        orgs[0]!.logo_url = null
         return json(200, { org: orgs[0] })
       },
     },
@@ -267,12 +279,12 @@ test('a picked logo is signed, sent to the bucket with the signed headers, then 
   const { container } = renderApp('/admin/orgs/org-a')
 
   expect(await screen.findByTestId('org-logo-placeholder')).toBeInTheDocument()
-  expect(await screen.findByTestId('org-logo-usage')).toHaveTextContent('1,5')
+  expect(await screen.findByTestId('org-media-usage')).toHaveTextContent('1,5')
   fireEvent.change(screen.getByTestId('org-logo-input'), { target: { files: [png()] } })
 
-  expect(await screen.findByTestId('org-logo-image')).toHaveAttribute('src', '/app/files/file-1')
+  expect(await screen.findByTestId('org-logo-image')).toHaveAttribute('src', 'https://bucket.example/logo')
   expect(await screen.findByText('Logo enregistré.')).toBeInTheDocument()
-  expect(signed).toEqual([{ purpose: 'org_logo', org_id: 'org-a', name: 'logo.png', size: 4 }])
+  expect(signed).toEqual([{ purpose: 'org_logo', org_id: 'org-a', name: 'logo.webp', size: 4 }])
   const put = fetchMock.mock.calls.find(([u]) => String(u).startsWith('https://bucket.example/'))!
   expect(put[1]).toMatchObject({ method: 'PUT', headers: { 'Content-Type': 'image/png' }, credentials: 'omit' })
   expect(orgs[0]!.logo_file_id).toBe('file-1')
@@ -284,15 +296,14 @@ test('a picked logo is signed, sent to the bucket with the signed headers, then 
   expect(orgs[0]!.logo_file_id).toBeNull()
 })
 
-test('a logo of the wrong type or size is refused before any upload', async () => {
+test('a logo of the wrong type or an empty file is refused before any upload', async () => {
   const { signed } = logoBackend()
   renderApp('/admin/orgs/org-a')
 
-  fireEvent.change(await screen.findByTestId('org-logo-input'), { target: { files: [png(4, 'logo.svg')] } })
+  fireEvent.change(await screen.findByTestId('org-logo-input'), { target: { files: [new File(['<svg/>'], 'logo.svg', { type: 'image/svg+xml' })] } })
   expect(await screen.findByTestId('org-logo-error')).toHaveTextContent('Type de fichier non autorisé.')
-  expect(screen.getByTestId('org-logo-hint')).toHaveTextContent('512 Ko au plus, chaque côté entre 32 et 512 px')
-  fireEvent.change(screen.getByTestId('org-logo-input'), { target: { files: [png(512 * 1024 + 1)] } })
-  expect(await screen.findByText('Fichier trop volumineux.')).toBeInTheDocument()
+  expect(screen.getByTestId('org-logo-hint')).toHaveTextContent("au moins 64 px de côté")
+  expect(screen.getByTestId('org-banner-hint')).toHaveTextContent('900 × 300 px')
   fireEvent.change(screen.getByTestId('org-logo-input'), { target: { files: [png(0)] } })
   expect(await screen.findByText('Le fichier est vide.')).toBeInTheDocument()
   expect(signed).toHaveLength(0)
@@ -316,7 +327,7 @@ test('upload failures are explained: storage not configured, refused by the buck
 
   archived = true
   fireEvent.change(screen.getByTestId('org-logo-input'), { target: { files: [png()] } })
-  expect(await screen.findByText("Restaurez l'établissement avant de changer son logo.")).toBeInTheDocument()
+  expect(await screen.findByText("Restaurez l'établissement avant de changer ses images.")).toBeInTheDocument()
   expect(screen.queryByTestId('org-logo-image')).not.toBeInTheDocument()
 })
 
@@ -325,7 +336,7 @@ test('a logo refused at set is explained: not a readable image, sides out of bou
   const { signed, orgs } = logoBackend({ set: () => apiError(400, code) })
   renderApp('/admin/orgs/org-a')
 
-  fireEvent.change(await screen.findByTestId('org-logo-input'), { target: { files: [png(512 * 1024)] } })
+  fireEvent.change(await screen.findByTestId('org-logo-input'), { target: { files: [png()] } })
   expect(await screen.findByTestId('org-logo-error')).toHaveTextContent("Ce fichier n'est pas une image PNG, JPEG ou WebP lisible.")
   code = 'image_dimensions'
   fireEvent.change(screen.getByTestId('org-logo-input'), { target: { files: [png()] } })

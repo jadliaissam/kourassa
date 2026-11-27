@@ -24,6 +24,7 @@ Validation errors are `400 invalid_<field>` (`invalid_name`, `invalid_slug`, `in
 
 ## Web
 - `/admin/orgs` (status filter in `?status=`, "Afficher plus" pages), create dialog (the slug follows the name until edited; accents dropped; after creating, back to the list without filters, owner rule Round 75), `/admin/orgs/$orgId` settings form (size in MB, extensions comma-separated, empty = default; Save is enabled only when something changed) and archive with confirmation / restore. Both pages are lazy chunks.
+- Logo and banner cards on the org settings page (MD-T02, [`files.md`](files.md) "Web").
 - Test ids: rows are keyed by slug (`orgs-table-row-<slug>`, `orgs-link-<slug>`).
 - The settings form keeps the admin's draft across refetches; Save is enabled only while the draft differs from what is stored, Archive/Restore are disabled until it is saved or cancelled, and an untouched upload size is sent back in exact bytes (the field shows MB with two decimals).
 - E2E (`e2e/tests/orgs.spec.ts`) reuses one org, slug `e2e-org`, on every run (found through the API across every page) so production does not fill up with test orgs; it is left active. Each run adds three audit rows for it (`org.updated`, `org.archived`, `org.unarchived`); the audit view (M0-T16) can filter that org out.

@@ -2,7 +2,8 @@ import { expect, test } from '@playwright/test'
 import { ensureOrg, requireAdminEnv, signIn } from './helpers'
 
 // The org logo (M0-T21) on the fixed e2e org: upload straight to the bucket,
-// display through GET /app/files/{id} (a redirect to a presigned URL), remove.
+// display through the presigned URL in the org's answer, remove. The browser
+// resizes and re-encodes the picked image first (MD-T02).
 // Skipped while the deployed API has no file storage (503
 // files_not_configured: R2 credentials not set yet, gate G6).
 const SLUG = 'e2e-org'
@@ -26,7 +27,7 @@ test('the admin uploads an org logo, sees it, and removes it', async ({ page }) 
   expect(res.status()).toBe(201)
 
   // Shown from the bucket: the image actually loaded (CSP img-src, the
-  // redirect and the presigned GET all worked).
+  // presigned GET all worked).
   const img = page.getByTestId('org-logo-image')
   await expect(img).toBeVisible()
   await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth)).toBe(64)

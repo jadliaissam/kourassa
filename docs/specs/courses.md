@@ -24,6 +24,7 @@ Audit (org_id NULL: the course is not an org's): `course.created`, `course.updat
 ## Web
 - `/workspace/$orgId/courses`: table (title → its page, language, last change), "load more", "Nouveau cours" dialog (title, description, language defaulting to the interface's). Owner rule (Round 75): after a create, the list without filters.
 - `/workspace/$orgId/courses/$courseId`: back link, edit form (save stays on the page), "not found" message for another professor's course.
+- Logo and banner cards at the end of the content tab (MD-T02, `workspace/CourseMedia.tsx`, [`files.md`](files.md) "Web"): the owner sets them, collaborators see them.
 - `ui/Textarea` joins the kit (same label, hint, error and focus styles as `Input`).
 
 ## Tests
