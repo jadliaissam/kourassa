@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,7 +27,6 @@ type resetFixture struct {
 	api   *pgxpool.Pool
 	world *authztest.World
 	svc   *auth.Service
-	ip    int
 }
 
 func newResetFixture(t *testing.T) *resetFixture {
@@ -57,12 +57,15 @@ func newResetFixture(t *testing.T) *resetFixture {
 	return f
 }
 
+// reqIP numbers the client addresses; atomic: some tests send at once.
+var reqIP atomic.Int64
+
 // req sends from a distinct client IP each time unless sameIP is set, so the
 // per-IP limit does not interfere unless a test wants it to.
 func (f *resetFixture) req(c *http.Cookie, method, path, body string) *httptest.ResponseRecorder {
-	f.ip++
+	ip := reqIP.Add(1)
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
-	r.RemoteAddr = "192.0.2." + itoa(f.ip%250+1) + ":1234"
+	r.RemoteAddr = "192.0.2." + itoa(int(ip%250)+1) + ":1234"
 	if body != "" {
 		r.Header.Set("Content-Type", "application/json")
 	}
