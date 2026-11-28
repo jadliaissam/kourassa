@@ -36,6 +36,11 @@ created by the owner (Google project `kourassa`) with the callbacks
 - With `GOOGLE_CLIENT_ID` or `GOOGLE_CLIENT_SECRET` unset, the buttons and
   routes are off.
 
+(Delegated, 2026-11-28, after security review; the owner may overturn.) An
+existing account is linked automatically only when Google is authoritative for
+the address (gmail.com, or a Workspace `hd` equal to the domain). Otherwise it
+is linked from a signed-in session (G-T02s) or by accepting an invitation.
+
 ## Tasks
 - **G-T01s** (server): start and callback, token verification against a fake
   provider in tests, professor sign-in and invite acceptance, account resolver,
