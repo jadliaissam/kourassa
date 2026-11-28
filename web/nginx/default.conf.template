@@ -52,6 +52,13 @@ server {
         include /etc/nginx/snippets/proxy.conf;
         proxy_pass $api;
     }
+    # Google's redirect carries a one-time code in the query: not logged.
+    location = /app/auth/google/callback {
+        include /etc/nginx/snippets/security.conf;
+        include /etc/nginx/snippets/proxy.conf;
+        proxy_pass $api;
+        access_log off;
+    }
     location /app/ {
         include /etc/nginx/snippets/security.conf;
         include /etc/nginx/snippets/proxy.conf;

@@ -149,6 +149,12 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 		reg.Handle("PUT /app/me/pinned-sections", authz.Professor, authn.HandlePinnedSections)
 		reg.Handle("POST /public/password/forgot", authz.Public, authn.HandleForgot)
 		reg.Handle("POST /public/password/reset", authz.Public, authn.HandleReset)
+		// Google sign-in (G-T01s): off without a client id and secret.
+		reg.Handle("GET /public/auth/providers", authz.Public, authn.HandleProviders)
+		if authn.GoogleEnabled() {
+			reg.Handle("POST /app/auth/google/start", authz.Public, authn.HandleGoogleStart)
+			reg.Handle("GET "+auth.GoogleCallbackPath, authz.Public, authn.HandleGoogleCallback)
+		}
 		// Student accounts (M1-T04a).
 		reg.Handle("POST /public/classes/lookup", authz.Public, authn.HandleJoinLookup)
 		reg.Handle("POST /public/students/signup", authz.Public, authn.HandleSignup)

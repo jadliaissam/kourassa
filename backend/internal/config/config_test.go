@@ -528,3 +528,29 @@ func TestAIFakeProviderURLs(t *testing.T) {
 		}
 	}
 }
+
+// Google sign-in is on only with both settings, and a fake issuer is refused
+// with the production cookie or off loopback.
+func TestGoogleSettings(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://u:p@localhost:5432/db")
+	t.Setenv("GOOGLE_CLIENT_ID", "id")
+	for secret, on := range map[string]bool{"": false, "CHANGE_ME": false, "s": true} {
+		t.Setenv("GOOGLE_CLIENT_SECRET", secret)
+		c, err := Load()
+		if err != nil || c.GoogleEnabled() != on {
+			t.Errorf("secret %q: on %v, %v", secret, c.GoogleEnabled(), err)
+		}
+	}
+	t.Setenv("GOOGLE_ISSUER_URL", "http://127.0.0.1:8098")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "GOOGLE_ISSUER_URL") {
+		t.Errorf("fake issuer with a secure cookie: %v", err)
+	}
+	t.Setenv("COOKIE_SECURE", "false")
+	if c, err := Load(); err != nil || c.GoogleIssuerURL != "http://127.0.0.1:8098" {
+		t.Errorf("local fake issuer: %q %v", c.GoogleIssuerURL, err)
+	}
+	t.Setenv("GOOGLE_ISSUER_URL", "https://evil.example")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "GOOGLE_ISSUER_URL") {
+		t.Errorf("remote issuer: %v", err)
+	}
+}

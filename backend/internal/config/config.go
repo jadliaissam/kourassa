@@ -95,6 +95,15 @@ type Config struct {
 	// (scheme and host, no trailing slash), for links in emails.
 	PublicBaseURL string
 
+	// Google sign-in (docs/specs/auth.md): on only when both are set, else
+	// both are empty here. A CHANGE_ME value counts as unset.
+	GoogleClientID     string // GOOGLE_CLIENT_ID
+	GoogleClientSecret string // GOOGLE_CLIENT_SECRET
+	// GoogleIssuerURL (GOOGLE_ISSUER_URL) replaces Google with a local fake
+	// provider: an http(s) origin on a loopback host, accepted only with
+	// COOKIE_SECURE=false. Empty: Google.
+	GoogleIssuerURL string
+
 	// File storage (docs/specs/files.md): an S3-compatible bucket, Cloudflare
 	// R2 in production and MinIO in development. The files service is off
 	// (its routes answer 503 files_not_configured) until all four of
@@ -136,6 +145,9 @@ type Config struct {
 
 // FilesEnabled reports whether the S3 settings are complete.
 func (c Config) FilesEnabled() bool { return c.S3Endpoint != "" }
+
+// GoogleEnabled reports whether Google sign-in is configured.
+func (c Config) GoogleEnabled() bool { return c.GoogleClientID != "" && c.GoogleClientSecret != "" }
 
 // MaxUploadBytes is the upper bound of UPLOAD_MAX_BYTES and of the per-org
 // override (1 GiB): documents, images and archives only, no video.
@@ -245,6 +257,12 @@ func (l *loader) config() (Config, error) {
 	c.SMTPFrom = l.str("SMTP_FROM", c.SMTPFrom)
 	c.MailerDir = l.str("MAILER_DIR", c.MailerDir)
 	c.PublicBaseURL = strings.TrimRight(l.str("PUBLIC_BASE_URL", c.PublicBaseURL), "/")
+	c.GoogleClientID = l.secretOrPlaceholder("GOOGLE_CLIENT_ID")
+	c.GoogleClientSecret = l.secretOrPlaceholder("GOOGLE_CLIENT_SECRET")
+	if !c.GoogleEnabled() {
+		c.GoogleClientID, c.GoogleClientSecret = "", ""
+	}
+	c.GoogleIssuerURL = l.fakeIssuerURL("GOOGLE_ISSUER_URL", !c.CookieSecure)
 	c.S3Endpoint = strings.TrimRight(l.secretOrPlaceholder("S3_ENDPOINT"), "/")
 	c.S3Bucket = l.secretOrPlaceholder("S3_BUCKET")
 	c.S3AccessKeyID = l.secretOrPlaceholder("S3_ACCESS_KEY_ID")
@@ -526,6 +544,17 @@ func (l *loader) intRange(key string, def, lo, hi int) int {
 		return def
 	}
 	return n
+}
+
+// fakeIssuerURL is fakeProviderURL for the fake Google provider, which
+// decides who signs in: never with the production cookie.
+func (l *loader) fakeIssuerURL(key string, allowed bool) string {
+	v := l.fakeProviderURL(key, true)
+	if v != "" && !allowed {
+		l.fail(key, errors.New("is only for a local fake provider and needs COOKIE_SECURE=false"))
+		return ""
+	}
+	return v
 }
 
 // fakeProviderURL reads a provider host override (AI_ANTHROPIC_BASE_URL,

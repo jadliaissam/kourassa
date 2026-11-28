@@ -19,6 +19,14 @@ SELECT * FROM accounts WHERE id = @id;
 -- name: GetGlobalAccountByEmail :one
 SELECT * FROM accounts WHERE org_id IS NULL AND lower(email) = lower(@email);
 
+-- name: GetGlobalAccountByGoogleSub :one
+SELECT * FROM accounts WHERE org_id IS NULL AND google_sub = @google_sub::text;
+
+-- Links a Google identity once: an account already linked is not touched.
+-- name: LinkAccountGoogle :execrows
+-- scope-exempt: by primary key; RLS (account_update) limits it to the account itself
+UPDATE accounts SET google_sub = @google_sub::text WHERE id = @id AND google_sub IS NULL;
+
 -- name: TouchAccountLastSeen :exec
 -- scope-exempt: by primary key; the update policy limits it to the account itself or the scoped org
 UPDATE accounts SET last_seen_at = @at WHERE id = @id;
