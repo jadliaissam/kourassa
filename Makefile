@@ -10,6 +10,9 @@ DEV_S3 := S3_ENDPOINT=http://localhost:9000 S3_BUCKET=kourassa-files S3_ACCESS_K
 # always reach the fake locally (AI_ANTHROPIC_BASE_URL, AI_GEMINI_BASE_URL), never the real APIs.
 DEV_AI := AI_KEYRING=1:a291cmFzc2EtZGV2LWFpLWtleXJpbmctMzJieXRlcyE= AI_ALLOW_INSECURE_LOCAL=true \
 	AI_ANTHROPIC_BASE_URL=http://127.0.0.1:8099 AI_GEMINI_BASE_URL=http://127.0.0.1:8099
+# The fake Google provider (cmd/fakegoogle, started by `make dev` on :8098): Google sign-in
+# locally, never the real Google.
+DEV_GOOGLE := GOOGLE_CLIENT_ID=dev-google GOOGLE_CLIENT_SECRET=dev-google GOOGLE_ISSUER_URL=http://127.0.0.1:8098
 REVISION ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/jadliaissam/kourassa/backend/internal/config.BuildRevision=$(REVISION)
 
@@ -21,8 +24,9 @@ web/node_modules: web/package.json web/package-lock.json
 # API). Ctrl-C stops both.
 dev: web/node_modules
 	@trap 'kill 0' INT TERM; \
-	(cd backend && REVISION=$(REVISION) LISTEN_HOST=127.0.0.1 COOKIE_SECURE=false DATABASE_URL='$(DEV_DB)' $(DEV_S3) $(DEV_AI) go run ./cmd/kourassa) & \
+	(cd backend && REVISION=$(REVISION) LISTEN_HOST=127.0.0.1 COOKIE_SECURE=false DATABASE_URL='$(DEV_DB)' $(DEV_S3) $(DEV_AI) $(DEV_GOOGLE) go run ./cmd/kourassa) & \
 	(cd backend && go run ./cmd/aifake) & \
+	(cd backend && go run ./cmd/fakegoogle) & \
 	(cd web && npm run dev) & \
 	wait
 
@@ -49,7 +53,7 @@ ux-compare:
 	scripts/ux-compare.sh '$(SCREEN)' '$(ROUTE)' $(VARIANT)
 
 backend-dev:
-	cd backend && REVISION=$(REVISION) LISTEN_HOST=127.0.0.1 COOKIE_SECURE=false DATABASE_URL='$(DEV_DB)' $(DEV_S3) $(DEV_AI) go run ./cmd/kourassa
+	cd backend && REVISION=$(REVISION) LISTEN_HOST=127.0.0.1 COOKIE_SECURE=false DATABASE_URL='$(DEV_DB)' $(DEV_S3) $(DEV_AI) $(DEV_GOOGLE) go run ./cmd/kourassa
 
 web-dev: web/node_modules
 	cd web && npm run dev

@@ -10,6 +10,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 api_port=${E2E_API_PORT:-8090}
 web_port=${E2E_WEB_PORT:-4190}
 ai_port=${E2E_AI_PORT:-8199}
+google_port=${E2E_GOOGLE_PORT:-8198}
 db=kourassa_e2e
 work=$(mktemp -d)
 mkdir -p "$work/mail"
@@ -28,7 +29,7 @@ trap cleanup EXIT
   'mc alias set local http://localhost:9000 kourassa-dev kourassa-dev-secret >/dev/null && mc mb --ignore-existing local/kourassa-files' >/dev/null
 "${compose[@]}" exec -T postgres psql -q -U kourassa -d kourassa -c "DROP DATABASE IF EXISTS $db WITH (FORCE)" -c "CREATE DATABASE $db"
 
-(cd "$root/backend" && go build -o "$work/kourassa" ./cmd/kourassa && go build -o "$work/aifake" ./cmd/aifake)
+(cd "$root/backend" && go build -o "$work/kourassa" ./cmd/kourassa && go build -o "$work/aifake" ./cmd/aifake && go build -o "$work/fakegoogle" ./cmd/fakegoogle)
 (cd "$root/web" && VITE_REVISION=$rev npm run build >/dev/null)
 
 # A long revision (the shell check wants hex), and login and invite-link
@@ -48,6 +49,10 @@ trap cleanup EXIT
 ai_url=""
 ai_origin=""
 insecure_ai=false
+# The fake Google provider (cmd/fakegoogle): GOOGLE_ISSUER_URL is refused with
+# the production cookie too, so Google sign-in is then off and its journey skips.
+google_url=""
+google_id=""
 if [ "${E2E_COOKIE_SECURE:-false}" != true ]; then
   "$work/aifake" -addr "127.0.0.1:$ai_port" >"$work/aifake.log" 2>&1 &
   pids+=($!)
@@ -60,6 +65,15 @@ if [ "${E2E_COOKIE_SECURE:-false}" != true ]; then
     sleep 0.5
   done
   [ "$(curl -s -o /dev/null -w '%{http_code}' "$ai_url/up")" = 404 ] || { cat "$work/aifake.log"; exit 1; }
+  "$work/fakegoogle" -addr "127.0.0.1:$google_port" >"$work/fakegoogle.log" 2>&1 &
+  pids+=($!)
+  google_url="http://127.0.0.1:$google_port"
+  google_id=e2e-google
+  for _ in $(seq 1 20); do
+    [ "$(curl -s -o /dev/null -w '%{http_code}' "$google_url/jwks")" = 200 ] && break
+    sleep 0.5
+  done
+  [ "$(curl -s -o /dev/null -w '%{http_code}' "$google_url/jwks")" = 200 ] || { cat "$work/fakegoogle.log"; exit 1; }
 fi
 
 PORT=$api_port REVISION=$(git -C "$root" rev-parse HEAD) LOGIN_RATE_PER_MIN=1000 INVITE_LOOKUP_RATE_PER_MIN=1000 COOKIE_SECURE=${E2E_COOKIE_SECURE:-false} \
@@ -70,6 +84,7 @@ PORT=$api_port REVISION=$(git -C "$root" rev-parse HEAD) LOGIN_RATE_PER_MIN=1000
   AI_KEYRING="1:$(openssl rand -base64 32)" AI_ALLOW_INSECURE_LOCAL=$insecure_ai \
   AI_MONTHLY_REQUESTS=20 AI_RATE_PER_MINUTE=100 \
   AI_ANTHROPIC_BASE_URL="$ai_origin" AI_GEMINI_BASE_URL="$ai_origin" \
+  GOOGLE_CLIENT_ID="$google_id" GOOGLE_CLIENT_SECRET="$google_id" GOOGLE_ISSUER_URL="$google_url" \
   "$work/kourassa" >"$work/api.log" 2>&1 &
 pids+=($!)
 (cd "$root/web" && VITE_API_PROXY="http://localhost:$api_port" exec npx vite preview --port "$web_port" --strictPort >"$work/web.log" 2>&1) &
@@ -84,4 +99,4 @@ done
 cd "$root/e2e"
 # shellcheck disable=SC2086 # ARGS is a list of Playwright arguments
 PUBLIC_BASE_URL="http://localhost:$web_port" E2E_ADMIN_EMAIL=e2e-admin@e2e.test E2E_ADMIN_PASSWORD=e2e-admin-password \
-  E2E_MAIL_DIR="$work/mail" E2E_AI_FAKE_URL="$ai_url" npx playwright test ${ARGS:-}
+  E2E_MAIL_DIR="$work/mail" E2E_AI_FAKE_URL="$ai_url" E2E_GOOGLE_FAKE_URL="$google_url" npx playwright test ${ARGS:-}
