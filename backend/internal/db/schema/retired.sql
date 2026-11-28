@@ -7,8 +7,3 @@
 -- that release's code then still works after the next release drops it.
 -- When a later migration drops the column, remove its line here (sqlc would
 -- refuse to drop it twice).
-
--- The students' AI notice (M9-T07, migration 00099), removed by AI-T01s
--- (docs/specs/ai.md "Class AI settings"): NOT NULL DEFAULT true, so the
--- inserts that do not name it still work. Dropped in the following release.
-ALTER TABLE classes DROP COLUMN ai_notice_enabled;
