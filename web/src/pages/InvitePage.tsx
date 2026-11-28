@@ -3,6 +3,10 @@ import { useNavigate, useRouterState } from '@tanstack/react-router'
 import { useEffect, useState, type FormEvent } from 'react'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
+import { keptInviteToken } from '../auth/google-api'
+import { useGoogleReturn } from '../auth/google-return'
+import GoogleNotice from '../auth/GoogleNotice'
+import GoogleSignIn from '../auth/GoogleSignIn'
 import { Preferences } from '../app/Preferences'
 import { logout, meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
@@ -37,7 +41,10 @@ const linkError = (err: unknown): MessageKey => (isApiError(err) && LINK_ERRORS[
  */
 export function InvitePage() {
   const { t } = useI18n()
-  const token = useRouterState({ select: (s) => s.location.hash }).replace(/^#/, '')
+  const google = useGoogleReturn()
+  const hash = useRouterState({ select: (s) => s.location.hash }).replace(/^#/, '')
+  // Back from a refused Google acceptance: the address has no #token any more.
+  const token = hash || (google.error ? keptInviteToken() : '')
   const lookup = useQuery({
     queryKey: ['invite', token],
     queryFn: () => lookupInvite(token),
@@ -48,8 +55,9 @@ export function InvitePage() {
 
   return (
     <AuthLayout testId="invite" title={t('inviteAccept.title')} footer={<Preferences testId="invite-prefs" />}>
+      {(lookup.data || (token === '' && google.error)) && <GoogleNotice testId="invite-google-notice" back={google} />}
       {token === '' ? (
-        <InviteError testId="invite-error" message={t('inviteAccept.error.not_found')} />
+        !google.error && <InviteError testId="invite-error" message={t('inviteAccept.error.not_found')} />
       ) : lookup.isPending ? (
         <p data-testid="invite-loading" className="text-sm text-fg-muted">
           {t('inviteAccept.loading')}
@@ -128,51 +136,54 @@ function InviteForm({ token, link }: { token: string; link: InviteLink }) {
   }
 
   return (
-    <form data-testid="invite-form" onSubmit={submit} className="flex flex-col gap-4">
-      <p data-testid="invite-intro" className="text-sm">
-        {t('inviteAccept.intro', { org: link.org_name })}
-      </p>
-      <p data-testid="invite-email" className="rounded-lg bg-surface-muted px-3 py-2 text-sm text-fg-muted">
-        <bdi data-testid="invite-email-value">{link.email}</bdi>
-      </p>
-      {link.has_account ? (
-        <p data-testid="invite-existing" className="text-sm text-fg-muted">
-          {t('inviteAccept.existing')}
+    <>
+      <form data-testid="invite-form" onSubmit={submit} className="flex flex-col gap-4">
+        <p data-testid="invite-intro" className="text-sm">
+          {t('inviteAccept.intro', { org: link.org_name })}
         </p>
-      ) : (
-        <>
-          {/* For password managers: the account the new password belongs to. */}
-          <input data-testid="invite-username" type="email" autoComplete="username" value={link.email} readOnly hidden />
-          <Input
-            testId="invite-name"
-            label={t('inviteAccept.name')}
-            required
-            maxLength={100}
-            autoComplete="name"
-            value={name}
-            error={fieldErr('invalid_display_name') && t('inviteAccept.error.name')}
-            onChange={(e) => setName(e.target.value)}
-          />
-          <PasswordInput
-            testId="invite-password"
-            label={t('inviteAccept.password')}
-            hint={t('inviteAccept.passwordHint', { min: String(MIN_PASSWORD) })}
-            required
-            minLength={MIN_PASSWORD}
-            autoComplete="new-password"
-            dir="ltr"
-            value={password}
-            error={fieldErr('invalid_password') && t('inviteAccept.error.password', { min: String(MIN_PASSWORD) })}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-        </>
-      )}
-      {err && !fieldErr('invalid_display_name') && !fieldErr('invalid_password') && (
-        <InviteError testId="invite-accept-error" message={t(linkError(err))} />
-      )}
-      <Button testId="invite-submit" type="submit" loading={accept.isPending}>
-        {t(link.has_account ? 'inviteAccept.join' : 'inviteAccept.create', { org: link.org_name })}
-      </Button>
-    </form>
+        <p data-testid="invite-email" className="rounded-lg bg-surface-muted px-3 py-2 text-sm text-fg-muted">
+          <bdi data-testid="invite-email-value">{link.email}</bdi>
+        </p>
+        {link.has_account ? (
+          <p data-testid="invite-existing" className="text-sm text-fg-muted">
+            {t('inviteAccept.existing')}
+          </p>
+        ) : (
+          <>
+            {/* For password managers: the account the new password belongs to. */}
+            <input data-testid="invite-username" type="email" autoComplete="username" value={link.email} readOnly hidden />
+            <Input
+              testId="invite-name"
+              label={t('inviteAccept.name')}
+              required
+              maxLength={100}
+              autoComplete="name"
+              value={name}
+              error={fieldErr('invalid_display_name') && t('inviteAccept.error.name')}
+              onChange={(e) => setName(e.target.value)}
+            />
+            <PasswordInput
+              testId="invite-password"
+              label={t('inviteAccept.password')}
+              hint={t('inviteAccept.passwordHint', { min: String(MIN_PASSWORD) })}
+              required
+              minLength={MIN_PASSWORD}
+              autoComplete="new-password"
+              dir="ltr"
+              value={password}
+              error={fieldErr('invalid_password') && t('inviteAccept.error.password', { min: String(MIN_PASSWORD) })}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </>
+        )}
+        {err && !fieldErr('invalid_display_name') && !fieldErr('invalid_password') && (
+          <InviteError testId="invite-accept-error" message={t(linkError(err))} />
+        )}
+        <Button testId="invite-submit" type="submit" loading={accept.isPending}>
+          {t(link.has_account ? 'inviteAccept.join' : 'inviteAccept.create', { org: link.org_name })}
+        </Button>
+      </form>
+      <GoogleSignIn testId="invite-google" inviteToken={token} />
+    </>
   )
 }

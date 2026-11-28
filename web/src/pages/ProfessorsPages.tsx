@@ -17,6 +17,8 @@ import {
 } from '../admin/professors-api'
 import { errorMessageKey } from '../api/messages'
 import { startImpersonation } from '../auth/impersonation-api'
+import { GoogleReauthButton } from '../auth/GoogleSignIn'
+import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import { InZone } from '../i18n/InZone'
 import { useFormat } from '../i18n/time-zone'
@@ -333,6 +335,7 @@ function ImpersonateModal({ professor, membership, onClose }: { professor: Profe
   const queryClient = useQueryClient()
   const [reason, setReason] = useState('')
   const [password, setPassword] = useState('')
+  const useGoogle = useQuery(meQuery).data?.has_password === false
   const close = () => {
     setReason('')
     setPassword('')
@@ -341,12 +344,12 @@ function ImpersonateModal({ professor, membership, onClose }: { professor: Profe
   }
   const start = useMutation({
     mutationFn: (m: Membership) =>
-      startImpersonation(queryClient, password, { account_id: professor.id, org_id: m.org_id, reason: reason.trim() }),
+      startImpersonation(queryClient, useGoogle ? null : password, { account_id: professor.id, org_id: m.org_id, reason: reason.trim() }),
     onSuccess: (_account, m) => void navigate({ to: '/workspace/$orgId', params: { orgId: m.org_id } }),
   })
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (membership && reason.trim() && password) start.mutate(membership)
+    if (membership && reason.trim() && (useGoogle || password)) start.mutate(membership)
   }
   return (
     <Modal
@@ -360,7 +363,7 @@ function ImpersonateModal({ professor, membership, onClose }: { professor: Profe
           <Button testId="impersonate-cancel" variant="ghost" onClick={close}>
             {t('common.cancel')}
           </Button>
-          <Button testId="impersonate-submit" type="submit" form="impersonate-form" loading={start.isPending} disabled={!reason.trim() || !password}>
+          <Button testId="impersonate-submit" type="submit" form="impersonate-form" loading={start.isPending} disabled={!reason.trim() || (!useGoogle && !password)}>
             {t('impersonation.start')}
           </Button>
         </>
@@ -379,17 +382,21 @@ function ImpersonateModal({ professor, membership, onClose }: { professor: Profe
           required
           onChange={(e) => setReason(e.target.value)}
         />
-        <Input
-          testId="impersonate-password"
-          label={t('impersonation.password')}
-          hint={t('impersonation.password.hint')}
-          type="password"
-          autoComplete="current-password"
-          dir="ltr"
-          value={password}
-          required
-          onChange={(e) => setPassword(e.target.value)}
-        />
+        {useGoogle ? (
+          <GoogleReauthButton testId="impersonate-reauth" />
+        ) : (
+          <Input
+            testId="impersonate-password"
+            label={t('impersonation.password')}
+            hint={t('impersonation.password.hint')}
+            type="password"
+            autoComplete="current-password"
+            dir="ltr"
+            value={password}
+            required
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        )}
         {start.isError && (
           <FormError
             testId="impersonate-error"

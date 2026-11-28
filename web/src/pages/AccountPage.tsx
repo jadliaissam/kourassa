@@ -10,6 +10,9 @@ import { AiKeys } from '../app/AiKeys'
 import { AiUsage } from '../app/AiUsage'
 import type { KeyScope } from '../app/ai-api'
 import { StudentProfile } from './StudentProfile'
+import GoogleNotice from '../auth/GoogleNotice'
+import { useGoogleReturn } from '../auth/google-return'
+import { GoogleSection, SetPasswordSection } from './AccountGoogle'
 import { describeAgent, devicesQuery, revokeDevice, revokeOtherDevices, type Device } from '../auth/password-api'
 import { homePath, meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
@@ -37,6 +40,8 @@ export function AccountPage() {
   const queryClient = useQueryClient()
   const toast = useToast()
   const [confirmAll, setConfirmAll] = useState(false)
+  // Back from linking or confirming with Google; /app/me was read afresh with the page.
+  const google = useGoogleReturn(true)
   const refresh = () => queryClient.invalidateQueries({ queryKey: devicesQuery.queryKey })
 
   const one = useMutation({
@@ -67,7 +72,11 @@ export function AccountPage() {
         description={me?.email}
       />
       {me?.kind === 'student' && <StudentProfile />}
-      {me && !me.impersonator_id && <PasswordSection email={me.email} onChanged={refresh} />}
+      <GoogleNotice testId="account-google-notice" back={google} />
+      {me &&
+        !me.impersonator_id &&
+        (me.has_password === false ? <SetPasswordSection email={me.email} onChanged={refresh} /> : <PasswordSection email={me.email} onChanged={refresh} />)}
+      {me && me.kind !== 'platform_admin' && !me.impersonator_id && <GoogleSection me={me} />}
       {me && me.kind !== 'platform_admin' && <EmailPrefs readOnly={!!me.impersonator_id} student={me.kind === 'student'} />}
       {me && me.kind !== 'platform_admin' && <CalendarFeed readOnly={!!me.impersonator_id} />}
       {/* The professor's own AI keys (M9-T01b); an impersonating admin sees none. */}

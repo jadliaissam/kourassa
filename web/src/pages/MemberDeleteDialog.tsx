@@ -2,6 +2,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useState, type FormEvent } from 'react'
 import { FormError } from '../admin/period-ui'
+import { isApiError } from '../api/client'
+import { useGoogleReturn, type GoogleReturn } from '../auth/google-return'
+import GoogleNotice from '../auth/GoogleNotice'
+import { GoogleReauthButton } from '../auth/GoogleSignIn'
+import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import { Button } from '../ui/Button'
 import { buttonClasses } from '../ui/button-styles'
@@ -20,7 +25,9 @@ import { DELETE_COUNT_KINDS, deleteMember, deletionPreviewQuery, memberDeleteErr
 /** The section at the end of the student's page; the caller hides it in a read-only class and under impersonation. */
 export function MemberDeleteSection({ orgId, classId, memberId, name }: { orgId: string; classId: string; memberId: string; name: string }) {
   const { t } = useI18n()
-  const [open, setOpen] = useState(false)
+  // Back from confirming with Google: the dialog opens again.
+  const google = useGoogleReturn(true)
+  const [open, setOpen] = useState(Boolean(google.result || google.error))
   return (
     <section data-testid="member-delete" aria-labelledby="member-delete-title" className="rounded-2xl border border-danger-fg/40 bg-surface p-5 shadow-sm">
       <h2 data-testid="member-delete-title" id="member-delete-title" className="text-base font-semibold text-danger-fg">
@@ -32,7 +39,7 @@ export function MemberDeleteSection({ orgId, classId, memberId, name }: { orgId:
       <Button testId="member-delete-open" variant="danger" onClick={() => setOpen(true)}>
         {t('memberDelete.open')}
       </Button>
-      {open && <MemberDeleteDialog orgId={orgId} classId={classId} memberId={memberId} name={name} onClose={() => setOpen(false)} />}
+      {open && <MemberDeleteDialog orgId={orgId} classId={classId} memberId={memberId} name={name} google={google} onClose={() => setOpen(false)} />}
     </section>
   )
 }
@@ -42,11 +49,12 @@ interface Props {
   classId: string
   memberId: string
   name: string
+  google?: GoogleReturn
   onClose: () => void
 }
 
 /** Mounted only while open: the preview is read each time it opens. */
-export function MemberDeleteDialog({ orgId, classId, memberId, name, onClose }: Props) {
+export function MemberDeleteDialog({ orgId, classId, memberId, name, google, onClose }: Props) {
   const { t, locale } = useI18n()
   const toast = useToast()
   const navigate = useNavigate()
@@ -54,10 +62,11 @@ export function MemberDeleteDialog({ orgId, classId, memberId, name, onClose }: 
   const preview = useQuery(deletionPreviewQuery(classId, memberId))
   const [typed, setTyped] = useState('')
   const [password, setPassword] = useState('')
+  const useGoogle = useQuery(meQuery).data?.has_password === false
   const p = preview.data
   const shownName = p?.member.display_name ?? name
   const remove = useMutation({
-    mutationFn: () => deleteMember(queryClient, classId, memberId, typed, password),
+    mutationFn: () => deleteMember(queryClient, classId, memberId, typed, useGoogle ? null : password),
     onSuccess: () => {
       toast.push({ kind: 'success', message: t('memberDelete.done', { name: `⁨${shownName}⁩` }) })
       onClose()
@@ -68,7 +77,7 @@ export function MemberDeleteDialog({ orgId, classId, memberId, name, onClose }: 
   const close = () => {
     if (!remove.isPending) onClose()
   }
-  const ready = p !== undefined && !p.read_only && nameMatches(typed, shownName) && password !== ''
+  const ready = p !== undefined && !p.read_only && nameMatches(typed, shownName) && (useGoogle || password !== '')
   const submit = (e: FormEvent) => {
     e.preventDefault()
     if (ready && !remove.isPending) remove.mutate()
@@ -128,18 +137,25 @@ export function MemberDeleteDialog({ orgId, classId, memberId, name, onClose }: 
             required
             onChange={(e) => setTyped(e.target.value)}
           />
-          <Input
-            testId="member-delete-password"
-            label={t('memberDelete.password')}
-            hint={t('memberDelete.passwordHint')}
-            type="password"
-            autoComplete="current-password"
-            dir="ltr"
-            value={password}
-            required
-            onChange={(e) => setPassword(e.target.value)}
-          />
-          {remove.isError && <FormError testId="member-delete-error" message={t(memberDeleteErrorKey(remove.error))} />}
+          {useGoogle ? (
+            <>
+              {google && <GoogleNotice testId="member-delete-google-notice" back={google} />}
+              <GoogleReauthButton testId="member-delete-reauth" />
+            </>
+          ) : (
+            <Input
+              testId="member-delete-password"
+              label={t('memberDelete.password')}
+              hint={t('memberDelete.passwordHint')}
+              type="password"
+              autoComplete="current-password"
+              dir="ltr"
+              value={password}
+              required
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          )}
+          {remove.isError && <FormError testId="member-delete-error" message={t(useGoogle && isApiError(remove.error) && remove.error.code === 'reauth_required' ? 'google.reauthNeeded' : memberDeleteErrorKey(remove.error))} />}
         </form>
       )}
     </Modal>

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import { Preferences } from '../app/Preferences'
+import GoogleSignIn from '../auth/GoogleSignIn'
 import { homePath, meQuery, safeReturnTo } from '../auth/session'
 import { joinClass } from '../auth/student-classes-api'
 import { joinClassQuery, resendCode, signup, verifyCode, verifyLink, type JoinClass } from '../auth/student-api'
@@ -98,6 +99,7 @@ export function JoinPage() {
           <Link data-testid="join-login" to="/login" search={{ returnTo: back }} className="text-center text-sm text-accent hover:text-fg">
             {t('student.haveAccount')}
           </Link>
+          <GoogleSignIn testId="join-google" returnTo={back} joinCode={code} />
         </div>
       )}
       {cls.data && me && me.kind !== 'student' && (
@@ -273,6 +275,7 @@ export function SignupPage() {
               {t('student.createAccount')}
             </Button>
           </form>
+          <GoogleSignIn testId="signup-google" returnTo={`/join?code=${code}`} joinCode={code} />
           <Link data-testid="signup-login" to="/login" search={{ returnTo: `/join?code=${code}` }} className="self-center text-sm text-accent hover:text-fg">
             {t('student.haveAccount')}
           </Link>

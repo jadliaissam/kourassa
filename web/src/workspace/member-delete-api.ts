@@ -42,8 +42,9 @@ export const nameMatches = (typed: string, name: string) => typed.trim() !== '' 
  * refused delete does not spend it), then deletes. Irreversible. The class's
  * lists, the gradebook and the attendance figures are read again.
  */
-export async function deleteMember(qc: QueryClient, classId: string, memberId: string, name: string, password: string): Promise<{ counts: DeleteCounts }> {
-  await reauthenticate(password)
+export async function deleteMember(qc: QueryClient, classId: string, memberId: string, name: string, password: string | null): Promise<{ counts: DeleteCounts }> {
+  // null: no password on the account, the session was confirmed with Google.
+  if (password !== null) await reauthenticate(password)
   const res = await api.post<{ counts: DeleteCounts }>(`${path(classId, memberId)}/delete`, { confirm: name })
   // Not awaited: the caller leaves the student's page at once, which must not read its own 404 first.
   qc.removeQueries({ queryKey: ['classes', 'member', classId, memberId] })

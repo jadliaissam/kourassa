@@ -111,8 +111,9 @@ export const mergePreviewQuery = (orgId: string, keepId: string, absorbId: strin
  * Confirms the admin's password (re-authentication, spent by the merge; a
  * refused merge does not spend it), then merges. Irreversible.
  */
-export async function mergeStudents(orgId: string, password: string, keepId: string, absorbId: string): Promise<MergeResult> {
-  await reauthenticate(password)
+export async function mergeStudents(orgId: string, password: string | null, keepId: string, absorbId: string): Promise<MergeResult> {
+  // null: no password on the account, the session was confirmed with Google.
+  if (password !== null) await reauthenticate(password)
   return api.post<MergeResult>(`${base(orgId)}/student-merges`, { keep_id: keepId, absorb_id: absorbId })
 }
 
