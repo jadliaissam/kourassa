@@ -1,7 +1,6 @@
 # One account per email (owner, 2026-11-27)
 
-Second release, with Google sign-in (`GOOGLE-SIGNIN.md`) and Arabic and French
-names (`NAMES.md`). Replaces the 2026-11-26 version of this plan: a student
+Second release, with Google sign-in (`GOOGLE-SIGNIN.md`). Arabic and French names (`NAMES.md`) were postponed (owner, 2026-11-28). Replaces the 2026-11-26 version of this plan: a student
 account no longer spans institutions.
 
 ## Owner decisions
@@ -37,6 +36,6 @@ account no longer spans institutions.
   there, and dev databases are reset. Standard implementer, heavy reviewer.
 - **A-T02** (screens): the new errors in `fr`/`ar`; remove the account picker
   where it can no longer occur. Standard.
-- Then Google sign-in (`GOOGLE-SIGNIN.md`) and names (`NAMES.md`).
+- Then Google sign-in (`GOOGLE-SIGNIN.md`).
 - Last: the release, with the backup, the wipe and the seed. The wipe is
   confirmed with the owner again just before it runs.
