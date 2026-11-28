@@ -564,6 +564,11 @@ func TestGoogleRoutesOnlyWhenConfigured(t *testing.T) {
 				t.Errorf("configured %v: %s registered %v as %v", on, p, ok, a)
 			}
 		}
+		for _, p := range []string{"POST /app/me/google/link", "POST /app/me/google/reauth", "DELETE /app/me/google"} {
+			if a, ok := got[p]; ok != on || (ok && a != authz.Self) {
+				t.Errorf("configured %v: %s registered %v as %v", on, p, ok, a)
+			}
+		}
 		if on {
 			rec := authztest.Request(mux, "POST", "/app/auth/google/start", "{}", nil, "Origin", "https://evil.example")
 			if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "bad_origin") {

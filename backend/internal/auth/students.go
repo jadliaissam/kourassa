@@ -30,7 +30,7 @@ import (
 // Student accounts (M1-T04a): one per org (ROADMAP 2.4). A student signs up
 // from a class's join link or code, which fixes the org, verifies the address
 // with a 6-digit code or a link, and logs in with email and password. Google
-// sign-in and linking come with M1-T04b. Spec: docs/specs/auth.md.
+// sign-up and sign-in are in google.go. Spec: docs/specs/auth.md.
 
 const (
 	// VerifyTTL is how long a verification code and link work.
@@ -65,7 +65,7 @@ func (s *Service) loginStudent(ctx context.Context, email, password string, c Cl
 	}
 	r := rows[0]
 	ok := false
-	if r.PasswordHash == "" { // a Google-only account (M1-T04b)
+	if r.PasswordHash == "" { // a Google-only account
 		if err := s.hasher.VerifyDummy(ctx, password); err != nil {
 			return Session{}, Actor{}, err
 		}

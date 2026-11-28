@@ -33,6 +33,26 @@ func (q *Queries) ChangeAccountPassword(ctx context.Context, arg ChangeAccountPa
 	return result.RowsAffected(), nil
 }
 
+const claimUnverifiedAccount = `-- name: ClaimUnverifiedAccount :execrows
+UPDATE accounts SET password_hash = NULL, email_verified_at = $1 WHERE id = $2 AND email_verified_at IS NULL
+`
+
+type ClaimUnverifiedAccountParams struct {
+	Now *time.Time
+	ID  uuid.UUID
+}
+
+// An address never confirmed, now proven by Google: a password set by whoever
+// signed up with it is dropped.
+// scope-exempt: by primary key; RLS (account_update) limits it to the account itself
+func (q *Queries) ClaimUnverifiedAccount(ctx context.Context, arg ClaimUnverifiedAccountParams) (int64, error) {
+	result, err := q.db.Exec(ctx, claimUnverifiedAccount, arg.Now, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const createAccount = `-- name: CreateAccount :one
 INSERT INTO accounts (id, kind, org_id, email, display_name)
 VALUES ($1, $2, $3, $4, $5)
@@ -133,6 +153,20 @@ func (q *Queries) CreatePasswordAccount(ctx context.Context, arg CreatePasswordA
 		&i.DeletionSource,
 	)
 	return i, err
+}
+
+const dropUnverifiedAccountGoogle = `-- name: DropUnverifiedAccountGoogle :execrows
+UPDATE accounts SET google_sub = NULL WHERE id = $1 AND google_sub IS NOT NULL AND email_verified_at IS NULL
+`
+
+// A reset of an address never confirmed also drops its Google identity.
+// scope-exempt: by primary key; RLS (account_update) limits it to the account itself
+func (q *Queries) DropUnverifiedAccountGoogle(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, dropUnverifiedAccountGoogle, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const getAccount = `-- name: GetAccount :one
@@ -334,6 +368,24 @@ func (q *Queries) SetAccountPreferences(ctx context.Context, arg SetAccountPrefe
 	return i, err
 }
 
+const setFirstAccountPassword = `-- name: SetFirstAccountPassword :execrows
+UPDATE accounts SET password_hash = $1 WHERE id = $2 AND password_hash IS NULL
+`
+
+type SetFirstAccountPasswordParams struct {
+	PasswordHash *string
+	ID           uuid.UUID
+}
+
+// scope-exempt: by primary key; RLS (account_update) limits it to the account itself
+func (q *Queries) SetFirstAccountPassword(ctx context.Context, arg SetFirstAccountPasswordParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setFirstAccountPassword, arg.PasswordHash, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const touchAccountLastSeen = `-- name: TouchAccountLastSeen :exec
 UPDATE accounts SET last_seen_at = $1 WHERE id = $2
 `
@@ -347,4 +399,18 @@ type TouchAccountLastSeenParams struct {
 func (q *Queries) TouchAccountLastSeen(ctx context.Context, arg TouchAccountLastSeenParams) error {
 	_, err := q.db.Exec(ctx, touchAccountLastSeen, arg.At, arg.ID)
 	return err
+}
+
+const unlinkAccountGoogle = `-- name: UnlinkAccountGoogle :execrows
+UPDATE accounts SET google_sub = NULL WHERE id = $1 AND google_sub IS NOT NULL AND password_hash IS NOT NULL
+`
+
+// Unlinks Google only while a password remains: an account keeps a way in.
+// scope-exempt: by primary key; RLS (account_update) limits it to the account itself
+func (q *Queries) UnlinkAccountGoogle(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, unlinkAccountGoogle, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

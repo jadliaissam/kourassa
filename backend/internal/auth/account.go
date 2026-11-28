@@ -24,8 +24,11 @@ import (
 // one stays. A wrong current password counts as a failed re-authentication
 // (HandleReauth): 403 wrong_password and audited, and the
 // MaxReauthFailures-th ends the session (401 reauth_locked). Attempts share
-// the re-authentication rate limit per account. A student's accounts in
-// other institutions keep their own passwords.
+// the re-authentication rate limit per account.
+//
+// An account without a password (Google only) sets its first one with
+// {new_password}, after a re-authentication with Google within ReauthWindow
+// (403 reauth_required), which this spends.
 func (s *Service) HandleChangePassword(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
 	a, _ := ActorFrom(r.Context())
@@ -40,8 +43,8 @@ func (s *Service) HandleChangePassword(w http.ResponseWriter, r *http.Request) e
 	if err := httpx.DecodeJSON(w, r, &in); err != nil {
 		return err
 	}
-	if in.Current == "" || len(in.Current) > maxLoginPasswordLen {
-		return httpx.BadRequest("bad_request", "current_password is required")
+	if len(in.Current) > maxLoginPasswordLen {
+		return httpx.BadRequest("bad_request", "current_password is too long")
 	}
 	if err := ValidatePassword(in.New); err != nil {
 		return httpx.BadRequest("invalid_password", err.Error())
@@ -57,7 +60,10 @@ func (s *Service) HandleChangePassword(w http.ResponseWriter, r *http.Request) e
 		return fmt.Errorf("change password: read account: %w", err)
 	}
 	if acct.PasswordHash == nil {
-		return httpx.BadRequest("no_password", "this account has no password")
+		return s.setFirstPassword(w, r, a, in.New)
+	}
+	if in.Current == "" {
+		return httpx.BadRequest("bad_request", "current_password is required")
 	}
 	ok, err := s.hasher.Verify(ctx, in.Current, *acct.PasswordHash)
 	if err != nil && !errors.Is(err, errBadHash) {
@@ -97,6 +103,45 @@ func (s *Service) HandleChangePassword(w http.ResponseWriter, r *http.Request) e
 		}
 		ended = n + int64(imps)
 		return insertAudit(ctx, q, &a.AccountID, "auth.password_changed", &a.AccountID, map[string]any{"sessions_ended": ended})
+	})
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]int64{"sessions_ended": ended})
+}
+
+// setFirstPassword gives a Google-only account a password: the account's
+// other sessions end, as after a change.
+func (s *Service) setFirstPassword(w http.ResponseWriter, r *http.Request, a Actor, password string) error {
+	ctx := r.Context()
+	hash, err := s.hasher.Hash(ctx, password)
+	if err != nil {
+		return err
+	}
+	var ended int64
+	err = db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
+		q := dbq.New(tx)
+		since := s.now().Add(-ReauthWindow)
+		if _, err := q.SpendSessionReauth(ctx, dbq.SpendSessionReauthParams{ID: a.SessionID, Since: &since}); errors.Is(err, pgx.ErrNoRows) {
+			return httpx.Forbidden("reauth_required")
+		} else if err != nil {
+			return err
+		}
+		if n, err := q.SetFirstAccountPassword(ctx, dbq.SetFirstAccountPasswordParams{ID: a.AccountID, PasswordHash: &hash}); err != nil {
+			return err
+		} else if n != 1 {
+			return httpx.Conflict("password_changed", "the password changed meanwhile: sign in again")
+		}
+		imps, err := EndImpersonations(ctx, tx, dbq.DeleteImpersonationsEndingParams{AccountID: &a.AccountID, ImpersonatorID: &a.AccountID}, "password_changed")
+		if err != nil {
+			return err
+		}
+		n, err := q.DeleteOtherAccountSessions(ctx, dbq.DeleteOtherAccountSessionsParams{AccountID: a.AccountID, Keep: a.SessionID})
+		if err != nil {
+			return err
+		}
+		ended = n + int64(imps)
+		return insertAudit(ctx, q, &a.AccountID, "auth.password_set", &a.AccountID, map[string]any{"sessions_ended": ended})
 	})
 	if err != nil {
 		return err

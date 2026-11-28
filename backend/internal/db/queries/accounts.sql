@@ -66,3 +66,23 @@ RETURNING pinned_class_sections;
 -- name: ChangeAccountPassword :execrows
 -- scope-exempt: by primary key; RLS (account_update) limits it to the account itself or the platform admin
 UPDATE accounts SET password_hash = @new_hash WHERE id = @id AND password_hash = @old_hash;
+
+-- Unlinks Google only while a password remains: an account keeps a way in.
+-- name: UnlinkAccountGoogle :execrows
+-- scope-exempt: by primary key; RLS (account_update) limits it to the account itself
+UPDATE accounts SET google_sub = NULL WHERE id = @id AND google_sub IS NOT NULL AND password_hash IS NOT NULL;
+
+-- name: SetFirstAccountPassword :execrows
+-- scope-exempt: by primary key; RLS (account_update) limits it to the account itself
+UPDATE accounts SET password_hash = @password_hash WHERE id = @id AND password_hash IS NULL;
+
+-- An address never confirmed, now proven by Google: a password set by whoever
+-- signed up with it is dropped.
+-- name: ClaimUnverifiedAccount :execrows
+-- scope-exempt: by primary key; RLS (account_update) limits it to the account itself
+UPDATE accounts SET password_hash = NULL, email_verified_at = @now WHERE id = @id AND email_verified_at IS NULL;
+
+-- A reset of an address never confirmed also drops its Google identity.
+-- name: DropUnverifiedAccountGoogle :execrows
+-- scope-exempt: by primary key; RLS (account_update) limits it to the account itself
+UPDATE accounts SET google_sub = NULL WHERE id = @id AND google_sub IS NOT NULL AND email_verified_at IS NULL;

@@ -82,6 +82,9 @@ type Actor struct {
 	// PinnedSections: the four class sections the professor pinned on the
 	// phone (UX2-T04); nil until chosen.
 	PinnedSections []string
+	// HasPassword and GoogleLinked: the ways in the account has.
+	HasPassword  bool
+	GoogleLinked bool
 }
 
 // Impersonating reports whether a platform admin is acting as this account.
@@ -498,6 +501,7 @@ func actorOf(a dbq.Account, activeOrg uuid.UUID) Actor {
 		AccountID: a.ID, Kind: a.Kind, Email: a.Email, DisplayName: a.DisplayName,
 		Locale: a.Locale, Theme: a.Theme, ActiveOrgID: activeOrg, EmailVerified: a.EmailVerifiedAt != nil,
 		PrefsSaved: a.PrefsSavedAt != nil, PinnedSections: a.PinnedClassSections,
+		HasPassword: a.PasswordHash != nil, GoogleLinked: a.GoogleSub != nil,
 	}
 }
 

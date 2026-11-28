@@ -178,7 +178,7 @@ func TestLoginAndMe(t *testing.T) {
 	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
 		t.Errorf("login Cache-Control %q", cc)
 	}
-	if strings.Contains(rec.Body.String(), "password") {
+	if strings.Contains(rec.Body.String(), testPassword) || strings.Contains(rec.Body.String(), "argon2") {
 		t.Errorf("login body mentions the password: %s", rec.Body)
 	}
 
