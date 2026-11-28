@@ -21,6 +21,8 @@ import {
   type StudentHit,
   type StudentStatus,
 } from '../admin/student-merge-api'
+import { GoogleReauthButton } from '../auth/GoogleSignIn'
+import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import type { MessageKey } from '../i18n/messages'
 import { TimeZoneProvider } from '../i18n/TimeZoneProvider'
@@ -411,8 +413,9 @@ function ConfirmMerge({ orgId, keep, absorb, open, onClose, onStale, onDone }: C
   const toast = useToast()
   const queryClient = useQueryClient()
   const [password, setPassword] = useState('')
+  const useGoogle = useQuery(meQuery).data?.has_password === false
   const merge = useMutation({
-    mutationFn: () => mergeStudents(orgId, password, keep.id, absorb.id),
+    mutationFn: () => mergeStudents(orgId, useGoogle ? null : password, keep.id, absorb.id),
     onSuccess: (r) => {
       // The absorbed account is gone: no look-up may still list it.
       queryClient.removeQueries({ queryKey: ['admin', 'student-merge', orgId] })
@@ -437,7 +440,7 @@ function ConfirmMerge({ orgId, keep, absorb, open, onClose, onStale, onDone }: C
   }
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (password && !merge.isPending) merge.mutate()
+    if ((useGoogle || password) && !merge.isPending) merge.mutate()
   }
 
   return (
@@ -452,7 +455,7 @@ function ConfirmMerge({ orgId, keep, absorb, open, onClose, onStale, onDone }: C
           <Button testId="merge-confirm-cancel" variant="ghost" onClick={close}>
             {t('common.cancel')}
           </Button>
-          <Button testId="merge-confirm-submit" type="submit" form="merge-confirm-form" variant="danger" loading={merge.isPending} disabled={!password}>
+          <Button testId="merge-confirm-submit" type="submit" form="merge-confirm-form" variant="danger" loading={merge.isPending} disabled={!useGoogle && !password}>
             {t('merge.confirm.submit')}
           </Button>
         </>
@@ -465,17 +468,21 @@ function ConfirmMerge({ orgId, keep, absorb, open, onClose, onStale, onDone }: C
         <p data-testid="merge-confirm-irreversible" className="text-sm font-medium text-danger-fg">
           {t('merge.confirm.irreversible')}
         </p>
-        <Input
-          testId="merge-confirm-password"
-          label={t('merge.confirm.password')}
-          hint={t('merge.confirm.passwordHint')}
-          type="password"
-          autoComplete="current-password"
-          dir="ltr"
-          value={password}
-          required
-          onChange={(e) => setPassword(e.target.value)}
-        />
+        {useGoogle ? (
+          <GoogleReauthButton testId="merge-confirm-reauth" />
+        ) : (
+          <Input
+            testId="merge-confirm-password"
+            label={t('merge.confirm.password')}
+            hint={t('merge.confirm.passwordHint')}
+            type="password"
+            autoComplete="current-password"
+            dir="ltr"
+            value={password}
+            required
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        )}
         {merge.isError && !isMergeConflict(merge.error) && <FormError testId="merge-confirm-error" message={t(mergeErrorKey(merge.error))} />}
       </form>
     </Modal>

@@ -15,8 +15,9 @@ export interface StartImpersonation {
 export const reauthenticate = (password: string) => api.post<undefined>('/app/auth/reauth', { password })
 
 /** Re-authenticates, then starts; resolves to the impersonated account (`impersonator_id` set). */
-export async function startImpersonation(qc: QueryClient, password: string, body: StartImpersonation): Promise<Account> {
-  await reauthenticate(password)
+export async function startImpersonation(qc: QueryClient, password: string | null, body: StartImpersonation): Promise<Account> {
+  // null: no password on the account, the session was confirmed with Google.
+  if (password !== null) await reauthenticate(password)
   const { account } = await api.post<{ account: Account }>('/app/admin/impersonations', body)
   switchIdentity(qc, account)
   return account

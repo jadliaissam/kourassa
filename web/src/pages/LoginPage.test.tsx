@@ -23,7 +23,8 @@ test('an anonymous visitor opens the login screen (/ is the landing page, M1-T25
 
   expect(await screen.findByTestId('login-form')).toBeInTheDocument()
   expect(app.router.state.location.pathname).toBe('/login')
-  expect(screen.getByTestId('login-google')).toBeDisabled()
+  // Google off: no button.
+  expect(screen.queryByTestId('login-google')).not.toBeInTheDocument()
   expect(await screen.findByText('abc123')).toHaveAttribute('data-testid', 'login-revision-api')
   expectNoDuplicateTestIds(container)
   expectEveryElementHasTestId(container)

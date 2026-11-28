@@ -1,7 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
-import { useState, type FormEvent } from 'react'
+import { lazy, Suspense, useState, type FormEvent } from 'react'
 import { errorMessageKey } from '../api/messages'
+import { useGoogleReturn } from '../auth/google-return'
 import { Preferences } from '../app/Preferences'
 import { Revisions } from '../app/Revisions'
 import { homePath, login, safeReturnTo } from '../auth/session'
@@ -11,12 +12,18 @@ import { Button } from '../ui/Button'
 import { Input } from '../ui/Input'
 
 const route = getRouteApi('/login')
+// Lazy: Google sign-in stays out of the app shell.
+const GoogleSignIn = lazy(() => import('../auth/GoogleSignIn'))
+const GoogleNotice = lazy(() => import('../auth/GoogleNotice'))
 
 export function LoginPage() {
   const { t } = useI18n()
   const search = route.useSearch()
   // Checked again here: an open redirect must not depend on one validator alone.
   const returnTo = safeReturnTo(search.returnTo)
+  const google = useGoogleReturn()
+  // A join link behind the sign-in: Google may create the student there.
+  const joinCode = returnTo?.match(/^\/join\?code=([A-Za-z0-9]{8})/)?.[1]
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [email, setEmail] = useState('')
@@ -52,6 +59,11 @@ export function LoginPage() {
         <p data-testid="login-expired" role="status" className="animate-step-in rounded-lg bg-brand-subtle px-3 py-2 text-sm text-accent motion-reduce:animate-none">
           {t('login.sessionExpired')}
         </p>
+      )}
+      {google.error && !signIn.isError && (
+        <Suspense>
+          <GoogleNotice testId="login-google-notice" back={google} />
+        </Suspense>
       )}
       <form data-testid="login-form" onSubmit={onSubmit} className="flex flex-col gap-4">
         <Input
@@ -97,15 +109,9 @@ export function LoginPage() {
           {t('login.forgot')}
         </Link>
       </form>
-      <div data-testid="login-divider" className="flex items-center gap-3 text-xs text-fg-muted">
-        <span data-testid="login-divider-start" className="h-px flex-1 bg-border" />
-        <span data-testid="login-divider-label">{t('login.or')}</span>
-        <span data-testid="login-divider-end" className="h-px flex-1 bg-border" />
-      </div>
-      {/* Inert until Google sign-in ships (M0-T15). */}
-      <Button testId="login-google" variant="secondary" disabled title={t('login.googleSoon')}>
-        {t('login.google')}
-      </Button>
+      <Suspense>
+        <GoogleSignIn testId="login-google" returnTo={returnTo} joinCode={joinCode} />
+      </Suspense>
     </AuthLayout>
   )
 }

@@ -185,3 +185,15 @@ test('the section is not offered in a read-only class, under impersonation, or w
   expect(screen.queryByTestId('member-delete')).not.toBeInTheDocument()
   second.unmount()
 })
+
+test('an account without a password confirms with Google: the dialog reopens and deletes without a password', async () => {
+  const { order, bodies } = backend({ account: { ...PROF, has_password: false } })
+  renderApp(`${PAGE}?google=reauthenticated`)
+  await screen.findByTestId('member-delete-form')
+  expect(screen.queryByTestId('member-delete-password')).not.toBeInTheDocument()
+  expect(screen.getByTestId('member-delete-google-notice')).toBeInTheDocument()
+  fireEvent.change(screen.getByTestId('member-delete-name-input'), { target: { value: 'Amina Benali' } })
+  fireEvent.click(screen.getByTestId('member-delete-submit'))
+  await waitFor(() => expect(order).toEqual(['delete']))
+  expect(bodies.delete).toEqual([{ confirm: 'Amina Benali' }])
+})

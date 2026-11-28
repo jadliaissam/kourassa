@@ -19,6 +19,9 @@ export interface Account {
   impersonator_id?: string | null
   /** The address is confirmed (a student verifies it before joining a class). */
   email_verified?: boolean
+  /** The ways in (G-T02s). */
+  has_password?: boolean
+  google_linked?: boolean
   /** The account has saved its language and theme (M1-T07b); until then the device's choice wins at sign-in. */
   prefs_saved?: boolean
   /** The four class sections the professor pinned on the phone (UX2-T04); null until chosen. */
