@@ -2323,7 +2323,6 @@
   "live.step.plus": "إضافة نقطة إلى {name}",
   "live.step.minus": "سحب نقطة من {name}",
   "live.step.points": "المشاركة",
-  "login.chooseOrg": "لهذا العنوان حساب في عدة مؤسسات: اختر واحدة.",
   "login.email": "البريد الإلكتروني",
   "login.forgot": "نسيت كلمة المرور؟",
   "login.google": "المتابعة باستخدام Google",

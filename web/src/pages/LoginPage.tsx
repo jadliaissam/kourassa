@@ -4,7 +4,7 @@ import { useState, type FormEvent } from 'react'
 import { errorMessageKey } from '../api/messages'
 import { Preferences } from '../app/Preferences'
 import { Revisions } from '../app/Revisions'
-import { homePath, login, orgChoices, safeReturnTo } from '../auth/session'
+import { homePath, login, safeReturnTo } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import { AuthLayout } from '../layouts/AuthLayout'
 import { Button } from '../ui/Button'
@@ -23,11 +23,9 @@ export function LoginPage() {
   const [password, setPassword] = useState('')
 
   const signIn = useMutation({
-    mutationFn: (orgId?: string) => login(queryClient, email.trim(), password, orgId),
+    mutationFn: () => login(queryClient, email.trim(), password),
     onSuccess: (account) => navigate({ href: returnTo ?? homePath(account.kind), replace: true }),
   })
-  // A student whose password matched accounts in several institutions picks one.
-  const choices = orgChoices(signIn.error)
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault()
@@ -65,11 +63,7 @@ export function LoginPage() {
           dir="ltr"
           required
           value={email}
-          onChange={(e) => {
-            setEmail(e.target.value)
-            // Another address: the institutions offered no longer apply.
-            if (choices) signIn.reset()
-          }}
+          onChange={(e) => setEmail(e.target.value)}
         />
         <Input
           testId="login-password"
@@ -82,19 +76,7 @@ export function LoginPage() {
           value={password}
           onChange={(e) => setPassword(e.target.value)}
         />
-        {choices && (
-          <fieldset data-testid="login-orgs" className="flex flex-col gap-2 rounded-lg border border-border p-3">
-            <legend data-testid="login-orgs-legend" className="px-1 text-sm font-medium">
-              {t('login.chooseOrg')}
-            </legend>
-            {choices.map((o) => (
-              <Button key={o.id} testId={`login-org-${o.id}`} variant="secondary" onClick={() => signIn.mutate(o.id)}>
-                {o.name}
-              </Button>
-            ))}
-          </fieldset>
-        )}
-        {signIn.isError && !choices && (
+        {signIn.isError && (
           // Remounted after each attempt (hidden while pending), so the shake replays.
           <p
             data-testid="login-error"

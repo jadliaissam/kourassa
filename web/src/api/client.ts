@@ -12,7 +12,7 @@ export class ApiError extends Error {
   readonly code: string
   /** Seconds from `Retry-After`, on 429 and 503. */
   readonly retryAfter?: number
-  /** The whole JSON body, for errors that carry more than a code (`choose_org`'s `orgs`). */
+  /** The whole JSON body, for errors that carry more than a code (e.g. a `rubric` or `submission` answer). */
   readonly body?: unknown
 
   constructor(status: number, code: string, message: string, retryAfter?: number, body?: unknown) {
