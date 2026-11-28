@@ -15,8 +15,7 @@ Code: `backend/internal/auth`. Tenancy side (which role runs the queries, RLS on
 Routes are registered through `authz.Registry` (see [`authz.md`](authz.md)),
 which wraps them in `Service.RequireSession`; handlers read the actor with
 `auth.ActorFrom(ctx)`. `Actor.Scope()` is the `db.Scope` for
-`db.InTx`. Only professors and platform admins can log in so far (the lookup
-is `accounts` with `org_id IS NULL`); student login arrives with M1-T04.
+`db.InTx`. Login looks up global accounts first, then students ("Student accounts").
 
 ## Sessions
 
@@ -62,25 +61,46 @@ Owner rule (Round 87): students sign up and log in with only an email and a pass
 - **Web:** `/join?code=` shows the class (title, professor, institution) and, to a visitor, "Créer un compte" (`/signup?code=`) and "J'ai déjà un compte" (`/login?returnTo=/join?code=…`); a signed-in unverified student is sent to verify. `/signup` shows the class and the form, then `/verify-email?returnTo=/join?code=…`: the code (inputmode numeric, one-time-code), "Renvoyer un code", errors in fr and ar; with `#token` the page confirms the link. `/home` reminds an unverified student.
 - **Tests:** `internal/auth/students_test.go` (lookup; signup, cookie, verify email in the account's locale; taken address; wrong then right code; login; one account per address across kinds and orgs, two sign-ups at once; resend throttle and new code, old link spent, five wrong codes, link without a session and twice, unknown link, expired code; signup refusals, closed or archived class, per-IP limit; a student's password reset), `auth_test.go` `TestLoginStudent`, `reset_test.go` (a student's address gets its link), `web/src/pages/StudentPages.test.tsx`, `e2e/tests/students.spec.ts` (mail catcher: join link → signup → code from the email → signed out → login).
 
-## Google sign-in (M0-T15, G-T01s)
+## Google sign-in (M0-T15, G-T01s, G-T02s)
 
-Code: `internal/auth/google.go`, `internal/invites/google.go`; fake provider `internal/auth/googlefake` (and `cmd/fakegoogle`). Libraries `golang.org/x/oauth2` and `github.com/coreos/go-oidc/v3`. No migration (`accounts.google_sub` exists, unique among global accounts); no Google token is stored.
+Code: `internal/auth/google.go`, `internal/invites/google.go`; fake provider `internal/auth/googlefake` (and `cmd/fakegoogle`). Libraries `golang.org/x/oauth2` and `github.com/coreos/go-oidc/v3`. `accounts.google_sub` is unique across all accounts (migration `00155_google_students.sql`, which also adds `app_student_by_google_sub` and `app_email_has_open_invite`, SECURITY DEFINER); no Google token is stored.
 
-**On or off.** On only when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are both set (a `CHANGE_ME` value counts as unset). Off: the start and callback routes are not registered. The redirect URI is `PUBLIC_BASE_URL/app/auth/google/callback`. `GOOGLE_ISSUER_URL` replaces Google by a fake provider: a loopback http(s) origin, refused unless `COOKIE_SECURE=false`.
+**On or off.** On only when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are both set (a `CHANGE_ME` value counts as unset). Off: the start, callback, link, re-authentication and unlink routes are not registered. The redirect URI is `PUBLIC_BASE_URL/app/auth/google/callback`. `GOOGLE_ISSUER_URL` replaces Google by a fake provider: a loopback http(s) origin, refused unless `COOKIE_SECURE=false`.
 
 | Route (Public) | Behaviour |
 |---|---|
 | `GET /public/auth/providers` | Always registered: `200 {"google": bool}`. |
-| `POST /app/auth/google/start` `{return_to?, invite_token?}` | `200 {"url"}` (the page then navigates there) and the flow cookie. JSON and the Origin check, so another site cannot start a flow. `400 bad_request` for an over-long invite token; `429 rate_limited` (`LOGIN_RATE_PER_MIN` per client IP). A `return_to` that is not a safe same-origin path is dropped. |
+| `POST /app/auth/google/start` `{return_to?, invite_token?, join_code?, locale?}` | `200 {"url"}` (the page then navigates there) and the flow cookie. JSON and the Origin check, so another site cannot start a flow. `400 bad_request` for an over-long invite token; `429 rate_limited` (`LOGIN_RATE_PER_MIN` per client IP). A `return_to` that is not a safe same-origin path is dropped. |
 | `GET /app/auth/google/callback` | Always a `303` to a path of the site: success (with the session cookie) or an error code. Never a token, a Google value or a detail. |
 
-**Flow.** Authorization code with `state`, `nonce` and PKCE (S256), scopes `openid email profile`, `prompt=select_account`. They are bound to the browser by the cookie `__Host-kourassa_google` (`kourassa_google` with `COOKIE_SECURE=false`; `HttpOnly`, `SameSite=Lax`, 10 minutes), which also carries the return path and the invite token (never in a URL). The cookie is cleared by a callback whose `state` matches; a wrong `state` leaves it. The ID token is verified: signature (the provider's keys, RS256), issuer, audience, `azp` when present, expiry, nonce, a non-empty `sub`. The web nginx writes no access log for the callback; its `error_log` can still record the request line on an upstream error (accepted: the code is single-use and PKCE-bound).
+**Flow.** Authorization code with `state`, `nonce` and PKCE (S256), scopes `openid email profile`, `prompt=select_account`. They are bound to the browser by the cookie `__Host-kourassa_google` (`kourassa_google` with `COOKIE_SECURE=false`; `HttpOnly`, `SameSite=Lax`, 10 minutes), which also carries the return path, the invite token (never in a URL), the join code and locale, and for a link or a re-authentication the purpose and the id of the session that asked. The cookie is cleared by a callback whose `state` matches; a wrong `state` leaves it. The ID token is verified: signature (the provider's keys, RS256), issuer, audience, `azp` when present, expiry, nonce, a non-empty `sub`. The web nginx writes no access log for the callback; its `error_log` can still record the request line on an upstream error (accepted: the code is single-use and PKCE-bound).
 
-**Sign-in** (no invite token): the global account with this `google_sub`; else, only for a **verified** email, the professor with that address, who is linked then, provided Google is authoritative for the address (domain `gmail.com` or `googlemail.com`, or an `hd` claim equal to the email's domain, case aside; else `google_email_not_authoritative` and nothing is linked: linking from a signed-in session is G-T02s). The link is written (`google_sub` set once, audit `auth.google_linked`), and the account is recognised by `google_sub` afterwards, whatever the Google email becomes. Never creates an account. The admin signs in by password only. Students are not served until G-T02s, known or not: nothing is linked on a student account. Refusals as for a password: an account that is not `active` (disabled, pending deletion) gets no session; the callback shares the login's per-IP limit. Success: audit `auth.login` with meta `method: google`; lands on the return path, else `/workspace`. Sign-in refusals are audited `auth.login_failed` `{reason, method: google}`.
+**Sign-in** (no invite token): the account with this `google_sub` (any kind); else, only for a **verified** email, the account with that address, which is linked then, provided Google is authoritative for the address (domain `gmail.com` or `googlemail.com`, or an `hd` claim equal to the email's domain, case aside; else `google_email_not_authoritative` and nothing is linked: link from the account page). The link is written once (`google_sub`, audit `auth.google_linked`, in the institution for a student) and announced by the email `google_linked` (fr, ar; link to `/account`); the account is recognised by `google_sub` afterwards, whatever the Google email becomes. The admin signs in by password only. Refusals as for a password: a disabled account or a staff-scheduled deletion gets no session; a student's own pending deletion is cancelled by signing in (`student.deletion_cancelled`). A student of an archived institution is not found (`google_no_account`). The callback shares the login's per-IP limit. Success: audit `auth.login` meta `method: google`; lands on the return path, else `/join?code=` with a join code (students), `/home` (students) or `/workspace`. Refusals are audited `auth.login_failed` `{reason, method: google}`.
 
-**Invitation acceptance** (`invite_token`): the Google email must be verified and equal the invited one (ASCII case aside). A new address gets a professor account with no password (email verified, `google_sub` set, name from Google, else the local part; the invite's language). An existing professor gets the membership (as with `/public/invites/accept`) and is linked. The invitation token proves the address, so no `hd` is asked here. Both are signed in with the invite's org active and land on the return path, else `/workspace`. Audit `invite.accepted` meta `via: google`. The professor may set a password later by the reset link.
+**Unconfirmed address.** A student's account whose address was never confirmed may have been opened by someone else: when Google links it at sign-in, or from a signed-in session with an authoritative identity (that session stays), its password is removed, every session ends, open verification codes and reset links are spent, and the address is marked verified (audit `auth.account_claimed`). Likewise a password reset of a never-confirmed account removes its `google_sub`.
 
-**Errors.** Redirect to `/login?google_error=<code>` (with `returnTo` when there was one), or `/invite?google_error=<code>` for an invitation (the web keeps the invite token itself, G-T03).
+**Student sign-up.** An address with no account (and a verified Google email):
+1. An open professor invitation for it (not accepted, revoked or expired; institution not archived; `app_email_has_open_invite` folds case with `lower()`, wider than ASCII, so it fails closed: accepted): `google_invite_pending`, no account.
+2. No `join_code`: `google_need_class_link`.
+3. Else the password sign-up's checks (`google_invalid_code` unless the class and institution accept the code; the sign-up per-IP limit; one account per address, a race is `google_account_changed`). The student has no password, the name from Google (else the local part) and the `locale` of the start request; nothing else is asked, so the web has no form to complete. The address is verified when Google is authoritative for it; else the account is unverified, gets the usual verification email and lands on `/verify-email?returnTo=<target>`. Audit `student.signed_up` `{class, method: google}`. The class join itself stays the join page's.
+
+**Signed-in routes** (`Self`; refused during an impersonation; the admin gets `403 google_password_only` from the two starts):
+
+| Route | Behaviour |
+|---|---|
+| `POST /app/me/google/link` `{return_to?}` | `200 {url}` and the flow cookie; `429` (per account). The callback needs the same live session (else `google_failed`), a verified Google email equal to the account's (`google_unverified_email`, `google_email_mismatch`; no `hd` asked) and an identity no other account holds (`google_account_mismatch`). The request carries `login_hint` (the account email). Links and emails; when Google is authoritative the address is verified, and a never-confirmed student account is claimed ("Unconfirmed address"). Lands on `return_to` (else `/account`) with `?google=linked`; no new session. |
+| `POST /app/me/google/reauth` `{return_to?}` | Only without a password (`400 has_password`) and linked (`400 not_linked`). The callback needs the same session and the account's own `google_sub` (else `google_account_mismatch`, audit `auth.reauth_failed` method google); then the session is re-authenticated (`auth.reauthenticated` method google; valid 5 minutes). Lands with `?google=reauthenticated`. The request carries `login_hint` and `max_age=0`; an `auth_time` older than those 5 minutes is refused (`google_failed`). Google does not guarantee `auth_time`, so without it this proves the browser's Google session, not a freshly typed Google password. |
+| `DELETE /app/me/google` | `204` (also when not linked); `409 no_password` without a password. Audit `auth.google_unlinked`. Sessions stay. |
+
+**Password of a Google-only account:** `POST /app/me/password` `{new_password}` after a re-authentication with Google, which it spends (`403 reauth_required`); other sessions end; `200 {sessions_ended}`, audit `auth.password_set`. The reset link also works.
+
+`/app/me` and every account answer carry `has_password` and `google_linked`.
+
+**Merge and purge** delete the absorbed or purged account row, and with it the Google link; the tombstone has none.
+
+**Invitation acceptance** (`invite_token`): the Google email must be verified and equal the invited one (ASCII case aside). A new address gets a professor account with no password (email verified, `google_sub` set, name from Google, else the local part; the invite's language). An existing professor gets the membership (as with `/public/invites/accept`) and is linked. The invitation token proves the address, so no `hd` is asked here. Both are signed in with the invite's org active and land on the return path, else `/workspace`. Audit `invite.accepted` meta `via: google`. The professor may set a password later (below, or the reset link). An existing professor is told of the link by email.
+
+**Errors.** Redirect to `/login?google_error=<code>` (with `returnTo` when there was one), `/invite?google_error=<code>` for an invitation (the web keeps the invite token itself, G-T03), or the return path (else `/account`) with `google_error` for a link or a re-authentication.
 
 | Code | Meaning |
 |---|---|
@@ -88,13 +108,16 @@ Code: `internal/auth/google.go`, `internal/invites/google.go`; fake provider `in
 | `google_cancelled` | The person refused at Google. |
 | `google_rate_limited` | Too many attempts from this address. |
 | `google_unverified_email` | Google has not verified the email. |
-| `google_no_account` | No account for this address (including an address only invited: use the invite link). |
-| `google_student_unavailable` | A student account: not served yet (G-T02s). |
+| `google_no_account` | A student of an archived institution. |
+| `google_need_class_link` | Unknown address and no join code: ask for the class link. |
+| `google_invalid_code` | The join code opens no class. |
+| `google_invite_pending` | The address has an open professor invitation: use the invite link. |
+| `google_account_changed` | The address got an account at the same moment: try again. |
 | `google_password_only` | The platform admin. |
 | `google_account_disabled` | Sign-in: the account is not active. |
 | `google_email_not_authoritative` | Sign-in: an account not linked yet, and an address Google does not run (neither Gmail nor the `hd` domain). |
 | `google_account_mismatch` | The account is linked to another Google identity, or this identity to another account. |
-| `google_email_mismatch` | Invitation: the Google email is not the invited one. |
+| `google_email_mismatch` | Invitation or link: the Google email is not the invited one, or the account's. |
 | `invite_not_found` | Invitation: unknown link. |
 | `invite_used` | Invitation: already accepted. |
 | `invite_revoked` | Invitation: revoked or replaced. |
@@ -104,9 +127,7 @@ Code: `internal/auth/google.go`, `internal/invites/google.go`; fake provider `in
 | `account_disabled` | Invitation: the professor's account is not active. |
 | `account_changed` | Invitation: the address got an account at the same moment; open the link again. |
 
-Not yet (G-T02s): students, linking and unlinking from the account page, adding a password there, re-authentication with Google (a professor without a password cannot pass a re-authentication until they set one).
-
-Tests: `internal/auth/google_test.go`, `internal/invites/google_test.go`.
+Tests: `internal/auth/google_test.go`, `internal/auth/google_students_test.go`, `internal/invites/google_test.go`.
 
 ## Org switcher (M0-T13)
 
@@ -166,7 +187,7 @@ Unset, every user behind the proxy shares one bucket.
 
 `auth.login`, `auth.logout`, `auth.login_failed` (meta `{reason}`: `unknown_account`,
 `no_password`, `bad_hash`, `bad_password`, `inactive`, `deletion_scheduled`), `auth.reauthenticated`,
-`auth.reauth_failed` and `auth.admin_seeded`, all with `org_id` NULL
+`auth.reauth_failed`, `auth.password_set`, `auth.google_linked`, `auth.google_unlinked`, `auth.account_claimed` and `auth.admin_seeded`, all with `org_id` NULL
 (`impersonation.*` rows carry the org). A failed attempt is audited even if the client disconnects mid-request. Meta holds IDs and codes only: never the email tried, the
 password or the IP.
 
@@ -182,7 +203,7 @@ characters.
 Code: `internal/auth/account.go`. Both routes are `Self` (every account kind); an impersonation is refused (read-only).
 | Route | Behaviour |
 |---|---|
-| `POST /app/me/password` `{current_password, new_password}` | The current password is checked; a wrong one is a failed re-authentication, as `POST /app/auth/reauth`: `403 wrong_password` and audited `auth.reauth_failed`, and the `MaxReauthFailures`-th (5) within the window ends the session (`401 reauth_locked`, audited). Attempts share the re-authentication limit per account (`reauth:<id>`, `LOGIN_RATE_PER_MIN`, `429`). `400 no_password` for an account without one; the new one follows the password rule (`400 invalid_password`, 10–256). The write is guarded by the hash the current password was checked against (`409 password_changed` if a reset landed meanwhile). The account's other sessions end, the impersonations it started and an admin's impersonations of it stop (audited `impersonation.stopped`, via `password_changed`); this session stays, with the same token. `200 {sessions_ended}`. Audit `auth.password_changed` `{sessions_ended}`. A student's accounts in other institutions (same address) keep their own passwords. |
+| `POST /app/me/password` `{current_password, new_password}` | The current password is checked; a wrong one is a failed re-authentication, as `POST /app/auth/reauth`: `403 wrong_password` and audited `auth.reauth_failed`, and the `MaxReauthFailures`-th (5) within the window ends the session (`401 reauth_locked`, audited). Attempts share the re-authentication limit per account (`reauth:<id>`, `LOGIN_RATE_PER_MIN`, `429`). An account without a password sets its first one ("Google sign-in"); the new one follows the password rule (`400 invalid_password`, 10–256). The write is guarded by the hash the current password was checked against (`409 password_changed` if a reset landed meanwhile). The account's other sessions end, the impersonations it started and an admin's impersonations of it stop (audited `impersonation.stopped`, via `password_changed`); this session stays, with the same token. `200 {sessions_ended}`. Audit `auth.password_changed` `{sessions_ended}`. A student's accounts in other institutions (same address) keep their own passwords. |
 | `PUT /app/me/preferences` `{locale?, theme?}` | Saves `accounts.locale` (`fr`, `ar`) and `accounts.theme` (`system`, `light`, `dark`) and sets `prefs_saved_at` (migration 00024); a field left out keeps its value (`400 invalid_locale`, `invalid_theme`). `200 {account}` as `/app/me`, which also says `prefs_saved` (false until the first save: the device's choice then wins and is saved). The login and `/app/me` answer with them, and the web app applies them at sign-in (`docs/specs/web-app.md`). |
 | `PUT /app/me/pinned-sections` `{sections: [4 ids]}` | Professors only. Saves `accounts.pinned_class_sections` (migration 00122): exactly four distinct class-section ids (the class tabs except `settings`), else `400 invalid_sections`; does not touch `prefs_saved_at`. `200 {account}` as `/app/me`, whose `pinned_sections` is null until chosen (the web then shows the default four). Impersonation and students get `403`. See `class-overview.md`. |
 

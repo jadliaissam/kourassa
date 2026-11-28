@@ -14,10 +14,12 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"net/mail"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/google/uuid"
@@ -29,6 +31,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/mailer"
 )
 
 // GoogleCallbackPath is the redirect URI's path, as registered at Google.
@@ -46,7 +49,11 @@ const (
 	googleHTTPTimeout = 10 * time.Second
 	maxReturnToLen    = 500
 	maxInviteTokenLen = 100
+	maxJoinCodeLen    = 16
 	methodGoogle      = "google"
+	// The flow's purpose; empty is a sign-in.
+	purposeLink   = "link"
+	purposeReauth = "reauth"
 )
 
 // Error codes the callback hands to the web (google_error).
@@ -55,7 +62,10 @@ const (
 	googleCancelled       = "google_cancelled"
 	googleRateLimited     = "google_rate_limited"
 	googleNoAccount       = "google_no_account"
-	googleStudent         = "google_student_unavailable"
+	googleNeedClassLink   = "google_need_class_link"
+	googleInvalidCode     = "google_invalid_code"
+	googleInvitePending   = "google_invite_pending"
+	googleAccountChanged  = "google_account_changed"
 	googlePasswordOnly    = "google_password_only"
 	googleAccountDisabled = "google_account_disabled"
 	googleNotLinkable     = "google_email_not_authoritative"
@@ -76,6 +86,8 @@ type GoogleIdentity struct {
 	Name          string
 	// HostedDomain is the hd claim: the Google Workspace domain, if any.
 	HostedDomain string
+	// AuthTime is the auth_time claim, when the provider sends it.
+	AuthTime int64
 }
 
 // authoritative reports whether Google itself runs the address's mailbox: a
@@ -161,6 +173,7 @@ func (g *googleProvider) identity(ctx context.Context, code, verifier, nonce str
 		Name          string `json:"name"`
 		AZP           string `json:"azp"`
 		HD            string `json:"hd"`
+		AuthTime      int64  `json:"auth_time"`
 	}
 	if err := idt.Claims(&claims); err != nil {
 		return id, errors.New("claims")
@@ -171,7 +184,7 @@ func (g *googleProvider) identity(ctx context.Context, code, verifier, nonce str
 	if idt.Subject == "" || len(idt.Subject) > 255 || claims.Email == "" || len(claims.Email) > maxEmailLen {
 		return id, errors.New("subject or email")
 	}
-	return GoogleIdentity{Subject: idt.Subject, Email: claims.Email, EmailVerified: claims.EmailVerified, Name: claims.Name, HostedDomain: claims.HD}, nil
+	return GoogleIdentity{Subject: idt.Subject, Email: claims.Email, EmailVerified: claims.EmailVerified, Name: claims.Name, HostedDomain: claims.HD, AuthTime: claims.AuthTime}, nil
 }
 
 // SameEmail compares addresses ignoring ASCII case only: Unicode folding
@@ -210,7 +223,14 @@ type googleFlow struct {
 	Verifier string `json:"v"`
 	ReturnTo string `json:"r,omitempty"`
 	Invite   string `json:"i,omitempty"`
-	Expires  int64  `json:"e"`
+	// JoinCode and Locale are for a student sign-up.
+	JoinCode string `json:"j,omitempty"`
+	Locale   string `json:"l,omitempty"`
+	// Purpose with Session binds a link or a re-authentication to the session
+	// that asked for it.
+	Purpose string    `json:"p,omitempty"`
+	Session uuid.UUID `json:"x"`
+	Expires int64     `json:"e"`
 }
 
 func (s *Service) googleCookieName() string {
@@ -265,13 +285,14 @@ func (s *Service) HandleProviders(w http.ResponseWriter, _ *http.Request) error 
 func (s *Service) HandleGoogleStart(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
 	_, key := s.clientOf(r)
-	if ok, retry := s.googleStartLimiter.Allow(key); !ok {
-		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(retry.Seconds()))))
-		return httpx.TooManyRequests()
+	if err := s.limitGoogleStart(w, key); err != nil {
+		return err
 	}
 	var in struct {
 		ReturnTo    string `json:"return_to"`
 		InviteToken string `json:"invite_token"`
+		JoinCode    string `json:"join_code"`
+		Locale      string `json:"locale"`
 	}
 	if err := httpx.DecodeJSON(w, r, &in); err != nil {
 		return err
@@ -279,6 +300,26 @@ func (s *Service) HandleGoogleStart(w http.ResponseWriter, r *http.Request) erro
 	if len(in.InviteToken) > maxInviteTokenLen {
 		return httpx.BadRequest("bad_request", "invalid invite token")
 	}
+	code := strings.TrimSpace(in.JoinCode)
+	if len(code) > maxJoinCodeLen {
+		return httpx.BadRequest("bad_request", "invalid join code")
+	}
+	return s.startGoogle(w, googleFlow{
+		ReturnTo: safeReturnPath(in.ReturnTo), Invite: in.InviteToken,
+		JoinCode: strings.ToUpper(code), Locale: mailer.NormalizeLocale(in.Locale),
+	})
+}
+
+func (s *Service) limitGoogleStart(w http.ResponseWriter, key string) error {
+	if ok, retry := s.googleStartLimiter.Allow(key); !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(retry.Seconds()))))
+		return httpx.TooManyRequests()
+	}
+	return nil
+}
+
+// startGoogle completes f, sets the flow cookie and answers the provider URL.
+func (s *Service) startGoogle(w http.ResponseWriter, f googleFlow, opts ...oauth2.AuthCodeOption) error {
 	state, _, err := newToken()
 	if err != nil {
 		return err
@@ -287,18 +328,87 @@ func (s *Service) HandleGoogleStart(w http.ResponseWriter, r *http.Request) erro
 	if err != nil {
 		return err
 	}
-	f := googleFlow{
-		State: state, Nonce: nonce, Verifier: oauth2.GenerateVerifier(),
-		ReturnTo: safeReturnPath(in.ReturnTo), Invite: in.InviteToken, Expires: s.now().Add(googleFlowTTL).Unix(),
-	}
+	f.State, f.Nonce, f.Verifier = state, nonce, oauth2.GenerateVerifier()
+	f.Expires = s.now().Add(googleFlowTTL).Unix()
 	b, err := json.Marshal(f)
 	if err != nil {
 		return err
 	}
 	s.setGoogleCookie(w, base64.RawURLEncoding.EncodeToString(b), int(googleFlowTTL.Seconds()))
-	u := s.google.oauth.AuthCodeURL(f.State, oidc.Nonce(f.Nonce), oauth2.S256ChallengeOption(f.Verifier),
+	opts = append(opts, oidc.Nonce(f.Nonce), oauth2.S256ChallengeOption(f.Verifier),
 		oauth2.SetAuthURLParam("prompt", "select_account"))
+	u := s.google.oauth.AuthCodeURL(f.State, opts...)
 	return httpx.JSON(w, http.StatusOK, map[string]string{"url": u})
+}
+
+// HandleGoogleLink answers POST /app/me/google/link {return_to?} (Self): a
+// flow that links a Google identity to this session's account.
+func (s *Service) HandleGoogleLink(w http.ResponseWriter, r *http.Request) error {
+	return s.startOwnGoogle(w, r, purposeLink)
+}
+
+// HandleGoogleReauth answers POST /app/me/google/reauth {return_to?} (Self):
+// the re-authentication of an account without a password.
+func (s *Service) HandleGoogleReauth(w http.ResponseWriter, r *http.Request) error {
+	return s.startOwnGoogle(w, r, purposeReauth)
+}
+
+func (s *Service) startOwnGoogle(w http.ResponseWriter, r *http.Request, purpose string) error {
+	w.Header().Set("Cache-Control", "no-store")
+	a, _ := ActorFrom(r.Context())
+	if err := s.limitGoogleStart(w, "account:"+a.AccountID.String()); err != nil {
+		return err
+	}
+	var in struct {
+		ReturnTo string `json:"return_to"`
+	}
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		return err
+	}
+	switch {
+	case a.Kind == db.RolePlatformAdmin:
+		return httpx.Forbidden(googlePasswordOnly)
+	case purpose == purposeReauth && a.HasPassword:
+		return httpx.BadRequest("has_password", "confirm with the password")
+	case purpose == purposeReauth && !a.GoogleLinked:
+		return httpx.BadRequest("not_linked", "no Google account is linked")
+	}
+	opts := []oauth2.AuthCodeOption{oauth2.SetAuthURLParam("login_hint", a.Email)}
+	if purpose == purposeReauth {
+		opts = append(opts, oauth2.SetAuthURLParam("max_age", "0"))
+	}
+	return s.startGoogle(w, googleFlow{ReturnTo: safeReturnPath(in.ReturnTo), Purpose: purpose, Session: a.SessionID}, opts...)
+}
+
+// HandleGoogleUnlink answers DELETE /app/me/google (Self): 204, also when
+// nothing was linked; 409 no_password for an account that would be left
+// without a way in.
+func (s *Service) HandleGoogleUnlink(w http.ResponseWriter, r *http.Request) error {
+	a, _ := ActorFrom(r.Context())
+	ctx := r.Context()
+	err := db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
+		q := dbq.New(tx)
+		n, err := q.UnlinkAccountGoogle(ctx, a.AccountID)
+		if err != nil {
+			return err
+		}
+		acct, err := q.GetAccount(ctx, a.AccountID)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			if acct.GoogleSub != nil {
+				return httpx.Conflict("no_password", "set a password before unlinking Google")
+			}
+			return nil
+		}
+		return insertAuditIn(ctx, q, acct.OrgID, &a.AccountID, "auth.google_unlinked", &a.AccountID, nil)
+	})
+	if err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 // redirectTo answers 303 to a path of this site.
@@ -310,7 +420,37 @@ func redirectTo(w http.ResponseWriter, path string) {
 	w.WriteHeader(http.StatusSeeOther)
 }
 
+// accountPath is where a link or a re-authentication lands.
+const accountPath = "/account"
+
+// AccountURL is the account page of the site at base, for emails.
+func AccountURL(base string) string { return strings.TrimRight(base, "/") + accountPath }
+
+// withQuery adds key=value to a path of this site.
+func withQuery(path, key, value string) string {
+	u, err := url.Parse(path)
+	if err != nil {
+		u = &url.URL{Path: accountPath}
+	}
+	q := u.Query()
+	q.Set(key, value)
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+// ownTarget is where a link or a re-authentication returns.
+func ownTarget(f googleFlow) string {
+	if f.ReturnTo != "" {
+		return f.ReturnTo
+	}
+	return accountPath
+}
+
 func redirectError(w http.ResponseWriter, f googleFlow, code string) {
+	if f.Purpose != "" {
+		redirectTo(w, withQuery(ownTarget(f), "google_error", code))
+		return
+	}
 	q := url.Values{"google_error": {code}}
 	page := "/login"
 	if f.Invite != "" {
@@ -355,11 +495,21 @@ func (s *Service) HandleGoogleCallback(w http.ResponseWriter, r *http.Request) e
 		redirectError(w, f, googleFailed)
 		return nil
 	}
-	var sess Session
-	if f.Invite != "" {
+	var (
+		sess   Session
+		target string
+	)
+	switch {
+	case f.Purpose != "":
+		target, err = s.googleOwn(ctx, r, f, id)
+	case f.Invite != "":
 		sess, err = s.googleInvite(ctx, f.Invite, id, c)
-	} else {
-		sess, err = s.googleLogin(ctx, id, c)
+		target = f.ReturnTo
+		if target == "" {
+			target = "/workspace"
+		}
+	default:
+		sess, target, err = s.googleLogin(ctx, r, f, id, c)
 	}
 	var refusal *httpx.Error
 	switch {
@@ -371,13 +521,91 @@ func (s *Service) HandleGoogleCallback(w http.ResponseWriter, r *http.Request) e
 		redirectError(w, f, googleFailed)
 		return nil
 	}
-	s.setCookie(w, sess.Token, sess.ExpiresAt)
-	target := f.ReturnTo
-	if target == "" {
-		target = "/workspace" // Google signs in professors only
+	if sess.Token != "" {
+		s.setCookie(w, sess.Token, sess.ExpiresAt)
 	}
 	redirectTo(w, target)
 	return nil
+}
+
+// googleOwn links or re-authenticates the account signed in on the very
+// session that started the flow; it starts no session.
+func (s *Service) googleOwn(ctx context.Context, r *http.Request, f googleFlow, id GoogleIdentity) (string, error) {
+	token, ok := s.SessionToken(r)
+	if !ok {
+		return "", googleRefusal(googleFailed)
+	}
+	a, err := s.Peek(ctx, token)
+	if errors.Is(err, ErrNoSession) {
+		return "", googleRefusal(googleFailed)
+	} else if err != nil {
+		return "", err
+	}
+	if a.SessionID != f.Session || a.Impersonating() || a.Kind == db.RolePlatformAdmin {
+		return "", googleRefusal(googleFailed)
+	}
+	var acct dbq.Account
+	scope := a.Scope()
+	scope.ReadOnly = true
+	if err := db.InTx(ctx, s.pool, scope, func(tx pgx.Tx) (err error) {
+		acct, err = dbq.New(tx).GetAccount(ctx, a.AccountID)
+		return err
+	}); err != nil {
+		return "", err
+	}
+	switch f.Purpose {
+	case purposeReauth:
+		if acct.PasswordHash != nil || acct.GoogleSub == nil || *acct.GoogleSub != id.Subject {
+			s.auditFailedGoogleReauth(ctx, a)
+			return "", googleRefusal(GoogleAccountMismatch)
+		}
+		// auth_time is optional at Google; when sent, it must be recent.
+		if id.AuthTime != 0 && s.now().Sub(time.Unix(id.AuthTime, 0)) > ReauthWindow {
+			s.auditFailedGoogleReauth(ctx, a)
+			return "", googleRefusal(googleFailed)
+		}
+		if err := s.MarkReauthenticated(ctx, a, methodGoogle); err != nil {
+			return "", err
+		}
+		return withQuery(ownTarget(f), "google", "reauthenticated"), nil
+	case purposeLink:
+		switch {
+		case !id.EmailVerified:
+			return "", googleRefusal(GoogleUnverifiedEmail)
+		case !SameEmail(acct.Email, id.Email):
+			return "", googleRefusal(GoogleEmailMismatch)
+		}
+		err := db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
+			if err := LinkGoogle(ctx, tx, a.AccountID, id.Subject, AccountURL(s.cfg.PublicBaseURL)); err != nil {
+				return err
+			}
+			if acct.EmailVerifiedAt != nil || !id.authoritative() {
+				return nil
+			}
+			// Google runs the mailbox: the address is confirmed.
+			if acct.Kind == db.RoleStudent {
+				return s.claimUnverified(ctx, tx, acct, a.SessionID)
+			}
+			return s.markVerified(ctx, tx, a.AccountID)
+		})
+		if err != nil {
+			return "", err
+		}
+		return withQuery(ownTarget(f), "google", "linked"), nil
+	}
+	return "", googleRefusal(googleFailed)
+}
+
+func (s *Service) auditFailedGoogleReauth(ctx context.Context, a Actor) {
+	actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	err := db.InTx(actx, s.pool, db.Scope{AccountID: a.AccountID, Role: a.Kind}, func(tx pgx.Tx) error {
+		return insertAudit(actx, dbq.New(tx), &a.AccountID, "auth.reauth_failed", &a.AccountID,
+			map[string]any{"session": a.SessionID, "method": methodGoogle})
+	})
+	if err != nil {
+		slog.ErrorContext(ctx, "audit reauth failure", "err", err)
+	}
 }
 
 func googleRefusal(code string) error {
@@ -399,92 +627,311 @@ func (s *Service) googleInvite(ctx context.Context, token string, id GoogleIdent
 	return sess, err
 }
 
-// googleLogin signs in the professor behind a verified token: by google_sub,
-// else by a verified email Google is authoritative for (which links it). It
-// creates nothing.
-func (s *Service) googleLogin(ctx context.Context, id GoogleIdentity, c Client) (Session, error) {
+// googleFound is the account a Google identity leads to.
+type googleFound struct {
+	acct  dbq.Account
+	bySub bool
+	// status is the account's, or 'deletion_scheduled' for a student's staff
+	// deletion.
+	status string
+}
+
+// findGoogle looks the identity up: by google_sub, else (verified email only)
+// by address, professors and the admin before students. nil: no account.
+func (s *Service) findGoogle(ctx context.Context, id GoogleIdentity) (*googleFound, error) {
 	var (
-		acct    *dbq.Account
-		bySub   bool
-		student bool
+		found *googleFound
+		// A student found outside any scope, to be read in its own.
+		studentID, studentOrg uuid.UUID
+		status                string
+		bySub                 bool
 	)
 	err := db.InTx(ctx, s.pool, db.Scope{ReadOnly: true}, func(tx pgx.Tx) error {
 		q := dbq.New(tx)
 		a, err := q.GetGlobalAccountByGoogleSub(ctx, id.Subject)
-		switch {
-		case err == nil:
-			acct, bySub = &a, true
+		if err == nil {
+			found = &googleFound{acct: a, bySub: true, status: a.Status}
 			return nil
-		case !errors.Is(err, pgx.ErrNoRows):
+		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
-		case !id.EmailVerified:
+		}
+		err = tx.QueryRow(ctx, `SELECT id, org_id, status FROM app_student_by_google_sub($1)`, id.Subject).
+			Scan(&studentID, &studentOrg, &status)
+		if err == nil {
+			bySub = true
+			return nil
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if !id.EmailVerified {
 			return nil
 		}
 		a, err = q.GetGlobalAccountByEmail(ctx, id.Email)
-		switch {
-		case errors.Is(err, pgx.ErrNoRows):
-			return tx.QueryRow(ctx, `SELECT app_email_is_student($1)`, id.Email).Scan(&student)
-		case err != nil:
+		if err == nil {
+			// The database's lower() folds more than ASCII.
+			if SameEmail(a.Email, id.Email) {
+				found = &googleFound{acct: a, status: a.Status}
+			}
+			return nil
+		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		// The database's lower() folds more than ASCII.
-		if SameEmail(a.Email, id.Email) {
-			acct = &a
+		rows, err := q.StudentLogins(ctx, id.Email)
+		if err != nil || len(rows) == 0 {
+			return err
 		}
+		studentID, studentOrg, status = rows[0].ID, rows[0].OrgID, rows[0].Status
 		return nil
 	})
-	if err != nil {
-		return Session{}, fmt.Errorf("find account: %w", err)
+	if err != nil || found != nil || studentID == uuid.Nil {
+		return found, err
 	}
-	refuse := func(code, reason string) (Session, error) {
+	a, err := s.studentAccount(ctx, studentID, studentOrg)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !bySub && !SameEmail(a.Email, id.Email)) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	return &googleFound{acct: a, bySub: bySub, status: status}, nil
+}
+
+// googleLogin signs in the account behind a verified token: by google_sub,
+// else by a verified email Google is authoritative for (which links it). An
+// unknown address becomes a student, only with a class join code.
+func (s *Service) googleLogin(ctx context.Context, r *http.Request, f googleFlow, id GoogleIdentity, c Client) (Session, string, error) {
+	found, err := s.findGoogle(ctx, id)
+	if err != nil {
+		return Session{}, "", fmt.Errorf("find account: %w", err)
+	}
+	refuse := func(code, reason string) (Session, string, error) {
 		var target *uuid.UUID
-		if acct != nil {
-			target = &acct.ID
+		if found != nil {
+			target = &found.acct.ID
 		}
 		s.auditFailure(ctx, target, map[string]any{"reason": reason, "method": methodGoogle})
-		return Session{}, googleRefusal(code)
+		return Session{}, "", googleRefusal(code)
 	}
+	if found == nil {
+		if !id.EmailVerified {
+			return refuse(GoogleUnverifiedEmail, "unverified_email")
+		}
+		var student, invited bool
+		if err := db.InTx(ctx, s.pool, db.Scope{ReadOnly: true}, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT app_email_is_student($1), app_email_has_open_invite($1, $2)`, id.Email, s.now()).
+				Scan(&student, &invited)
+		}); err != nil {
+			return Session{}, "", fmt.Errorf("check address: %w", err)
+		}
+		switch {
+		case student: // of an archived institution
+			return refuse(googleNoAccount, "unknown_account")
+		case invited:
+			return refuse(googleInvitePending, "invite_pending")
+		case f.JoinCode == "":
+			return refuse(googleNeedClassLink, "unknown_account")
+		}
+		return s.googleSignup(ctx, r, f, id, c)
+	}
+	acct := found.acct
+	student := acct.Kind == db.RoleStudent
 	switch {
-	case acct == nil && !id.EmailVerified:
-		return refuse(GoogleUnverifiedEmail, "unverified_email")
-	case acct == nil && student:
-		return refuse(googleStudent, "student")
-	case acct == nil:
-		return refuse(googleNoAccount, "unknown_account")
-	case acct.Kind != db.RoleProfessor:
+	case acct.Kind == db.RolePlatformAdmin:
 		return refuse(googlePasswordOnly, "password_only")
-	case !bySub && acct.GoogleSub != nil && *acct.GoogleSub != id.Subject:
+	case !found.bySub && acct.GoogleSub != nil && *acct.GoogleSub != id.Subject:
 		return refuse(GoogleAccountMismatch, "other_identity")
-	case acct.Status != "active":
+	case found.status == "deletion_scheduled":
+		return refuse(googleAccountDisabled, "deletion_scheduled")
+	case found.status != "active" && !(student && found.status == "pending_deletion"):
 		return refuse(googleAccountDisabled, "inactive")
-	case !bySub && !id.authoritative():
+	case !found.bySub && !id.authoritative():
 		return refuse(googleNotLinkable, "not_authoritative")
 	}
-	if !bySub {
-		err := db.InTx(ctx, s.pool, db.Scope{AccountID: acct.ID, Role: acct.Kind}, func(tx pgx.Tx) error {
-			return LinkGoogle(ctx, tx, acct.ID, id.Subject)
-		})
+	// A student who asked for deletion signs in to cancel it.
+	if found.status == "pending_deletion" {
+		if err := s.cancelDeletion(ctx, acct.ID, *acct.OrgID); err != nil {
+			return Session{}, "", err
+		}
+	}
+	if !found.bySub {
+		err := s.linkAtSignIn(ctx, acct, id)
 		var he *httpx.Error
 		if errors.As(err, &he) {
 			return refuse(he.Code, "other_identity")
 		}
 		if err != nil {
-			return Session{}, fmt.Errorf("link google identity: %w", err)
+			return Session{}, "", fmt.Errorf("link google identity: %w", err)
 		}
 	}
-	sess, _, err := s.StartSession(ctx, *acct, c)
+	if student {
+		if acct, err = s.studentAccount(ctx, acct.ID, *acct.OrgID); errors.Is(err, pgx.ErrNoRows) {
+			return refuse(googleNoAccount, "unknown_account") // purged meanwhile
+		} else if err != nil {
+			return Session{}, "", err
+		}
+	} else if !found.bySub {
+		acct.GoogleSub = &id.Subject
+	}
+	sess, _, err := s.StartSession(ctx, acct, c)
 	if errors.Is(err, ErrAccountInactive) {
 		return refuse(googleAccountDisabled, "inactive")
 	}
-	return sess, err
+	return sess, landing(f, acct.Kind), err
+}
+
+// landing is where a sign-in goes.
+func landing(f googleFlow, kind string) string {
+	switch {
+	case f.ReturnTo != "":
+		return f.ReturnTo
+	case kind != db.RoleStudent:
+		return "/workspace"
+	case f.JoinCode != "":
+		return "/join?code=" + url.QueryEscape(f.JoinCode)
+	}
+	return "/home"
+}
+
+// linkAtSignIn links an account found by its address.
+func (s *Service) linkAtSignIn(ctx context.Context, acct dbq.Account, id GoogleIdentity) error {
+	scope := db.Scope{AccountID: acct.ID, Role: acct.Kind}
+	if acct.OrgID != nil {
+		scope.OrgID = *acct.OrgID
+	}
+	return db.InTx(ctx, s.pool, scope, func(tx pgx.Tx) error {
+		// Only a student opens an account without proving the address.
+		if acct.Kind == db.RoleStudent {
+			if err := s.claimUnverified(ctx, tx, acct, uuid.Nil); err != nil {
+				return err
+			}
+		}
+		return LinkGoogle(ctx, tx, acct.ID, id.Subject, AccountURL(s.cfg.PublicBaseURL))
+	})
+}
+
+// claimUnverified takes over a student's account whose address was never
+// confirmed, once Google proves it: whoever opened it may be someone else, so
+// its password, open codes, reset links and sessions go (all but keep, when
+// set). A confirmed account is left alone.
+func (s *Service) claimUnverified(ctx context.Context, tx pgx.Tx, acct dbq.Account, keep uuid.UUID) error {
+	q := dbq.New(tx)
+	now := s.now()
+	claimed, err := q.ClaimUnverifiedAccount(ctx, dbq.ClaimUnverifiedAccountParams{ID: acct.ID, Now: &now})
+	if err != nil || claimed == 0 {
+		return err
+	}
+	if err := q.SpendEmailVerifications(ctx, dbq.SpendEmailVerificationsParams{Now: &now, AccountID: acct.ID}); err != nil {
+		return err
+	}
+	if err := q.SpendPasswordResets(ctx, dbq.SpendPasswordResetsParams{AccountID: acct.ID, Now: &now}); err != nil {
+		return err
+	}
+	var n int64
+	if keep == uuid.Nil {
+		n, err = q.DeleteAllAccountSessions(ctx, acct.ID)
+	} else {
+		n, err = q.DeleteOtherAccountSessions(ctx, dbq.DeleteOtherAccountSessionsParams{AccountID: acct.ID, Keep: keep})
+	}
+	if err != nil {
+		return err
+	}
+	return insertAuditIn(ctx, q, acct.OrgID, &acct.ID, "auth.account_claimed", &acct.ID, map[string]any{"sessions_ended": n})
+}
+
+// googleStudentName is Google's name made fit for a student's, else the
+// address's local part.
+func googleStudentName(name, email string) string {
+	local, _, _ := strings.Cut(email, "@")
+	for _, v := range []string{name, local} {
+		v = strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) && !unicode.IsSpace(r) {
+				return -1
+			}
+			return r
+		}, strings.ToValidUTF8(v, ""))
+		v = strings.Join(strings.Fields(v), " ")
+		if r := []rune(v); len(r) > maxNameLen {
+			v = string(r[:maxNameLen])
+		}
+		if v = strings.TrimSpace(v); v != "" {
+			return v
+		}
+	}
+	return "?"
+}
+
+// googleSignup creates the student of the class f.JoinCode opens, without a
+// password, under the checks and the per-IP limit of the password sign-up.
+// Where Google does not run the mailbox, the address is verified by the usual
+// code.
+func (s *Service) googleSignup(ctx context.Context, r *http.Request, f googleFlow, id GoogleIdentity, c Client) (Session, string, error) {
+	_, key := s.clientOf(r)
+	if ok, _ := s.signupLimiter.Allow(key); !ok {
+		return Session{}, "", googleRefusal(googleRateLimited)
+	}
+	if a, err := mail.ParseAddress(id.Email); err != nil || a.Address != id.Email {
+		return Session{}, "", errors.New("google address is not usable")
+	}
+	class, err := s.classByCode(ctx, f.JoinCode)
+	var he *httpx.Error
+	if errors.As(err, &he) {
+		s.auditFailure(ctx, nil, map[string]any{"reason": "invalid_code", "method": methodGoogle})
+		return Session{}, "", googleRefusal(googleInvalidCode)
+	} else if err != nil {
+		return Session{}, "", err
+	}
+	locale := mailer.NormalizeLocale(f.Locale)
+	var verified *time.Time
+	if id.authoritative() {
+		now := s.now()
+		verified = &now
+	}
+	accountID := db.NewID()
+	var acct dbq.Account
+	err = db.InTx(ctx, s.pool, db.Scope{OrgID: class.OrgID, AccountID: accountID}, func(tx pgx.Tx) error {
+		q := dbq.New(tx)
+		var err error
+		acct, err = q.CreatePasswordAccount(ctx, dbq.CreatePasswordAccountParams{ID: accountID, Kind: db.RoleStudent, OrgID: &class.OrgID,
+			Email: id.Email, EmailVerifiedAt: verified, DisplayName: googleStudentName(id.Name, id.Email), Locale: &locale})
+		var pe *pgconn.PgError
+		if errors.As(err, &pe) && pe.Code == "23505" {
+			return googleRefusal(googleAccountChanged)
+		} else if err != nil {
+			return err
+		}
+		if err := LinkGoogle(ctx, tx, acct.ID, id.Subject, ""); err != nil {
+			return err
+		}
+		if verified == nil {
+			if err := s.issueVerification(ctx, tx, acct); err != nil {
+				return err
+			}
+		}
+		if err := insertAuditIn(ctx, q, &class.OrgID, &accountID, "student.signed_up", &accountID,
+			map[string]any{"class": class.ClassID, "method": methodGoogle}); err != nil {
+			return err
+		}
+		acct, err = q.GetAccount(ctx, accountID)
+		return err
+	})
+	if err != nil {
+		return Session{}, "", err
+	}
+	sess, _, err := s.StartSession(ctx, acct, c)
+	target := landing(f, db.RoleStudent)
+	if verified == nil {
+		target = "/verify-email?returnTo=" + url.QueryEscape(target)
+	}
+	return sess, target, err
 }
 
 // LinkGoogle records sub as the account's Google identity, in the caller's
 // transaction, which it scopes to that account for the write (the update
 // policy) and then restores. An account already linked to sub is left as is; another identity, or an
 // identity another account holds, is a GoogleAccountMismatch refusal (the
-// transaction must then be rolled back).
-func LinkGoogle(ctx context.Context, tx pgx.Tx, account uuid.UUID, sub string) error {
+// transaction must then be rolled back). A new link is audited and, with an
+// accountURL, announced to the account's address. A student's link is audited
+// in its institution, which the caller's scope must name.
+func LinkGoogle(ctx context.Context, tx pgx.Tx, account uuid.UUID, sub, accountURL string) error {
 	const setAccount = `SELECT set_config('app.account_id', $1, true)`
 	var before string
 	if err := tx.QueryRow(ctx, `SELECT coalesce(current_setting('app.account_id', true), '')`).Scan(&before); err != nil {
@@ -502,16 +949,24 @@ func LinkGoogle(ctx context.Context, tx pgx.Tx, account uuid.UUID, sub string) e
 	if err != nil {
 		return err
 	}
+	a, err := q.GetAccount(ctx, account)
+	if err != nil {
+		return err
+	}
 	if n == 0 {
-		a, err := q.GetAccount(ctx, account)
-		if err != nil {
-			return err
-		}
 		if a.GoogleSub == nil || *a.GoogleSub != sub {
 			return googleRefusal(GoogleAccountMismatch)
 		}
-	} else if err := insertAudit(ctx, q, &account, "auth.google_linked", &account, nil); err != nil {
-		return err
+	} else {
+		if err := insertAuditIn(ctx, q, a.OrgID, &account, "auth.google_linked", &account, nil); err != nil {
+			return err
+		}
+		if accountURL != "" {
+			if _, err := mailer.Enqueue(ctx, tx, mailer.Payload{Template: "google_linked", To: a.Email, Locale: a.Locale,
+				Data: map[string]string{"url": accountURL}}); err != nil {
+				return err
+			}
+		}
 	}
 	// On a refusal or an error above, the caller rolls back instead.
 	_, err = tx.Exec(ctx, setAccount, before)

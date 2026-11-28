@@ -276,6 +276,10 @@ func (s *Service) HandleReset(w http.ResponseWriter, r *http.Request) error {
 		if err := q.SpendPasswordResets(ctx, dbq.SpendPasswordResetsParams{AccountID: pr.AccountID, Now: &now}); err != nil {
 			return err
 		}
+		// An address never confirmed may carry someone else's Google identity.
+		if _, err := q.DropUnverifiedAccountGoogle(ctx, pr.AccountID); err != nil {
+			return err
+		}
 		// The link came to the address: it is the account holder's.
 		if _, err := q.MarkEmailVerified(ctx, dbq.MarkEmailVerifiedParams{Now: &now, ID: pr.AccountID}); err != nil {
 			return err

@@ -200,12 +200,11 @@ func TestGoogleSignInRefusals(t *testing.T) {
 		verified bool
 		code     string
 	}{
-		{"nobody@example.test", true, googleNoAccount},
+		{"nobody@example.test", true, googleNeedClassLink},
 		{"unlinked@example.test", false, GoogleUnverifiedEmail},
 		{"admin@example.test", true, googlePasswordOnly},
 		{"off@example.test", true, googleAccountDisabled},
 		{"leaving@example.test", true, googleAccountDisabled},
-		{"student@example.test", true, googleStudent},
 	} {
 		wantError(t, e.signIn(googlefake.User{Subject: "s-" + c.email, Email: c.email, EmailVerified: c.verified, HostedDomain: "example.test"}, `{}`), c.code)
 	}
@@ -297,7 +296,7 @@ func TestGoogleReturnPathAndRateLimit(t *testing.T) {
 	}
 	e := newGoogleEnv(t, func(c *config.Config) { c.LoginRatePerMin = 2 })
 	u := googlefake.User{Subject: "s", Email: "nobody@example.test", EmailVerified: true}
-	wantError(t, e.signIn(u, `{"return_to":"//evil.example"}`), googleNoAccount)
+	wantError(t, e.signIn(u, `{"return_to":"//evil.example"}`), googleNeedClassLink)
 	authURL, c := e.start(`{}`)
 	if rec := e.do("POST", "/app/auth/google/start", `{}`); rec.Code != http.StatusTooManyRequests {
 		t.Errorf("third start: %d", rec.Code)
@@ -362,7 +361,7 @@ func TestLinkGoogleRestoresTheScope(t *testing.T) {
 	a := e.account(db.RoleProfessor, "prof@example.test", testPassword)
 	err := db.InTx(context.Background(), e.svc.pool, db.Scope{}, func(tx pgx.Tx) error {
 		for range 2 { // a first link, then an already linked account
-			if err := LinkGoogle(context.Background(), tx, a.ID, "sub-1"); err != nil {
+			if err := LinkGoogle(context.Background(), tx, a.ID, "sub-1", ""); err != nil {
 				return err
 			}
 			var after string

@@ -699,7 +699,12 @@ func (s *Service) accept(ctx context.Context, token string, org uuid.UUID, p new
 			return httpx.Conflict("account_disabled", "this professor's account is disabled")
 		}
 		if p.google != nil {
-			if err := auth.LinkGoogle(ctx, tx, acct.ID, p.google.Subject); err != nil {
+			// An existing account is told by email; a new one needs no notice.
+			accountURL := ""
+			if !isNew {
+				accountURL = auth.AccountURL(s.cfg.BaseURL)
+			}
+			if err := auth.LinkGoogle(ctx, tx, acct.ID, p.google.Subject, accountURL); err != nil {
 				return err
 			}
 		}

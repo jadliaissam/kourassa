@@ -54,8 +54,8 @@ const (
 )
 
 // MarkReauthenticated records that a's account proved its identity again on
-// this session (now). The password route calls it; Google sign-in (M0-T15)
-// calls it after an OIDC round trip with a fresh auth_time. Not for an
+// this session (now). The password route calls it, and the Google
+// re-authentication of an account without a password. Not for an
 // impersonation session.
 func (s *Service) MarkReauthenticated(ctx context.Context, a Actor, method string) error {
 	if a.Impersonating() {

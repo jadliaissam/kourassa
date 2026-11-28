@@ -158,6 +158,8 @@ var RequiredData = map[string][]string{
 	// quiz, lab, section or assignment title) is printed by the kinds that
 	// have one and is empty for the others.
 	"notification": {"kind", "class", "url"},
+	// A Google identity was linked to the account (G-T02s).
+	"google_linked": {"url"},
 }
 
 // HasTemplate reports whether name exists.
