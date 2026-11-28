@@ -96,6 +96,9 @@ func (a Actor) Scope() db.Scope {
 type Client struct {
 	IP        *netip.Addr
 	UserAgent string
+	// Method is how the identity was proven when not by a password
+	// ("google"), for the login's audit row.
+	Method string
 }
 
 // Session is a freshly created session: Token goes into the cookie and is
@@ -123,6 +126,11 @@ type Service struct {
 	// media signs the orgs' and courses' logo and banner URLs (MD-T01s);
 	// nil: none.
 	media MediaSigner
+	// google is nil when Google sign-in is off; googleInvites is set by the
+	// invites service (google.go).
+	google             *googleProvider
+	googleStartLimiter *Limiter
+	googleInvites      GoogleInvites
 }
 
 // MediaSigner signs the URL of an org's image (an org's or a class's slot)
@@ -143,14 +151,20 @@ func (s *Service) WithMedia(m MediaSigner) *Service {
 // New returns a Service on pool, the request pool (every query runs through
 // db.InTx).
 func New(cfg config.Config, pool *pgxpool.Pool) *Service {
-	return &Service{
+	s := &Service{
 		cfg: cfg, pool: pool, now: time.Now,
 		hasher:        NewHasher(cfg.Argon2Concurrency),
 		limiter:       NewLimiter(cfg.LoginRatePerMin, time.Minute),
 		resetLimiter:  NewLimiter(cfg.ResetRatePerMin, time.Minute),
 		signupLimiter: NewLimiter(cfg.LoginRatePerMin, time.Minute),
 		reauthFails:   NewLimiter(MaxReauthFailures-1, ReauthFailureWindow),
+
+		googleStartLimiter: NewLimiter(cfg.LoginRatePerMin, time.Minute),
 	}
+	if cfg.GoogleEnabled() {
+		s.google = newGoogle(cfg, func() time.Time { return s.now() })
+	}
+	return s
 }
 
 func (s *Service) ttl(kind string) time.Duration {
@@ -305,7 +319,11 @@ func (s *Service) startSession(ctx context.Context, acct dbq.Account, c Client, 
 		if err := q.TouchAccountLastSeen(ctx, dbq.TouchAccountLastSeenParams{ID: acct.ID, At: &now}); err != nil {
 			return err
 		}
-		return insertAudit(ctx, q, &acct.ID, "auth.login", &acct.ID, map[string]any{"session": row.ID})
+		meta := map[string]any{"session": row.ID}
+		if c.Method != "" {
+			meta["method"] = c.Method
+		}
+		return insertAudit(ctx, q, &acct.ID, "auth.login", &acct.ID, meta)
 	})
 	if err != nil {
 		return Session{}, Actor{}, fmt.Errorf("start session: %w", err)
@@ -345,12 +363,17 @@ func (s *Service) auditLoginFailure(ctx context.Context, acct *dbq.Account, reas
 	if acct != nil {
 		target = &acct.ID
 	}
+	s.auditFailure(ctx, target, map[string]any{"reason": reason})
+}
+
+// auditFailure writes auth.login_failed. meta holds codes only.
+func (s *Service) auditFailure(ctx context.Context, target *uuid.UUID, meta map[string]any) {
 	// Detached from the request: a client that disconnects mid-login must not
 	// turn a counted attempt into an unaudited one.
 	actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	err := db.InTx(actx, s.pool, db.Scope{}, func(tx pgx.Tx) error {
-		return insertAudit(actx, dbq.New(tx), nil, "auth.login_failed", target, map[string]any{"reason": reason})
+		return insertAudit(actx, dbq.New(tx), nil, "auth.login_failed", target, meta)
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "audit login failure", "err", err)

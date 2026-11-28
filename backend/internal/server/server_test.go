@@ -171,7 +171,7 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		t.Fatalf("checked %d routes", n)
 	}
 	want := map[string]authz.Access{
-		"GET /app/me": authz.Self, "POST /app/auth/login": authz.Public, "POST /app/auth/logout": authz.Public,
+		"GET /app/me": authz.Self, "POST /app/auth/login": authz.Public, "POST /app/auth/logout": authz.Public, "GET /public/auth/providers": authz.Public,
 		"GET /healthz": authz.Public, "GET /livez": authz.Public, "GET /revision.txt": authz.Public,
 		"GET /app/admin/orgs": authz.Platform, "POST /app/admin/orgs": authz.Platform,
 		"GET /app/admin/orgs/{id}": authz.Platform, "PUT /app/admin/orgs/{id}": authz.Platform,
@@ -540,4 +540,35 @@ func testRing(t *testing.T) *keyring.Keyring {
 		t.Fatal(err)
 	}
 	return r
+}
+
+// The Google routes exist only when a client is configured, and are public;
+// the start keeps the Origin check.
+func TestGoogleRoutesOnlyWhenConfigured(t *testing.T) {
+	_, api := testdb.NewAPI(t)
+	for _, on := range []bool{false, true} {
+		cfg := config.Default()
+		if on {
+			cfg.GoogleClientID, cfg.GoogleClientSecret = "id", "secret"
+		}
+		svc := auth.New(cfg, api)
+		mux := http.NewServeMux()
+		reg := authz.NewRegistry(mux, svc)
+		Routes(reg, cfg, api, Services{Auth: svc})
+		got := map[string]authz.Access{}
+		for _, r := range reg.Routes() {
+			got[r.Pattern()] = r.Access
+		}
+		for _, p := range []string{"POST /app/auth/google/start", "GET /app/auth/google/callback"} {
+			if a, ok := got[p]; ok != on || (ok && a != authz.Public) {
+				t.Errorf("configured %v: %s registered %v as %v", on, p, ok, a)
+			}
+		}
+		if on {
+			rec := authztest.Request(mux, "POST", "/app/auth/google/start", "{}", nil, "Origin", "https://evil.example")
+			if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "bad_origin") {
+				t.Errorf("start with a foreign Origin: %d %s", rec.Code, rec.Body)
+			}
+		}
+	}
 }

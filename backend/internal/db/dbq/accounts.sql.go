@@ -200,6 +200,56 @@ func (q *Queries) GetGlobalAccountByEmail(ctx context.Context, email string) (Ac
 	return i, err
 }
 
+const getGlobalAccountByGoogleSub = `-- name: GetGlobalAccountByGoogleSub :one
+SELECT id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source FROM accounts WHERE org_id IS NULL AND google_sub = $1::text
+`
+
+func (q *Queries) GetGlobalAccountByGoogleSub(ctx context.Context, googleSub string) (Account, error) {
+	row := q.db.QueryRow(ctx, getGlobalAccountByGoogleSub, googleSub)
+	var i Account
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.OrgID,
+		&i.Email,
+		&i.EmailVerifiedAt,
+		&i.PasswordHash,
+		&i.GoogleSub,
+		&i.DisplayName,
+		&i.Locale,
+		&i.Theme,
+		&i.Phone,
+		&i.PhotoFileID,
+		&i.Status,
+		&i.DeletionRequestedAt,
+		&i.LastSeenAt,
+		&i.CreatedAt,
+		&i.PrefsSavedAt,
+		&i.PinnedClassSections,
+		&i.DeletionSource,
+	)
+	return i, err
+}
+
+const linkAccountGoogle = `-- name: LinkAccountGoogle :execrows
+UPDATE accounts SET google_sub = $1::text WHERE id = $2 AND google_sub IS NULL
+`
+
+type LinkAccountGoogleParams struct {
+	GoogleSub string
+	ID        uuid.UUID
+}
+
+// Links a Google identity once: an account already linked is not touched.
+// scope-exempt: by primary key; RLS (account_update) limits it to the account itself
+func (q *Queries) LinkAccountGoogle(ctx context.Context, arg LinkAccountGoogleParams) (int64, error) {
+	result, err := q.db.Exec(ctx, linkAccountGoogle, arg.GoogleSub, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const lockAccountStatus = `-- name: LockAccountStatus :one
 SELECT status FROM accounts WHERE id = $1 FOR NO KEY UPDATE
 `

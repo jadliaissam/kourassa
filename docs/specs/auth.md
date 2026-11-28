@@ -62,6 +62,52 @@ Owner rule (Round 87): students sign up and log in with only an email and a pass
 - **Web:** `/join?code=` shows the class (title, professor, institution) and, to a visitor, "Créer un compte" (`/signup?code=`) and "J'ai déjà un compte" (`/login?returnTo=/join?code=…`); a signed-in unverified student is sent to verify. `/signup` shows the class and the form, then `/verify-email?returnTo=/join?code=…`: the code (inputmode numeric, one-time-code), "Renvoyer un code", errors in fr and ar; with `#token` the page confirms the link. `/home` reminds an unverified student.
 - **Tests:** `internal/auth/students_test.go` (lookup; signup, cookie, verify email in the account's locale; taken address; wrong then right code; login; one account per address across kinds and orgs, two sign-ups at once; resend throttle and new code, old link spent, five wrong codes, link without a session and twice, unknown link, expired code; signup refusals, closed or archived class, per-IP limit; a student's password reset), `auth_test.go` `TestLoginStudent`, `reset_test.go` (a student's address gets its link), `web/src/pages/StudentPages.test.tsx`, `e2e/tests/students.spec.ts` (mail catcher: join link → signup → code from the email → signed out → login).
 
+## Google sign-in (M0-T15, G-T01s)
+
+Code: `internal/auth/google.go`, `internal/invites/google.go`; fake provider `internal/auth/googlefake` (and `cmd/fakegoogle`). Libraries `golang.org/x/oauth2` and `github.com/coreos/go-oidc/v3`. No migration (`accounts.google_sub` exists, unique among global accounts); no Google token is stored.
+
+**On or off.** On only when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are both set (a `CHANGE_ME` value counts as unset). Off: the start and callback routes are not registered. The redirect URI is `PUBLIC_BASE_URL/app/auth/google/callback`. `GOOGLE_ISSUER_URL` replaces Google by a fake provider: a loopback http(s) origin, refused unless `COOKIE_SECURE=false`.
+
+| Route (Public) | Behaviour |
+|---|---|
+| `GET /public/auth/providers` | Always registered: `200 {"google": bool}`. |
+| `POST /app/auth/google/start` `{return_to?, invite_token?}` | `200 {"url"}` (the page then navigates there) and the flow cookie. JSON and the Origin check, so another site cannot start a flow. `400 bad_request` for an over-long invite token; `429 rate_limited` (`LOGIN_RATE_PER_MIN` per client IP). A `return_to` that is not a safe same-origin path is dropped. |
+| `GET /app/auth/google/callback` | Always a `303` to a path of the site: success (with the session cookie) or an error code. Never a token, a Google value or a detail. |
+
+**Flow.** Authorization code with `state`, `nonce` and PKCE (S256), scopes `openid email profile`, `prompt=select_account`. They are bound to the browser by the cookie `__Host-kourassa_google` (`kourassa_google` with `COOKIE_SECURE=false`; `HttpOnly`, `SameSite=Lax`, 10 minutes), which also carries the return path and the invite token (never in a URL). The cookie is cleared by a callback whose `state` matches; a wrong `state` leaves it. The ID token is verified: signature (the provider's keys, RS256), issuer, audience, `azp` when present, expiry, nonce, a non-empty `sub`. The web nginx writes no access log for the callback; its `error_log` can still record the request line on an upstream error (accepted: the code is single-use and PKCE-bound).
+
+**Sign-in** (no invite token): the global account with this `google_sub`; else, only for a **verified** email, the professor with that address, who is linked then, provided Google is authoritative for the address (domain `gmail.com` or `googlemail.com`, or an `hd` claim equal to the email's domain, case aside; else `google_email_not_authoritative` and nothing is linked: linking from a signed-in session is G-T02s). The link is written (`google_sub` set once, audit `auth.google_linked`), and the account is recognised by `google_sub` afterwards, whatever the Google email becomes. Never creates an account. The admin signs in by password only. Students are not served until G-T02s, known or not: nothing is linked on a student account. Refusals as for a password: an account that is not `active` (disabled, pending deletion) gets no session; the callback shares the login's per-IP limit. Success: audit `auth.login` with meta `method: google`; lands on the return path, else `/workspace`. Sign-in refusals are audited `auth.login_failed` `{reason, method: google}`.
+
+**Invitation acceptance** (`invite_token`): the Google email must be verified and equal the invited one (ASCII case aside). A new address gets a professor account with no password (email verified, `google_sub` set, name from Google, else the local part; the invite's language). An existing professor gets the membership (as with `/public/invites/accept`) and is linked. The invitation token proves the address, so no `hd` is asked here. Both are signed in with the invite's org active and land on the return path, else `/workspace`. Audit `invite.accepted` meta `via: google`. The professor may set a password later by the reset link.
+
+**Errors.** Redirect to `/login?google_error=<code>` (with `returnTo` when there was one), or `/invite?google_error=<code>` for an invitation (the web keeps the invite token itself, G-T03).
+
+| Code | Meaning |
+|---|---|
+| `google_failed` | Missing or expired flow, wrong state, exchange or token verification failed, internal error. |
+| `google_cancelled` | The person refused at Google. |
+| `google_rate_limited` | Too many attempts from this address. |
+| `google_unverified_email` | Google has not verified the email. |
+| `google_no_account` | No account for this address (including an address only invited: use the invite link). |
+| `google_student_unavailable` | A student account: not served yet (G-T02s). |
+| `google_password_only` | The platform admin. |
+| `google_account_disabled` | Sign-in: the account is not active. |
+| `google_email_not_authoritative` | Sign-in: an account not linked yet, and an address Google does not run (neither Gmail nor the `hd` domain). |
+| `google_account_mismatch` | The account is linked to another Google identity, or this identity to another account. |
+| `google_email_mismatch` | Invitation: the Google email is not the invited one. |
+| `invite_not_found` | Invitation: unknown link. |
+| `invite_used` | Invitation: already accepted. |
+| `invite_revoked` | Invitation: revoked or replaced. |
+| `invite_expired` | Invitation: expired. |
+| `invite_org_archived` | Invitation: the institution is archived. |
+| `not_a_professor` | Invitation: the address belongs to a student or the admin. |
+| `account_disabled` | Invitation: the professor's account is not active. |
+| `account_changed` | Invitation: the address got an account at the same moment; open the link again. |
+
+Not yet (G-T02s): students, linking and unlinking from the account page, adding a password there, re-authentication with Google (a professor without a password cannot pass a re-authentication until they set one).
+
+Tests: `internal/auth/google_test.go`, `internal/invites/google_test.go`.
+
 ## Org switcher (M0-T13)
 
 | Route | Behaviour |

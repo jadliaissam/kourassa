@@ -89,6 +89,8 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("POST /public/invites/lookup", authz.Public, s.HandleLookup)
 	if s.cfg.Auth != nil {
 		reg.Handle("POST /public/invites/accept", authz.Public, s.HandleAccept)
+		// Acceptance with Google goes through auth's callback.
+		s.cfg.Auth.SetGoogleInvites(s)
 	}
 }
 
@@ -596,80 +598,7 @@ func (s *Service) HandleAccept(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 
-	var acct dbq.Account
-	// The invite's org only: org isolation covers the invite, membership and
-	// audit rows, and accounts allow inserting a global professor from any
-	// scope. No role, so no role-based policy (student accounts) applies.
-	scope := db.Scope{OrgID: first.OrgID}
-	err = db.InTx(ctx, s.pool, scope, func(tx pgx.Tx) error {
-		q := dbq.New(tx)
-		f, err := Lookup(ctx, tx, in.Token, s.now())
-		if err != nil {
-			return err
-		}
-		inv, err := q.GetInviteForUpdate(ctx, dbq.GetInviteForUpdateParams{ID: f.ID, OrgID: f.OrgID})
-		if err != nil {
-			return notFound(err)
-		}
-		switch status(inv.AcceptedAt, inv.RevokedAt, inv.ExpiresAt, s.now()) {
-		case StatusAccepted:
-			return errLink("invite_used")
-		case StatusRevoked:
-			return errLink("invite_revoked")
-		case StatusExpired:
-			return errLink("invite_expired")
-		}
-		acct, err = q.GetGlobalAccountByEmail(ctx, inv.Email)
-		switch {
-		case errors.Is(err, pgx.ErrNoRows):
-			// A student may have signed up with the address since the invite.
-			if student, err := isStudentEmail(ctx, tx, inv.Email); err != nil {
-				return err
-			} else if student {
-				return errNotAProfessor()
-			}
-			if hash == "" {
-				// The account went away between the two looks.
-				return httpx.Conflict("account_changed", "reload the invite page")
-			}
-			now := s.now()
-			acct, err = q.CreatePasswordAccount(ctx, dbq.CreatePasswordAccountParams{
-				ID: db.NewID(), Kind: db.RoleProfessor, Email: inv.Email, EmailVerifiedAt: &now,
-				PasswordHash: &hash, DisplayName: in.DisplayName, Locale: &inv.Locale,
-			})
-			var pe *pgconn.PgError
-			if errors.As(err, &pe) && pe.Code == "23505" {
-				// The address got an account at the same moment (another org's
-				// invite, or a student signup): the reload says which.
-				return httpx.Conflict("account_changed", "reload the invite page")
-			}
-			if err != nil {
-				return err
-			}
-		case err != nil:
-			return err
-		case hash != "":
-			// An account appeared since the first look: no password is set
-			// over it; the page reloads and offers to sign in.
-			return httpx.Conflict("account_changed", "reload the invite page")
-		case acct.Kind != db.RoleProfessor:
-			return errNotAProfessor()
-		case acct.Status != "active":
-			return httpx.Conflict("account_disabled", "this professor's account is disabled")
-		}
-		if err := q.UpsertActiveMembership(ctx, dbq.UpsertActiveMembershipParams{OrgID: f.OrgID, ProfessorID: acct.ID}); err != nil {
-			return err
-		}
-		if _, err := q.MarkInviteAccepted(ctx, dbq.MarkInviteAcceptedParams{ID: inv.ID, OrgID: f.OrgID}); err != nil {
-			return err
-		}
-		if err := audit.Org(ctx, q, auth.Actor{AccountID: acct.ID}, f.OrgID, "invite.accepted", "invite", inv.ID,
-			map[string]any{"account": acct.ID, "new_account": hash != ""}); err != nil {
-			return err
-		}
-		// The admin home's onboarding and activity counters (M0-T23).
-		return adminhome.Notify(ctx, tx, "invite")
-	})
+	acct, err := s.accept(ctx, in.Token, first.OrgID, newProfessor{hash: hash, displayName: in.DisplayName})
 	if err != nil {
 		return err
 	}
@@ -689,4 +618,106 @@ func (s *Service) HandleAccept(w http.ResponseWriter, r *http.Request) error {
 	}
 	s.cfg.Auth.SetSessionCookie(w, sess)
 	return httpx.JSON(w, http.StatusOK, map[string]any{"result": AcceptedSignedIn, "org_id": first.OrgID})
+}
+
+// newProfessor is what the acceptor chose or proved: a password hash for a
+// new address, or a verified Google identity; displayName names a new
+// account.
+type newProfessor struct {
+	hash        string
+	google      *auth.GoogleIdentity
+	displayName string
+}
+
+// accept is the acceptance transaction, for a password and for Google: it
+// returns the professor who is now a member of org.
+func (s *Service) accept(ctx context.Context, token string, org uuid.UUID, p newProfessor) (dbq.Account, error) {
+	var acct dbq.Account
+	// The invite's org only: org isolation covers the invite, membership and
+	// audit rows, and accounts allow inserting a global professor from any
+	// scope. No role, so no role-based policy (student accounts) applies.
+	err := db.InTx(ctx, s.pool, db.Scope{OrgID: org}, func(tx pgx.Tx) error {
+		q := dbq.New(tx)
+		f, err := Lookup(ctx, tx, token, s.now())
+		if err != nil {
+			return err
+		}
+		inv, err := q.GetInviteForUpdate(ctx, dbq.GetInviteForUpdateParams{ID: f.ID, OrgID: f.OrgID})
+		if err != nil {
+			return notFound(err)
+		}
+		switch status(inv.AcceptedAt, inv.RevokedAt, inv.ExpiresAt, s.now()) {
+		case StatusAccepted:
+			return errLink("invite_used")
+		case StatusRevoked:
+			return errLink("invite_revoked")
+		case StatusExpired:
+			return errLink("invite_expired")
+		}
+		isNew := false
+		acct, err = q.GetGlobalAccountByEmail(ctx, inv.Email)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			// A student may have signed up with the address since the invite.
+			if student, err := isStudentEmail(ctx, tx, inv.Email); err != nil {
+				return err
+			} else if student {
+				return errNotAProfessor()
+			}
+			var hash *string
+			if p.google == nil {
+				if p.hash == "" {
+					// The account went away between the two looks.
+					return httpx.Conflict("account_changed", "reload the invite page")
+				}
+				hash = &p.hash
+			}
+			isNew = true
+			now := s.now()
+			acct, err = q.CreatePasswordAccount(ctx, dbq.CreatePasswordAccountParams{
+				ID: db.NewID(), Kind: db.RoleProfessor, Email: inv.Email, EmailVerifiedAt: &now,
+				PasswordHash: hash, DisplayName: p.displayName, Locale: &inv.Locale,
+			})
+			var pe *pgconn.PgError
+			if errors.As(err, &pe) && pe.Code == "23505" {
+				// The address got an account at the same moment (another org's
+				// invite, or a student signup): the reload says which.
+				return httpx.Conflict("account_changed", "reload the invite page")
+			}
+			if err != nil {
+				return err
+			}
+		case err != nil:
+			return err
+		case p.hash != "":
+			// An account appeared since the first look: no password is set
+			// over it; the page reloads and offers to sign in.
+			return httpx.Conflict("account_changed", "reload the invite page")
+		case acct.Kind != db.RoleProfessor:
+			return errNotAProfessor()
+		case acct.Status != "active":
+			return httpx.Conflict("account_disabled", "this professor's account is disabled")
+		}
+		if p.google != nil {
+			if err := auth.LinkGoogle(ctx, tx, acct.ID, p.google.Subject); err != nil {
+				return err
+			}
+		}
+		if err := q.UpsertActiveMembership(ctx, dbq.UpsertActiveMembershipParams{OrgID: f.OrgID, ProfessorID: acct.ID}); err != nil {
+			return err
+		}
+		if _, err := q.MarkInviteAccepted(ctx, dbq.MarkInviteAcceptedParams{ID: inv.ID, OrgID: f.OrgID}); err != nil {
+			return err
+		}
+		meta := map[string]any{"account": acct.ID, "new_account": isNew}
+		if p.google != nil {
+			meta["via"] = "google"
+		}
+		if err := audit.Org(ctx, q, auth.Actor{AccountID: acct.ID}, f.OrgID, "invite.accepted", "invite", inv.ID, meta); err != nil {
+			return err
+		}
+		// The admin home's onboarding and activity counters (M0-T23).
+		return adminhome.Notify(ctx, tx, "invite")
+	})
+	return acct, err
 }
