@@ -2158,7 +2158,6 @@
   "live.step.plus": "Ajouter un point à {name}",
   "live.step.minus": "Retirer un point à {name}",
   "live.step.points": "Participation",
-  "login.chooseOrg": "Cette adresse a un compte dans plusieurs établissements : choisissez-en un.",
   "login.email": "Adresse e-mail",
   "login.forgot": "Mot de passe oublié ?",
   "login.google": "Continuer avec Google",

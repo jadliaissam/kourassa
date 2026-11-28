@@ -98,33 +98,6 @@ test('an unverified student is reminded on the home page', async () => {
   expect(screen.getByTestId('home-verify-link')).toHaveAttribute('href', '/verify-email')
 })
 
-test('a password matching accounts in two institutions: the student picks one', async () => {
-  const { calls, state } = fakeApi({
-    account: null,
-    routes: {
-      'POST /app/auth/login': (init) => {
-        const b = JSON.parse(String(init!.body)) as { org_id?: string }
-        if (!b.org_id) {
-          return new Response(JSON.stringify({ error: { code: 'choose_org', message: '' }, orgs: [{ id: 'org-a', name: 'UH2' }, { id: 'org-b', name: 'UIZ' }] }), {
-            status: 409, headers: { 'Content-Type': 'application/json' },
-          })
-        }
-        state.account = { ...STUDENT, email_verified: true, active_org_id: b.org_id }
-        return json(200, { account: state.account })
-      },
-    },
-  })
-  renderApp('/login')
-  fireEvent.change(await screen.findByTestId('login-email'), { target: { value: 'amina@etu.test' } })
-  fireEvent.change(screen.getByTestId('login-password'), { target: { value: 'a long password' } })
-  fireEvent.click(screen.getByTestId('login-submit'))
-  fireEvent.click(await screen.findByTestId('login-org-org-b'))
-  await waitFor(() => expect(calls('POST /app/auth/login')).toHaveLength(2))
-  expect(JSON.parse(String(calls('POST /app/auth/login')[1]![1]!.body))).toMatchObject({ org_id: 'org-b' })
-  expect(await screen.findByTestId('home-header')).toBeInTheDocument()
-  expect(screen.queryByTestId('login-error')).not.toBeInTheDocument()
-})
-
 const VERIFIED: Account = { ...STUDENT, email_verified: true }
 
 test('a verified student joins: pending, then approved live on the home page', async () => {
