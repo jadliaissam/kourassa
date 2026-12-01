@@ -426,7 +426,7 @@ func (q *Queries) EnsureProjectChatChannel(ctx context.Context, arg EnsureProjec
 }
 
 const getMyProject = `-- name: GetMyProject :one
-SELECT p.id, p.org_id, p.supervisor_id, p.semester_id, p.title, p.kind, p.state, p.description_md, p.company_name, p.external_supervisor, p.starts_on, p.ends_on, p.archived_at, p.created_at, p.updated_at, s.label AS semester_label, sup.display_name AS supervisor_name, o.archived_at AS org_archived_at,
+SELECT p.id, p.org_id, p.supervisor_id, p.semester_id, p.title, p.kind, p.state, p.description_md, p.company_name, p.external_supervisor, p.starts_on, p.ends_on, p.archived_at, p.created_at, p.updated_at, s.label AS semester_label, app_name(sup.display_name, sup.display_name_ar) AS supervisor_name, o.archived_at AS org_archived_at,
        coalesce(om.status, '')::text AS membership_status, sup.status AS supervisor_status
 FROM project_students ps
 JOIN projects p ON p.id = ps.project_id AND p.org_id = ps.org_id
@@ -566,7 +566,7 @@ func (q *Queries) GetOrgStudentAccount(ctx context.Context, arg GetOrgStudentAcc
 }
 
 const getProject = `-- name: GetProject :one
-SELECT p.id, p.org_id, p.supervisor_id, p.semester_id, p.title, p.kind, p.state, p.description_md, p.company_name, p.external_supervisor, p.starts_on, p.ends_on, p.archived_at, p.created_at, p.updated_at, s.label AS semester_label, sup.display_name AS supervisor_name, o.archived_at AS org_archived_at,
+SELECT p.id, p.org_id, p.supervisor_id, p.semester_id, p.title, p.kind, p.state, p.description_md, p.company_name, p.external_supervisor, p.starts_on, p.ends_on, p.archived_at, p.created_at, p.updated_at, s.label AS semester_label, app_name(sup.display_name, sup.display_name_ar) AS supervisor_name, o.archived_at AS org_archived_at,
        coalesce(om.status, '')::text AS membership_status, sup.status AS supervisor_status
 FROM projects p
 JOIN orgs o ON o.id = p.org_id
@@ -942,7 +942,7 @@ func (q *Queries) ListActiveProjectStudentIDs(ctx context.Context, arg ListActiv
 }
 
 const listMyProjects = `-- name: ListMyProjects :many
-SELECT p.id, p.org_id, p.supervisor_id, p.semester_id, p.title, p.kind, p.state, p.description_md, p.company_name, p.external_supervisor, p.starts_on, p.ends_on, p.archived_at, p.created_at, p.updated_at, s.label AS semester_label, sup.display_name AS supervisor_name, o.archived_at AS org_archived_at,
+SELECT p.id, p.org_id, p.supervisor_id, p.semester_id, p.title, p.kind, p.state, p.description_md, p.company_name, p.external_supervisor, p.starts_on, p.ends_on, p.archived_at, p.created_at, p.updated_at, s.label AS semester_label, app_name(sup.display_name, sup.display_name_ar) AS supervisor_name, o.archived_at AS org_archived_at,
        coalesce(om.status, '')::text AS membership_status, sup.status AS supervisor_status
 FROM project_students ps
 JOIN projects p ON p.id = ps.project_id AND p.org_id = ps.org_id
@@ -1235,7 +1235,7 @@ func (q *Queries) ListProjectMilestones(ctx context.Context, arg ListProjectMile
 }
 
 const listProjectReportFeedbackBatch = `-- name: ListProjectReportFeedbackBatch :many
-SELECT f.id, f.report_id, f.status, f.comment_md, a.display_name AS author_name, f.created_at
+SELECT f.id, f.report_id, f.status, f.comment_md, app_name(a.display_name, a.display_name_ar) AS author_name, f.created_at
 FROM project_report_feedback f
 JOIN accounts a ON a.id = f.author_id
 WHERE f.org_id = $1 AND f.report_id = ANY($2::uuid[])
@@ -1332,7 +1332,7 @@ func (q *Queries) ListProjectReportFilesBatch(ctx context.Context, arg ListProje
 }
 
 const listProjectReports = `-- name: ListProjectReports :many
-SELECT r.id, r.org_id, r.project_id, r.rev, r.note_md, r.submitted_by, a.display_name AS submitted_by_name, r.created_at
+SELECT r.id, r.org_id, r.project_id, r.rev, r.note_md, r.submitted_by, app_name(a.display_name, a.display_name_ar) AS submitted_by_name, r.created_at
 FROM project_reports r
 JOIN accounts a ON a.id = r.submitted_by
 WHERE r.project_id = $1 AND r.org_id = $2
@@ -1388,7 +1388,7 @@ func (q *Queries) ListProjectReports(ctx context.Context, arg ListProjectReports
 }
 
 const listProjectStudentsBatch = `-- name: ListProjectStudentsBatch :many
-SELECT ps.project_id, ps.account_id, a.display_name, a.email, a.status, sp.institutional_id, ps.created_at
+SELECT ps.project_id, ps.account_id, app_name(a.display_name, a.display_name_ar) AS display_name, a.email, a.status, sp.institutional_id, ps.created_at
 FROM project_students ps
 JOIN accounts a ON a.id = ps.account_id AND a.org_id = ps.org_id
 LEFT JOIN student_profiles sp ON sp.account_id = a.id AND sp.org_id = a.org_id
@@ -1441,7 +1441,7 @@ func (q *Queries) ListProjectStudentsBatch(ctx context.Context, arg ListProjectS
 }
 
 const listProjects = `-- name: ListProjects :many
-SELECT p.id, p.org_id, p.supervisor_id, p.semester_id, p.title, p.kind, p.state, p.description_md, p.company_name, p.external_supervisor, p.starts_on, p.ends_on, p.archived_at, p.created_at, p.updated_at, s.label AS semester_label, sup.display_name AS supervisor_name, o.archived_at AS org_archived_at,
+SELECT p.id, p.org_id, p.supervisor_id, p.semester_id, p.title, p.kind, p.state, p.description_md, p.company_name, p.external_supervisor, p.starts_on, p.ends_on, p.archived_at, p.created_at, p.updated_at, s.label AS semester_label, app_name(sup.display_name, sup.display_name_ar) AS supervisor_name, o.archived_at AS org_archived_at,
        coalesce(om.status, '')::text AS membership_status, sup.status AS supervisor_status
 FROM projects p
 JOIN orgs o ON o.id = p.org_id
@@ -1602,7 +1602,7 @@ func (q *Queries) ReorderProjectMilestones(ctx context.Context, arg ReorderProje
 }
 
 const searchOrgActiveStudents = `-- name: SearchOrgActiveStudents :many
-SELECT a.id, a.display_name, a.email, sp.institutional_id
+SELECT a.id, app_name(a.display_name, a.display_name_ar) AS display_name, a.email, sp.institutional_id
 FROM accounts a
 LEFT JOIN student_profiles sp ON sp.account_id = a.id AND sp.org_id = a.org_id
 WHERE a.org_id = $1
@@ -1640,6 +1640,65 @@ func (q *Queries) SearchOrgActiveStudents(ctx context.Context, arg SearchOrgActi
 	var items []SearchOrgActiveStudentsRow
 	for rows.Next() {
 		var i SearchOrgActiveStudentsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.DisplayName,
+			&i.Email,
+			&i.InstitutionalID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const searchOrgActiveStudentsAr = `-- name: SearchOrgActiveStudentsAr :many
+SELECT a.id, app_name(a.display_name, a.display_name_ar) AS display_name, a.email, sp.institutional_id
+FROM accounts a
+LEFT JOIN student_profiles sp ON sp.account_id = a.id AND sp.org_id = a.org_id
+WHERE a.org_id = $1
+  AND a.kind = 'student'
+  AND a.status = 'active'
+  AND a.email NOT LIKE ('former-%' || chr(64) || 'deleted.invalid')
+  AND ($2::text IS NULL
+       OR lower(a.display_name) LIKE $2::text
+       OR lower(a.email) LIKE $2::text
+       OR lower(sp.institutional_id) LIKE $2::text)
+ORDER BY lower(coalesce(a.display_name_ar, a.display_name)), a.id
+LIMIT $3
+`
+
+type SearchOrgActiveStudentsArParams struct {
+	OrgID   *uuid.UUID
+	Pattern *string
+	Lim     int32
+}
+
+type SearchOrgActiveStudentsArRow struct {
+	ID              uuid.UUID
+	DisplayName     string
+	Email           string
+	InstitutionalID *string
+}
+
+// The Arabic interface's order (docs/plans/NAMES.md decision 6): the shown
+// name, which in Arabic is coalesce(display_name_ar, display_name), the
+// expression of accounts_org_active_students_ar_idx (00158). SearchOrgActiveStudents
+// keeps the French order on accounts_org_active_students_idx (00139): there
+// the shown name is display_name.
+func (q *Queries) SearchOrgActiveStudentsAr(ctx context.Context, arg SearchOrgActiveStudentsArParams) ([]SearchOrgActiveStudentsArRow, error) {
+	rows, err := q.db.Query(ctx, searchOrgActiveStudentsAr, arg.OrgID, arg.Pattern, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SearchOrgActiveStudentsArRow
+	for rows.Next() {
+		var i SearchOrgActiveStudentsArRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.DisplayName,

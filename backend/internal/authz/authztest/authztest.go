@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
@@ -213,4 +214,44 @@ func RunIDOR(t *testing.T, h http.Handler, attacker *http.Cookie, cases []IDORCa
 			}
 		})
 	}
+}
+
+// RequestIn is Request with the web's language cookie (kourassa-locale) set
+// to locale next to the session cookie c (docs/plans/NAMES.md decision 5).
+func RequestIn(h http.Handler, locale, method, path, body string, c *http.Cookie) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	r.RemoteAddr = "192.0.2.1:1234"
+	if body != "" {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	if c != nil {
+		r.AddCookie(c)
+	}
+	r.AddCookie(&http.Cookie{Name: "kourassa-locale", Value: locale})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	return rec
+}
+
+// SetArabicName gives the account the Arabic-script name ar.
+func SetArabicName(t testing.TB, owner *pgxpool.Pool, account uuid.UUID, ar string) {
+	t.Helper()
+	if _, err := owner.Exec(context.Background(), `UPDATE accounts SET display_name_ar = $2 WHERE id = $1`, account, ar); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// ByShownName is names in the order a list sorts its shown names
+// (lower(..) in the database's collation).
+func ByShownName(t testing.TB, owner *pgxpool.Pool, names []string) []string {
+	t.Helper()
+	rows, err := owner.Query(context.Background(), `SELECT x FROM unnest($1::text[]) x ORDER BY lower(x)`, names)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }

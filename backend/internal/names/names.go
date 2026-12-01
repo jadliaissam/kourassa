@@ -190,3 +190,14 @@ func ArabicIfValid(s string) *string {
 	}
 	return ar
 }
+
+// Shown is a shown name read through an outer join, which the query
+// coalesces to the empty text because the generated code cannot tell a
+// function's null: nil when no account was joined. A stored name is never
+// empty (1 to 200 code points).
+func Shown(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}

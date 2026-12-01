@@ -2,7 +2,6 @@ package classes
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -287,24 +286,6 @@ func (s *Service) deleteGroup(w http.ResponseWriter, r *http.Request, a auth.Act
 	return nil
 }
 
-func memberCursor(m dbq.ListClassMembersRow) string {
-	// Postgres's lower(), as the query sorts: Go's ToLower can differ by collation.
-	return base64.RawURLEncoding.EncodeToString([]byte(m.ID.String() + m.SortName))
-}
-
-func parseMemberCursor(c string) (*uuid.UUID, *string, error) {
-	b, err := base64.RawURLEncoding.DecodeString(c)
-	if err != nil || len(b) < 36 {
-		return nil, nil, httpx.BadRequest("bad_cursor", "invalid cursor")
-	}
-	id, err := uuid.Parse(string(b[:36]))
-	if err != nil {
-		return nil, nil, httpx.BadRequest("bad_cursor", "invalid cursor")
-	}
-	name := string(b[36:])
-	return &id, &name, nil
-}
-
 // listMembers answers GET /app/classes/{id}/members?status=&group=&cursor=&limit=:
 // group is a group id or "unassigned"; status active (default), pending or removed.
 func (s *Service) listMembers(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
@@ -344,7 +325,7 @@ func (s *Service) listMembers(w http.ResponseWriter, r *http.Request, a auth.Act
 	}
 	p.Lim = int32(lim + 1)
 	if cur := qs.Get("cursor"); cur != "" {
-		if p.AfterID, p.AfterName, err = parseMemberCursor(cur); err != nil {
+		if p.AfterID, p.AfterName, err = httpx.ParseNameCursor(cur, db.ScopeLocale(ctx, a.Scope())); err != nil {
 			return err
 		}
 	}
@@ -359,7 +340,7 @@ func (s *Service) listMembers(w http.ResponseWriter, r *http.Request, a auth.Act
 	}{Members: []Member{}}
 	for i, m := range rows {
 		if i == lim {
-			out.Next = memberCursor(rows[i-1])
+			out.Next = httpx.NameCursor(db.ScopeLocale(ctx, a.Scope()), rows[i-1].ID, rows[i-1].SortName)
 			break
 		}
 		var groups []MemberGroup

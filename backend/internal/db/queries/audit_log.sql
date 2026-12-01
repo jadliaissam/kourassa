@@ -16,7 +16,7 @@ LIMIT @lim;
 -- name: ListAuditForAdmin :many
 -- scope-exempt: the platform admin reads across orgs (audit_log admin clause); the org filter is optional
 SELECT l.id, l.at, l.org_id, l.actor_id, l.impersonator_id, l.action, l.target_type, l.target_id, l.meta,
-       o.name AS org_name, a.email AS actor_email, a.display_name AS actor_name, o.timezone AS org_timezone
+       o.name AS org_name, a.email AS actor_email, coalesce(app_name(a.display_name, a.display_name_ar), '')::text AS actor_name, o.timezone AS org_timezone
 FROM audit_log l
 LEFT JOIN orgs o ON o.id = l.org_id
 LEFT JOIN accounts a ON a.id = l.actor_id

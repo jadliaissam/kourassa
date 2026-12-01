@@ -11,6 +11,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/names"
 )
 
 // Platform writes an event with no org (org_id NULL), such as an action on a
@@ -92,6 +93,6 @@ type Entry struct {
 
 // EntryOf converts a row of the admin's audit query.
 func EntryOf(e dbq.ListAuditForAdminRow) Entry {
-	return Entry{e.ID, e.At, e.Action, e.OrgID, e.OrgName, e.ActorID, e.ActorEmail, e.ActorName,
+	return Entry{e.ID, e.At, e.Action, e.OrgID, e.OrgName, e.ActorID, e.ActorEmail, names.Shown(e.ActorName),
 		e.ImpersonatorID, e.TargetType, e.TargetID, json.RawMessage(e.Meta), e.OrgTimezone}
 }

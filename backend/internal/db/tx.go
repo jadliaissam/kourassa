@@ -30,6 +30,10 @@ type Scope struct {
 	// write (SQLSTATE 25006). Impersonation sessions use it: it backstops the
 	// authz rule for "reads that write".
 	ReadOnly bool
+	// Locale is the language names are shown in (app.locale, read by
+	// app_name; docs/plans/NAMES.md decision 5): LocaleAr or LocaleFr. Empty
+	// takes the request's (WithLocale on the context), else LocaleFr.
+	Locale string
 }
 
 func setting(id uuid.UUID) string {
@@ -40,9 +44,10 @@ func setting(id uuid.UUID) string {
 }
 
 // InTx runs fn in a transaction as AppRole with the scope settings
-// app.org_id, app.account_id and app.role, all transaction-local (SET LOCAL
-// semantics), so nothing leaks to the next user of the pooled connection. The
-// role switch and the three settings cost one round trip. fn's error (or a
+// app.org_id, app.account_id, app.role and app.locale, all
+// transaction-local (SET LOCAL semantics), so nothing leaks to the next user
+// of the pooled connection. The role switch and the four settings cost one
+// round trip. fn's error (or a
 // panic) rolls back; otherwise the transaction commits.
 //
 // Every request-path query runs through InTx. Using the pool directly runs as
@@ -53,8 +58,9 @@ func InTx(ctx context.Context, pool *pgxpool.Pool, s Scope, fn func(pgx.Tx) erro
 		if _, err := tx.Exec(ctx, `SELECT set_config('role', $1, true),
 			set_config('app.org_id', $2, true),
 			set_config('app.account_id', $3, true),
-			set_config('app.role', $4, true)`,
-			AppRole, setting(s.OrgID), setting(s.AccountID), s.Role); err != nil {
+			set_config('app.role', $4, true),
+			set_config('app.locale', $5, true)`,
+			AppRole, setting(s.OrgID), setting(s.AccountID), s.Role, ScopeLocale(ctx, s)); err != nil {
 			return err
 		}
 		return fn(tx)
@@ -66,4 +72,44 @@ func accessMode(readOnly bool) pgx.TxAccessMode {
 		return pgx.ReadOnly
 	}
 	return pgx.ReadWrite
+}
+
+// The languages names are shown in (app.locale).
+const (
+	LocaleFr = "fr"
+	LocaleAr = "ar"
+)
+
+type localeKey struct{}
+
+// WithLocale returns ctx carrying the request's locale (decision 5 of
+// docs/plans/NAMES.md, resolved by httpx.RequestLocale): InTx uses it when
+// the scope names none.
+func WithLocale(ctx context.Context, locale string) context.Context {
+	return context.WithValue(ctx, localeKey{}, NormalizeLocale(locale))
+}
+
+// LocaleFrom is the locale WithLocale stored in ctx, LocaleFr when none.
+func LocaleFrom(ctx context.Context) string {
+	if l, ok := ctx.Value(localeKey{}).(string); ok {
+		return l
+	}
+	return LocaleFr
+}
+
+// NormalizeLocale is LocaleAr for "ar" and LocaleFr for anything else.
+func NormalizeLocale(locale string) string {
+	if locale == LocaleAr {
+		return LocaleAr
+	}
+	return LocaleFr
+}
+
+// ScopeLocale is the locale InTx sets for s in ctx: a handler tags its
+// name cursors with it (httpx.NameCursor).
+func ScopeLocale(ctx context.Context, s Scope) string {
+	if s.Locale != "" {
+		return NormalizeLocale(s.Locale)
+	}
+	return LocaleFrom(ctx)
 }

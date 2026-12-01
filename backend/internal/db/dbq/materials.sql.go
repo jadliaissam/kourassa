@@ -835,13 +835,13 @@ WITH seen AS MATERIALIZED (
   FROM item_progress p JOIN course_items i ON i.id = p.item_id AND i.course_id = $6 AND i.owner_id = $7
   WHERE p.class_id = $1 AND p.org_id = $2 AND i.section_id = ANY($8::uuid[])
 )
-SELECT m.id, m.account_id, a.display_name, a.email, lower(a.display_name)::text AS sort_name
+SELECT m.id, m.account_id, app_name(a.display_name, a.display_name_ar) AS display_name, a.email, lower(app_name(a.display_name, a.display_name_ar))::text AS sort_name
 FROM class_members m
 JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id AND a.status = 'active'
 WHERE m.class_id = $1 AND m.org_id = $2 AND m.status = 'active'
   AND NOT EXISTS (SELECT 1 FROM seen WHERE seen.member_id = m.id)
-  AND ($3::uuid IS NULL OR (lower(a.display_name), m.id) > ($4::text, $3::uuid))
-ORDER BY lower(a.display_name), m.id
+  AND ($3::uuid IS NULL OR (lower(app_name(a.display_name, a.display_name_ar)), m.id) > ($4::text, $3::uuid))
+ORDER BY lower(app_name(a.display_name, a.display_name_ar)), m.id
 LIMIT $5
 `
 

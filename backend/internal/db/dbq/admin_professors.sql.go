@@ -138,7 +138,7 @@ func (q *Queries) ListProfessorOrgs(ctx context.Context, professorID uuid.UUID) 
 
 const listProfessors = `-- name: ListProfessors :many
 
-SELECT id, email, display_name, status, last_seen_at, created_at FROM accounts
+SELECT id, email, app_name(display_name, display_name_ar) AS display_name, status, last_seen_at, created_at FROM accounts
 WHERE org_id IS NULL AND kind = 'professor'
   AND ($1::text = 'all' OR status = $1::text)
   AND ($2::text IS NULL OR lower(email) LIKE $2::text OR lower(display_name) LIKE $2::text)

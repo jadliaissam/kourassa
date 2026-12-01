@@ -13,7 +13,7 @@ FOR NO KEY UPDATE;
 SELECT c.id, c.org_id, c.title, c.owner_id, c.join_enabled, c.join_auto_approve, c.archived_at,
        o.archived_at AS org_archived_at, o.timezone AS org_timezone,
        (CASE WHEN a.status <> 'active' THEN a.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
-       a.display_name AS professor_name,
+       app_name(a.display_name, a.display_name_ar) AS professor_name,
        m.id AS member_id, coalesce(m.status, '')::text AS member_status, m.joined_at AS member_joined_at
 FROM classes c
 JOIN orgs o ON o.id = c.org_id
@@ -32,7 +32,7 @@ UPDATE classes SET join_code_uses = join_code_uses + 1 WHERE id = @id AND org_id
 -- A student's classes (pending and active), newest first, with their groups;
 -- class_id narrows it to one (the student's class page, M1-T06).
 -- name: MyClasses :many
-SELECT m.id AS member_id, m.status, m.joined_at, c.id AS class_id, c.title, a.display_name AS professor_name,
+SELECT m.id AS member_id, m.status, m.joined_at, c.id AS class_id, c.title, app_name(a.display_name, a.display_name_ar) AS professor_name,
        coalesce((SELECT jsonb_agg(jsonb_build_object('id', g.id, 'kind', g.kind, 'name', g.name) ORDER BY g.kind, g.name)
                  FROM member_groups mg JOIN class_groups g ON g.id = mg.group_id AND g.org_id = mg.org_id
                  WHERE mg.member_id = m.id AND mg.org_id = m.org_id), '[]')::jsonb AS groups,

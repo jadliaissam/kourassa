@@ -192,12 +192,12 @@ WHERE a.id = @id AND a.class_id = @class_id AND a.org_id = @org_id;
 
 -- A quiz's extensions with the students' names.
 -- name: ListQuizExtensions :many
-SELECT e.member_id, e.extension_s, e.updated_at, acc.display_name
+SELECT e.member_id, e.extension_s, e.updated_at, app_name(acc.display_name, acc.display_name_ar) AS display_name
 FROM assessment_extensions e
 JOIN class_members m ON m.id = e.member_id AND m.org_id = e.org_id
 JOIN accounts acc ON acc.id = m.account_id
 WHERE e.assessment_id = @assessment_id AND e.org_id = @org_id AND m.org_id = @org_id
-ORDER BY lower(acc.display_name), e.member_id
+ORDER BY lower(app_name(acc.display_name, acc.display_name_ar)), e.member_id
 LIMIT 500;
 
 -- An active member of the class.
@@ -332,7 +332,7 @@ SELECT count(*)::integer FROM class_members WHERE class_id = @class_id AND org_i
 -- The class's active students, each with their submitted attempts of one
 -- quiz in order (none: one row with no attempt), for its results.
 -- name: QuizResultsRows :many
-SELECT m.id AS member_id, acc.display_name, t.id AS attempt_id,
+SELECT m.id AS member_id, app_name(acc.display_name, acc.display_name_ar) AS display_name, t.id AS attempt_id,
        coalesce(t.attempt_no, 0)::integer AS attempt_no,
        coalesce(t.state, '')::text AS state,
        t.started_at, t.deadline_at, t.submitted_at,
@@ -345,7 +345,7 @@ LEFT JOIN LATERAL (
   SELECT sum(q.points)::float8 AS total FROM attempt_questions q
   WHERE q.attempt_id = t.id AND q.org_id = t.org_id) p ON true
 WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active'
-ORDER BY lower(acc.display_name), m.id, t.attempt_no
+ORDER BY lower(app_name(acc.display_name, acc.display_name_ar)), m.id, t.attempt_no
 LIMIT 20000;
 
 -- The grading's part of the questions of attempts (kind, data and key; the

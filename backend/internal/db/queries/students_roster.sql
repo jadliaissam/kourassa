@@ -10,7 +10,7 @@ SELECT m.id, m.joined_at, a.display_name, a.email, a.status AS account_status,
 FROM class_members m
 -- OFFSET 0 keeps the planner from turning the lookup into a hash join that
 -- reads every account of the platform: one primary-key probe per member.
-CROSS JOIN LATERAL (SELECT x.display_name, x.email, x.status FROM accounts x WHERE x.id = m.account_id AND x.org_id = m.org_id OFFSET 0) a
+CROSS JOIN LATERAL (SELECT app_name(x.display_name, x.display_name_ar) AS display_name, x.email, x.status FROM accounts x WHERE x.id = m.account_id AND x.org_id = m.org_id OFFSET 0) a
 WHERE m.org_id = @org_id AND m.class_id = @class_id AND m.status = 'active'
 ORDER BY lower(a.display_name), m.id
 LIMIT 2001;

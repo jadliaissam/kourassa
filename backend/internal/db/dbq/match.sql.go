@@ -63,7 +63,7 @@ func (q *Queries) ClaimRosterEntry(ctx context.Context, arg ClaimRosterEntryPara
 }
 
 const classIdentityReviews = `-- name: ClassIdentityReviews :many
-SELECT r.id, r.account_id, r.old_institutional_id, r.new_institutional_id, r.created_at, a.display_name, a.email, m.id AS member_id
+SELECT r.id, r.account_id, r.old_institutional_id, r.new_institutional_id, r.created_at, app_name(a.display_name, a.display_name_ar) AS display_name, a.email, m.id AS member_id
 FROM identity_reviews r
 JOIN class_members m ON m.account_id = r.account_id AND m.org_id = r.org_id AND m.class_id = $1 AND m.status = 'active'
   -- The professor whose roster matched the student reviews: a confirmed ID
@@ -259,7 +259,7 @@ func (q *Queries) GetRosterEntryForUpdate(ctx context.Context, arg GetRosterEntr
 const rosterMatches = `-- name: RosterMatches :many
 
 WITH mb AS (
-  SELECT m.id AS member_id, m.account_id, a.display_name, a.email,
+  SELECT m.id AS member_id, m.account_id, app_name(a.display_name, a.display_name_ar) AS display_name, a.email,
          p.institutional_id AS profile_id,
          CASE WHEN p.institutional_email_verified_at IS NOT NULL THEN lower(p.institutional_email) END AS profile_email
   FROM class_members m

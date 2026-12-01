@@ -91,10 +91,10 @@ plan replaces.
 6. **Sorting and paging.** Lists sort by `lower(app_name(..)), id`, i.e. by the
    shown name in the viewer's language (a fallback Latin name sorts among the
    Arabic ones by code point). Keyset cursors carry the locale; a cursor from
-   the other locale is `400 invalid_cursor`. On a language switch the web calls
-   `queryClient.resetQueries()` (not invalidate: infinite lists would refetch
-   with the old cursors). Collation stays the database default; ICU collations
-   are a follow-up.
+   the other locale is `400 bad_cursor` (the existing cursor error). On a
+   language switch the web calls `queryClient.resetQueries()` (not
+   invalidate: infinite lists would refetch with the old cursors). Collation
+   stays the database default; ICU collations are a follow-up.
 7. **Outputs to others.**
    - Emails: the query selects both columns and Go picks with
      `names.Pick(fr, ar, recipient's accounts.locale)`, as the template's
@@ -183,7 +183,9 @@ plan replaces.
 - **N-T03s** (server: search and identity): both versions matched (decision
   8), `app_fold` letter variants, `alt_name` (decision 9), deletion
   confirmation with either version; `EXPLAIN` of ⌘K and the members list at
-  2,000 members.
+  2,000 members. The colleague look-up `app_find_colleague` (00109) still
+  returns the Latin name: redefine it with `app_name` (deferred from N-T02s;
+  `TestFunctionsShowAppName` lists it as pending).
 - **N-T04s** (server: outputs): emails per recipient, socket `name_ar`,
   projector, the two-column exports.
 - **N-T05s** (server: official lists): `name_ar` column and mapping,

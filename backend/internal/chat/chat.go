@@ -490,8 +490,8 @@ type Message struct {
 
 func message(a auth.Actor, x dbq.GetChatMessageRow) Message {
 	m := Message{ID: x.ID, ChannelID: x.ChannelID, Body: x.Body, CreatedAt: x.CreatedAt, Reactions: []Reaction{}}
-	if x.SenderID != nil && x.SenderName != nil && x.SenderKind != nil {
-		m.Sender = &Sender{*x.SenderID, *x.SenderName, *x.SenderKind}
+	if x.SenderID != nil && x.SenderName != "" && x.SenderKind != nil {
+		m.Sender = &Sender{*x.SenderID, x.SenderName, *x.SenderKind}
 		m.Mine = *x.SenderID == a.AccountID
 	}
 	if x.FileID != nil && x.FileName != nil && x.FileMime != nil && x.FileSize != nil {

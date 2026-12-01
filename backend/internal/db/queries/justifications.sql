@@ -46,7 +46,7 @@ LIMIT 200;
 -- The class's justifications for the professor (of a status, of a member),
 -- newest first (bounded); none of a cancelled session (H-T01s).
 -- name: ListJustifications :many
-SELECT j.*, a.display_name, s.opened_at, coalesce(g.name, '')::text AS group_name, r.status AS record_status,
+SELECT j.*, app_name(a.display_name, a.display_name_ar) AS display_name, s.opened_at, coalesce(g.name, '')::text AS group_name, r.status AS record_status,
        f.name AS file_name
 FROM absence_justifications j
 JOIN class_members m ON m.id = j.member_id AND m.org_id = j.org_id
@@ -63,7 +63,7 @@ ORDER BY j.status <> 'pending', j.created_at DESC, j.id DESC
 LIMIT 200;
 
 -- name: GetJustificationForUpdate :one
-SELECT j.*, a.email, a.locale, a.display_name, a.id AS account_id, s.status AS session_status
+SELECT j.*, a.email, a.locale, app_name(a.display_name, a.display_name_ar) AS display_name, a.id AS account_id, s.status AS session_status
 FROM absence_justifications j
 JOIN class_members m ON m.id = j.member_id AND m.org_id = j.org_id
 JOIN accounts a ON a.id = m.account_id AND a.org_id = j.org_id

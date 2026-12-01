@@ -145,7 +145,7 @@ func (q *Queries) GetCollaboratorForUpdate(ctx context.Context, arg GetCollabora
 }
 
 const getColleague = `-- name: GetColleague :one
-SELECT id, display_name, email FROM accounts
+SELECT id, app_name(display_name, display_name_ar) AS display_name, email FROM accounts
 WHERE id = $1 AND org_id IS NULL AND kind = 'professor' AND app_colleague(id)
 `
 
@@ -200,7 +200,7 @@ func (q *Queries) InsertCollaborator(ctx context.Context, arg InsertCollaborator
 }
 
 const listCollaborators = `-- name: ListCollaborators :many
-SELECT cc.professor_id, cc.role, cc.created_at, cc.updated_at, a.display_name, a.email,
+SELECT cc.professor_id, cc.role, cc.created_at, cc.updated_at, app_name(a.display_name, a.display_name_ar) AS display_name, a.email,
        app_colleague(cc.professor_id)::boolean AS active
 FROM course_collaborators cc
 JOIN accounts a ON a.id = cc.professor_id AND a.org_id IS NULL
@@ -256,7 +256,7 @@ func (q *Queries) ListCollaborators(ctx context.Context, arg ListCollaboratorsPa
 }
 
 const listSharedCourses = `-- name: ListSharedCourses :many
-SELECT c.id, c.owner_id, c.title, c.description, c.language, c.created_at, c.updated_at, c.syllabus_md, c.logo_file_id, c.banner_file_id, cc.role, a.display_name AS owner_name
+SELECT c.id, c.owner_id, c.title, c.description, c.language, c.created_at, c.updated_at, c.syllabus_md, c.logo_file_id, c.banner_file_id, cc.role, app_name(a.display_name, a.display_name_ar) AS owner_name
 FROM course_collaborators cc
 JOIN courses c ON c.id = cc.course_id AND c.owner_id = cc.owner_id
 JOIN accounts a ON a.id = c.owner_id AND a.org_id IS NULL
@@ -321,7 +321,7 @@ func (q *Queries) ListSharedCourses(ctx context.Context, arg ListSharedCoursesPa
 }
 
 const professorName = `-- name: ProfessorName :one
-SELECT display_name FROM accounts WHERE id = $1 AND org_id IS NULL AND kind = 'professor'
+SELECT app_name(display_name, display_name_ar) AS display_name FROM accounts WHERE id = $1 AND org_id IS NULL AND kind = 'professor'
 `
 
 // A professor's name, for a shared course's owner.

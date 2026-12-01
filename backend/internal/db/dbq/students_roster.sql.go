@@ -361,7 +361,7 @@ SELECT m.id, m.joined_at, a.display_name, a.email, a.status AS account_status,
        (CASE WHEN m.chat_muted_at IS NOT NULL AND (m.chat_muted_until IS NULL OR m.chat_muted_until > $1::timestamptz) THEN m.chat_muted_at END) AS chat_muted_at,
        (CASE WHEN m.chat_muted_at IS NOT NULL AND m.chat_muted_until > $1::timestamptz THEN m.chat_muted_until END) AS chat_muted_until
 FROM class_members m
-CROSS JOIN LATERAL (SELECT x.display_name, x.email, x.status FROM accounts x WHERE x.id = m.account_id AND x.org_id = m.org_id OFFSET 0) a
+CROSS JOIN LATERAL (SELECT app_name(x.display_name, x.display_name_ar) AS display_name, x.email, x.status FROM accounts x WHERE x.id = m.account_id AND x.org_id = m.org_id OFFSET 0) a
 WHERE m.org_id = $2 AND m.class_id = $3 AND m.status = 'active'
 ORDER BY lower(a.display_name), m.id
 LIMIT 2001

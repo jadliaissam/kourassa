@@ -426,6 +426,15 @@ func TestProjectPlans(t *testing.T) {
 		if n := rowsRead(pSearchEmpty, "accounts"); n > 25 {
 			t.Errorf("SearchOrgActiveStudents empty (%s) scanned %d accounts rows:\n%s", mode, n, pSearchEmpty)
 		}
+		// The Arabic order on its own index (00158).
+		pSearchEmptyAr := f.explain(t, profScope, mode, "SearchOrgActiveStudentsAr", map[string]pa{
+			"org_id":  u(w.A.Org.ID),
+			"pattern": {typ: "text", null: true},
+			"lim":     {typ: "integer", val: "20"},
+		})
+		if n := rowsRead(pSearchEmptyAr, "accounts"); n > 25 {
+			t.Errorf("SearchOrgActiveStudentsAr empty (%s) scanned %d accounts rows:\n%s", mode, n, pSearchEmptyAr)
+		}
 
 		pSearchMatch := f.explain(t, profScope, mode, "SearchOrgActiveStudents", map[string]pa{
 			"org_id":  u(w.A.Org.ID),

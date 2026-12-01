@@ -21,6 +21,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/names"
 )
 
 // PageSize is the default and maximum page of both lists.
@@ -196,6 +197,12 @@ func (s *Service) professor(r *http.Request, q *dbq.Queries) (dbq.Account, error
 	return p, err
 }
 
+// shown is p as the admin sees it: the name in the request's language
+// (GetProfessor reads the whole row; docs/plans/NAMES.md decision 5).
+func shown(r *http.Request, p dbq.Account) Professor {
+	return Professor{p.ID, p.Email, names.Pick(p.DisplayName, p.DisplayNameAr, db.LocaleFrom(r.Context())), p.Status, p.LastSeenAt, p.CreatedAt}
+}
+
 // get answers GET /app/admin/professors/{id}: the professor, their orgs and
 // the open invites for their address.
 func (s *Service) get(w http.ResponseWriter, r *http.Request, _ auth.Actor, tx pgx.Tx) error {
@@ -216,7 +223,7 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, _ auth.Actor, tx p
 		Professor Professor       `json:"professor"`
 		Orgs      []Membership    `json:"orgs"`
 		Invites   []PendingInvite `json:"invites"`
-	}{Professor: Professor{p.ID, p.Email, p.DisplayName, p.Status, p.LastSeenAt, p.CreatedAt}, Orgs: []Membership{}, Invites: []PendingInvite{}}
+	}{Professor: shown(r, p), Orgs: []Membership{}, Invites: []PendingInvite{}}
 	for _, o := range orgs {
 		out.Orgs = append(out.Orgs, Membership{o.ID, o.Name, o.ArchivedAt != nil, o.Status, o.CreatedAt, o.Timezone})
 	}
@@ -279,7 +286,7 @@ func (s *Service) setStatus(status string) handler {
 			}
 			p.Status = status
 		}
-		return httpx.JSON(w, http.StatusOK, map[string]Professor{"professor": {p.ID, p.Email, p.DisplayName, p.Status, p.LastSeenAt, p.CreatedAt}})
+		return httpx.JSON(w, http.StatusOK, map[string]Professor{"professor": shown(r, p)})
 	}
 }
 

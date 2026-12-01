@@ -953,11 +953,20 @@ func (s *Service) searchStudents(w http.ResponseWriter, r *http.Request, a auth.
 	if !member {
 		return httpx.NotFound("not_found")
 	}
-	rows, err := q.SearchOrgActiveStudentsForPhd(ctx, dbq.SearchOrgActiveStudentsForPhdParams{
-		OrgID:   &a.ActiveOrgID,
-		Pattern: pattern,
-		Lim:     SearchLimit,
-	})
+	p := dbq.SearchOrgActiveStudentsForPhdParams{OrgID: &a.ActiveOrgID, Pattern: pattern, Lim: SearchLimit}
+	// The French order is the index's; the Arabic one sorts the shown name.
+	search := q.SearchOrgActiveStudentsForPhd
+	if db.ScopeLocale(ctx, a.Scope()) == db.LocaleAr {
+		search = func(ctx context.Context, p dbq.SearchOrgActiveStudentsForPhdParams) ([]dbq.SearchOrgActiveStudentsForPhdRow, error) {
+			rows, err := q.SearchOrgActiveStudentsForPhdAr(ctx, dbq.SearchOrgActiveStudentsForPhdArParams(p))
+			out := make([]dbq.SearchOrgActiveStudentsForPhdRow, len(rows))
+			for i, x := range rows {
+				out[i] = dbq.SearchOrgActiveStudentsForPhdRow(x)
+			}
+			return out, err
+		}
+	}
+	rows, err := search(ctx, p)
 	if err != nil {
 		return err
 	}

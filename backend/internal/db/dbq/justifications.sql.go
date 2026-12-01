@@ -97,7 +97,7 @@ func (q *Queries) DecideJustification(ctx context.Context, arg DecideJustificati
 }
 
 const getJustificationForUpdate = `-- name: GetJustificationForUpdate :one
-SELECT j.id, j.org_id, j.class_id, j.session_id, j.member_id, j.file_id, j.note, j.status, j.decided_by, j.decided_at, j.decision_note, j.created_at, a.email, a.locale, a.display_name, a.id AS account_id, s.status AS session_status
+SELECT j.id, j.org_id, j.class_id, j.session_id, j.member_id, j.file_id, j.note, j.status, j.decided_by, j.decided_at, j.decision_note, j.created_at, a.email, a.locale, app_name(a.display_name, a.display_name_ar) AS display_name, a.id AS account_id, s.status AS session_status
 FROM absence_justifications j
 JOIN class_members m ON m.id = j.member_id AND m.org_id = j.org_id
 JOIN accounts a ON a.id = m.account_id AND a.org_id = j.org_id
@@ -181,7 +181,7 @@ func (q *Queries) JustificationFileReader(ctx context.Context, arg Justification
 }
 
 const listJustifications = `-- name: ListJustifications :many
-SELECT j.id, j.org_id, j.class_id, j.session_id, j.member_id, j.file_id, j.note, j.status, j.decided_by, j.decided_at, j.decision_note, j.created_at, a.display_name, s.opened_at, coalesce(g.name, '')::text AS group_name, r.status AS record_status,
+SELECT j.id, j.org_id, j.class_id, j.session_id, j.member_id, j.file_id, j.note, j.status, j.decided_by, j.decided_at, j.decision_note, j.created_at, app_name(a.display_name, a.display_name_ar) AS display_name, s.opened_at, coalesce(g.name, '')::text AS group_name, r.status AS record_status,
        f.name AS file_name
 FROM absence_justifications j
 JOIN class_members m ON m.id = j.member_id AND m.org_id = j.org_id
