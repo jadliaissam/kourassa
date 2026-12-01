@@ -276,7 +276,7 @@ const searchStudents = `-- name: SearchStudents :many
 WITH s AS (SELECT app_fold($1::text) AS q), hits AS (
   SELECT DISTINCT ON (a.id)
     m.id AS member_id, c.id AS class_id, c.title AS class_title, (c.archived_at IS NOT NULL)::boolean AS class_archived,
-    a.display_name, a.email, p.institutional_id,
+    app_name(a.display_name, a.display_name_ar) AS display_name, a.email, p.institutional_id,
     least(app_match_rank(app_fold(a.display_name), s.q), app_match_rank(app_fold(a.email), s.q),
           app_match_rank(app_fold(p.institutional_id), s.q))::integer AS rank
   FROM s

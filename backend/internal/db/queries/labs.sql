@@ -324,7 +324,7 @@ WHERE s.lab_id = @lab_id AND s.member_id = @member_id AND s.org_id = @org_id;
 -- The professor's view (M4-T02b; the grid's cells, M4-T04): every
 -- submission of a lab, with its student.
 -- name: LabSubmissions :many
-SELECT s.id, s.exercise_id, s.member_id, acc.display_name AS name, s.rev, s.updated_at, s.created_at,
+SELECT s.id, s.exercise_id, s.member_id, app_name(acc.display_name, acc.display_name_ar) AS name, s.rev, s.updated_at, s.created_at,
        (SELECT count(*) FROM lab_revisions r JOIN lab_revision_files rf ON rf.revision_id = r.id AND rf.org_id = r.org_id
         WHERE r.submission_id = s.id AND r.rev = s.rev AND r.org_id = @org_id)::integer AS files,
        fb.status AS feedback_status, fb.rev AS feedback_rev
@@ -333,11 +333,11 @@ JOIN class_members m ON m.id = s.member_id AND m.org_id = s.org_id
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
 LEFT JOIN lab_feedback fb ON fb.submission_id = s.id AND fb.org_id = s.org_id
 WHERE s.lab_id = @lab_id AND s.org_id = @org_id
-ORDER BY lower(acc.display_name), s.member_id, s.exercise_id
+ORDER BY lower(app_name(acc.display_name, acc.display_name_ar)), s.member_id, s.exercise_id
 LIMIT 20000;
 
 -- name: GetLabSubmission :one
-SELECT s.id, s.exercise_id, s.member_id, acc.display_name AS name, s.rev, s.text_md, s.updated_at,
+SELECT s.id, s.exercise_id, s.member_id, app_name(acc.display_name, acc.display_name_ar) AS name, s.rev, s.text_md, s.updated_at,
        fb.status AS feedback_status, fb.comment AS feedback_comment, fb.rev AS feedback_rev, fb.updated_at AS feedback_at
 FROM lab_submissions s
 JOIN class_members m ON m.id = s.member_id AND m.org_id = s.org_id
@@ -379,7 +379,7 @@ WHERE l.id = @id AND l.org_id = @org_id AND c.owner_id = @owner_id;
 -- for a live lab whose session has one (who may answer).
 -- With each one's reopen (M4-T06; null: none), even past its date.
 -- name: LabStudents :many
-SELECT m.id AS member_id, acc.display_name AS name, x.until AS extension_until, m.account_id
+SELECT m.id AS member_id, app_name(acc.display_name, acc.display_name_ar) AS name, x.until AS extension_until, m.account_id
 FROM labs l
 JOIN class_members m ON m.class_id = l.class_id AND m.org_id = l.org_id AND m.status = 'active'
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
@@ -388,7 +388,7 @@ LEFT JOIN lab_extensions x ON x.lab_id = l.id AND x.member_id = m.id AND x.org_i
 WHERE l.id = @lab_id AND l.org_id = @org_id
   AND (s.group_id IS NULL OR EXISTS (
     SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = s.group_id))
-ORDER BY lower(acc.display_name), m.id
+ORDER BY lower(app_name(acc.display_name, acc.display_name_ar)), m.id
 LIMIT 2000;
 
 -- Quick feedback (M4-T05).
@@ -471,12 +471,12 @@ DELETE FROM lab_extensions WHERE lab_id = @lab_id AND member_id = @member_id AND
 -- grid no longer lists (left the class or the group), so the professor
 -- still sees and removes it.
 -- name: LabExtensions :many
-SELECT x.member_id, acc.display_name AS name, x.until
+SELECT x.member_id, app_name(acc.display_name, acc.display_name_ar) AS name, x.until
 FROM lab_extensions x
 JOIN class_members m ON m.id = x.member_id AND m.org_id = x.org_id
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
 WHERE x.lab_id = @lab_id AND x.org_id = @org_id
-ORDER BY lower(acc.display_name), x.member_id
+ORDER BY lower(app_name(acc.display_name, acc.display_name_ar)), x.member_id
 LIMIT 2000;
 
 -- Lab grade (M4-T07): a graded lab's grade is a manual column of the
@@ -669,7 +669,7 @@ FOR UPDATE;
 -- A request of the lab under its row lock (a take and a close are ordered),
 -- with its student's account.
 -- name: LockHelp :one
-SELECT h.id, h.member_id, h.exercise_id, h.note, h.state, h.taken_by, h.taken_at, h.created_at, m.account_id, acc.display_name AS name
+SELECT h.id, h.member_id, h.exercise_id, h.note, h.state, h.taken_by, h.taken_at, h.created_at, m.account_id, app_name(acc.display_name, acc.display_name_ar) AS name
 FROM lab_help_requests h
 JOIN class_members m ON m.id = h.member_id AND m.org_id = h.org_id
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
@@ -692,7 +692,7 @@ RETURNING id, lab_id, member_id, exercise_id;
 
 -- The professor's queue: the pending requests, oldest first.
 -- name: LabHelpQueue :many
-SELECT h.id, h.member_id, acc.display_name AS name, h.exercise_id, h.note, h.state, h.taken_by, h.taken_at, h.created_at
+SELECT h.id, h.member_id, app_name(acc.display_name, acc.display_name_ar) AS name, h.exercise_id, h.note, h.state, h.taken_by, h.taken_at, h.created_at
 FROM lab_help_requests h
 JOIN class_members m ON m.id = h.member_id AND m.org_id = h.org_id
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id

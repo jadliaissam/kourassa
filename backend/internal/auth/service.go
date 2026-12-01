@@ -65,7 +65,10 @@ type Actor struct {
 	// (docs/plans/NAMES.md).
 	DisplayNameAr *string
 	Locale        string
-	Theme         string
+	// ViewLocale is the request's language (httpx.RequestLocale, set by
+	// RequireSession): names are shown in it (Scope().Locale).
+	ViewLocale string
+	Theme      string
 	// ActiveOrgID is the org the request is scoped to: sessions.active_org_id
 	// for a professor, the account's org for a student, Nil for a platform
 	// admin or a professor who has not picked an org.
@@ -95,7 +98,7 @@ func (a Actor) Impersonating() bool { return a.ImpersonatorID != uuid.Nil }
 
 // Scope is the transaction scope for db.InTx.
 func (a Actor) Scope() db.Scope {
-	return db.Scope{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Role: a.Kind, ReadOnly: a.Impersonating()}
+	return db.Scope{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Role: a.Kind, ReadOnly: a.Impersonating(), Locale: a.ViewLocale}
 }
 
 // Client describes the connection a login came from, stored on the session.

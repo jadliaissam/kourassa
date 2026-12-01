@@ -51,7 +51,9 @@ func (s *Service) RequireSession(next httpx.HandlerFunc) httpx.HandlerFunc {
 		if refreshed != nil {
 			s.setCookie(w, token, *refreshed)
 		}
-		return next(w, r.WithContext(context.WithValue(r.Context(), actorKey{}, a)))
+		a.ViewLocale = httpx.RequestLocale(r, a.Locale)
+		ctx := db.WithLocale(context.WithValue(r.Context(), actorKey{}, a), a.ViewLocale)
+		return next(w, r.WithContext(ctx))
 	}
 }
 

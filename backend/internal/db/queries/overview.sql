@@ -39,7 +39,7 @@ WHERE ch.class_id = @class_id AND ch.org_id = @org_id
 -- The oldest pending requests (names only: the professor reads them in the
 -- pending list).
 -- name: OverviewRequesters :many
-SELECT m.id, a.display_name
+SELECT m.id, app_name(a.display_name, a.display_name_ar) AS display_name
 FROM class_members m
 JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id
 WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'pending'

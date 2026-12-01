@@ -71,7 +71,7 @@ func (q *Queries) GetFeedbackOrg(ctx context.Context, id uuid.UUID) (uuid.UUID, 
 }
 
 const listFeedback = `-- name: ListFeedback :many
-SELECT f.id, f.org_id, f.account_id, f.page, f.app_sha, f.body, f.file_id, f.created_at, f.handled_at, f.handled_by, o.name AS org_name, a.display_name AS author_name, a.email AS author_email, o.timezone AS org_timezone
+SELECT f.id, f.org_id, f.account_id, f.page, f.app_sha, f.body, f.file_id, f.created_at, f.handled_at, f.handled_by, o.name AS org_name, app_name(a.display_name, a.display_name_ar) AS author_name, a.email AS author_email, o.timezone AS org_timezone
 FROM feedback f
 JOIN orgs o ON o.id = f.org_id
 JOIN accounts a ON a.id = f.account_id

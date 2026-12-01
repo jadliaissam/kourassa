@@ -384,7 +384,7 @@ func (q *Queries) OverviewQuizSubmitted(ctx context.Context, arg OverviewQuizSub
 }
 
 const overviewRequesters = `-- name: OverviewRequesters :many
-SELECT m.id, a.display_name
+SELECT m.id, app_name(a.display_name, a.display_name_ar) AS display_name
 FROM class_members m
 JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id
 WHERE m.class_id = $1 AND m.org_id = $2 AND m.status = 'pending'

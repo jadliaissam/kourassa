@@ -11,7 +11,7 @@
 -- owner (while its member is active) or the member herself while the DM
 -- switch is on. member_name and member_account_id are a DM's student.
 -- name: ChatSearchChannels :many
-SELECT ch.id, ch.kind, ch.member_id, coalesce(da.display_name, '')::text AS member_name, dm.account_id AS member_account_id
+SELECT ch.id, ch.kind, ch.member_id, coalesce(app_name(da.display_name, da.display_name_ar), '')::text AS member_name, dm.account_id AS member_account_id
 FROM chat_channels ch
 JOIN classes c ON c.id = ch.class_id AND c.org_id = ch.org_id
 LEFT JOIN class_members dm ON dm.id = ch.member_id AND dm.class_id = ch.class_id AND dm.org_id = ch.org_id
@@ -66,7 +66,7 @@ WHERE r.rn <= @win::int AND r.fb LIKE @pattern::text
 
 -- The messages of a page of candidates, with their sender and attachment.
 -- name: ChatSearchMessagesByID :many
-SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at,
+SELECT m.id, m.channel_id, m.sender_id, coalesce(app_name(a.display_name, a.display_name_ar), '')::text AS sender_name, a.kind AS sender_kind, m.body, m.created_at,
        m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
 FROM chat_messages m
 LEFT JOIN accounts a ON a.id = m.sender_id AND (a.org_id IS NULL OR a.org_id = m.org_id)
@@ -98,7 +98,7 @@ CROSS JOIN LATERAL (
 
 -- The file hits of a page of candidates (message ids).
 -- name: ChatSearchFilesByID :many
-SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.created_at,
+SELECT m.id, m.channel_id, m.sender_id, coalesce(app_name(a.display_name, a.display_name_ar), '')::text AS sender_name, a.kind AS sender_kind, m.created_at,
        f.id AS file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
 FROM chat_messages m
 JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
@@ -110,7 +110,7 @@ WHERE m.org_id = @org_id AND m.channel_id = ANY(@channels::uuid[]) AND m.deleted
 -- caller has a readable DM with, computed from the readable channels). Ranked,
 -- then by name.
 -- name: ChatSearchPeople :many
-SELECT a.id, a.display_name AS name, a.kind, coalesce(app_match_rank(app_fold(a.display_name), @q::text), 3)::int AS rank
+SELECT a.id, app_name(a.display_name, a.display_name_ar) AS name, a.kind, coalesce(app_match_rank(app_fold(a.display_name), @q::text), 3)::int AS rank
 FROM accounts a
 WHERE (a.org_id IS NULL OR a.org_id = @org_id)
   AND a.id IN (
@@ -120,7 +120,7 @@ WHERE (a.org_id IS NULL OR a.org_id = @org_id)
   AND (a.id = ANY(@dm_people::uuid[]) OR EXISTS (
     SELECT 1 FROM unnest(@channels::uuid[]) AS rc(id)
     WHERE EXISTS (SELECT 1 FROM chat_messages m WHERE m.sender_id = a.id AND m.channel_id = rc.id AND m.deleted_at IS NULL AND m.org_id = @org_id)))
-ORDER BY rank, a.display_name, a.id
+ORDER BY rank, lower(app_name(a.display_name, a.display_name_ar)), a.id
 LIMIT @lim;
 
 -- The people hits counted up to 1001.
@@ -151,7 +151,7 @@ SELECT app_fold(@q::text)::text;
 -- A channel's shared files, newest message first (keyset on the message id):
 -- the page of messages is cut first on the channel's file index, then joined.
 -- name: ChatChannelFiles :many
-SELECT m.id AS message_id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.created_at,
+SELECT m.id AS message_id, m.channel_id, m.sender_id, coalesce(app_name(a.display_name, a.display_name_ar), '')::text AS sender_name, a.kind AS sender_kind, m.created_at,
        f.id AS file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
 FROM (
   SELECT p.id, p.org_id, p.channel_id, p.sender_id, p.created_at, p.file_id

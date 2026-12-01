@@ -106,7 +106,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | ID | Task | Status |
 |---|---|---|
 | N-T01s | Server: model (migration `00157`, package `names`, profile, signup, invite, export, pseudonymizer) | done 2026-12-01 (local, merged `f10e0c4`; implementer and reviewer Opus: 0 blocking, all should-fix applied: Go letter table equal to the CHECK (test parses the migration), profile PUT keeps an absent `display_name_ar` and validates the Latin name only when changed, clean-only backfill, impersonation assertion corrected, Google writer tests, pseudonymizer spelling variants and one-letter prefixes, e2e letter stamps). `names`, `profiles`, `auth`, `invites`, `ai`, `db`, `datarights`, `studentmerge`, `server`, `cmd/seed`, attendance export/deletion green in `golang:1.27`, 0 skips; vet, gofmt (LF) clean; e2e type-checked, not run. **`main` not releasable before N-T06**: today's signup and invite pages refuse a name typed in Arabic (no Arabic field yet). Release note: `00157` locks `accounts` during the CHECK and backfill (quiet-time deploy). Open: the full `attendance` package exceeds the 10-minute default `-timeout` locally (`TestAutoOpenAndToVerifyPlans`, pre-existing) |
-| N-T02s | Server: shown name (locale, `app_name` in reads, allow-list test) | todo (next) |
+| N-T02s | Server: shown name (locale, `app_name` in reads, allow-list test) | doing |
 | N-T03s–N-T08 | Search, outputs, official lists, screens, e2e, release | todo |
 
 ## Hand-off (2026-11-21, controller) — read this first in a new session

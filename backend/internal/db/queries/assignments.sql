@@ -110,7 +110,7 @@ ORDER BY rf.position;
 -- The professor's list: each active student of the class with their
 -- submission (none: null), by name.
 -- name: AssignmentSubmissions :many
-SELECT m.id AS member_id, acc.display_name, x.id AS submission_id, x.rev, x.updated_at, e.until AS extension_until,
+SELECT m.id AS member_id, app_name(acc.display_name, acc.display_name_ar) AS display_name, x.id AS submission_id, x.rev, x.updated_at, e.until AS extension_until,
        rm.at AS reminded_at
 FROM class_members m
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
@@ -120,11 +120,11 @@ LEFT JOIN assignment_extensions e ON e.assessment_id = @assessment_id AND e.memb
 LEFT JOIN LATERAL (SELECT max(r.sent_at) AS at FROM student_reminders r
                    WHERE r.assessment_id = @assessment_id AND r.member_id = m.id AND r.org_id = m.org_id) rm ON true
 WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active'
-ORDER BY lower(acc.display_name), m.id
+ORDER BY lower(app_name(acc.display_name, acc.display_name_ar)), m.id
 LIMIT 2000;
 
 -- name: AssignmentSubmissionOf :one
-SELECT x.id, x.member_id, x.rev, x.text_md, x.updated_at, acc.display_name
+SELECT x.id, x.member_id, x.rev, x.text_md, x.updated_at, app_name(acc.display_name, acc.display_name_ar) AS display_name
 FROM assignment_submissions x
 JOIN class_members m ON m.id = x.member_id AND m.org_id = x.org_id
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = x.org_id
@@ -270,7 +270,7 @@ WHERE assessment_id = @assessment_id AND member_id = @member_id AND org_id = @or
 -- The grading queue: each active student of the class by name, with their
 -- submission's latest revision, extension, cell, override and feedback.
 -- name: AssignmentGradingQueue :many
-SELECT m.id AS member_id, acc.display_name,
+SELECT m.id AS member_id, app_name(acc.display_name, acc.display_name_ar) AS display_name,
        x.id AS submission_id, x.rev, x.text_md, x.updated_at AS submitted_at,
        e.until AS extension_until,
        (g.member_id IS NOT NULL)::boolean AS graded, coalesce(g.value, 0)::float8 AS value, g.updated_at AS graded_at,
@@ -287,13 +287,13 @@ LEFT JOIN grades g ON g.assessment_id = @assessment_id AND g.member_id = m.id AN
 LEFT JOIN grade_overrides o ON o.assessment_id = @assessment_id AND o.member_id = m.id AND o.org_id = m.org_id
 LEFT JOIN assignment_feedback fb ON fb.assessment_id = @assessment_id AND fb.member_id = m.id AND fb.org_id = m.org_id
 WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active'
-ORDER BY lower(acc.display_name), m.id
+ORDER BY lower(app_name(acc.display_name, acc.display_name_ar)), m.id
 LIMIT 2000;
 
 -- One student's row of the queue (the answer of a grade's write): the same
 -- columns as AssignmentGradingQueue.
 -- name: AssignmentGradingRow :one
-SELECT m.id AS member_id, acc.display_name,
+SELECT m.id AS member_id, app_name(acc.display_name, acc.display_name_ar) AS display_name,
        x.id AS submission_id, x.rev, x.text_md, x.updated_at AS submitted_at,
        e.until AS extension_until,
        (g.member_id IS NOT NULL)::boolean AS graded, coalesce(g.value, 0)::float8 AS value, g.updated_at AS graded_at,

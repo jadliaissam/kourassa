@@ -266,7 +266,7 @@ const riskMembers = `-- name: RiskMembers :many
 SELECT m.id, m.joined_at FROM class_members m
 JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id AND a.status = 'active'
 WHERE m.class_id = $1 AND m.org_id = $2 AND m.status = 'active'
-ORDER BY lower(a.display_name), m.id
+ORDER BY lower(app_name(a.display_name, a.display_name_ar)), m.id
 LIMIT 2000
 `
 

@@ -261,7 +261,7 @@ LIMIT 10;
 -- The live roster (M1-T14): the session's expected students (active members
 -- of its group, or of the class) with their record, by name (bounded).
 -- name: SessionRoster :many
-SELECT m.id AS member_id, a.display_name, r.status, r.checked_in_at, r.source
+SELECT m.id AS member_id, app_name(a.display_name, a.display_name_ar) AS display_name, r.status, r.checked_in_at, r.source
 FROM attendance_sessions s
 JOIN class_members m ON m.class_id = s.class_id AND m.org_id = s.org_id AND m.status = 'active'
 JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id
@@ -269,13 +269,13 @@ LEFT JOIN attendance_records r ON r.session_id = s.id AND r.member_id = m.id AND
 WHERE s.id = @session_id AND s.org_id = @org_id
   AND (s.group_id IS NULL OR EXISTS (
     SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = s.org_id AND mg.group_id = s.group_id))
-ORDER BY a.display_name, m.id
+ORDER BY lower(app_name(a.display_name, a.display_name_ar)), m.id
 LIMIT 2000;
 
 -- One member as the professor's manual mark sees it (M1-T14): whether it is
 -- expected in the session.
 -- name: GetSessionMember :one
-SELECT m.id, m.status, a.display_name, c.projector_show_names,
+SELECT m.id, m.status, app_name(a.display_name, a.display_name_ar) AS display_name, c.projector_show_names,
        (s.group_id IS NULL OR EXISTS (
          SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = s.org_id AND mg.group_id = s.group_id))::boolean AS in_group
 FROM attendance_sessions s
@@ -299,7 +299,7 @@ RETURNING *;
 
 -- The advisory notes of a session's check-ins (M1-T17 flags), in time order.
 -- name: SessionCheckInNotes :many
-SELECT r.member_id, a.display_name, r.check_in_ip AS ip, r.check_in_device AS device, r.checked_in_at
+SELECT r.member_id, app_name(a.display_name, a.display_name_ar) AS display_name, r.check_in_ip AS ip, r.check_in_device AS device, r.checked_in_at
 FROM attendance_records r
 JOIN class_members m ON m.id = r.member_id AND m.org_id = r.org_id
 JOIN accounts a ON a.id = m.account_id AND a.org_id = r.org_id
@@ -382,13 +382,13 @@ LIMIT @lim;
 
 -- The grid's rows: the class's active students (of a group), by name.
 -- name: GridStudents :many
-SELECT m.id AS member_id, a.display_name
+SELECT m.id AS member_id, app_name(a.display_name, a.display_name_ar) AS display_name
 FROM class_members m
 JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id
 WHERE m.org_id = @org_id AND m.class_id = @class_id AND m.status = 'active'
   AND (sqlc.narg(group_id)::uuid IS NULL OR EXISTS (
     SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = sqlc.narg(group_id)::uuid))
-ORDER BY a.display_name, m.id
+ORDER BY lower(app_name(a.display_name, a.display_name_ar)), m.id
 LIMIT @lim;
 
 -- The grid's cells: the records of the given sessions.
@@ -409,7 +409,7 @@ LIMIT 10000;
 -- records yet) of the class, or, with a group, of that group and the whole
 -- class (as the grid).
 -- name: StudentAttendanceTotals :many
-SELECT m.id AS member_id, a.display_name,
+SELECT m.id AS member_id, app_name(a.display_name, a.display_name_ar) AS display_name,
        count(r.member_id) FILTER (WHERE r.status = 'present')::int AS present,
        count(r.member_id) FILTER (WHERE r.status = 'late')::int AS late,
        count(r.member_id) FILTER (WHERE r.status = 'absent')::int AS absent,
@@ -422,8 +422,8 @@ LEFT JOIN (attendance_records r JOIN attendance_sessions s ON s.id = r.session_i
 WHERE m.org_id = @org_id AND m.class_id = @class_id AND m.status = 'active'
   AND (sqlc.narg(group_id)::uuid IS NULL OR EXISTS (
     SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = sqlc.narg(group_id)::uuid))
-GROUP BY m.id, a.display_name
-ORDER BY a.display_name, m.id
+GROUP BY m.id, a.id
+ORDER BY lower(app_name(a.display_name, a.display_name_ar)), m.id
 LIMIT 2000;
 
 -- Per group of the class: its active members' records at the group's own

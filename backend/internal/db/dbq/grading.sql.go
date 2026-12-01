@@ -856,13 +856,13 @@ func (q *Queries) GradebookStudentIDs(ctx context.Context, arg GradebookStudentI
 }
 
 const gradebookStudents = `-- name: GradebookStudents :many
-SELECT m.id, acc.display_name,
+SELECT m.id, app_name(acc.display_name, acc.display_name_ar) AS display_name,
        coalesce((SELECT array_agg(g.group_id ORDER BY g.group_id) FROM member_groups g
                  WHERE g.member_id = m.id AND g.org_id = m.org_id), '{}')::uuid[] AS group_ids
 FROM class_members m
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
 WHERE m.class_id = $1 AND m.org_id = $2 AND m.status = 'active'
-ORDER BY lower(acc.display_name), m.id
+ORDER BY lower(app_name(acc.display_name, acc.display_name_ar)), m.id
 LIMIT 2000
 `
 

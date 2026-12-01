@@ -35,7 +35,7 @@ LIMIT 20001;
 -- as RosterMatches (M1-T09).
 -- name: ListUnclaimedMembers :many
 SELECT m.id AS member_id,
-       coalesce((SELECT a.display_name FROM accounts a WHERE a.id = m.account_id AND a.org_id = m.org_id), '')::text AS display_name,
+       coalesce((SELECT app_name(a.display_name, a.display_name_ar) FROM accounts a WHERE a.id = m.account_id AND a.org_id = m.org_id), '')::text AS display_name,
        coalesce(p.institutional_id, '')::text AS profile_id,
        CASE WHEN p.institutional_email_verified_at IS NOT NULL THEN lower(p.institutional_email) ELSE '' END::text AS profile_email
 FROM class_members m

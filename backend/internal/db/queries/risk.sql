@@ -24,7 +24,7 @@ RETURNING *;
 SELECT m.id, m.joined_at FROM class_members m
 JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id AND a.status = 'active'
 WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active'
-ORDER BY lower(a.display_name), m.id
+ORDER BY lower(app_name(a.display_name, a.display_name_ar)), m.id
 LIMIT 2000;
 
 -- The class's attendance records in closed sessions, with the session's

@@ -1232,7 +1232,7 @@ func (q *Queries) ListOrgAIKeysToRekey(ctx context.Context, version int32) ([]Or
 }
 
 const listOrgClassesForAI = `-- name: ListOrgClassesForAI :many
-SELECT c.id, c.title, c.archived_at, c.ai_org_key_enabled, a.display_name AS owner_name
+SELECT c.id, c.title, c.archived_at, c.ai_org_key_enabled, app_name(a.display_name, a.display_name_ar) AS owner_name
 FROM classes c JOIN accounts a ON a.id = c.owner_id
 WHERE c.org_id = $1
   AND ($2::text IS NULL OR (c.title, c.id) > ($2::text, $3::uuid))
@@ -1406,10 +1406,10 @@ func (q *Queries) OrgAITokensSince(ctx context.Context, arg OrgAITokensSincePara
 
 const orgAIUsage = `-- name: OrgAIUsage :many
 SELECT u.owner_id::uuid AS owner_id, u.provider::text AS provider, u.requests::integer AS requests,
-       u.tokens_in::bigint AS tokens_in, u.tokens_out::bigint AS tokens_out, a.display_name
+       u.tokens_in::bigint AS tokens_in, u.tokens_out::bigint AS tokens_out, app_name(a.display_name, a.display_name_ar) AS display_name
 FROM app_org_ai_usage($1::uuid, $2::timestamptz, $3::timestamptz) AS u (owner_id, provider, requests, tokens_in, tokens_out)
 JOIN accounts a ON a.id = u.owner_id
-ORDER BY a.display_name, u.owner_id, u.provider
+ORDER BY lower(app_name(a.display_name, a.display_name_ar)), u.owner_id, u.provider
 LIMIT 3000
 `
 

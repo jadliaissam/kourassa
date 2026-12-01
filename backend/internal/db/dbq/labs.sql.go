@@ -787,7 +787,7 @@ func (q *Queries) GetLabFeedback(ctx context.Context, arg GetLabFeedbackParams) 
 }
 
 const getLabSubmission = `-- name: GetLabSubmission :one
-SELECT s.id, s.exercise_id, s.member_id, acc.display_name AS name, s.rev, s.text_md, s.updated_at,
+SELECT s.id, s.exercise_id, s.member_id, app_name(acc.display_name, acc.display_name_ar) AS name, s.rev, s.text_md, s.updated_at,
        fb.status AS feedback_status, fb.comment AS feedback_comment, fb.rev AS feedback_rev, fb.updated_at AS feedback_at
 FROM lab_submissions s
 JOIN class_members m ON m.id = s.member_id AND m.org_id = s.org_id
@@ -1068,12 +1068,12 @@ func (q *Queries) LabExtensionMember(ctx context.Context, arg LabExtensionMember
 }
 
 const labExtensions = `-- name: LabExtensions :many
-SELECT x.member_id, acc.display_name AS name, x.until
+SELECT x.member_id, app_name(acc.display_name, acc.display_name_ar) AS name, x.until
 FROM lab_extensions x
 JOIN class_members m ON m.id = x.member_id AND m.org_id = x.org_id
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
 WHERE x.lab_id = $1 AND x.org_id = $2
-ORDER BY lower(acc.display_name), x.member_id
+ORDER BY lower(app_name(acc.display_name, acc.display_name_ar)), x.member_id
 LIMIT 2000
 `
 
@@ -1179,7 +1179,7 @@ func (q *Queries) LabHeldFiles(ctx context.Context, arg LabHeldFilesParams) ([]u
 }
 
 const labHelpQueue = `-- name: LabHelpQueue :many
-SELECT h.id, h.member_id, acc.display_name AS name, h.exercise_id, h.note, h.state, h.taken_by, h.taken_at, h.created_at
+SELECT h.id, h.member_id, app_name(acc.display_name, acc.display_name_ar) AS name, h.exercise_id, h.note, h.state, h.taken_by, h.taken_at, h.created_at
 FROM lab_help_requests h
 JOIN class_members m ON m.id = h.member_id AND m.org_id = h.org_id
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
@@ -1440,7 +1440,7 @@ func (q *Queries) LabSession(ctx context.Context, arg LabSessionParams) (string,
 }
 
 const labStudents = `-- name: LabStudents :many
-SELECT m.id AS member_id, acc.display_name AS name, x.until AS extension_until, m.account_id
+SELECT m.id AS member_id, app_name(acc.display_name, acc.display_name_ar) AS name, x.until AS extension_until, m.account_id
 FROM labs l
 JOIN class_members m ON m.class_id = l.class_id AND m.org_id = l.org_id AND m.status = 'active'
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
@@ -1449,7 +1449,7 @@ LEFT JOIN lab_extensions x ON x.lab_id = l.id AND x.member_id = m.id AND x.org_i
 WHERE l.id = $1 AND l.org_id = $2
   AND (s.group_id IS NULL OR EXISTS (
     SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = s.group_id))
-ORDER BY lower(acc.display_name), m.id
+ORDER BY lower(app_name(acc.display_name, acc.display_name_ar)), m.id
 LIMIT 2000
 `
 
@@ -1517,7 +1517,7 @@ func (q *Queries) LabSubmissionFileReader(ctx context.Context, arg LabSubmission
 }
 
 const labSubmissions = `-- name: LabSubmissions :many
-SELECT s.id, s.exercise_id, s.member_id, acc.display_name AS name, s.rev, s.updated_at, s.created_at,
+SELECT s.id, s.exercise_id, s.member_id, app_name(acc.display_name, acc.display_name_ar) AS name, s.rev, s.updated_at, s.created_at,
        (SELECT count(*) FROM lab_revisions r JOIN lab_revision_files rf ON rf.revision_id = r.id AND rf.org_id = r.org_id
         WHERE r.submission_id = s.id AND r.rev = s.rev AND r.org_id = $1)::integer AS files,
        fb.status AS feedback_status, fb.rev AS feedback_rev
@@ -1526,7 +1526,7 @@ JOIN class_members m ON m.id = s.member_id AND m.org_id = s.org_id
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
 LEFT JOIN lab_feedback fb ON fb.submission_id = s.id AND fb.org_id = s.org_id
 WHERE s.lab_id = $2 AND s.org_id = $1
-ORDER BY lower(acc.display_name), s.member_id, s.exercise_id
+ORDER BY lower(app_name(acc.display_name, acc.display_name_ar)), s.member_id, s.exercise_id
 LIMIT 20000
 `
 
@@ -1764,7 +1764,7 @@ func (q *Queries) ListLabs(ctx context.Context, arg ListLabsParams) ([]ListLabsR
 }
 
 const lockHelp = `-- name: LockHelp :one
-SELECT h.id, h.member_id, h.exercise_id, h.note, h.state, h.taken_by, h.taken_at, h.created_at, m.account_id, acc.display_name AS name
+SELECT h.id, h.member_id, h.exercise_id, h.note, h.state, h.taken_by, h.taken_at, h.created_at, m.account_id, app_name(acc.display_name, acc.display_name_ar) AS name
 FROM lab_help_requests h
 JOIN class_members m ON m.id = h.member_id AND m.org_id = h.org_id
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id

@@ -18,6 +18,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/names"
 	"github.com/jadliaissam/kourassa/backend/internal/notify"
 )
 
@@ -207,7 +208,7 @@ func (s *Service) postComment(
 		ID:         c.ID,
 		PhdID:      c.PhdID,
 		AuthorID:   c.AuthorID,
-		AuthorName: acc.DisplayName,
+		AuthorName: names.Pick(acc.DisplayName, acc.DisplayNameAr, db.ScopeLocale(ctx, a.Scope())),
 		AuthorKind: acc.Kind,
 		TargetKind: c.TargetKind,
 		TargetID:   c.TargetID,

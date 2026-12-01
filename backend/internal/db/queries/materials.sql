@@ -286,13 +286,13 @@ WITH seen AS MATERIALIZED (
   FROM item_progress p JOIN course_items i ON i.id = p.item_id AND i.course_id = @course_id AND i.owner_id = @owner_id
   WHERE p.class_id = @class_id AND p.org_id = @org_id AND i.section_id = ANY(@section_ids::uuid[])
 )
-SELECT m.id, m.account_id, a.display_name, a.email, lower(a.display_name)::text AS sort_name
+SELECT m.id, m.account_id, app_name(a.display_name, a.display_name_ar) AS display_name, a.email, lower(app_name(a.display_name, a.display_name_ar))::text AS sort_name
 FROM class_members m
 JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id AND a.status = 'active'
 WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active'
   AND NOT EXISTS (SELECT 1 FROM seen WHERE seen.member_id = m.id)
-  AND (sqlc.narg(after_id)::uuid IS NULL OR (lower(a.display_name), m.id) > (sqlc.narg(after_name)::text, sqlc.narg(after_id)::uuid))
-ORDER BY lower(a.display_name), m.id
+  AND (sqlc.narg(after_id)::uuid IS NULL OR (lower(app_name(a.display_name, a.display_name_ar)), m.id) > (sqlc.narg(after_name)::text, sqlc.narg(after_id)::uuid))
+ORDER BY lower(app_name(a.display_name, a.display_name_ar)), m.id
 LIMIT @lim;
 
 -- The release rows of the class, with the prerequisite's section when the

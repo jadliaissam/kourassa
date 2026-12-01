@@ -19,6 +19,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/names"
 	"github.com/jadliaissam/kourassa/backend/internal/notify"
 )
 
@@ -333,7 +334,7 @@ func (s *Service) submitReport(w http.ResponseWriter, r *http.Request) error {
 			Rev:             rep.Rev,
 			NoteMD:          rep.NoteMd,
 			SubmittedBy:     rep.SubmittedBy,
-			SubmittedByName: acc.DisplayName,
+			SubmittedByName: names.Pick(acc.DisplayName, acc.DisplayNameAr, db.ScopeLocale(ctx, a.Scope())),
 			Files:           reportFiles,
 			Feedback:        []ReportFeedback{},
 			CreatedAt:       rep.CreatedAt,

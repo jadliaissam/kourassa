@@ -13,7 +13,7 @@ import (
 )
 
 const chatChannelFiles = `-- name: ChatChannelFiles :many
-SELECT m.id AS message_id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.created_at,
+SELECT m.id AS message_id, m.channel_id, m.sender_id, coalesce(app_name(a.display_name, a.display_name_ar), '')::text AS sender_name, a.kind AS sender_kind, m.created_at,
        f.id AS file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
 FROM (
   SELECT p.id, p.org_id, p.channel_id, p.sender_id, p.created_at, p.file_id
@@ -38,7 +38,7 @@ type ChatChannelFilesRow struct {
 	MessageID  uuid.UUID
 	ChannelID  uuid.UUID
 	SenderID   *uuid.UUID
-	SenderName *string
+	SenderName string
 	SenderKind *string
 	CreatedAt  time.Time
 	FileID     uuid.UUID
@@ -133,7 +133,7 @@ func (q *Queries) ChatFoldQuery(ctx context.Context, q_ string) (string, error) 
 
 const chatSearchChannels = `-- name: ChatSearchChannels :many
 
-SELECT ch.id, ch.kind, ch.member_id, coalesce(da.display_name, '')::text AS member_name, dm.account_id AS member_account_id
+SELECT ch.id, ch.kind, ch.member_id, coalesce(app_name(da.display_name, da.display_name_ar), '')::text AS member_name, dm.account_id AS member_account_id
 FROM chat_channels ch
 JOIN classes c ON c.id = ch.class_id AND c.org_id = ch.org_id
 LEFT JOIN class_members dm ON dm.id = ch.member_id AND dm.class_id = ch.class_id AND dm.org_id = ch.org_id
@@ -270,7 +270,7 @@ func (q *Queries) ChatSearchFileCandidates(ctx context.Context, arg ChatSearchFi
 }
 
 const chatSearchFilesByID = `-- name: ChatSearchFilesByID :many
-SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.created_at,
+SELECT m.id, m.channel_id, m.sender_id, coalesce(app_name(a.display_name, a.display_name_ar), '')::text AS sender_name, a.kind AS sender_kind, m.created_at,
        f.id AS file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
 FROM chat_messages m
 JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
@@ -288,7 +288,7 @@ type ChatSearchFilesByIDRow struct {
 	ID         uuid.UUID
 	ChannelID  uuid.UUID
 	SenderID   *uuid.UUID
-	SenderName *string
+	SenderName string
 	SenderKind *string
 	CreatedAt  time.Time
 	FileID     uuid.UUID
@@ -432,7 +432,7 @@ func (q *Queries) ChatSearchMessageWindow(ctx context.Context, arg ChatSearchMes
 }
 
 const chatSearchMessagesByID = `-- name: ChatSearchMessagesByID :many
-SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at,
+SELECT m.id, m.channel_id, m.sender_id, coalesce(app_name(a.display_name, a.display_name_ar), '')::text AS sender_name, a.kind AS sender_kind, m.body, m.created_at,
        m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
 FROM chat_messages m
 LEFT JOIN accounts a ON a.id = m.sender_id AND (a.org_id IS NULL OR a.org_id = m.org_id)
@@ -450,7 +450,7 @@ type ChatSearchMessagesByIDRow struct {
 	ID         uuid.UUID
 	ChannelID  uuid.UUID
 	SenderID   *uuid.UUID
-	SenderName *string
+	SenderName string
 	SenderKind *string
 	Body       string
 	CreatedAt  time.Time
@@ -494,7 +494,7 @@ func (q *Queries) ChatSearchMessagesByID(ctx context.Context, arg ChatSearchMess
 }
 
 const chatSearchPeople = `-- name: ChatSearchPeople :many
-SELECT a.id, a.display_name AS name, a.kind, coalesce(app_match_rank(app_fold(a.display_name), $1::text), 3)::int AS rank
+SELECT a.id, app_name(a.display_name, a.display_name_ar) AS name, a.kind, coalesce(app_match_rank(app_fold(a.display_name), $1::text), 3)::int AS rank
 FROM accounts a
 WHERE (a.org_id IS NULL OR a.org_id = $2)
   AND a.id IN (
@@ -504,7 +504,7 @@ WHERE (a.org_id IS NULL OR a.org_id = $2)
   AND (a.id = ANY($5::uuid[]) OR EXISTS (
     SELECT 1 FROM unnest($6::uuid[]) AS rc(id)
     WHERE EXISTS (SELECT 1 FROM chat_messages m WHERE m.sender_id = a.id AND m.channel_id = rc.id AND m.deleted_at IS NULL AND m.org_id = $2)))
-ORDER BY rank, a.display_name, a.id
+ORDER BY rank, lower(app_name(a.display_name, a.display_name_ar)), a.id
 LIMIT $7
 `
 
