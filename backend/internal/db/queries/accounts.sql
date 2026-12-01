@@ -5,9 +5,9 @@ RETURNING *;
 
 -- locale NULL keeps the column default (fr).
 -- name: CreatePasswordAccount :one
-INSERT INTO accounts (id, kind, org_id, email, email_verified_at, password_hash, display_name, locale)
+INSERT INTO accounts (id, kind, org_id, email, email_verified_at, password_hash, display_name, display_name_ar, locale)
 VALUES (@id, @kind, sqlc.narg(org_id), @email, sqlc.narg(email_verified_at), @password_hash, @display_name,
-        coalesce(sqlc.narg(locale)::text, 'fr'))
+        sqlc.narg(display_name_ar), coalesce(sqlc.narg(locale)::text, 'fr'))
 RETURNING *;
 
 -- name: GetAccount :one

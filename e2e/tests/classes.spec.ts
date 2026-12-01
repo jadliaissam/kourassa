@@ -19,7 +19,7 @@ test('a professor creates a class, edits it, regenerates its join code and runs 
   await ensureSemester(page, orgId)
   const prof = await (await browser.newContext()).newPage()
   await prof.goto(`/invite#${await invite(page, orgId, `classes-${Date.now()}@e2e.test`)}`)
-  await prof.getByTestId('invite-name').fill('E2E Classes Prof')
+  await prof.getByTestId('invite-name').fill('Test Classes Prof')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
   await prof.getByTestId('invite-submit').click()
 
@@ -176,7 +176,7 @@ test('a professor creates a class, edits it, regenerates its join code and runs 
   await prof.getByTestId('feedback-submit').click()
   await expect(prof.getByText('Merci, votre retour a été envoyé.')).toBeVisible()
   const mail = await findMail(adminEmail!, 'feedback', marker)
-  expect(mail.subject).toContain('E2E Classes Prof')
+  expect(mail.subject).toContain('Test Classes Prof')
   await page.goto('/admin/feedback')
   await expect(page.locator('[data-testid^="feedback-"][data-testid$="-body"]', { hasText: marker })).toBeVisible()
 })

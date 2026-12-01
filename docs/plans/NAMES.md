@@ -69,7 +69,8 @@ plan replaces.
      digit is `400 name_not_latin`.
    - Arabic field: letters and marks (tashkeel) of the Arabic script, space,
      `-`; tatweel removed at save; at least one Arabic letter; Latin letters or
-     digits are `400 name_ar_not_arabic`. `""` or absent clears it.
+     digits are `400 name_ar_not_arabic`. `""` clears it; absent keeps it
+     on the profile (signup and invite: absent means none).
    - The database adds `CHECK (length 1–200 AND an Arabic letter AND no ASCII
      letter)` on `display_name_ar` only: a script `CHECK` on `display_name`
      would fail any later update of a legacy row.

@@ -475,3 +475,56 @@ func TestStaffDeletionStaysScheduled(t *testing.T) {
 		t.Errorf("not purged: %d %v", n, err)
 	}
 }
+
+// TestSignupNames (N-T01s): the signup takes the Latin name and an optional
+// Arabic one; the signup, /app/me and login answers carry both stored names;
+// each script's errors.
+func TestSignupNames(t *testing.T) {
+	f := newStudentFixture(t)
+	post := func(body map[string]string) *httptest.ResponseRecorder {
+		b, _ := json.Marshal(body)
+		return f.req(nil, "POST", "/public/students/signup", string(b))
+	}
+	base := func(name, nameAr string) map[string]string {
+		return map[string]string{"code": "ABCD2345", "name": name, "name_ar": nameAr, "email": "names@etu.test", "password": "a long password", "locale": "ar"}
+	}
+	for _, c := range []struct{ name, nameAr, want string }{
+		{"Amina 2", "", "name_not_latin"},
+		{"أمينة", "", "name_not_latin"},
+		{"Amina", "Amina", "name_ar_not_arabic"},
+		{"Amina", "أمينة 2", "name_ar_not_arabic"},
+	} {
+		if rec := post(base(c.name, c.nameAr)); code0(rec) != c.want {
+			t.Errorf("%q %q: %d %s, want %s", c.name, c.nameAr, rec.Code, rec.Body, c.want)
+		}
+	}
+	type names struct {
+		Account struct {
+			DisplayName   string  `json:"display_name"`
+			DisplayNameAr *string `json:"display_name_ar"`
+		} `json:"account"`
+	}
+	check := func(what string, rec *httptest.ResponseRecorder) {
+		t.Helper()
+		var v names
+		if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil || v.Account.DisplayName != "Amina Benali" ||
+			v.Account.DisplayNameAr == nil || *v.Account.DisplayNameAr != "أمينة بنعلي" {
+			t.Errorf("%s: %d %s", what, rec.Code, rec.Body)
+		}
+	}
+	rec := post(base(" Amina  Benali", "أمينة  بنعـلي "))
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("signup: %d %s", rec.Code, rec.Body)
+	}
+	check("signup", rec)
+	check("me", f.req(sessionCookie(rec), "GET", "/app/me", ""))
+	check("login", f.req(nil, "POST", "/app/auth/login", `{"email":"names@etu.test","password":"a long password"}`))
+
+	// No Arabic name: null.
+	b := base("Badr", "")
+	b["email"] = "badr@etu.test"
+	var v names
+	if rec := post(b); json.Unmarshal(rec.Body.Bytes(), &v) != nil || rec.Code != http.StatusCreated || v.Account.DisplayNameAr != nil {
+		t.Errorf("no Arabic name: %d %s", rec.Code, rec.Body)
+	}
+}

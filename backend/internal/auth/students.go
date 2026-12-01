@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -25,6 +24,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 	"github.com/jadliaissam/kourassa/backend/internal/mailer"
+	"github.com/jadliaissam/kourassa/backend/internal/names"
 )
 
 // Student accounts (M1-T04a): one per org (ROADMAP 2.4). A student signs up
@@ -221,13 +221,14 @@ func (s *Service) HandleJoinLookup(w http.ResponseWriter, r *http.Request) error
 type signupBody struct {
 	Code     string `json:"code"`
 	Name     string `json:"name"`
+	NameAr   string `json:"name_ar"`
 	Email    string `json:"email"`
 	Password string `json:"password"`
 	Locale   string `json:"locale"`
 }
 
-// HandleSignup answers POST /public/students/signup {code, name, email,
-// password, locale}: a student account in the org of the class the code
+// HandleSignup answers POST /public/students/signup {code, name, name_ar?,
+// email, password, locale}: a student account in the org of the class the code
 // opens, unverified, signed in, with the verification email queued. 201
 // {account}. An address that already has an account, of any kind in any org:
 // 409 email_taken (log in, or use another address).
@@ -240,10 +241,17 @@ func (s *Service) HandleSignup(w http.ResponseWriter, r *http.Request) error {
 	if err := httpx.DecodeJSON(w, r, &in); err != nil {
 		return err
 	}
-	in.Name, in.Email = strings.Join(strings.Fields(in.Name), " "), strings.TrimSpace(in.Email)
-	if in.Name == "" || utf8.RuneCountInString(in.Name) > maxNameLen || !utf8.ValidString(in.Name) {
-		return httpx.BadRequest("invalid_name", "a name of 1 to 200 characters is required")
+	// The Latin-script name is required, the Arabic-script one optional
+	// (docs/plans/NAMES.md decision 4).
+	name, nerr := names.Latin(in.Name)
+	if nerr != nil {
+		return nerr
 	}
+	nameAr, nerr := names.Arabic(in.NameAr)
+	if nerr != nil {
+		return nerr
+	}
+	in.Email = strings.TrimSpace(in.Email)
 	if a, err := mail.ParseAddress(in.Email); err != nil || a.Address != in.Email || len(in.Email) > maxEmailLen {
 		return httpx.BadRequest("invalid_email", "a valid email address is required")
 	}
@@ -265,7 +273,7 @@ func (s *Service) HandleSignup(w http.ResponseWriter, r *http.Request) error {
 		q := dbq.New(tx)
 		var err error
 		acct, err = q.CreatePasswordAccount(ctx, dbq.CreatePasswordAccountParams{ID: db.NewID(), Kind: db.RoleStudent, OrgID: &class.OrgID,
-			Email: in.Email, PasswordHash: &hash, DisplayName: in.Name, Locale: &locale})
+			Email: in.Email, PasswordHash: &hash, DisplayName: name, DisplayNameAr: nameAr, Locale: &locale})
 		// The unique indexes on the address decide (a race too): this scope
 		// cannot see other orgs' accounts to ask first.
 		var pe *pgconn.PgError

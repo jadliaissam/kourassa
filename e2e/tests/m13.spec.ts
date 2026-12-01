@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from '@playwright/test'
-import { ensureOrg, ensureSemester, invite, joinAs, mailDir, requireAdminEnv, signIn } from './helpers'
+import { ensureOrg, ensureSemester, invite, joinAs, mailDir, nameStamp, requireAdminEnv, signIn } from './helpers'
 
 test.beforeAll(requireAdminEnv)
 
@@ -51,9 +51,9 @@ test('M13 journey: PhD record, comments, stages, yearly report, publication, tim
 
   // The org is kept between runs: unique names, so the searches find one person.
   const t = Date.now()
-  const supName = `Directrice M13 ${t}`
-  const coName = `Encadrant M13 ${t}`
-  const studentName = `Amina Doctorante ${t}`
+  const supName = `Directrice Treize ${nameStamp(t)}`
+  const coName = `Encadrant Treize ${nameStamp(t)}`
+  const studentName = `Amina Doctorante ${nameStamp(t)}`
   const prof = await newProfessor(page, browser, orgId, `m13-sup-${t}@e2e.test`, supName)
   const co = await newProfessor(page, browser, orgId, `m13-co-${t}@e2e.test`, coName)
 

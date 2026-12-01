@@ -11,7 +11,7 @@
 -- name: SuggestAssignmentTarget :one
 SELECT a.title, s.body_md, a.max_points::float8 AS max_points, s.rubric,
        x.rev AS submission_rev, coalesce(x.text_md, '')::text AS text_md,
-       acc.display_name, acc.email, p.institutional_id, p.institutional_email,
+       acc.display_name, acc.display_name_ar, acc.email, p.institutional_id, p.institutional_email,
        c.ai_language, (c.archived_at IS NOT NULL OR o.archived_at IS NOT NULL)::boolean AS archived,
        EXISTS (SELECT 1 FROM org_memberships om WHERE om.org_id = c.org_id AND om.professor_id = c.owner_id AND om.status = 'active')::boolean AS owner_active
 FROM assignments s
@@ -30,7 +30,7 @@ WHERE s.assessment_id = @assessment_id AND s.class_id = @class_id AND s.org_id =
 -- the class's AI language and state. The question's rubric is the bank's (QuestionRubricForGrade).
 -- name: SuggestAnswerTarget :one
 SELECT t.state, t.member_id, aq.points::float8 AS points, aq.snapshot, ans.answer,
-       acc.display_name, acc.email, p.institutional_id, p.institutional_email,
+       acc.display_name, acc.display_name_ar, acc.email, p.institutional_id, p.institutional_email,
        c.ai_language, (c.archived_at IS NOT NULL OR o.archived_at IS NOT NULL)::boolean AS archived,
        EXISTS (SELECT 1 FROM org_memberships om WHERE om.org_id = c.org_id AND om.professor_id = c.owner_id AND om.status = 'active')::boolean AS owner_active
 FROM attempts t

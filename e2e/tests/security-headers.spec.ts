@@ -65,7 +65,7 @@ test('Markdown, the editor and the quiz word bag render with no Trusted Types vi
   const profSeen = await watchViolations(profContext)
   const prof = await profContext.newPage()
   await prof.goto(`/invite#${await invite(page, orgId, `tt-prof-${Date.now()}@e2e.test`)}`)
-  await prof.getByTestId('invite-name').fill('E2E TT Prof')
+  await prof.getByTestId('invite-name').fill('Test TT Prof')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-to-courses')).toBeVisible()

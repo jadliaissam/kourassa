@@ -106,3 +106,35 @@ func TestAcceptWithGoogle(t *testing.T) {
 		t.Error("account kept after a refusal")
 	}
 }
+
+// TestAcceptWithGoogleArabicName (N-T01s): a new professor's Google name
+// fills display_name_ar when it is a valid Arabic name; a Latin one leaves it
+// null.
+func TestAcceptWithGoogleArabicName(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	for _, c := range []struct{ email, name, want string }{
+		{"ar@example.test", "نادية  العلوي", "نادية العلوي"},
+		{"latin@example.test", "Nadia Alaoui", ""},
+	} {
+		if rec := f.admin("POST", path(f.world.A.Org.ID), `{"email":"`+c.email+`"}`); rec.Code != 201 {
+			t.Fatalf("invite: %d %s", rec.Code, rec.Body)
+		}
+		all := f.emails(t)
+		_, token, _ := strings.Cut(all[len(all)-1].Data["url"], "/invite#")
+		acct, _, err := f.svc.AcceptWithGoogle(ctx, token, auth.GoogleIdentity{Subject: "sub-" + c.email, Email: c.email, EmailVerified: true, Name: c.name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := deref(acct.DisplayNameAr); got != c.want || acct.DisplayName != c.name {
+			t.Errorf("%s: %q %q", c.email, acct.DisplayName, got)
+		}
+	}
+}
+
+func deref(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}

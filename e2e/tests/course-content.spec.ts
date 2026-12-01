@@ -22,7 +22,7 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 900 }], ['pho
     const orgId = await ensureOrg(page, `e2e-content-${viewport.width}`, `E2E Content ${viewport.width}`)
     const prof = await (await browser.newContext({ viewport })).newPage()
     await prof.goto(`/invite#${await invite(page, orgId, `content-prof-${Date.now()}@e2e.test`)}`)
-    await prof.getByTestId('invite-name').fill('E2E Content Prof')
+    await prof.getByTestId('invite-name').fill('Test Content Prof')
     await prof.getByTestId('invite-password').fill('e2e-prof-password')
     await prof.getByTestId('invite-submit').click()
     await expect(prof.getByTestId('classes-to-courses')).toBeVisible()

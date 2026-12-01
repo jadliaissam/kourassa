@@ -61,8 +61,11 @@ type Actor struct {
 	Kind        string // db.RolePlatformAdmin, db.RoleProfessor or db.RoleStudent
 	Email       string
 	DisplayName string
-	Locale      string
-	Theme       string
+	// DisplayNameAr is the account's Arabic-script name, nil when unset
+	// (docs/plans/NAMES.md).
+	DisplayNameAr *string
+	Locale        string
+	Theme         string
 	// ActiveOrgID is the org the request is scoped to: sessions.active_org_id
 	// for a professor, the account's org for a student, Nil for a platform
 	// admin or a professor who has not picked an org.
@@ -498,7 +501,7 @@ func actorOf(a dbq.Account, activeOrg uuid.UUID) Actor {
 		activeOrg = *a.OrgID
 	}
 	return Actor{
-		AccountID: a.ID, Kind: a.Kind, Email: a.Email, DisplayName: a.DisplayName,
+		AccountID: a.ID, Kind: a.Kind, Email: a.Email, DisplayName: a.DisplayName, DisplayNameAr: a.DisplayNameAr,
 		Locale: a.Locale, Theme: a.Theme, ActiveOrgID: activeOrg, EmailVerified: a.EmailVerifiedAt != nil,
 		PrefsSaved: a.PrefsSavedAt != nil, PinnedSections: a.PinnedClassSections,
 		HasPassword: a.PasswordHash != nil, GoogleLinked: a.GoogleSub != nil,

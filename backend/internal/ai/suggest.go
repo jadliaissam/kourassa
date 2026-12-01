@@ -520,7 +520,7 @@ func suggestCall(ctx context.Context, q *dbq.Queries, req dbq.AiRequest, org uui
 			return call{}, "", err
 		}
 		wk.title, wk.statement, wk.maxPoints, wk.answer, wk.rev = x.Title, x.BodyMd, x.MaxPoints, x.TextMd, x.SubmissionRev
-		who = identity{name: x.DisplayName, email: x.Email, studentNumber: deref(x.InstitutionalID), institutionalEmail: deref(x.InstitutionalEmail)}
+		who = identity{name: x.DisplayName, nameAr: deref(x.DisplayNameAr), email: x.Email, studentNumber: deref(x.InstitutionalID), institutionalEmail: deref(x.InstitutionalEmail)}
 	case targetAnswer:
 		if sg.AttemptID == nil || sg.QuestionID == nil {
 			return call{}, CodeTargetGone, nil
@@ -559,7 +559,7 @@ func suggestCall(ctx context.Context, q *dbq.Queries, req dbq.AiRequest, org uui
 		if sn.Kind == questions.Code {
 			wk.codeLanguage = sn.Data.Language
 		}
-		who = identity{name: x.DisplayName, email: x.Email, studentNumber: deref(x.InstitutionalID), institutionalEmail: deref(x.InstitutionalEmail)}
+		who = identity{name: x.DisplayName, nameAr: deref(x.DisplayNameAr), email: x.Email, studentNumber: deref(x.InstitutionalID), institutionalEmail: deref(x.InstitutionalEmail)}
 	default:
 		return call{}, CodeUnsupported, nil
 	}

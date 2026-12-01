@@ -29,7 +29,7 @@ test('M12 journey: project, milestones, meetings, reports, feedback, chat', asyn
 
   const prof = await (await browser.newContext()).newPage()
   await prof.goto(`/invite#${await invite(page, orgId, `m12-prof-${stamp()}@e2e.test`)}`)
-  await prof.getByTestId('invite-name').fill('E2E M12 Prof')
+  await prof.getByTestId('invite-name').fill('Test Douze Prof')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-to-courses')).toBeVisible()
@@ -72,7 +72,7 @@ test('M12 journey: project, milestones, meetings, reports, feedback, chat', asyn
   await expect(student).toHaveURL(new RegExp(`/home/projects/${projectId}$`))
   await expect(student.getByTestId('student-project-header-title')).toHaveText('PFE Vision M12')
   await student.getByTestId('student-project-tabs-tab-details').click()
-  await expect(student.getByTestId('student-project-supervisor-value')).toHaveText('E2E M12 Prof')
+  await expect(student.getByTestId('student-project-supervisor-value')).toHaveText('Test Douze Prof')
 
   // 2. Professor adds a milestone; student marks it done.
   await prof.getByTestId('project-tabs-tab-plan').click()

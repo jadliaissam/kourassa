@@ -110,6 +110,7 @@ type Account struct {
 	Email                        string     `json:"email"`
 	EmailVerifiedAt              *time.Time `json:"email_verified_at"`
 	DisplayName                  string     `json:"display_name"`
+	DisplayNameAr                *string    `json:"display_name_ar"`
 	Locale                       string     `json:"locale"`
 	Theme                        string     `json:"theme"`
 	Phone                        *string    `json:"phone"`
@@ -558,7 +559,7 @@ func (s *Service) collect(ctx context.Context, tx pgx.Tx, account, org uuid.UUID
 	if err != nil {
 		return out, err
 	}
-	out.Account = Account{acc.OrgName, acc.Email, acc.EmailVerifiedAt, acc.DisplayName, acc.Locale, acc.Theme, acc.Phone,
+	out.Account = Account{acc.OrgName, acc.Email, acc.EmailVerifiedAt, acc.DisplayName, acc.DisplayNameAr, acc.Locale, acc.Theme, acc.Phone,
 		acc.PhotoFileID != nil, acc.CreatedAt, acc.LastSeenAt, acc.InstitutionalID, acc.InstitutionalIDConfirmedAt,
 		acc.InstitutionalEmail, acc.InstitutionalEmailVerifiedAt, false, nil}
 	feedAt, err := q.GetCalendarFeed(ctx, account)
@@ -1114,7 +1115,7 @@ func writeZip(w io.Writer, e Export) error {
 	ac := e.Account
 	if err := table("account.csv", []string{"field", "value"}, [][]string{
 		{"organization", cell(ac.Organization)}, {"email", cell(ac.Email)}, {"email_verified_at", at(ac.EmailVerifiedAt)},
-		{"display_name", cell(ac.DisplayName)}, {"locale", ac.Locale}, {"theme", ac.Theme}, {"phone", str(ac.Phone)},
+		{"display_name", cell(ac.DisplayName)}, {"display_name_ar", str(ac.DisplayNameAr)}, {"locale", ac.Locale}, {"theme", ac.Theme}, {"phone", str(ac.Phone)},
 		{"has_photo", strconv.FormatBool(ac.HasPhoto)}, {"created_at", at(&ac.CreatedAt)}, {"last_seen_at", at(ac.LastSeenAt)},
 		{"institutional_id", str(ac.InstitutionalID)}, {"institutional_id_confirmed_at", at(ac.InstitutionalIDConfirmedAt)},
 		{"institutional_email", str(ac.InstitutionalEmail)}, {"institutional_email_verified_at", at(ac.InstitutionalEmailVerifiedAt)},

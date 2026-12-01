@@ -30,6 +30,11 @@ func TestStudentExport(t *testing.T) {
 	class, td1, _ := f.class(t, 0, 0)
 	amina, aminaID := f.namedStudent(t, class, td1, "active", "=Amina")
 	_, badrID := f.namedStudent(t, class, td1, "active", "Badr-Secret")
+	// Both names are personal data (N-T01s); Badr's Arabic one stays out.
+	if _, err := f.owner.Exec(ctx, `UPDATE accounts a SET display_name_ar = CASE WHEN m.id = $1 THEN 'أمينة' ELSE 'بدر سري' END
+		FROM class_members m WHERE m.account_id = a.id AND m.id IN ($1, $2)`, aminaID, badrID); err != nil {
+		t.Fatal(err)
+	}
 	s1 := f.start(t, class, fmt.Sprintf(`{"group_id":%q}`, td1))
 	if rec := f.do("POST", sessionsPath(class)+"/"+s1.ID.String()+"/close", "", w.ProfA); rec.Code != http.StatusOK {
 		t.Fatalf("close: %d", rec.Code)
@@ -280,12 +285,15 @@ func TestStudentExport(t *testing.T) {
 	}
 	for _, leak := range []string{"PRIVATE-NOTE", "LEGACY-NOTE", "Bonne réponse", "Badr-Secret", "BADR-MARK", "BADR-ANSWER", "BADR-REASON",
 		"OVERRIDE-REASON", "Oral brouillon", "DEVICE-ONE", "BADR-LAB", "BADR-FEEDBACK", "BADR-HELP",
-		"PEER-SECRET-NAME", "BADR-PROJECT", "BADR-MEETING", "BADR-REPORT", "BADR-REPORT-FEEDBACK"} {
+		"PEER-SECRET-NAME", "BADR-PROJECT", "BADR-MEETING", "BADR-REPORT", "BADR-REPORT-FEEDBACK", "بدر سري"} {
 		if strings.Contains(all.String(), leak) {
 			t.Errorf("the export holds %q", leak)
 		}
 	}
 	if !strings.Contains(files["account.csv"], "display_name,'=Amina") {
 		t.Errorf("formula not neutralized: %q", files["account.csv"])
+	}
+	if e.Account.DisplayNameAr == nil || *e.Account.DisplayNameAr != "أمينة" || !strings.Contains(files["account.csv"], "display_name_ar,أمينة") {
+		t.Errorf("Arabic name: %v %q", e.Account.DisplayNameAr, files["account.csv"])
 	}
 }

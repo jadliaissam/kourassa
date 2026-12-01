@@ -311,3 +311,22 @@ func TestGoogleSignedInClaimAndFreshReauth(t *testing.T) {
 		t.Errorf("fresh auth_time: %q", loc)
 	}
 }
+
+// TestGoogleStudentArabicName (N-T01s): a Google name that is a valid Arabic
+// name also fills display_name_ar; a Latin one leaves it null.
+func TestGoogleStudentArabicName(t *testing.T) {
+	e := newStudentGoogleEnv(t)
+	e.class("ABCD2345")
+	for _, c := range []struct{ sub, email, name, want string }{
+		{"s-ar", "ar@gmail.com", "أمل  بنعلي", "أمل بنعلي"},
+		{"s-latin", "latin@gmail.com", "Amal Benali", ""},
+	} {
+		u := googlefake.User{Subject: c.sub, Email: c.email, EmailVerified: true, Name: c.name}
+		if rec := e.signIn(u, `{"join_code":"ABCD2345"}`); !hasSession(rec) {
+			t.Fatalf("%s: %q", c.email, rec.Header().Get("Location"))
+		}
+		if n := e.count(`SELECT count(*) FROM accounts WHERE google_sub = '` + c.sub + `' AND coalesce(display_name_ar, '') = '` + c.want + `'`); n != 1 {
+			t.Errorf("%s: display_name_ar not %q", c.email, c.want)
+		}
+	}
+}

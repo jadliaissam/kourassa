@@ -42,6 +42,25 @@ func TestPseudonymize(t *testing.T) {
 	}
 }
 
+// TestPseudonymizeBothNames (N-T01s): the Latin and the Arabic name, whole
+// and their parts, go; tashkeel and tatweel on either side do not hide one.
+func TestPseudonymizeBothNames(t *testing.T) {
+	id := identity{name: "Said Benali", nameAr: "سَعِيد بنعلي", email: "s@x.ma"}
+	for _, c := range []struct{ in, want string }{
+		{"Je suis Said Benali, سعيد بنعلي.", "Je suis [étudiant], [étudiant]."},
+		{"أنا سعيد بنعلي", "أنا [étudiant]"},    // stored with tashkeel, typed without
+		{"أنا سَعِيد بَنعلي", "أنا [étudiant]"}, // typed with marks the stored name lacks
+		{"أنا سعـــيد", "أنا [étudiant]"},       // tatweel
+		{"بنعلي وحده", "[étudiant] وحده"},       // a part alone
+		{"السعيدية", "السعيدية"},                // inside a longer word: kept
+		{"Said, سعيد", "[étudiant], [étudiant]"},
+	} {
+		if got := pseudonymize(c.in, id); got != c.want {
+			t.Errorf("pseudonymize(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
 func suggestRubric() *rubrics.Snapshot {
 	lv := func(p float64) rubrics.Level { return rubrics.Level{ID: uuid.New(), Title: "L", Points: p} }
 	return &rubrics.Snapshot{SourceID: uuid.New(), Criteria: []rubrics.Criterion{
@@ -140,5 +159,28 @@ func TestSuggestPromptFraming(t *testing.T) {
 	wk.answer = strings.Repeat("x", maxAnswer+10)
 	if u := suggestUser(wk, "f"); !strings.Contains(u, "[… cut]") {
 		t.Error("long answer not cut")
+	}
+}
+
+// TestPseudonymizeArabicVariants (N-T01s): alef forms, ta marbuta and ha,
+// alef maqsura and ya, the hamza seats, and a one-letter prefix, which the
+// replacement keeps.
+func TestPseudonymizeArabicVariants(t *testing.T) {
+	id := identity{name: "Amina Benali", nameAr: "أمينة الإدريسي", email: "a@x.ma"}
+	for _, c := range []struct{ in, want string }{
+		{"امينه", "[étudiant]"},
+		{"وأمينة قالت", "و[étudiant] قالت"},
+		{"إمينة، آمينة، ٱمينه", "[étudiant]، [étudiant]، [étudiant]"},
+		{"فالادريسي", "ف[étudiant]"},
+		{"لأمينة وللإدريسي", "ل[étudiant] وللإدريسي"}, // two letters before: not a prefix
+		{"الأمينة", "الأمينة"},                        // inside a longer word
+	} {
+		if got := pseudonymize(c.in, id); got != c.want {
+			t.Errorf("pseudonymize(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+	other := identity{name: "Hadi Moussa", nameAr: "هادى مؤمن", email: "h@x.ma"}
+	if got := pseudonymize("هادي مومن", other); got != "[étudiant]" {
+		t.Errorf("ya and waw seats: %q", got)
 	}
 }

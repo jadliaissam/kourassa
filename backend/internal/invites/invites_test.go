@@ -686,11 +686,53 @@ func TestStudentAddressIsRefused(t *testing.T) {
 func TestNewAccountTakesTheInviteLanguage(t *testing.T) {
 	f := newFixture(t)
 	f.admin("POST", path(f.world.A.Org.ID), `{"email":"arabe@univ.test","locale":"ar"}`)
-	if rec := f.accept(f.token(t), "أستاذة", "long-enough-pw"); rec.Code != http.StatusOK {
+	if rec := f.accept(f.token(t), "Ostadha", "long-enough-pw"); rec.Code != http.StatusOK {
 		t.Fatalf("accept: %d %s", rec.Code, rec.Body)
 	}
 	var locale string
 	if err := f.owner.QueryRow(context.Background(), `SELECT locale FROM accounts WHERE email = 'arabe@univ.test'`).Scan(&locale); err != nil || locale != "ar" {
 		t.Errorf("account locale %q %v, want ar", locale, err)
+	}
+}
+
+// TestAcceptNames (N-T01s): a new professor gives the Latin name and an
+// optional Arabic one; each script's errors; /app/me carries both.
+func TestAcceptNames(t *testing.T) {
+	f := newFixture(t)
+	f.admin("POST", path(f.world.A.Org.ID), `{"email":"names@univ.test"}`)
+	tok := f.token(t)
+	accept := func(name, nameAr string) *httptest.ResponseRecorder {
+		b, _ := json.Marshal(map[string]string{"token": tok, "display_name": name, "display_name_ar": nameAr, "password": "long-enough-pw"})
+		return f.as(nil, "POST", "/public/invites/accept", string(b))
+	}
+	for _, c := range []struct{ name, nameAr, code string }{
+		{"  ", "", "invalid_display_name"},
+		{"أستاذة", "", "name_not_latin"},
+		{"Prof 2", "", "name_not_latin"},
+		{"Prof", "Prof", "name_ar_not_arabic"},
+		{"Prof", "أستاذة\u200f", "invalid_name_ar"},
+	} {
+		if rec := accept(c.name, c.nameAr); errCode(rec) != c.code {
+			t.Errorf("%q %q: %d %s, want %s", c.name, c.nameAr, rec.Code, rec.Body, c.code)
+		}
+	}
+	rec := accept("Nadia  Alaoui", "نادية  العلوي")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("accept: %d %s", rec.Code, rec.Body)
+	}
+	m := decodeAs[struct {
+		Account struct {
+			DisplayName   string  `json:"display_name"`
+			DisplayNameAr *string `json:"display_name_ar"`
+		}
+	}](t, f.as(sessionCookie(t, rec), "GET", "/app/me", ""))
+	if m.Account.DisplayName != "Nadia Alaoui" || m.Account.DisplayNameAr == nil || *m.Account.DisplayNameAr != "نادية العلوي" {
+		t.Errorf("me %+v", m.Account)
+	}
+	// The audit names no name.
+	for _, meta := range f.audit(t, f.world.A.Org.ID) {
+		if strings.Contains(meta, "Nadia") || strings.Contains(meta, "نادية") {
+			t.Errorf("a name in the audit: %s", meta)
+		}
 	}
 }

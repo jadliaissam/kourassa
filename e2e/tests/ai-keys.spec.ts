@@ -37,7 +37,7 @@ test('a key is shown only by its last four characters; the admin turns the org k
 
   const prof = await (await browser.newContext()).newPage()
   await prof.goto(`/invite#${await invite(page, orgId, `ai-prof-${unique()}@e2e.test`)}`)
-  await prof.getByTestId('invite-name').fill('E2E IA Prof')
+  await prof.getByTestId('invite-name').fill('Test IA Prof')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-to-courses')).toBeVisible()
@@ -104,5 +104,5 @@ test('a key is shown only by its last four characters; the admin turns the org k
   await page.reload()
   toggle = await findClassToggle(page, cls.id)
   await expect(toggle).toBeChecked()
-  await expect(page.getByTestId(`org-ai-class-${cls.id}-owner`)).toHaveText('E2E IA Prof')
+  await expect(page.getByTestId(`org-ai-class-${cls.id}-owner`)).toHaveText('Test IA Prof')
 })

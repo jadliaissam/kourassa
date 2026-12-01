@@ -86,7 +86,7 @@ func TestStudentDeletion(t *testing.T) {
 	}
 	fileID := uuid.New()
 	for _, q := range []string{
-		`UPDATE accounts SET password_hash = $2, phone = '+212600000777' WHERE id = $1`,
+		`UPDATE accounts SET password_hash = $2, phone = '+212600000777', display_name_ar = 'أمينة بيي' WHERE id = $1`,
 		`INSERT INTO student_profiles (account_id, org_id, institutional_id, institutional_email, institutional_email_verified_at) SELECT $1, org_id, 'PIIX12345', 'amina.pii@uni.test', now() FROM accounts WHERE id = $1`,
 	} {
 		args := []any{acct}
@@ -394,7 +394,7 @@ func TestStudentDeletion(t *testing.T) {
 	// The PII scan: every text, json, network and uuid column of every
 	// table (the audit log's actor and target ids aside: IDs and numbers
 	// only by design). It returns how many columns hold m.
-	markers := []string{email, "Amina-PII", "+212600000777", "PIIX12345", "amina.pii@uni.test", "pii-photo.webp",
+	markers := []string{email, "Amina-PII", "أمينة بيي", "+212600000777", "PIIX12345", "amina.pii@uni.test", "pii-photo.webp",
 		"PII-JUSTIF", "PII-CORR", "PII-MARK", "PII-NOTE", "PII-LEGACY", "PII-UA", "DEVICE-ONE-PII-OVERRIDE", "PII-OVERRIDE", "pii-lab.png", "PII-FEEDBACK", "PII-GRADE", "PII-RUBRIC-ANSWER", "PII-ASG-COMMENT", "PII-RUBRIC-ASG", "PII-PENDING-FB", "pii-devoir.pdf", "PII-CHAT", "pii-chat.png", "PII-REPORT", "PII-AI-COMMENT", acct.String()}
 	rows, err := f.owner.Query(ctx, `SELECT table_name, column_name FROM information_schema.columns c
 		JOIN information_schema.tables t USING (table_schema, table_name)
@@ -723,9 +723,11 @@ func TestStudentDeletion(t *testing.T) {
 	if after := stats(); !reflect.DeepEqual(before, after) {
 		t.Errorf("stats changed:\n%+v\n%+v", before, after)
 	}
-	var name string
-	if err := f.owner.QueryRow(ctx, `SELECT a.display_name FROM class_members m JOIN accounts a ON a.id = m.account_id WHERE m.id = $1`, aminaID).Scan(&name); err != nil || name != "Ancien étudiant #1" {
-		t.Errorf("the member: %q %v", name, err)
+	// Both names of the "former" account (N-T01s).
+	var name, nameAr string
+	if err := f.owner.QueryRow(ctx, `SELECT a.display_name, a.display_name_ar FROM class_members m JOIN accounts a ON a.id = m.account_id WHERE m.id = $1`, aminaID).Scan(&name, &nameAr); err != nil ||
+		name != "Ancien étudiant #1" || nameAr != "طالب سابق #1" {
+		t.Errorf("the member: %q %q %v", name, nameAr, err)
 	}
 	if f.audits(t, "student.deleted") != 1 {
 		t.Error("purge not audited")

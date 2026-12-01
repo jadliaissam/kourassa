@@ -20,7 +20,7 @@ test('the professor deletes a student with an attendance record after a wrong pa
   const profPassword = 'e2e-prof-password'
   const prof = await (await browser.newContext()).newPage()
   await prof.goto(`/invite#${await invite(page, orgId, `del-prof-${Date.now()}@e2e.test`)}`)
-  await prof.getByTestId('invite-name').fill('E2E Delete Prof')
+  await prof.getByTestId('invite-name').fill('Test Delete Prof')
   await prof.getByTestId('invite-password').fill(profPassword)
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-to-courses')).toBeVisible()
@@ -33,7 +33,7 @@ test('the professor deletes a student with an attendance record after a wrong pa
   const base = `/app/classes/${cls.id}`
 
   const stamp = Date.now()
-  const name = `Suppression Amina ${stamp}`
+  const name = 'Suppression Amina'
   const amina = await joinAs(browser, cls.join_code, name, `del-a-${stamp}@e2e.test`)
   const members = async () => ((await (await prof.request.get(`${base}/members`)).json()) as { members: { id: string; display_name: string }[] }).members
   const member = (await members()).find((m) => m.display_name === name)!.id

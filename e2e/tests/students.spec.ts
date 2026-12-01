@@ -21,7 +21,7 @@ test('a student signs up from a join link, verifies the address and logs in agai
   await ensureSemester(page, orgId)
   const prof = await (await browser.newContext()).newPage()
   await prof.goto(`/invite#${await invite(page, orgId, `students-prof-${Date.now()}@e2e.test`)}`)
-  await prof.getByTestId('invite-name').fill('E2E Students Prof')
+  await prof.getByTestId('invite-name').fill('Test Students Prof')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-to-courses')).toBeVisible()
@@ -51,7 +51,7 @@ test('a student signs up from a join link, verifies the address and logs in agai
   // Joins (M1-T05): pending until the professor approves on the class's
   // overview; the student's home turns active live, without a reload.
   await student.getByTestId('join-submit').click()
-  await expect(student.getByTestId('join-status')).toContainText('E2E Students Prof')
+  await expect(student.getByTestId('join-status')).toContainText('Test Students Prof')
   await student.getByTestId('join-home').click()
   await expect(student.getByTestId(`home-class-status-${created.id}`)).toHaveText('En attente')
   await prof.goto(`/workspace/${orgId}/classes/${created.id}`)
