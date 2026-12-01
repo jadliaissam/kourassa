@@ -47,6 +47,9 @@ export async function ensureOrg(page: Page, slug: string, name: string): Promise
   return ((await res.json()) as { org: { id: string } }).org.id
 }
 
+/** A stamp fit for a person's name: digits become the letters a to j (names refuse digits). */
+export const nameStamp = (stamp: string | number) => String(stamp).replace(/\d/g, (d) => 'abcdefghij'[Number(d)]!)
+
 // The invite link travels by email, so journeys that create a professor need a
 // mail catcher: the API with MAILER=dir and E2E_MAIL_DIR pointing at its
 // MAILER_DIR (local runs, docs/specs/invites.md). Against production (real

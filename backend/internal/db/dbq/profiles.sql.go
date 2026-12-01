@@ -86,7 +86,7 @@ func (q *Queries) GetStudentPhotoForUpdate(ctx context.Context, arg GetStudentPh
 
 const getStudentProfile = `-- name: GetStudentProfile :one
 
-SELECT a.id, a.display_name, a.phone, a.photo_file_id, a.email,
+SELECT a.id, a.display_name, a.display_name_ar, a.phone, a.photo_file_id, a.email,
        p.institutional_id, p.institutional_id_confirmed_at, p.institutional_email, p.institutional_email_verified_at,
        coalesce((SELECT c.email FROM institutional_email_codes c
                  WHERE c.account_id = a.id AND c.org_id = a.org_id AND c.used_at IS NULL AND c.expires_at > now() AND c.attempts < 5
@@ -108,6 +108,7 @@ type GetStudentProfileParams struct {
 type GetStudentProfileRow struct {
 	ID                           uuid.UUID
 	DisplayName                  string
+	DisplayNameAr                *string
 	Phone                        *string
 	PhotoFileID                  *uuid.UUID
 	Email                        string
@@ -131,6 +132,7 @@ func (q *Queries) GetStudentProfile(ctx context.Context, arg GetStudentProfilePa
 	err := row.Scan(
 		&i.ID,
 		&i.DisplayName,
+		&i.DisplayNameAr,
 		&i.Phone,
 		&i.PhotoFileID,
 		&i.Email,
@@ -313,21 +315,23 @@ func (q *Queries) SetInstitutionalID(ctx context.Context, arg SetInstitutionalID
 }
 
 const setStudentContact = `-- name: SetStudentContact :one
-UPDATE accounts SET display_name = $1, phone = $2
-WHERE id = $3 AND org_id = $4
-RETURNING id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source
+UPDATE accounts SET display_name = $1, display_name_ar = $2, phone = $3
+WHERE id = $4 AND org_id = $5
+RETURNING id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar
 `
 
 type SetStudentContactParams struct {
-	DisplayName string
-	Phone       *string
-	ID          uuid.UUID
-	OrgID       *uuid.UUID
+	DisplayName   string
+	DisplayNameAr *string
+	Phone         *string
+	ID            uuid.UUID
+	OrgID         *uuid.UUID
 }
 
 func (q *Queries) SetStudentContact(ctx context.Context, arg SetStudentContactParams) (Account, error) {
 	row := q.db.QueryRow(ctx, setStudentContact,
 		arg.DisplayName,
+		arg.DisplayNameAr,
 		arg.Phone,
 		arg.ID,
 		arg.OrgID,
@@ -353,6 +357,7 @@ func (q *Queries) SetStudentContact(ctx context.Context, arg SetStudentContactPa
 		&i.PrefsSavedAt,
 		&i.PinnedClassSections,
 		&i.DeletionSource,
+		&i.DisplayNameAr,
 	)
 	return i, err
 }

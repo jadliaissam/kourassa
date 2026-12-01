@@ -21,7 +21,7 @@ test('hours of a class: one session counts, a cancelled one does not, the studen
   const stamp = Date.now()
   const prof = await (await browser.newContext()).newPage()
   await prof.goto(`/invite#${await invite(page, orgId, `hours-prof-${stamp}@e2e.test`)}`)
-  await prof.getByTestId('invite-name').fill('E2E Hours Prof')
+  await prof.getByTestId('invite-name').fill('Test Hours Prof')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-to-courses')).toBeVisible()

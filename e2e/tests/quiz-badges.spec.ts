@@ -18,7 +18,7 @@ test('the open-quiz badge appears live, sorts the class first, and goes at close
   await ensureSemester(page, orgId)
   const prof = await (await browser.newContext()).newPage()
   await prof.goto(`/invite#${await invite(page, orgId, `badges-prof-${Date.now()}@e2e.test`)}`)
-  await prof.getByTestId('invite-name').fill('E2E Badges Prof')
+  await prof.getByTestId('invite-name').fill('Test Badges Prof')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-to-courses')).toBeVisible()

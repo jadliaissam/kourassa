@@ -852,3 +852,23 @@ func TestMergeRace(t *testing.T) {
 		t.Errorf("the late join landed: %d", lateMembers)
 	}
 }
+
+// TestMergeKeepsNames (N-T01s): the kept account keeps its two names; the
+// absorbed account's names go with it.
+func TestMergeKeepsNames(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	keep, absorb := f.student(t, "Keep Name", "active"), f.student(t, "Absorb Name", "active")
+	f.exec(t, `UPDATE accounts SET display_name_ar = CASE WHEN id = $1 THEN 'الاسم المحفوظ' ELSE 'الاسم المدمج' END WHERE id IN ($1, $2)`, keep, absorb)
+	f.member(t, f.class(t, "Names"), absorb, "active")
+	f.reauth(t)
+	if rec := f.merge(keep, absorb); rec.Code != http.StatusOK {
+		t.Fatalf("merge: %d %s", rec.Code, rec.Body)
+	}
+	var name, nameAr string
+	var left int
+	if err := f.owner.QueryRow(ctx, `SELECT display_name, display_name_ar, (SELECT count(*) FROM accounts WHERE display_name_ar = 'الاسم المدمج' OR id = $2)
+		FROM accounts WHERE id = $1`, keep, absorb).Scan(&name, &nameAr, &left); err != nil || name != "Keep Name" || nameAr != "الاسم المحفوظ" || left != 0 {
+		t.Errorf("kept %q %q, absorbed left %d, %v", name, nameAr, left, err)
+	}
+}

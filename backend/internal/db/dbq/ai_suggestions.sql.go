@@ -339,7 +339,7 @@ func (q *Queries) SetAISuggestionResult(ctx context.Context, arg SetAISuggestion
 
 const suggestAnswerTarget = `-- name: SuggestAnswerTarget :one
 SELECT t.state, t.member_id, aq.points::float8 AS points, aq.snapshot, ans.answer,
-       acc.display_name, acc.email, p.institutional_id, p.institutional_email,
+       acc.display_name, acc.display_name_ar, acc.email, p.institutional_id, p.institutional_email,
        c.ai_language, (c.archived_at IS NOT NULL OR o.archived_at IS NOT NULL)::boolean AS archived,
        EXISTS (SELECT 1 FROM org_memberships om WHERE om.org_id = c.org_id AND om.professor_id = c.owner_id AND om.status = 'active')::boolean AS owner_active
 FROM attempts t
@@ -370,6 +370,7 @@ type SuggestAnswerTargetRow struct {
 	Snapshot           []byte
 	Answer             []byte
 	DisplayName        string
+	DisplayNameAr      *string
 	Email              string
 	InstitutionalID    *string
 	InstitutionalEmail *string
@@ -399,6 +400,7 @@ func (q *Queries) SuggestAnswerTarget(ctx context.Context, arg SuggestAnswerTarg
 		&i.Snapshot,
 		&i.Answer,
 		&i.DisplayName,
+		&i.DisplayNameAr,
 		&i.Email,
 		&i.InstitutionalID,
 		&i.InstitutionalEmail,
@@ -413,7 +415,7 @@ const suggestAssignmentTarget = `-- name: SuggestAssignmentTarget :one
 
 SELECT a.title, s.body_md, a.max_points::float8 AS max_points, s.rubric,
        x.rev AS submission_rev, coalesce(x.text_md, '')::text AS text_md,
-       acc.display_name, acc.email, p.institutional_id, p.institutional_email,
+       acc.display_name, acc.display_name_ar, acc.email, p.institutional_id, p.institutional_email,
        c.ai_language, (c.archived_at IS NOT NULL OR o.archived_at IS NOT NULL)::boolean AS archived,
        EXISTS (SELECT 1 FROM org_memberships om WHERE om.org_id = c.org_id AND om.professor_id = c.owner_id AND om.status = 'active')::boolean AS owner_active
 FROM assignments s
@@ -443,6 +445,7 @@ type SuggestAssignmentTargetRow struct {
 	SubmissionRev      *int32
 	TextMd             string
 	DisplayName        string
+	DisplayNameAr      *string
 	Email              string
 	InstitutionalID    *string
 	InstitutionalEmail *string
@@ -477,6 +480,7 @@ func (q *Queries) SuggestAssignmentTarget(ctx context.Context, arg SuggestAssign
 		&i.SubmissionRev,
 		&i.TextMd,
 		&i.DisplayName,
+		&i.DisplayNameAr,
 		&i.Email,
 		&i.InstitutionalID,
 		&i.InstitutionalEmail,

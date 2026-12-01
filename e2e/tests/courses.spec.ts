@@ -16,7 +16,7 @@ test('a professor creates a course and edits it', async ({ page, browser }) => {
   // Touch on: the word bag is tapped at phone width further down.
   const prof = await (await browser.newContext({ hasTouch: true })).newPage()
   await prof.goto(`/invite#${await invite(page, orgId, `courses-${Date.now()}@e2e.test`)}`)
-  await prof.getByTestId('invite-name').fill('E2E Courses Prof')
+  await prof.getByTestId('invite-name').fill('Test Courses Prof')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-empty')).toBeVisible()

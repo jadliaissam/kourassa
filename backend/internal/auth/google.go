@@ -32,6 +32,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 	"github.com/jadliaissam/kourassa/backend/internal/mailer"
+	"github.com/jadliaissam/kourassa/backend/internal/names"
 )
 
 // GoogleCallbackPath is the redirect URI's path, as registered at Google.
@@ -891,7 +892,8 @@ func (s *Service) googleSignup(ctx context.Context, r *http.Request, f googleFlo
 		q := dbq.New(tx)
 		var err error
 		acct, err = q.CreatePasswordAccount(ctx, dbq.CreatePasswordAccountParams{ID: accountID, Kind: db.RoleStudent, OrgID: &class.OrgID,
-			Email: id.Email, EmailVerifiedAt: verified, DisplayName: googleStudentName(id.Name, id.Email), Locale: &locale})
+			Email: id.Email, EmailVerifiedAt: verified, DisplayName: googleStudentName(id.Name, id.Email),
+			DisplayNameAr: names.ArabicIfValid(id.Name), Locale: &locale})
 		var pe *pgconn.PgError
 		if errors.As(err, &pe) && pe.Code == "23505" {
 			return googleRefusal(googleAccountChanged)

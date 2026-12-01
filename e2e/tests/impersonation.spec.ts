@@ -14,7 +14,7 @@ test('the admin impersonates a professor read-only, under the banner, and stops'
   // A professor of the org, created through an invite in a separate browser.
   const prof = await (await browser.newContext()).newPage()
   await prof.goto(`/invite#${await invite(page, orgId, email)}`)
-  await prof.getByTestId('invite-name').fill('E2E Impersonated')
+  await prof.getByTestId('invite-name').fill('Test Impersonated')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-empty')).toBeVisible()
@@ -30,7 +30,7 @@ test('the admin impersonates a professor read-only, under the banner, and stops'
   await page.getByTestId('impersonate-submit').click()
   await expect(page).toHaveURL(new RegExp(`/workspace/${orgId}$`))
   await expect(page.getByTestId('impersonation-banner')).toBeVisible()
-  await expect(page.getByTestId('impersonation-banner-name')).toHaveText('E2E Impersonated')
+  await expect(page.getByTestId('impersonation-banner-name')).toHaveText('Test Impersonated')
   await expect(page.getByTestId('classes-header-description')).toHaveText('E2E Impersonate')
 
   // Every write is refused while impersonating.
@@ -42,7 +42,7 @@ test('the admin impersonates a professor read-only, under the banner, and stops'
   await page.getByTestId('impersonation-banner-stop').click()
   await expect(page).toHaveURL(new RegExp(`/admin/professors/${professorId}$`))
   await expect(page.getByTestId('impersonation-banner')).toHaveCount(0)
-  await expect(page.getByTestId('professor-header-title')).toHaveText('E2E Impersonated')
+  await expect(page.getByTestId('professor-header-title')).toHaveText('Test Impersonated')
 
   // Start and stop are in the audit log.
   const audit = await page.request.get(`/app/admin/audit?action=impersonation.&org=${orgId}`)

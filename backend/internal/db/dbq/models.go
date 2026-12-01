@@ -65,6 +65,7 @@ type Account struct {
 	PrefsSavedAt        *time.Time
 	PinnedClassSections []string
 	DeletionSource      *string
+	DisplayNameAr       *string
 }
 
 type AiGeneration struct {

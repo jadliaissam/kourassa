@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -18,8 +19,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -34,6 +33,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 	"github.com/jadliaissam/kourassa/backend/internal/mailer"
+	"github.com/jadliaissam/kourassa/backend/internal/names"
 )
 
 const (
@@ -48,7 +48,6 @@ const (
 	// dailyCodes caps the codes sent per student per day: the address is the
 	// student's choice, so the org's sender must not become a mail cannon.
 	dailyCodes = 10
-	maxNameLen = 200
 )
 
 var (
@@ -90,7 +89,12 @@ type Review struct {
 
 // Profile is what the Me tab shows.
 type Profile struct {
+	// DisplayName is the Latin-script name, DisplayNameAr the Arabic-script
+	// one (nil when unset). NameReview: the Latin field holds Arabic letters
+	// (a name from before both fields), so the page asks for the Latin name.
 	DisplayName              string     `json:"display_name"`
+	DisplayNameAr            *string    `json:"display_name_ar"`
+	NameReview               bool       `json:"name_review"`
 	Email                    string     `json:"email"`
 	Phone                    *string    `json:"phone"`
 	PhotoFileID              *uuid.UUID `json:"photo_file_id"`
@@ -124,7 +128,7 @@ func load(ctx context.Context, q *dbq.Queries, a auth.Actor) (Profile, error) {
 	if err != nil {
 		return Profile{}, err
 	}
-	out := Profile{DisplayName: p.DisplayName, Email: p.Email, Phone: p.Phone, PhotoFileID: p.PhotoFileID,
+	out := Profile{DisplayName: p.DisplayName, DisplayNameAr: p.DisplayNameAr, NameReview: names.HasArabicLetter(p.DisplayName), Email: p.Email, Phone: p.Phone, PhotoFileID: p.PhotoFileID,
 		InstitutionalID: p.InstitutionalID, InstitutionalIDConfirmed: p.InstitutionalIDConfirmedAt != nil,
 		InstitutionalEmail: p.InstitutionalEmail, Timezone: p.OrgTimezone}
 	if p.PendingEmail != "" {
@@ -150,19 +154,49 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, a auth.Actor, tx p
 	return reply(w, r.Context(), dbq.New(tx), a, http.StatusOK)
 }
 
-// setContact answers PUT /app/me/profile {display_name, phone}: 200 {profile};
-// 400 invalid_name, invalid_phone. An empty phone removes it.
+// setContact answers PUT /app/me/profile {display_name, display_name_ar?,
+// phone}: 200 {profile}; 400 invalid_name, name_not_latin, invalid_name_ar,
+// name_ar_not_arabic (package names), invalid_phone. display_name is checked
+// only when it differs from the stored one, so an older name (Arabic letters
+// in the Latin field) does not block a phone change. display_name_ar absent
+// keeps the stored one; "" or null clears it. An empty phone removes it. The
+// audit names the changed fields, never their values.
 func (s *Service) setContact(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
 	var in struct {
 		DisplayName string `json:"display_name"`
-		Phone       string `json:"phone"`
+		// Raw, to tell an absent field (kept) from "" or null (cleared).
+		DisplayNameAr json.RawMessage `json:"display_name_ar"`
+		Phone         string          `json:"phone"`
 	}
 	if err := httpx.DecodeJSON(w, r, &in); err != nil {
 		return err
 	}
-	name := strings.Join(strings.Fields(in.DisplayName), " ")
-	if name == "" || utf8.RuneCountInString(name) > maxNameLen || strings.ContainsFunc(name, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) {
-		return httpx.BadRequest("invalid_name", "a name of 1 to 200 characters is required")
+	ctx := r.Context()
+	q := dbq.New(tx)
+	before, err := q.GetStudentProfile(ctx, dbq.GetStudentProfileParams{AccountID: a.AccountID, OrgID: &a.ActiveOrgID})
+	if err != nil {
+		return err
+	}
+	name := before.DisplayName
+	if in.DisplayName != before.DisplayName {
+		var nerr *httpx.Error
+		if name, nerr = names.Latin(in.DisplayName); nerr != nil {
+			return nerr
+		}
+	}
+	nameAr := before.DisplayNameAr
+	if len(in.DisplayNameAr) > 0 {
+		var raw *string
+		if err := json.Unmarshal(in.DisplayNameAr, &raw); err != nil {
+			return httpx.BadRequest(names.CodeInvalidAr, "display_name_ar is a string or null")
+		}
+		nameAr = nil
+		if raw != nil {
+			var nerr *httpx.Error
+			if nameAr, nerr = names.Arabic(*raw); nerr != nil {
+				return nerr
+			}
+		}
 	}
 	var phone *string
 	if p := strings.TrimSpace(in.Phone); p != "" {
@@ -171,12 +205,20 @@ func (s *Service) setContact(w http.ResponseWriter, r *http.Request, a auth.Acto
 		}
 		phone = &p
 	}
-	ctx := r.Context()
-	q := dbq.New(tx)
-	if _, err := q.SetStudentContact(ctx, dbq.SetStudentContactParams{DisplayName: name, Phone: phone, ID: a.AccountID, OrgID: &a.ActiveOrgID}); err != nil {
+	if _, err := q.SetStudentContact(ctx, dbq.SetStudentContactParams{DisplayName: name, DisplayNameAr: nameAr, Phone: phone, ID: a.AccountID, OrgID: &a.ActiveOrgID}); err != nil {
 		return err
 	}
-	if err := audit.Org(ctx, q, a, a.ActiveOrgID, "student.profile_updated", "account", a.AccountID, nil); err != nil {
+	changed := []string{}
+	if before.DisplayName != name {
+		changed = append(changed, "display_name")
+	}
+	if !sameID(before.DisplayNameAr, nameAr) {
+		changed = append(changed, "display_name_ar")
+	}
+	if !sameID(before.Phone, phone) {
+		changed = append(changed, "phone")
+	}
+	if err := audit.Org(ctx, q, a, a.ActiveOrgID, "student.profile_updated", "account", a.AccountID, map[string]any{"fields": changed}); err != nil {
 		return err
 	}
 	return reply(w, ctx, q, a, http.StatusOK)

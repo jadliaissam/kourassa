@@ -25,7 +25,7 @@ test('a professor generates questions from a page, accepts, edits and discards d
 
   const prof = await (await browser.newContext()).newPage()
   await prof.goto(`/invite#${await invite(page, orgId, `ai-gen-${unique()}@e2e.test`)}`)
-  await prof.getByTestId('invite-name').fill('E2E IA Génération')
+  await prof.getByTestId('invite-name').fill('Test IA Génération')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-to-courses')).toBeVisible()

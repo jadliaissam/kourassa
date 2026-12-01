@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { adminPassword, ensureOrg, ensureSemester, invite, joinAs, mailDir, requireAdminEnv, signIn } from './helpers'
+import { adminPassword, ensureOrg, ensureSemester, invite, joinAs, mailDir, nameStamp, requireAdminEnv, signIn } from './helpers'
 
 test.beforeAll(requireAdminEnv)
 
@@ -18,7 +18,7 @@ test('the admin merges two accounts of a student and is stopped when both are in
   // A professor with two classes; the first one approves joins by itself.
   const prof = await (await browser.newContext()).newPage()
   await prof.goto(`/invite#${await invite(page, orgId, `merge-prof-${Date.now()}@e2e.test`)}`)
-  await prof.getByTestId('invite-name').fill('E2E Merge Prof')
+  await prof.getByTestId('invite-name').fill('Test Merge Prof')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-to-courses')).toBeVisible()
@@ -38,8 +38,8 @@ test('the admin merges two accounts of a student and is stopped when both are in
 
   // Two accounts of one student, in different classes; two of another student, both in class A.
   const stamp = Date.now()
-  const name = `Fusion Amina ${stamp}`
-  const duoName = `Fusion Duo ${stamp}`
+  const name = `Fusion Amina ${nameStamp(stamp)}`
+  const duoName = `Fusion Duo ${nameStamp(stamp)}`
   await joinAs(browser, one.join_code, name, `merge-keep-${stamp}@e2e.test`)
   await joinAs(browser, two.join_code, `${name} bis`, `merge-absorb-${stamp}@e2e.test`)
   await joinAs(browser, one.join_code, duoName, `merge-duo1-${stamp}@e2e.test`)

@@ -71,7 +71,7 @@ async function settled(prof: Page, id: string) {
 test('a professor with the three keys generates questions, gets a grading suggestion and sees the usage', async ({ page, browser }) => {
   test.setTimeout(240_000)
   const w = await world(page, browser)
-  const { prof, course, post } = await w.professor('E2E M9 Prof')
+  const { prof, course, post } = await w.professor('Test Neuf Prof')
 
   // 1. Three keys, each shown by its last four characters only, each tested.
   const secrets = { openai: `sk-e2e-m9-${unique()}-1111`, anthropic: `sk-ant-e2e-m9-${unique()}-2222`, gemini: `AIza-e2e-m9-${unique()}-3333` }
@@ -185,7 +185,7 @@ test('a professor with the three keys generates questions, gets a grading sugges
 test('the org key serves only the class the admin turned it on for, and only within the budget', async ({ page, browser }) => {
   test.setTimeout(180_000)
   const w = await world(page, browser, `e2e-m9-${Date.now().toString(36)}`)
-  const { prof, course, post } = await w.professor('E2E M9 Org')
+  const { prof, course, post } = await w.professor('Test Neuf Org')
   const orgKey = `sk-e2e-m9-org-${unique()}`
   const key = await page.request.put(`/app/admin/orgs/${w.orgId}/ai/keys/openai`, { data: { key: orgKey, label: '', model: 'gpt-4.1-mini', base_url: aiFake } })
   expect(key.status(), await key.text()).toBe(200)
@@ -222,14 +222,14 @@ test('the org key serves only the class the admin turned it on for, and only wit
   // The org's usage counts it, under the professor.
   const usage = (await (await page.request.get(`/app/admin/orgs/${w.orgId}/ai/usage`)).json()) as { requests: number; rows: { professor_name: string }[] }
   expect(usage.requests).toBeGreaterThanOrEqual(1)
-  expect(usage.rows.some((r) => r.professor_name === 'E2E M9 Org')).toBe(true)
+  expect(usage.rows.some((r) => r.professor_name === 'Test Neuf Org')).toBe(true)
   expect(await (await page.request.get(`/app/admin/orgs/${w.orgId}/ai/keys`)).text()).not.toContain(orgKey)
 })
 
 test('the monthly cap refuses the request after the limit', async ({ page, browser }) => {
   test.setTimeout(180_000)
   const w = await world(page, browser)
-  const { prof } = await w.professor('E2E M9 Cap')
+  const { prof } = await w.professor('Test Neuf Cap')
   expect((await prof.request.put('/app/ai/keys/openai', { data: { key: `sk-e2e-m9-cap-${unique()}`, label: '', model: 'gpt-4.1-mini', base_url: aiFake } })).status()).toBe(200)
   const limit = ((await (await prof.request.get('/app/ai/usage')).json()) as { monthly_requests_limit: number }).monthly_requests_limit
   test.skip(limit > 50, 'the monthly limit is the default (300): make e2e-local sets AI_MONTHLY_REQUESTS=20')

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
@@ -487,5 +488,88 @@ func TestProfileTimeZone(t *testing.T) {
 	}
 	if p := profileOf(t, f.do("GET", "/app/me/profile", "", a)); p.Timezone != "Europe/Paris" {
 		t.Errorf("after the change: %q", p.Timezone)
+	}
+}
+
+// TestProfileNames (N-T01s): the Latin and the Arabic name, their errors,
+// clearing, the review flag for a legacy Arabic name in the Latin field, an
+// audit naming the changed fields without values, and no write under an
+// impersonation.
+func TestProfileNames(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	st, acct := f.student(t, f.world.A.Org.ID, "names@gmail.test")
+
+	for body, code := range map[string]string{
+		`{"display_name":"Amina 2"}`:                                     "name_not_latin",
+		`{"display_name":"أمينة"}`:                                       "name_not_latin",
+		`{"display_name":"Amina\u200fBenali"}`:                           "invalid_name",
+		`{"display_name":"Amina","display_name_ar":"أمينة Amina"}`:       "name_ar_not_arabic",
+		`{"display_name":"Amina","display_name_ar":"أمينة\u202e"}`:       "invalid_name_ar",
+		`{"display_name":"Amina","display_name_ar":"أمينة","phone":"x"}`: "invalid_phone",
+	} {
+		if rec := f.do("PUT", "/app/me/profile", body, st); rec.Code != http.StatusBadRequest || errCode(rec) != code {
+			t.Errorf("%s: %d %s, want %s", body, rec.Code, rec.Body, code)
+		}
+	}
+	p := profileOf(t, f.do("PUT", "/app/me/profile", `{"display_name":" Aït-Ben  Ali ","display_name_ar":" آيت  بن علي ـ ","phone":""}`, st))
+	if p.DisplayName != "Aït-Ben Ali" || p.DisplayNameAr == nil || *p.DisplayNameAr != "آيت بن علي" || p.NameReview {
+		t.Errorf("both names %+v", p)
+	}
+	if p = profileOf(t, f.do("GET", "/app/me/profile", "", st)); p.DisplayNameAr == nil || *p.DisplayNameAr != "آيت بن علي" {
+		t.Errorf("read back %+v", p)
+	}
+	// The same names again: nothing changed. The current web's body (no
+	// display_name_ar) keeps the Arabic name; "" and null clear it.
+	profileOf(t, f.do("PUT", "/app/me/profile", `{"display_name":"Aït-Ben Ali","display_name_ar":"آيت بن علي"}`, st))
+	if p = profileOf(t, f.do("PUT", "/app/me/profile", `{"display_name":"Aït-Ben Ali","phone":""}`, st)); p.DisplayNameAr == nil || *p.DisplayNameAr != "آيت بن علي" {
+		t.Errorf("kept when absent %+v", p)
+	}
+	if p = profileOf(t, f.do("PUT", "/app/me/profile", `{"display_name":"Aït-Ben Ali","display_name_ar":""}`, st)); p.DisplayNameAr != nil {
+		t.Errorf("cleared by \"\" %+v", p)
+	}
+	profileOf(t, f.do("PUT", "/app/me/profile", `{"display_name":"Aït-Ben Ali","display_name_ar":"آيت بن علي"}`, st))
+	if p = profileOf(t, f.do("PUT", "/app/me/profile", `{"display_name":"Aït-Ben Ali","display_name_ar":null}`, st)); p.DisplayNameAr != nil {
+		t.Errorf("cleared by null %+v", p)
+	}
+	if rec := f.do("PUT", "/app/me/profile", `{"display_name":"Aït-Ben Ali","display_name_ar":3}`, st); errCode(rec) != "invalid_name_ar" {
+		t.Errorf("not a string: %d %s", rec.Code, rec.Body)
+	}
+	rows, err := f.owner.Query(ctx, `SELECT meta::text FROM audit_log WHERE action = 'student.profile_updated' AND target_id = $1 ORDER BY at, id`, acct.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metas, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{`{"fields": ["display_name", "display_name_ar"]}`, `{"fields": []}`, `{"fields": []}`,
+		`{"fields": ["display_name_ar"]}`, `{"fields": ["display_name_ar"]}`, `{"fields": ["display_name_ar"]}`}
+	if strings.Join(metas, "|") != strings.Join(want, "|") {
+		t.Errorf("audit metas %q, want %q", metas, want)
+	}
+
+	// A legacy name in Arabic letters in the Latin field asks for review.
+	if _, err := f.owner.Exec(ctx, `UPDATE accounts SET display_name = 'أمينة' WHERE id = $1`, acct.ID); err != nil {
+		t.Fatal(err)
+	}
+	if p = profileOf(t, f.do("GET", "/app/me/profile", "", st)); !p.NameReview {
+		t.Errorf("review %+v", p)
+	}
+
+	// Unchanged, the legacy name is not checked: the phone alone changes.
+	// A changed name must be Latin.
+	if p = profileOf(t, f.do("PUT", "/app/me/profile", `{"display_name":"أمينة","phone":"+212 6 00 00 00 01"}`, st)); p.DisplayName != "أمينة" || p.Phone == nil || !p.NameReview {
+		t.Errorf("phone only %+v", p)
+	}
+	if rec := f.do("PUT", "/app/me/profile", `{"display_name":"أمينة بنعلي"}`, st); errCode(rec) != "name_not_latin" {
+		t.Errorf("changed legacy name: %d %s", rec.Code, rec.Body)
+	}
+
+	// Only professors can be impersonated, so an impersonation never reaches
+	// a student route: the guard answers forbidden (a professor's kind).
+	f.world.EnsureImpersonation(t)
+	if rec := f.do("PUT", "/app/me/profile", `{"display_name":"Amina"}`, f.world.ImpersonatingA); rec.Code != http.StatusForbidden || errCode(rec) != "forbidden" {
+		t.Errorf("impersonation: %d %s", rec.Code, rec.Body)
 	}
 }

@@ -14,8 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -30,6 +28,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 	"github.com/jadliaissam/kourassa/backend/internal/mailer"
+	"github.com/jadliaissam/kourassa/backend/internal/names"
 )
 
 // TTL is how long an invite link works (ROADMAP 2.4: 7 days).
@@ -553,13 +552,16 @@ const (
 )
 
 type acceptBody struct {
-	Token       string `json:"token"`
-	DisplayName string `json:"display_name"`
-	Password    string `json:"password"`
+	Token         string `json:"token"`
+	DisplayName   string `json:"display_name"`
+	DisplayNameAr string `json:"display_name_ar"`
+	Password      string `json:"password"`
 }
 
 // HandleAccept answers POST /public/invites/accept {token, display_name?,
-// password?}. A new address gets a professor account (its email counts as
+// display_name_ar?, password?}. A new account's names follow package names
+// (400 invalid_display_name, name_not_latin, invalid_name_ar,
+// name_ar_not_arabic). A new address gets a professor account (its email counts as
 // verified: the link reached it) and is signed in with the invite's org
 // active; an existing professor gets the membership (a disabled one is
 // re-activated) and signs in as usual. Rate-limited like the lookup.
@@ -584,10 +586,19 @@ func (s *Service) HandleAccept(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var hash string
+	var name string
+	var nameAr *string
 	if !first.Link.HasAccount {
-		in.DisplayName = strings.TrimSpace(in.DisplayName)
-		if in.DisplayName == "" || utf8.RuneCountInString(in.DisplayName) > 100 || strings.ContainsFunc(in.DisplayName, unicode.IsControl) {
-			return httpx.BadRequest("invalid_display_name", "a name of 1 to 100 characters is required")
+		var nerr *httpx.Error
+		if name, nerr = names.Latin(in.DisplayName); nerr != nil {
+			if nerr.Code == names.CodeInvalid {
+				// The invite page's code for an empty or too long name.
+				return httpx.BadRequest("invalid_display_name", "a name of 1 to 200 characters is required")
+			}
+			return nerr
+		}
+		if nameAr, nerr = names.Arabic(in.DisplayNameAr); nerr != nil {
+			return nerr
 		}
 		// Hashed outside the transaction: argon2id is slow on purpose.
 		if hash, err = s.cfg.Auth.HashPassword(ctx, in.Password); err != nil {
@@ -598,7 +609,7 @@ func (s *Service) HandleAccept(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 
-	acct, err := s.accept(ctx, in.Token, first.OrgID, newProfessor{hash: hash, displayName: in.DisplayName})
+	acct, err := s.accept(ctx, in.Token, first.OrgID, newProfessor{hash: hash, displayName: name, displayNameAr: nameAr})
 	if err != nil {
 		return err
 	}
@@ -621,12 +632,13 @@ func (s *Service) HandleAccept(w http.ResponseWriter, r *http.Request) error {
 }
 
 // newProfessor is what the acceptor chose or proved: a password hash for a
-// new address, or a verified Google identity; displayName names a new
-// account.
+// new address, or a verified Google identity; displayName and displayNameAr
+// name a new account.
 type newProfessor struct {
-	hash        string
-	google      *auth.GoogleIdentity
-	displayName string
+	hash          string
+	google        *auth.GoogleIdentity
+	displayName   string
+	displayNameAr *string
 }
 
 // accept is the acceptance transaction, for a password and for Google: it
@@ -676,7 +688,7 @@ func (s *Service) accept(ctx context.Context, token string, org uuid.UUID, p new
 			now := s.now()
 			acct, err = q.CreatePasswordAccount(ctx, dbq.CreatePasswordAccountParams{
 				ID: db.NewID(), Kind: db.RoleProfessor, Email: inv.Email, EmailVerifiedAt: &now,
-				PasswordHash: hash, DisplayName: p.displayName, Locale: &inv.Locale,
+				PasswordHash: hash, DisplayName: p.displayName, DisplayNameAr: p.displayNameAr, Locale: &inv.Locale,
 			})
 			var pe *pgconn.PgError
 			if errors.As(err, &pe) && pe.Code == "23505" {
