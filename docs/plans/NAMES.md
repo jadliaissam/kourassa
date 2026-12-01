@@ -1,6 +1,7 @@
 # Names in Latin and Arabic script (owner, 2026-11-27)
 
 **Postponed (owner, 2026-11-28):** not part of the second release.
+**Resumed (owner, 2026-12-01):** started with N-T01s (migration `00157`).
 
 Owner request: "allow the user to enter their name in both arabic and french,
 the name is displayed in whatever language is currently used in the system".
