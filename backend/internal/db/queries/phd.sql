@@ -180,7 +180,7 @@ WHERE om.org_id = @org_id AND om.professor_id = @professor_id;
 -- Bounded lookup of active professors in the org for co-supervisor selection.
 -- name: SearchOrgActiveProfessors :many
 -- scope-exempt: org_memberships is filtered by org_id; professor_id is a global professor account (org_id NULL)
-SELECT a.id, app_name(a.display_name, a.display_name_ar) AS display_name, a.email
+SELECT a.id, app_name(a.display_name, a.display_name_ar) AS display_name, coalesce(app_alt_name(a.display_name, a.display_name_ar), '')::text AS alt_name, a.email
 FROM org_memberships om
 JOIN accounts a ON a.id = om.professor_id AND a.org_id IS NULL
 WHERE om.org_id = @org_id
@@ -188,7 +188,7 @@ WHERE om.org_id = @org_id
   AND a.kind = 'professor'
   AND a.status = 'active'
   AND (sqlc.narg(pattern)::text IS NULL
-       OR lower(a.display_name) LIKE sqlc.narg(pattern)::text
+       OR (lower(a.display_name) LIKE sqlc.narg(pattern)::text OR lower(a.display_name_ar) LIKE sqlc.narg(pattern)::text)
        OR lower(a.email) LIKE sqlc.narg(pattern)::text)
 ORDER BY lower(app_name(a.display_name, a.display_name_ar)), a.id
 LIMIT @lim;
@@ -199,7 +199,7 @@ WHERE id = @id AND org_id = @org_id AND kind = 'student' AND email NOT LIKE ('fo
 
 -- Bounded lookup of active students in the org for PhD record creation.
 -- name: SearchOrgActiveStudentsForPhd :many
-SELECT a.id, app_name(a.display_name, a.display_name_ar) AS display_name, a.email, sp.institutional_id
+SELECT a.id, app_name(a.display_name, a.display_name_ar) AS display_name, coalesce(app_alt_name(a.display_name, a.display_name_ar), '')::text AS alt_name, a.email, sp.institutional_id
 FROM accounts a
 LEFT JOIN student_profiles sp ON sp.account_id = a.id AND sp.org_id = a.org_id
 WHERE a.org_id = @org_id
@@ -207,7 +207,7 @@ WHERE a.org_id = @org_id
   AND a.status = 'active'
   AND a.email NOT LIKE ('former-%' || chr(64) || 'deleted.invalid')
   AND (sqlc.narg(pattern)::text IS NULL
-       OR lower(a.display_name) LIKE sqlc.narg(pattern)::text
+       OR (lower(a.display_name) LIKE sqlc.narg(pattern)::text OR lower(a.display_name_ar) LIKE sqlc.narg(pattern)::text)
        OR lower(a.email) LIKE sqlc.narg(pattern)::text
        OR lower(sp.institutional_id) LIKE sqlc.narg(pattern)::text)
 ORDER BY lower(a.display_name), a.id
@@ -219,7 +219,7 @@ LIMIT @lim;
 -- keeps the French order on accounts_org_active_students_idx (00139): there
 -- the shown name is display_name.
 -- name: SearchOrgActiveStudentsForPhdAr :many
-SELECT a.id, app_name(a.display_name, a.display_name_ar) AS display_name, a.email, sp.institutional_id
+SELECT a.id, app_name(a.display_name, a.display_name_ar) AS display_name, coalesce(app_alt_name(a.display_name, a.display_name_ar), '')::text AS alt_name, a.email, sp.institutional_id
 FROM accounts a
 LEFT JOIN student_profiles sp ON sp.account_id = a.id AND sp.org_id = a.org_id
 WHERE a.org_id = @org_id
@@ -227,7 +227,7 @@ WHERE a.org_id = @org_id
   AND a.status = 'active'
   AND a.email NOT LIKE ('former-%' || chr(64) || 'deleted.invalid')
   AND (sqlc.narg(pattern)::text IS NULL
-       OR lower(a.display_name) LIKE sqlc.narg(pattern)::text
+       OR (lower(a.display_name) LIKE sqlc.narg(pattern)::text OR lower(a.display_name_ar) LIKE sqlc.narg(pattern)::text)
        OR lower(a.email) LIKE sqlc.narg(pattern)::text
        OR lower(sp.institutional_id) LIKE sqlc.narg(pattern)::text)
 ORDER BY lower(coalesce(a.display_name_ar, a.display_name)), a.id

@@ -97,7 +97,7 @@ WHERE org_id = @org_id AND class_id = @class_id AND claimed_by = @member_id;
 -- docs/specs/class-members.md): the member as the preview and the
 -- confirmation read it (any status).
 -- name: GetMemberForDeletion :one
-SELECT m.id, m.account_id, m.status, app_name(a.display_name, a.display_name_ar) AS display_name, a.email
+SELECT m.id, m.account_id, m.status, app_name(a.display_name, a.display_name_ar) AS display_name, coalesce(app_alt_name(a.display_name, a.display_name_ar), '')::text AS alt_name, a.email
 FROM class_members m
 JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id
 WHERE m.id = @id AND m.org_id = @org_id AND m.class_id = @class_id;

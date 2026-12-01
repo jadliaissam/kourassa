@@ -138,10 +138,10 @@ func (q *Queries) ListProfessorOrgs(ctx context.Context, professorID uuid.UUID) 
 
 const listProfessors = `-- name: ListProfessors :many
 
-SELECT id, email, app_name(display_name, display_name_ar) AS display_name, status, last_seen_at, created_at FROM accounts
+SELECT id, email, app_name(display_name, display_name_ar) AS display_name, coalesce(app_alt_name(display_name, display_name_ar), '')::text AS alt_name, status, last_seen_at, created_at FROM accounts
 WHERE org_id IS NULL AND kind = 'professor'
   AND ($1::text = 'all' OR status = $1::text)
-  AND ($2::text IS NULL OR lower(email) LIKE $2::text OR lower(display_name) LIKE $2::text)
+  AND ($2::text IS NULL OR lower(email) LIKE $2::text OR (lower(display_name) LIKE $2::text OR lower(display_name_ar) LIKE $2::text))
   AND ($3::uuid IS NULL OR (lower(email), id) > (lower($4::text), $3::uuid))
 ORDER BY lower(email), id
 LIMIT $5
@@ -159,6 +159,7 @@ type ListProfessorsRow struct {
 	ID          uuid.UUID
 	Email       string
 	DisplayName string
+	AltName     string
 	Status      string
 	LastSeenAt  *time.Time
 	CreatedAt   time.Time
@@ -186,6 +187,7 @@ func (q *Queries) ListProfessors(ctx context.Context, arg ListProfessorsParams) 
 			&i.ID,
 			&i.Email,
 			&i.DisplayName,
+			&i.AltName,
 			&i.Status,
 			&i.LastSeenAt,
 			&i.CreatedAt,

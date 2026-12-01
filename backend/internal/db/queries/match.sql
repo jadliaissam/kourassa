@@ -8,7 +8,7 @@
 -- email (no entry: one row with NULL entry columns, an unmatched member).
 -- name: RosterMatches :many
 WITH mb AS (
-  SELECT m.id AS member_id, m.account_id, app_name(a.display_name, a.display_name_ar) AS display_name, a.email,
+  SELECT m.id AS member_id, m.account_id, app_name(a.display_name, a.display_name_ar) AS display_name, coalesce(app_alt_name(a.display_name, a.display_name_ar), '')::text AS alt_name, a.email,
          p.institutional_id AS profile_id,
          CASE WHEN p.institutional_email_verified_at IS NOT NULL THEN lower(p.institutional_email) END AS profile_email
   FROM class_members m
@@ -17,7 +17,7 @@ WITH mb AS (
   WHERE m.org_id = @org_id AND m.class_id = @class_id AND m.status = 'active'
     AND NOT EXISTS (SELECT 1 FROM roster_entries c WHERE c.org_id = m.org_id AND c.class_id = m.class_id AND c.claimed_by = m.id)
 )
-SELECT mb.member_id, mb.account_id, mb.display_name, mb.email, mb.profile_id, coalesce(mb.profile_email, '')::text AS profile_email,
+SELECT mb.member_id, mb.account_id, mb.display_name, mb.alt_name, mb.email, mb.profile_id, coalesce(mb.profile_email, '')::text AS profile_email,
        e.id AS entry_id, e.name AS entry_name, e.institutional_id AS entry_institutional_id, e.email AS entry_email,
        coalesce(mb.profile_id IS NOT NULL AND upper(regexp_replace(e.institutional_id, '[^A-Za-z0-9]', '', 'g')) = mb.profile_id, false)::boolean AS by_id,
        coalesce((SELECT jsonb_agg(jsonb_build_object('id', g.id, 'kind', g.kind, 'name', g.name) ORDER BY g.kind, g.name)
@@ -66,7 +66,7 @@ WHERE account_id = @account_id AND org_id = @org_id;
 
 -- The pending ID reviews of the class's active students, oldest first.
 -- name: ClassIdentityReviews :many
-SELECT r.id, r.account_id, r.old_institutional_id, r.new_institutional_id, r.created_at, app_name(a.display_name, a.display_name_ar) AS display_name, a.email, m.id AS member_id
+SELECT r.id, r.account_id, r.old_institutional_id, r.new_institutional_id, r.created_at, app_name(a.display_name, a.display_name_ar) AS display_name, coalesce(app_alt_name(a.display_name, a.display_name_ar), '')::text AS alt_name, a.email, m.id AS member_id
 FROM identity_reviews r
 JOIN class_members m ON m.account_id = r.account_id AND m.org_id = r.org_id AND m.class_id = @class_id AND m.status = 'active'
   -- The professor whose roster matched the student reviews: a confirmed ID

@@ -20,6 +20,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/names"
 	"github.com/jadliaissam/kourassa/backend/internal/quizzes"
 )
 
@@ -50,6 +51,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 type StudentHit struct {
 	ID              uuid.UUID `json:"id"`
 	Name            string    `json:"name"`
+	AltName         *string   `json:"alt_name"`
 	Email           string    `json:"email"`
 	InstitutionalID *string   `json:"institutional_id"`
 	ClassID         uuid.UUID `json:"class_id"`
@@ -172,7 +174,7 @@ func (s *Service) find(r *http.Request, a auth.Actor, org uuid.UUID, q string, t
 		return err
 	}
 	for _, x := range st {
-		res.Students = append(res.Students, StudentHit{x.MemberID, x.DisplayName, x.Email, x.InstitutionalID, x.ClassID, x.ClassTitle, x.ClassArchived})
+		res.Students = append(res.Students, StudentHit{x.MemberID, x.DisplayName, names.Alt(x.AltName), x.Email, x.InstitutionalID, x.ClassID, x.ClassTitle, x.ClassArchived})
 	}
 	for kind, out := range map[string]*[]WorkHit{"manual": &res.Assignments, "quiz": &res.Quizzes} {
 		rows, err := qs.SearchAssessments(ctx, dbq.SearchAssessmentsParams{OwnerID: a.AccountID, OrgID: org, Kind: kind, Q: q})

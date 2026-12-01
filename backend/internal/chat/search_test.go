@@ -962,3 +962,82 @@ func TestChatSearchConcurrentWrites(t *testing.T) {
 	close(stop)
 	<-done
 }
+
+// TestChatSearchArabicVariants (N-T03s, docs/plans/NAMES.md decision 8): the
+// Arabic letter variants fold one character to one, so the highlight spans
+// stay on the original letters; a person is found by either name version,
+// whatever the interface, and alt_name carries the version not shown with
+// its own spans.
+func TestChatSearchArabicVariants(t *testing.T) {
+	f := newFixture(t)
+	c := f.cohort(t)
+	now := time.Now()
+	u16 := func(s string) int { return len(utf16Of(s)) }
+	cases := []struct {
+		body, q    string
+		start, end int
+	}{
+		{"قال أحمد شكرا", "احمد", u16("قال "), u16("قال أحمد")},
+		{"قال احمد شكرا", "إحمد", u16("قال "), u16("قال احمد")},
+		{"مدرسة جميلة", "مدرسه", 0, u16("مدرسة")},
+		{"مسؤول هنا", "مسوول", 0, u16("مسؤول")},
+		{"إلى اللقاء", "الي", 0, u16("إلى")},
+		{"كتاب کریم", "كريم", u16("كتاب "), u16("كتاب کریم")},
+	}
+	for i, tc := range cases {
+		f.ins(t, c.class, c.channel, c.amal, tc.body, now.Add(time.Duration(i)*time.Second))
+	}
+	for _, tc := range cases {
+		r := f.search(t, c.class, tc.q, c.amalC, "scope=messages")
+		var h *chat.MessageHit
+		for k := range r.Messages.Hits {
+			if r.Messages.Hits[k].Excerpt.Text == tc.body {
+				h = &r.Messages.Hits[k]
+			}
+		}
+		if h == nil || len(h.Excerpt.Matches) == 0 {
+			t.Errorf("%q in %q: no match %+v", tc.q, tc.body, r.Messages.Hits)
+			continue
+		}
+		if m := h.Excerpt.Matches[0]; m != (chat.Span{Start: tc.start, End: tc.end}) {
+			t.Errorf("%q in %q: span %v, want [%d,%d] (%q)", tc.q, tc.body, m, tc.start, tc.end, string(utf16Runes(tc.body, m.Start, m.End)))
+		}
+	}
+
+	// People: Amal has an Arabic name; she wrote in the class channel.
+	f.exec(t, `UPDATE accounts SET display_name = 'Amal Zniber', display_name_ar = 'أمل زنيبر' WHERE id = $1`, c.amal)
+	for _, tc := range []struct{ q, lang, name, alt string }{
+		{"امل", "", "Amal Zniber", "أمل زنيبر"},      // Arabic query, French interface, hamza variant
+		{"زنيبر", "fr", "Amal Zniber", "أمل زنيبر"},  // word prefix of the Arabic name
+		{"zniber", "ar", "أمل زنيبر", "Amal Zniber"}, // Latin query, Arabic interface
+	} {
+		extra := []string{"scope=people"}
+		if tc.lang != "" {
+			extra = append(extra, "lang="+tc.lang)
+		}
+		r := f.search(t, c.class, tc.q, f.w.ProfA, extra...)
+		if len(r.People) != 1 || r.People[0].ID != c.amal {
+			t.Errorf("q %q: people %+v", tc.q, r.People)
+			continue
+		}
+		p := r.People[0]
+		if p.Name.Text != tc.name || p.AltName == nil || p.AltName.Text != tc.alt {
+			t.Errorf("q %q: name %+v alt %+v", tc.q, p.Name, p.AltName)
+			continue
+		}
+		// The match is on one of the two versions, with its spans there.
+		spans := append(append([]chat.Span{}, p.Name.Matches...), p.AltName.Matches...)
+		if len(spans) != 1 {
+			t.Errorf("q %q: spans name %v alt %v", tc.q, p.Name.Matches, p.AltName.Matches)
+		}
+	}
+	r := f.search(t, c.class, "امل", f.w.ProfA, "scope=people")
+	if m := r.People[0].AltName.Matches; len(m) != 1 || m[0] != (chat.Span{Start: 0, End: u16("أمل")}) {
+		t.Errorf("alt spans %v", m)
+	}
+	// Without an Arabic name: alt_name is null.
+	f.exec(t, `UPDATE accounts SET display_name_ar = NULL WHERE id = $1`, c.amal)
+	if r := f.search(t, c.class, "amal", f.w.ProfA, "scope=people"); len(r.People) != 1 || r.People[0].AltName != nil {
+		t.Errorf("no Arabic name: %+v", r.People)
+	}
+}

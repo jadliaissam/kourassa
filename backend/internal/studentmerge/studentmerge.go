@@ -30,6 +30,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/names"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 )
 
@@ -64,6 +65,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 type Student struct {
 	ID              uuid.UUID  `json:"id"`
 	DisplayName     string     `json:"display_name"`
+	AltName         *string    `json:"alt_name"`
 	Email           string     `json:"email"`
 	Status          string     `json:"status"`
 	InstitutionalID *string    `json:"institutional_id"`
@@ -77,6 +79,7 @@ type Student struct {
 type Account struct {
 	ID                 uuid.UUID  `json:"id"`
 	DisplayName        string     `json:"display_name"`
+	AltName            *string    `json:"alt_name"`
 	Email              string     `json:"email"`
 	Status             string     `json:"status"`
 	InstitutionalID    *string    `json:"institutional_id"`
@@ -216,7 +219,7 @@ func (s *Service) handleSearch(w http.ResponseWriter, r *http.Request) error {
 	err := s.orgTx(r, false, func(q *dbq.Queries, _ pgx.Tx, _ auth.Actor, org uuid.UUID) error {
 		rows, err := q.SearchMergeStudents(r.Context(), dbq.SearchMergeStudentsParams{OrgID: org, Pattern: pattern, Lim: maxStudents})
 		for _, x := range rows {
-			out = append(out, Student{ID: x.ID, DisplayName: x.DisplayName, Email: x.Email, Status: x.Status,
+			out = append(out, Student{ID: x.ID, DisplayName: x.DisplayName, AltName: names.Alt(x.AltName), Email: x.Email, Status: x.Status,
 				InstitutionalID: x.InstitutionalID, CreatedAt: x.CreatedAt, LastSeenAt: x.LastSeenAt, Classes: x.Classes})
 		}
 		return err
@@ -266,7 +269,7 @@ func decodePlan(raw []byte) (plan, error) {
 }
 
 func accountOf(x dbq.GetMergeStudentRow) Account {
-	return Account{ID: x.ID, DisplayName: x.DisplayName, Email: x.Email, Status: x.Status, InstitutionalID: x.InstitutionalID,
+	return Account{ID: x.ID, DisplayName: x.DisplayName, AltName: names.Alt(x.AltName), Email: x.Email, Status: x.Status, InstitutionalID: x.InstitutionalID,
 		InstitutionalEmail: x.InstitutionalEmail, CreatedAt: x.CreatedAt, LastSeenAt: x.LastSeenAt}
 }
 

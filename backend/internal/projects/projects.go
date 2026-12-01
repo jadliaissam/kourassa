@@ -29,6 +29,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/names"
 )
 
 const (
@@ -137,6 +138,7 @@ type LinkedStudent struct {
 type StudentOption struct {
 	ID              uuid.UUID `json:"id"`
 	DisplayName     string    `json:"display_name"`
+	AltName         *string   `json:"alt_name"`
 	Email           string    `json:"email"`
 	InstitutionalID *string   `json:"institutional_id"`
 }
@@ -980,6 +982,7 @@ func (s *Service) searchStudents(w http.ResponseWriter, r *http.Request, a auth.
 		out = append(out, StudentOption{
 			ID:              x.ID,
 			DisplayName:     x.DisplayName,
+			AltName:         names.Alt(x.AltName),
 			Email:           x.Email,
 			InstitutionalID: x.InstitutionalID,
 		})

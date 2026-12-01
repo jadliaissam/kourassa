@@ -1458,7 +1458,7 @@ WHERE p.org_id = $1 AND p.supervisor_id = $2
        OR EXISTS (SELECT 1 FROM project_students qs
                   JOIN accounts qa ON qa.id = qs.account_id AND qa.org_id = qs.org_id
                   WHERE qs.project_id = p.id AND qs.org_id = p.org_id
-                    AND lower(qa.display_name) LIKE $5::text))
+                    AND (lower(qa.display_name) LIKE $5::text OR lower(qa.display_name_ar) LIKE $5::text)))
   AND ($6::uuid IS NULL OR (p.created_at, p.id) < ($7::timestamptz, $6::uuid))
 ORDER BY p.created_at DESC, p.id DESC
 LIMIT $8
@@ -1602,7 +1602,7 @@ func (q *Queries) ReorderProjectMilestones(ctx context.Context, arg ReorderProje
 }
 
 const searchOrgActiveStudents = `-- name: SearchOrgActiveStudents :many
-SELECT a.id, app_name(a.display_name, a.display_name_ar) AS display_name, a.email, sp.institutional_id
+SELECT a.id, app_name(a.display_name, a.display_name_ar) AS display_name, coalesce(app_alt_name(a.display_name, a.display_name_ar), '')::text AS alt_name, a.email, sp.institutional_id
 FROM accounts a
 LEFT JOIN student_profiles sp ON sp.account_id = a.id AND sp.org_id = a.org_id
 WHERE a.org_id = $1
@@ -1610,7 +1610,7 @@ WHERE a.org_id = $1
   AND a.status = 'active'
   AND a.email NOT LIKE ('former-%' || chr(64) || 'deleted.invalid')
   AND ($2::text IS NULL
-       OR lower(a.display_name) LIKE $2::text
+       OR (lower(a.display_name) LIKE $2::text OR lower(a.display_name_ar) LIKE $2::text)
        OR lower(a.email) LIKE $2::text
        OR lower(sp.institutional_id) LIKE $2::text)
 ORDER BY lower(a.display_name), a.id
@@ -1626,6 +1626,7 @@ type SearchOrgActiveStudentsParams struct {
 type SearchOrgActiveStudentsRow struct {
 	ID              uuid.UUID
 	DisplayName     string
+	AltName         string
 	Email           string
 	InstitutionalID *string
 }
@@ -1643,6 +1644,7 @@ func (q *Queries) SearchOrgActiveStudents(ctx context.Context, arg SearchOrgActi
 		if err := rows.Scan(
 			&i.ID,
 			&i.DisplayName,
+			&i.AltName,
 			&i.Email,
 			&i.InstitutionalID,
 		); err != nil {
@@ -1657,7 +1659,7 @@ func (q *Queries) SearchOrgActiveStudents(ctx context.Context, arg SearchOrgActi
 }
 
 const searchOrgActiveStudentsAr = `-- name: SearchOrgActiveStudentsAr :many
-SELECT a.id, app_name(a.display_name, a.display_name_ar) AS display_name, a.email, sp.institutional_id
+SELECT a.id, app_name(a.display_name, a.display_name_ar) AS display_name, coalesce(app_alt_name(a.display_name, a.display_name_ar), '')::text AS alt_name, a.email, sp.institutional_id
 FROM accounts a
 LEFT JOIN student_profiles sp ON sp.account_id = a.id AND sp.org_id = a.org_id
 WHERE a.org_id = $1
@@ -1665,7 +1667,7 @@ WHERE a.org_id = $1
   AND a.status = 'active'
   AND a.email NOT LIKE ('former-%' || chr(64) || 'deleted.invalid')
   AND ($2::text IS NULL
-       OR lower(a.display_name) LIKE $2::text
+       OR (lower(a.display_name) LIKE $2::text OR lower(a.display_name_ar) LIKE $2::text)
        OR lower(a.email) LIKE $2::text
        OR lower(sp.institutional_id) LIKE $2::text)
 ORDER BY lower(coalesce(a.display_name_ar, a.display_name)), a.id
@@ -1681,6 +1683,7 @@ type SearchOrgActiveStudentsArParams struct {
 type SearchOrgActiveStudentsArRow struct {
 	ID              uuid.UUID
 	DisplayName     string
+	AltName         string
 	Email           string
 	InstitutionalID *string
 }
@@ -1702,6 +1705,7 @@ func (q *Queries) SearchOrgActiveStudentsAr(ctx context.Context, arg SearchOrgAc
 		if err := rows.Scan(
 			&i.ID,
 			&i.DisplayName,
+			&i.AltName,
 			&i.Email,
 			&i.InstitutionalID,
 		); err != nil {

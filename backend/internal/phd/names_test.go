@@ -3,6 +3,7 @@ package phd_test
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"slices"
 	"testing"
 
@@ -46,3 +47,41 @@ func TestPhdStudentLookupNamesByLocale(t *testing.T) {
 		}
 	}
 }
+
+// TestPhdLookupBothVersions (N-T03s, docs/plans/NAMES.md decisions 8 and 9):
+// the student look-up matches the Arabic name in the French interface and
+// the Latin one in the Arabic interface; alt_name is the version not shown.
+func TestPhdLookupBothVersions(t *testing.T) {
+	f := newFixture(t)
+	w := f.world
+	id, _ := f.student(t, w.A.Org.ID, "Zineb Both", "active", "")
+	authztest.SetArabicName(t, f.owner, id, "زينب بوث")
+	f.student(t, w.A.Org.ID, "Karim Both", "active", "")
+	type option struct {
+		DisplayName string  `json:"display_name"`
+		AltName     *string `json:"alt_name"`
+	}
+	for _, x := range []struct {
+		locale, q string
+		name      string
+		alt       *string
+	}{
+		{"fr", "زينب", "Zineb Both", ptrStr("زينب بوث")},
+		{"ar", "zineb", "زينب بوث", ptrStr("Zineb Both")},
+		{"ar", "karim both", "Karim Both", nil},
+	} {
+		rec := authztest.RequestIn(f.h, x.locale, "GET", "/app/phd/students?q="+url.QueryEscape(x.q), "", w.ProfA)
+		var out struct {
+			Students []option `json:"students"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); rec.Code != http.StatusOK || err != nil {
+			t.Fatalf("%s %q: %d %s", x.locale, x.q, rec.Code, rec.Body)
+		}
+		if len(out.Students) != 1 || out.Students[0].DisplayName != x.name ||
+			(out.Students[0].AltName == nil) != (x.alt == nil) || (x.alt != nil && *out.Students[0].AltName != *x.alt) {
+			t.Errorf("%s %q: %+v", x.locale, x.q, out.Students)
+		}
+	}
+}
+
+func ptrStr(s string) *string { return &s }

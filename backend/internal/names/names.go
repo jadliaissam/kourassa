@@ -180,6 +180,18 @@ func Pick(latin string, arabic *string, locale string) string {
 	return latin
 }
 
+// Other is the version of a name that Pick does not choose (the Go side of
+// app_alt_name, 00159): nil when there is no Arabic name.
+func Other(latin string, arabic *string, locale string) *string {
+	if arabic == nil || *arabic == "" {
+		return nil
+	}
+	if locale == "ar" {
+		return &latin
+	}
+	return arabic
+}
+
 // ArabicIfValid is s as an Arabic-script name when it is a valid one, else
 // nil: a name from elsewhere (Google's profile) fills the Arabic field only
 // when it fits it.
@@ -201,3 +213,8 @@ func Shown(s string) *string {
 	}
 	return &s
 }
+
+// Alt is the version of a name that is not shown (app_alt_name, 00159),
+// which the query coalesces to the empty text for the same reason as Shown:
+// nil when the account has no Arabic name (docs/plans/NAMES.md decision 9).
+func Alt(s string) *string { return Shown(s) }

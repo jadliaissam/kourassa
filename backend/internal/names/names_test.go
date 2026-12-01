@@ -124,3 +124,22 @@ func deref(p *string) string {
 	}
 	return *p
 }
+
+func TestOther(t *testing.T) {
+	ar := "أمينة"
+	empty := ""
+	for _, c := range []struct {
+		ar     *string
+		locale string
+		want   string
+	}{
+		{&ar, "ar", "Amina"}, {&ar, "fr", ar}, {nil, "ar", "<nil>"}, {nil, "fr", "<nil>"}, {&empty, "fr", "<nil>"}, {&ar, "", ar},
+	} {
+		if got := deref(Other("Amina", c.ar, c.locale)); got != c.want {
+			t.Errorf("Other(%v, %q) = %q", deref(c.ar), c.locale, got)
+		}
+	}
+	if Alt("") != nil || deref(Alt("x")) != "x" {
+		t.Error("Alt")
+	}
+}

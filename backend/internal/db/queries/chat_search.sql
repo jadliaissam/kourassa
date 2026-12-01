@@ -107,16 +107,17 @@ WHERE m.org_id = @org_id AND m.channel_id = ANY(@channels::uuid[]) AND m.deleted
 
 -- The people whose name matches: the class's owner and members who wrote a
 -- live message in a readable channel, or who are in dm_people (the people the
--- caller has a readable DM with, computed from the readable channels). Ranked,
--- then by name.
+-- caller has a readable DM with, computed from the readable channels). Both
+-- name versions match, the better rank kept (N-T03s). Ranked, then by name.
 -- name: ChatSearchPeople :many
-SELECT a.id, app_name(a.display_name, a.display_name_ar) AS name, a.kind, coalesce(app_match_rank(app_fold(a.display_name), @q::text), 3)::int AS rank
+SELECT a.id, app_name(a.display_name, a.display_name_ar) AS name, coalesce(app_alt_name(a.display_name, a.display_name_ar), '')::text AS alt_name, a.kind,
+       coalesce(least(app_match_rank(app_fold(a.display_name), @q::text), app_match_rank(app_fold(a.display_name_ar), @q::text)), 3)::int AS rank
 FROM accounts a
 WHERE (a.org_id IS NULL OR a.org_id = @org_id)
   AND a.id IN (
     SELECT c.owner_id FROM classes c WHERE c.id = @class_id AND c.org_id = @org_id
     UNION SELECT cm.account_id FROM class_members cm WHERE cm.class_id = @class_id AND cm.org_id = @org_id)
-  AND app_fold(a.display_name) LIKE @pattern::text
+  AND (app_fold(a.display_name) LIKE @pattern::text OR app_fold(a.display_name_ar) LIKE @pattern::text)
   AND (a.id = ANY(@dm_people::uuid[]) OR EXISTS (
     SELECT 1 FROM unnest(@channels::uuid[]) AS rc(id)
     WHERE EXISTS (SELECT 1 FROM chat_messages m WHERE m.sender_id = a.id AND m.channel_id = rc.id AND m.deleted_at IS NULL AND m.org_id = @org_id)))
@@ -131,7 +132,7 @@ SELECT count(*)::int FROM (
     AND a.id IN (
       SELECT c.owner_id FROM classes c WHERE c.id = @class_id AND c.org_id = @org_id
       UNION SELECT cm.account_id FROM class_members cm WHERE cm.class_id = @class_id AND cm.org_id = @org_id)
-    AND app_fold(a.display_name) LIKE @pattern::text
+    AND (app_fold(a.display_name) LIKE @pattern::text OR app_fold(a.display_name_ar) LIKE @pattern::text)
     AND (a.id = ANY(@dm_people::uuid[]) OR EXISTS (
       SELECT 1 FROM unnest(@channels::uuid[]) AS rc(id)
       WHERE EXISTS (SELECT 1 FROM chat_messages m WHERE m.sender_id = a.id AND m.channel_id = rc.id AND m.deleted_at IS NULL AND m.org_id = @org_id)))

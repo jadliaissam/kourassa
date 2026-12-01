@@ -60,9 +60,9 @@ Code: `backend/internal/roster/match.go`, queries `internal/db/queries/match.sql
 
 | Route (Professor, the class's owner) | Behaviour |
 |---|---|
-| `GET /app/classes/{id}/matches` | `{matches: [{member: {id, account_id, display_name, email, institutional_id, institutional_email}, entry: {id, name, institutional_id, email, groups}, by: "id"\|"email"}], unmatched: [member]}`, by name; at most 1000 rows, a member never split, with `truncated: true` when more remain (the rest show once these are confirmed). |
+| `GET /app/classes/{id}/matches` | `{matches: [{member: {id, account_id, display_name, alt_name, email, institutional_id, institutional_email}, entry: {id, name, institutional_id, email, groups}, by: "id"\|"email"}], unmatched: [member]}`, by name; at most 1000 rows, a member never split, with `truncated: true` when more remain (the rest show once these are confirmed). |
 | `POST /app/classes/{id}/matches/confirm` `{member_id, entry_id}` | `200 {matched: {member_id, entry_id}}`; `404` for a member or entry not in the class; `409 class_read_only` as other writes. |
-| `GET /app/classes/{id}/identity-reviews` | `{reviews: [{id, member_id, account_id, display_name, email, old_institutional_id, new_institutional_id, created_at}]}`, oldest first, 200 at most. |
+| `GET /app/classes/{id}/identity-reviews` | `{reviews: [{id, member_id, account_id, display_name, alt_name, email, old_institutional_id, new_institutional_id, created_at}]}`, oldest first, 200 at most. `display_name` is the version shown in the request's language, `alt_name` the other one or `null` (N-T03s). |
 | `POST /app/classes/{id}/identity-reviews/{reviewId}/approve` \| `/reject` `{created_at}` | `204`; `404` for a review that is not pending or not of a student matched to this class's roster; `409 review_changed`. |
 
 Audit (org set, target the class): `class.roster_matched` (meta member, entry, account, by, groups, confirmed_id_kept), `class.identity_review_approved`, `class.identity_review_rejected` (meta review, account).

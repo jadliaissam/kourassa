@@ -778,7 +778,7 @@ func TestNoPrivateContent(t *testing.T) {
 	}
 	var raw map[string][]map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &raw)
-	allowed := map[string]bool{"id": true, "name": true, "email": true, "institutional_id": true, "class_id": true, "class_title": true, "class_archived": true, "title": true, "state": true, "kind": true, "archived": true, "course_title": true, "course_id": true, "section_id": true, "section_title": true}
+	allowed := map[string]bool{"id": true, "name": true, "alt_name": true, "email": true, "institutional_id": true, "class_id": true, "class_title": true, "class_archived": true, "title": true, "state": true, "kind": true, "archived": true, "course_title": true, "course_id": true, "section_id": true, "section_title": true}
 	for kind, hs := range raw {
 		for _, h := range hs {
 			for k := range h {
@@ -840,3 +840,81 @@ func TestLargeClass(t *testing.T) {
 		t.Errorf("median %v over 1 s", times[len(times)/2])
 	}
 }
+
+// TestBothNameVersions (N-T03s, docs/plans/NAMES.md decisions 8 and 9): an
+// Arabic query in the French interface finds the Arabic name, and the reverse;
+// hamza and ة/ه variants match each other; the better rank of the two
+// versions orders the hits; alt_name is the version not shown.
+func TestBothNameVersions(t *testing.T) {
+	f := newFixture(t)
+	a := f.world.A.Org.ID
+	_, class := f.base(t)
+	m1, a1 := f.student(t, a, class, "Ahmed Bennani", "ahmed@univ.test", "", "active")
+	f.exec(t, `UPDATE accounts SET display_name_ar = 'أحمد بناني' WHERE id = $1`, a1)
+	m2, a2 := f.student(t, a, class, "Fatima Zahra", "fz@univ.test", "", "active")
+	f.exec(t, `UPDATE accounts SET display_name_ar = 'فاطمة الزهراء' WHERE id = $1`, a2)
+	m3, _ := f.student(t, a, class, "Latin Only", "lo@univ.test", "", "active")
+
+	type alt struct {
+		ID      uuid.UUID `json:"id"`
+		Name    string    `json:"name"`
+		AltName *string   `json:"alt_name"`
+	}
+	search := func(q, lang string) []alt {
+		t.Helper()
+		path := "/app/orgs/" + a.String() + "/search?q=" + url.QueryEscape(q)
+		if lang != "" {
+			path += "&lang=" + lang
+		}
+		rec := authztest.Request(f.h, "GET", path, "", f.world.ProfA)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("q %q: %d %s", q, rec.Code, rec.Body.String())
+		}
+		return decode[struct {
+			Students []alt `json:"students"`
+		}](t, rec).Students
+	}
+	for _, tc := range []struct {
+		q, lang string
+		want    uuid.UUID
+		name    string
+		alt     *string
+	}{
+		{"أحمد", "fr", m1, "Ahmed Bennani", ptr("أحمد بناني")}, // Arabic query, French interface
+		{"احمد", "fr", m1, "Ahmed Bennani", ptr("أحمد بناني")}, // hamza variant
+		{"إحمد", "fr", m1, "Ahmed Bennani", ptr("أحمد بناني")},
+		{"فاطمه", "fr", m2, "Fatima Zahra", ptr("فاطمة الزهراء")}, // ه for ة
+		{"الزهراء", "fr", m2, "Fatima Zahra", ptr("فاطمة الزهراء")},
+		{"bennani", "ar", m1, "أحمد بناني", ptr("Ahmed Bennani")}, // Latin query, Arabic interface
+		{"latin only", "ar", m3, "Latin Only", nil},
+	} {
+		got := search(tc.q, tc.lang)
+		if len(got) != 1 || got[0].ID != tc.want || got[0].Name != tc.name {
+			t.Errorf("q %q (%s): %+v, want %v %q", tc.q, tc.lang, got, tc.want, tc.name)
+			continue
+		}
+		if (got[0].AltName == nil) != (tc.alt == nil) || (tc.alt != nil && *got[0].AltName != *tc.alt) {
+			t.Errorf("q %q (%s): alt_name %v, want %v", tc.q, tc.lang, got[0].AltName, tc.alt)
+		}
+	}
+	// The better rank of the two versions: a prefix of the Arabic name ranks
+	// before a word prefix of another's Latin name.
+	_, a4 := f.student(t, a, class, "Omar Fatimi", "of@univ.test", "", "active")
+	f.exec(t, `UPDATE accounts SET display_name_ar = 'عمر فاطمي' WHERE id = $1`, a4)
+	m5, a5 := f.student(t, a, class, "Zineb Kadiri", "zk@univ.test", "", "active")
+	f.exec(t, `UPDATE accounts SET display_name_ar = 'فاطمي زينب' WHERE id = $1`, a5)
+	if got := search("فاطمي", "fr"); len(got) != 2 || got[0].ID != m5 {
+		t.Errorf("rank by the better version: %+v", got)
+	}
+	// One person with a rank on both versions: a word prefix of the Latin
+	// name (1) and a prefix of the Arabic name (0). The least (0) puts Zaid
+	// before Omar (a word prefix only, 1), though Omar sorts first by name.
+	m6, a6 := f.student(t, a, class, "Zaid 7770", "zd@univ.test", "", "active")
+	f.exec(t, `UPDATE accounts SET display_name_ar = '7771 زيد' WHERE id = $1`, a6)
+	m7, _ := f.student(t, a, class, "Omar 7772", "om@univ.test", "", "active")
+	if got := search("777", "fr"); len(got) != 2 || got[0].ID != m6 || got[1].ID != m7 {
+		t.Errorf("least of both ranks: %+v", got)
+	}
+}
+
+func ptr(s string) *string { return &s }

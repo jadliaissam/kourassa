@@ -1942,7 +1942,7 @@ func (q *Queries) ReviewPhdYearlyReport(ctx context.Context, arg ReviewPhdYearly
 }
 
 const searchOrgActiveProfessors = `-- name: SearchOrgActiveProfessors :many
-SELECT a.id, app_name(a.display_name, a.display_name_ar) AS display_name, a.email
+SELECT a.id, app_name(a.display_name, a.display_name_ar) AS display_name, coalesce(app_alt_name(a.display_name, a.display_name_ar), '')::text AS alt_name, a.email
 FROM org_memberships om
 JOIN accounts a ON a.id = om.professor_id AND a.org_id IS NULL
 WHERE om.org_id = $1
@@ -1950,7 +1950,7 @@ WHERE om.org_id = $1
   AND a.kind = 'professor'
   AND a.status = 'active'
   AND ($2::text IS NULL
-       OR lower(a.display_name) LIKE $2::text
+       OR (lower(a.display_name) LIKE $2::text OR lower(a.display_name_ar) LIKE $2::text)
        OR lower(a.email) LIKE $2::text)
 ORDER BY lower(app_name(a.display_name, a.display_name_ar)), a.id
 LIMIT $3
@@ -1965,6 +1965,7 @@ type SearchOrgActiveProfessorsParams struct {
 type SearchOrgActiveProfessorsRow struct {
 	ID          uuid.UUID
 	DisplayName string
+	AltName     string
 	Email       string
 }
 
@@ -1979,7 +1980,12 @@ func (q *Queries) SearchOrgActiveProfessors(ctx context.Context, arg SearchOrgAc
 	var items []SearchOrgActiveProfessorsRow
 	for rows.Next() {
 		var i SearchOrgActiveProfessorsRow
-		if err := rows.Scan(&i.ID, &i.DisplayName, &i.Email); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.DisplayName,
+			&i.AltName,
+			&i.Email,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1991,7 +1997,7 @@ func (q *Queries) SearchOrgActiveProfessors(ctx context.Context, arg SearchOrgAc
 }
 
 const searchOrgActiveStudentsForPhd = `-- name: SearchOrgActiveStudentsForPhd :many
-SELECT a.id, app_name(a.display_name, a.display_name_ar) AS display_name, a.email, sp.institutional_id
+SELECT a.id, app_name(a.display_name, a.display_name_ar) AS display_name, coalesce(app_alt_name(a.display_name, a.display_name_ar), '')::text AS alt_name, a.email, sp.institutional_id
 FROM accounts a
 LEFT JOIN student_profiles sp ON sp.account_id = a.id AND sp.org_id = a.org_id
 WHERE a.org_id = $1
@@ -1999,7 +2005,7 @@ WHERE a.org_id = $1
   AND a.status = 'active'
   AND a.email NOT LIKE ('former-%' || chr(64) || 'deleted.invalid')
   AND ($2::text IS NULL
-       OR lower(a.display_name) LIKE $2::text
+       OR (lower(a.display_name) LIKE $2::text OR lower(a.display_name_ar) LIKE $2::text)
        OR lower(a.email) LIKE $2::text
        OR lower(sp.institutional_id) LIKE $2::text)
 ORDER BY lower(a.display_name), a.id
@@ -2015,6 +2021,7 @@ type SearchOrgActiveStudentsForPhdParams struct {
 type SearchOrgActiveStudentsForPhdRow struct {
 	ID              uuid.UUID
 	DisplayName     string
+	AltName         string
 	Email           string
 	InstitutionalID *string
 }
@@ -2032,6 +2039,7 @@ func (q *Queries) SearchOrgActiveStudentsForPhd(ctx context.Context, arg SearchO
 		if err := rows.Scan(
 			&i.ID,
 			&i.DisplayName,
+			&i.AltName,
 			&i.Email,
 			&i.InstitutionalID,
 		); err != nil {
@@ -2046,7 +2054,7 @@ func (q *Queries) SearchOrgActiveStudentsForPhd(ctx context.Context, arg SearchO
 }
 
 const searchOrgActiveStudentsForPhdAr = `-- name: SearchOrgActiveStudentsForPhdAr :many
-SELECT a.id, app_name(a.display_name, a.display_name_ar) AS display_name, a.email, sp.institutional_id
+SELECT a.id, app_name(a.display_name, a.display_name_ar) AS display_name, coalesce(app_alt_name(a.display_name, a.display_name_ar), '')::text AS alt_name, a.email, sp.institutional_id
 FROM accounts a
 LEFT JOIN student_profiles sp ON sp.account_id = a.id AND sp.org_id = a.org_id
 WHERE a.org_id = $1
@@ -2054,7 +2062,7 @@ WHERE a.org_id = $1
   AND a.status = 'active'
   AND a.email NOT LIKE ('former-%' || chr(64) || 'deleted.invalid')
   AND ($2::text IS NULL
-       OR lower(a.display_name) LIKE $2::text
+       OR (lower(a.display_name) LIKE $2::text OR lower(a.display_name_ar) LIKE $2::text)
        OR lower(a.email) LIKE $2::text
        OR lower(sp.institutional_id) LIKE $2::text)
 ORDER BY lower(coalesce(a.display_name_ar, a.display_name)), a.id
@@ -2070,6 +2078,7 @@ type SearchOrgActiveStudentsForPhdArParams struct {
 type SearchOrgActiveStudentsForPhdArRow struct {
 	ID              uuid.UUID
 	DisplayName     string
+	AltName         string
 	Email           string
 	InstitutionalID *string
 }
@@ -2091,6 +2100,7 @@ func (q *Queries) SearchOrgActiveStudentsForPhdAr(ctx context.Context, arg Searc
 		if err := rows.Scan(
 			&i.ID,
 			&i.DisplayName,
+			&i.AltName,
 			&i.Email,
 			&i.InstitutionalID,
 		); err != nil {
