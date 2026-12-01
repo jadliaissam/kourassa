@@ -53,8 +53,9 @@ var shownNamesAllowed = map[string]string{
 
 var (
 	accountsAlias = regexp.MustCompile(`(?i)\baccounts\b(?:\s+(?:as\s+)?([a-z_]\w*))?`)
-	// app_name over one row's two names; the aliases are compared in Go.
-	appNameCall = regexp.MustCompile(`(?i)\bapp_name\(\s*(?:(\w+)\.)?display_name\s*,\s*(?:(\w+)\.)?display_name_ar\s*\)`)
+	// app_name (or app_alt_name, the other version: 00159) over one row's
+	// two names; the aliases are compared in Go.
+	appNameCall = regexp.MustCompile(`(?i)\bapp_(?:alt_)?name\(\s*(?:(\w+)\.)?display_name\s*,\s*(?:(\w+)\.)?display_name_ar\s*\)`)
 	// Matching (search, N-T03s) and writes do not show a name.
 	nameMatch  = regexp.MustCompile(`(?i)(?:\bapp_fold\(\s*(?:\w+\.)?display_name\s*\)|\blower\(\s*(?:\w+\.)?display_name\s*\)\s+like\b|(?:\w+\.)?display_name\s+like\b)`)
 	nameWrite  = regexp.MustCompile(`(?i)\bdisplay_name(?:_ar)?\s*=\s*(@|sqlc\.)`)
@@ -197,12 +198,14 @@ func TestRawNameRead(t *testing.T) {
 		{"SELECT app_name(a.display_name, a.display_name_ar) AS display_name FROM accounts a ORDER BY lower(app_name(a.display_name, a.display_name_ar))", false},
 		{"SELECT app_name(display_name, display_name_ar) AS display_name FROM accounts WHERE lower(display_name) LIKE @p", false},
 		{"SELECT a.id FROM accounts a WHERE app_fold(a.display_name) LIKE @p", false},
+		{"SELECT app_name(a.display_name, a.display_name_ar), coalesce(app_alt_name(a.display_name, a.display_name_ar), '') FROM accounts a WHERE app_fold(a.display_name_ar) LIKE @p", false},
+		{"SELECT app_alt_name(a.display_name, b.display_name_ar) FROM accounts a JOIN accounts b ON b.id = a.id", true},
 		{"INSERT INTO accounts (id, display_name) VALUES (@id, @display_name)", false},
 		{"UPDATE accounts SET display_name = @display_name WHERE id = @id", false},
 		{"SELECT mb.display_name FROM mb JOIN accounts a ON a.id = mb.id", false},
-		// TODO(N-T03s): the colleague look-up reads its name through
-		// app_find_colleague (00109), which this detector cannot see from the
-		// query; TestFunctionsShowAppName lists it as pending N-T03s.
+		// The colleague look-up reads its name inside app_find_colleague,
+		// which this detector cannot see from the query;
+		// TestFunctionsShowAppName checks the function's body (00159).
 		{"SELECT d.display_name FROM app_find_colleague(@e) AS d (id, display_name)", false},
 		{"SELECT accounts.display_name FROM accounts WHERE id = @id", true},
 		{"SELECT m.id, display_name FROM class_members m JOIN accounts a ON a.id = m.account_id", true},
@@ -225,9 +228,7 @@ func TestRawNameRead(t *testing.T) {
 // The SQL functions of the migrations whose latest body reads
 // accounts.display_name: each shows it through app_name or is here with its
 // reason (docs/plans/NAMES.md decision 5).
-var functionNamesAllowed = map[string]string{
-	"app_find_colleague": "pending N-T03s: the colleague look-up (decision 8)",
-}
+var functionNamesAllowed = map[string]string{}
 
 var (
 	fnEvent  = regexp.MustCompile(`(?is)\bdrop\s+function\s+(?:if\s+exists\s+)?(\w+)|\bcreate\s+(?:or\s+replace\s+)?function\s+(\w+)\s*\(`)

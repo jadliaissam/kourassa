@@ -253,7 +253,7 @@ func (q *Queries) GetClassMemberForUpdate(ctx context.Context, arg GetClassMembe
 }
 
 const getMemberForDeletion = `-- name: GetMemberForDeletion :one
-SELECT m.id, m.account_id, m.status, app_name(a.display_name, a.display_name_ar) AS display_name, a.email
+SELECT m.id, m.account_id, m.status, app_name(a.display_name, a.display_name_ar) AS display_name, coalesce(app_alt_name(a.display_name, a.display_name_ar), '')::text AS alt_name, a.email
 FROM class_members m
 JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id
 WHERE m.id = $1 AND m.org_id = $2 AND m.class_id = $3
@@ -270,6 +270,7 @@ type GetMemberForDeletionRow struct {
 	AccountID   uuid.UUID
 	Status      string
 	DisplayName string
+	AltName     string
 	Email       string
 }
 
@@ -284,6 +285,7 @@ func (q *Queries) GetMemberForDeletion(ctx context.Context, arg GetMemberForDele
 		&i.AccountID,
 		&i.Status,
 		&i.DisplayName,
+		&i.AltName,
 		&i.Email,
 	)
 	return i, err

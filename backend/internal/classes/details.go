@@ -17,6 +17,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	personnames "github.com/jadliaissam/kourassa/backend/internal/names"
 )
 
 // The professor's page for one student of a class (M1-T20): identity and
@@ -154,7 +155,7 @@ func (s *Service) memberDetails(w http.ResponseWriter, r *http.Request, a auth.A
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, map[string]any{
 		"member": map[string]any{
-			"member_id": m.MemberID, "name": m.DisplayName, "email": m.Email, "status": m.Status, "joined_at": m.JoinedAt,
+			"member_id": m.MemberID, "name": m.DisplayName, "alt_name": personnames.Alt(m.AltName), "email": m.Email, "status": m.Status, "joined_at": m.JoinedAt,
 			"institutional_id": m.InstitutionalID, "institutional_id_confirmed": m.InstitutionalIDConfirmedAt != nil,
 			"institutional_email": verifiedEmail(m), "roster_matched": m.RosterMatched, "groups": gs,
 			"chat_muted_at": mutedTime(m.ChatMutedAt), "chat_muted_until": mutedTime(m.ChatMutedUntil),

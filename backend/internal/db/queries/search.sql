@@ -6,24 +6,28 @@
 
 -- Students: active members of the caller's classes, active accounts only. One
 -- row a student (the class chosen: not archived first, then the latest join).
+-- Both name versions are matched, the better rank kept (N-T03s); alt_name is
+-- the version not shown (app_alt_name, 00159).
 -- name: SearchStudents :many
 WITH s AS (SELECT app_fold(@q::text) AS q), hits AS (
   SELECT DISTINCT ON (a.id)
     m.id AS member_id, c.id AS class_id, c.title AS class_title, (c.archived_at IS NOT NULL)::boolean AS class_archived,
-    app_name(a.display_name, a.display_name_ar) AS display_name, a.email, p.institutional_id,
-    least(app_match_rank(app_fold(a.display_name), s.q), app_match_rank(app_fold(a.email), s.q),
-          app_match_rank(app_fold(p.institutional_id), s.q))::integer AS rank
+    app_name(a.display_name, a.display_name_ar) AS display_name, coalesce(app_alt_name(a.display_name, a.display_name_ar), '')::text AS alt_name,
+    a.email, p.institutional_id,
+    least(app_match_rank(app_fold(a.display_name), s.q), app_match_rank(app_fold(a.display_name_ar), s.q),
+          app_match_rank(app_fold(a.email), s.q), app_match_rank(app_fold(p.institutional_id), s.q))::integer AS rank
   FROM s
   JOIN classes c ON c.owner_id = @owner_id AND c.org_id = @org_id
   JOIN class_members m ON m.class_id = c.id AND m.org_id = c.org_id AND m.status = 'active'
   JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id AND a.kind = 'student' AND a.status = 'active'
   LEFT JOIN student_profiles p ON p.account_id = a.id AND p.org_id = a.org_id
   WHERE app_match_rank(app_fold(a.display_name), s.q) IS NOT NULL
+     OR app_match_rank(app_fold(a.display_name_ar), s.q) IS NOT NULL
      OR app_match_rank(app_fold(a.email), s.q) IS NOT NULL
      OR app_match_rank(app_fold(p.institutional_id), s.q) IS NOT NULL
   ORDER BY a.id, (c.archived_at IS NOT NULL), m.joined_at DESC, m.id
 )
-SELECT member_id, class_id, class_title, class_archived, display_name, email, institutional_id, rank
+SELECT member_id, class_id, class_title, class_archived, display_name, alt_name, email, institutional_id, rank
 FROM hits
 ORDER BY rank, lower(display_name), member_id
 LIMIT 5;

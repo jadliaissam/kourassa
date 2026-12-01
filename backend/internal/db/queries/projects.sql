@@ -42,7 +42,7 @@ WHERE p.org_id = @org_id AND p.supervisor_id = @supervisor_id
        OR EXISTS (SELECT 1 FROM project_students qs
                   JOIN accounts qa ON qa.id = qs.account_id AND qa.org_id = qs.org_id
                   WHERE qs.project_id = p.id AND qs.org_id = p.org_id
-                    AND lower(qa.display_name) LIKE sqlc.narg(pattern)::text))
+                    AND (lower(qa.display_name) LIKE sqlc.narg(pattern)::text OR lower(qa.display_name_ar) LIKE sqlc.narg(pattern)::text)))
   AND (sqlc.narg(before_id)::uuid IS NULL OR (p.created_at, p.id) < (sqlc.narg(before_at)::timestamptz, sqlc.narg(before_id)::uuid))
 ORDER BY p.created_at DESC, p.id DESC
 LIMIT @lim;
@@ -108,7 +108,7 @@ WHERE id = @id AND org_id = @org_id AND kind = 'student' AND email NOT LIKE 'for
 
 -- Bounded lookup of active students in the org for linking.
 -- name: SearchOrgActiveStudents :many
-SELECT a.id, app_name(a.display_name, a.display_name_ar) AS display_name, a.email, sp.institutional_id
+SELECT a.id, app_name(a.display_name, a.display_name_ar) AS display_name, coalesce(app_alt_name(a.display_name, a.display_name_ar), '')::text AS alt_name, a.email, sp.institutional_id
 FROM accounts a
 LEFT JOIN student_profiles sp ON sp.account_id = a.id AND sp.org_id = a.org_id
 WHERE a.org_id = @org_id
@@ -116,7 +116,7 @@ WHERE a.org_id = @org_id
   AND a.status = 'active'
   AND a.email NOT LIKE ('former-%' || chr(64) || 'deleted.invalid')
   AND (sqlc.narg(pattern)::text IS NULL
-       OR lower(a.display_name) LIKE sqlc.narg(pattern)::text
+       OR (lower(a.display_name) LIKE sqlc.narg(pattern)::text OR lower(a.display_name_ar) LIKE sqlc.narg(pattern)::text)
        OR lower(a.email) LIKE sqlc.narg(pattern)::text
        OR lower(sp.institutional_id) LIKE sqlc.narg(pattern)::text)
 ORDER BY lower(a.display_name), a.id
@@ -128,7 +128,7 @@ LIMIT @lim;
 -- keeps the French order on accounts_org_active_students_idx (00139): there
 -- the shown name is display_name.
 -- name: SearchOrgActiveStudentsAr :many
-SELECT a.id, app_name(a.display_name, a.display_name_ar) AS display_name, a.email, sp.institutional_id
+SELECT a.id, app_name(a.display_name, a.display_name_ar) AS display_name, coalesce(app_alt_name(a.display_name, a.display_name_ar), '')::text AS alt_name, a.email, sp.institutional_id
 FROM accounts a
 LEFT JOIN student_profiles sp ON sp.account_id = a.id AND sp.org_id = a.org_id
 WHERE a.org_id = @org_id
@@ -136,7 +136,7 @@ WHERE a.org_id = @org_id
   AND a.status = 'active'
   AND a.email NOT LIKE ('former-%' || chr(64) || 'deleted.invalid')
   AND (sqlc.narg(pattern)::text IS NULL
-       OR lower(a.display_name) LIKE sqlc.narg(pattern)::text
+       OR (lower(a.display_name) LIKE sqlc.narg(pattern)::text OR lower(a.display_name_ar) LIKE sqlc.narg(pattern)::text)
        OR lower(a.email) LIKE sqlc.narg(pattern)::text
        OR lower(sp.institutional_id) LIKE sqlc.narg(pattern)::text)
 ORDER BY lower(coalesce(a.display_name_ar, a.display_name)), a.id
