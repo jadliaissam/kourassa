@@ -23,6 +23,7 @@ import { useI18n } from '../i18n/i18n-context'
 import { InZone } from '../i18n/InZone'
 import { useFormat } from '../i18n/time-zone'
 import { PageHeader } from '../layouts/PageHeader'
+import { AltName } from '../ui/AltName'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { EmptyState } from '../ui/EmptyState'
@@ -113,7 +114,13 @@ function ProfessorsDirectory() {
                 </Link>
               ),
             },
-            { key: 'name', header: t('professors.col.name'), cell: (p) => p.display_name },
+            { key: 'name', header: t('professors.col.name'), cell: (p) => (
+              <>
+                {p.display_name}
+                <AltName name={p.alt_name} testId={`professor-alt-name-${p.id}`} className="block" />
+              </>
+            ),
+          },
             { key: 'status', header: t('orgs.col.status'), cell: (p) => <StatusBadge testId={`professors-badge-${p.id}`} status={p.status} /> },
             { key: 'seen', header: t('professors.col.lastSeen'), cell: (p) => (p.last_seen_at ? fmt.relative(p.last_seen_at) : t('professors.never')) },
           ]}
@@ -190,7 +197,12 @@ function ProfessorDetail({ data }: { data: { professor: Professor; orgs: Members
       <PageHeader
         testId="professor-header"
         title={p.display_name}
-        description={p.email}
+        description={
+          <>
+            {p.email}
+            <AltName name={p.alt_name} testId="professor-alt-name" className="ms-2" />
+          </>
+        }
         actions={
           <>
             <StatusBadge testId="professor-status" status={p.status} />

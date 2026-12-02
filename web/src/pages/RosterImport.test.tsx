@@ -331,3 +331,51 @@ test('finished steps are announced', async () => {
   await toColumns()
   expect(screen.getByTestId('roster-import-step-file-sr')).toHaveTextContent('terminée')
 })
+
+const AR_IMPORT = {
+  ...IMPORT,
+  headers: ['N° Apogée', 'Nom', 'Prénom', 'Email', 'Groupe TD', 'الاسم'],
+  sample: [['R13001026', 'NACIRI', 'Achraf', 'a.naciri@etu.ma', 'TD2', 'الناصري']],
+  mapping: { ...IMPORT.mapping, name_ar: [5] },
+}
+const optionValues = (testId: string) => Array.from((screen.getByTestId(testId) as HTMLSelectElement).options).map((o) => o.value)
+
+test('the Arabic name mapping: the suggestion shows, a column is in one name only, the mapping is sent', async () => {
+  const { calls } = backend({ imported: AR_IMPORT })
+  await toColumns()
+  expect((screen.getByTestId('roster-map-name-ar') as HTMLSelectElement).value).toBe('5')
+  expect(screen.getByTestId('roster-map-name-ar-hint')).toHaveTextContent('الناصري')
+  // A column mapped to the Arabic name is not offered to the Latin one, and the reverse.
+  expect(optionValues('roster-map-name')).not.toContain('5')
+  expect(optionValues('roster-map-name-ar')).not.toContain('1')
+  expect(optionValues('roster-map-name-ar')).not.toContain('2')
+  // A second Arabic column can be added (up to 3), then removed with the first.
+  expect(screen.getByTestId('roster-map-name-ar2')).toBeInTheDocument()
+  fireEvent.change(screen.getByTestId('roster-map-name-ar'), { target: { value: '' } })
+  expect(screen.queryByTestId('roster-map-name-ar2')).toBeNull()
+  fireEvent.change(screen.getByTestId('roster-map-name-ar'), { target: { value: '5' } })
+  fireEvent.click(screen.getByTestId('roster-import-preview'))
+  await screen.findByTestId('roster-summary-enrolled')
+  const sent = JSON.parse(String(calls('POST /app/classes/k/roster-imports/imp1/preview')[0]![1]!.body)) as { mapping: Record<string, unknown> }
+  expect(sent.mapping).toMatchObject({ name: [1, 2], name_ar: [5] })
+})
+
+test('no Arabic column: name_ar is an empty list, the Latin name is unchanged', async () => {
+  const { calls } = backend()
+  await toColumns()
+  expect((screen.getByTestId('roster-map-name-ar') as HTMLSelectElement).value).toBe('')
+  fireEvent.click(screen.getByTestId('roster-import-preview'))
+  await screen.findByTestId('roster-summary-enrolled')
+  const sent = JSON.parse(String(calls('POST /app/classes/k/roster-imports/imp1/preview')[0]![1]!.body)) as { mapping: Record<string, unknown> }
+  expect(sent.mapping).toMatchObject({ name: [1, 2], name_ar: [] })
+})
+
+test('the absent list and the roster show the other name version only when there is one', async () => {
+  backend({ preview: { ...PREVIEW, absent: [{ entry_id: 'e1', member_id: 'm1', institutional_id: 'R1', name: 'Asmae Benali', alt_name: 'أسماء بنعلي' }, { entry_id: null, member_id: 'm2', institutional_id: null, name: 'Douae Idrissi', alt_name: null }] } })
+  await toCheck()
+  fireEvent.click(screen.getByTestId('roster-import-create-groups'))
+  fireEvent.click(screen.getByTestId('roster-import-remove'))
+  expect(screen.getByTestId('roster-absent-alt-name-0').tagName).toBe('BDI')
+  expect(screen.getByTestId('roster-absent-alt-name-0')).toHaveTextContent('أسماء بنعلي')
+  expect(screen.queryByTestId('roster-absent-alt-name-1')).toBeNull()
+})

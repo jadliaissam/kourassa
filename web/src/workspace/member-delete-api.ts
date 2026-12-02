@@ -12,7 +12,7 @@ export type DeleteCountKind = (typeof DELETE_COUNT_KINDS)[number]
 export type DeleteCounts = Record<DeleteCountKind, number>
 
 export interface DeletionPreview {
-  member: { id: string; account_id: string; display_name: string; email: string; status: 'pending' | 'active' | 'removed' | 'rejected' }
+  member: { id: string; account_id: string; display_name: string; alt_name?: string | null; email: string; status: 'pending' | 'active' | 'removed' | 'rejected' }
   counts: DeleteCounts
   read_only: boolean
 }

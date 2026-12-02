@@ -16,17 +16,17 @@ const CLASS: SchoolClass = {
   email: { announcements: false, grades: false, absence: false, activity: false, join_decisions: false },
   absence_limit: null,
 }
-const mem = (id: string, name: string, inst: string | null): MatchMember => ({
-  id, account_id: `a-${id}`, display_name: name, email: `${id}@gmail.test`, institutional_id: inst, institutional_email: null,
+const mem = (id: string, name: string, inst: string | null, alt: string | null = null): MatchMember => ({
+  id, account_id: `a-${id}`, display_name: name, alt_name: alt, email: `${id}@gmail.test`, institutional_id: inst, institutional_email: null,
 })
 
 function backend(opts: { confirm?: () => Response } = {}) {
   let matches: Match[] = [
-    { member: mem('m1', 'Amina', 'R130045'), entry: { id: 'e1', name: 'Benali Amina', institutional_id: 'R13-0045', email: null, groups: [{ id: 'td1', kind: 'td', name: 'TD1' }] }, by: 'id' },
+    { member: mem('m1', 'Amina', 'R130045', 'أمينة'), entry: { id: 'e1', name: 'Benali Amina', alt_name: 'بنعلي أمينة', institutional_id: 'R13-0045', email: null, groups: [{ id: 'td1', kind: 'td', name: 'TD1' }] }, by: 'id' },
   ]
   let unmatched = [mem('m2', 'Youssef', null)]
   let reviews: IdentityReview[] = [
-    { id: 'r1', member_id: 'm3', account_id: 'a-m3', display_name: 'Nora', email: 'n@gmail.test', old_institutional_id: 'A1000', new_institutional_id: 'B2000', created_at: '2026-10-31T10:00:00Z' },
+    { id: 'r1', member_id: 'm3', account_id: 'a-m3', display_name: 'Nora', alt_name: 'نورا', email: 'n@gmail.test', old_institutional_id: 'A1000', new_institutional_id: 'B2000', created_at: '2026-10-31T10:00:00Z' },
   ]
   const api = fakeApi({
     account: PROF,
@@ -50,6 +50,19 @@ function backend(opts: { confirm?: () => Response } = {}) {
   })
   return { ...api, clearAll: () => ((matches = []), (unmatched = []), (reviews = [])) }
 }
+
+test('the other name version shows under each name (member, entry, review) and is absent when null', async () => {
+  backend()
+  renderApp('/workspace/org-a/classes/k?tab=students')
+  fireEvent.click(await screen.findByTestId('students-view-matches'))
+  await screen.findByTestId('matches-row-m1-e1')
+  for (const id of ['matches-row-m1-e1-member-alt-name', 'matches-row-m1-e1-entry-alt-name', 'matches-review-r1-alt-name']) {
+    expect(screen.getByTestId(id).tagName).toBe('BDI')
+  }
+  expect(screen.getByTestId('matches-row-m1-e1-member-alt-name')).toHaveTextContent('أمينة')
+  expect(screen.getByTestId('matches-review-r1-alt-name')).toHaveTextContent('نورا')
+  expect(screen.queryByTestId('matches-unmatched-m2-alt-name')).toBeNull()
+})
 
 test('suggestions, unmatched students and ID reviews; confirming and approving', async () => {
   const { calls } = backend()

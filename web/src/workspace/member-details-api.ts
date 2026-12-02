@@ -7,6 +7,8 @@ export interface MemberDetails {
   member: {
     member_id: string
     name: string
+    /** The name version not shown, or null (NAMES.md decision 9). */
+    alt_name?: string | null
     email: string
     status: 'pending' | 'active' | 'removed' | 'rejected'
     joined_at: string

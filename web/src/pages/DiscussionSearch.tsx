@@ -28,6 +28,7 @@ import type { ChatMessage } from '../app/chat-api'
 import { formatBytes } from '../i18n/format'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat, useTimeZone } from '../i18n/time-zone'
+import { AltName } from '../ui/AltName'
 import { Avatar } from '../ui/Avatar'
 import { BottomSheet } from '../ui/BottomSheet'
 import { Button } from '../ui/Button'
@@ -598,6 +599,13 @@ function Results(p: ResultsProps) {
                     <span data-testid={`discussion-search-person-${x.id}-name`} dir="auto" className="block truncate text-body-sm font-semibold">
                       <Highlight testId={`discussion-search-person-${x.id}-name`} parts={highlightParts(x.name)} />
                     </span>
+                    {x.alt_name && (
+                      <span data-testid={`discussion-search-person-${x.id}-alt-line`} className="block truncate">
+                        <AltName name={x.alt_name.text} testId={`discussion-search-person-${x.id}-alt-name`}>
+                          <Highlight testId={`discussion-search-person-${x.id}-alt-name`} parts={highlightParts(x.alt_name)} />
+                        </AltName>
+                      </span>
+                    )}
                     <span data-testid={`discussion-search-person-${x.id}-hint`} className="text-caption text-fg-muted">
                       {x.id === p.meId ? t('discussion.search.you') : dm ? t('discussion.search.openDm') : x.role === 'professor' ? t('chat.professor') : t('discussion.search.noDm')}
                     </span>

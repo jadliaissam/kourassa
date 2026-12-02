@@ -4,6 +4,7 @@ import { FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
+import { AltName } from '../ui/AltName'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { EmptyState } from '../ui/EmptyState'
@@ -97,6 +98,7 @@ export function RosterMatches({ classId }: { classId: string }) {
                 <span data-testid={`matches-unmatched-${m.id}-name`} className="font-medium">
                   {m.display_name}
                 </span>
+                <AltName name={m.alt_name} testId={`matches-unmatched-${m.id}-alt-name`} />
                 <span data-testid={`matches-unmatched-${m.id}-id`} dir="ltr" className="text-fg-muted">
                   {m.institutional_id ?? t('matches.noId')}
                 </span>
@@ -128,6 +130,7 @@ function MatchRow({ classId, match: m }: { classId: string; match: Match }) {
         <p data-testid={`${key}-member-name`} className="font-medium">
           {m.member.display_name}
         </p>
+        <AltName name={m.member.alt_name} testId={`${key}-member-alt-name`} className="block" />
         <p data-testid={`${key}-member-key`} dir="ltr" className="truncate text-sm text-fg-muted">
           {m.by === 'id' ? idText(m.member.institutional_id) : m.member.institutional_email}
         </p>
@@ -137,6 +140,7 @@ function MatchRow({ classId, match: m }: { classId: string; match: Match }) {
         <p data-testid={`${key}-entry-name`} className="font-medium">
           {m.entry.name}
         </p>
+        <AltName name={m.entry.alt_name} testId={`${key}-entry-alt-name`} className="block" />
         <p data-testid={`${key}-entry-key`} dir="ltr" className="truncate text-sm text-fg-muted">
           {[m.entry.institutional_id, m.entry.email].filter(Boolean).join(' · ')}
         </p>
@@ -176,6 +180,7 @@ function ReviewRow({ classId, review: r }: { classId: string; review: IdentityRe
         <p data-testid={`${key}-name`} className="font-medium">
           {r.display_name}
         </p>
+        <AltName name={r.alt_name} testId={`${key}-alt-name`} className="block" />
         <p data-testid={`${key}-change`} className="text-sm text-fg-muted">
           {r.new_institutional_id
             ? t('matches.reviewChange', { from: r.old_institutional_id, to: r.new_institutional_id })

@@ -12,6 +12,7 @@ import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat, useTimeZone } from '../i18n/time-zone'
 import { PageHeader } from '../layouts/PageHeader'
+import { AltName } from '../ui/AltName'
 import { Badge, StatusPill, type BadgeTone } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Card, CardHeader } from '../ui/Card'
@@ -444,6 +445,7 @@ function CreatePhdModal({ open, orgId, onClose }: { open: boolean; orgId: string
                 <p data-testid="phd-create-student-selected-name" dir="auto" className="text-body-sm font-medium text-fg">
                   {selectedStudent.display_name}
                 </p>
+                <AltName name={selectedStudent.alt_name} testId="phd-create-student-selected-alt-name" className="block" />
                 <p data-testid="phd-create-student-selected-meta" className="text-caption text-fg-muted">
                   {[selectedStudent.email, selectedStudent.institutional_id].filter(Boolean).join(' · ')}
                 </p>
@@ -491,6 +493,7 @@ function CreatePhdModal({ open, orgId, onClose }: { open: boolean; orgId: string
                         <p data-testid={`phd-create-student-option-name-${o.id}`} dir="auto" className="text-body-sm font-medium text-fg">
                           {o.display_name}
                         </p>
+                        <AltName name={o.alt_name} testId={`phd-create-student-option-alt-name-${o.id}`} className="block" />
                         <p data-testid={`phd-create-student-option-meta-${o.id}`} className="text-caption text-fg-muted">
                           {[o.email, o.institutional_id].filter(Boolean).join(' · ')}
                         </p>
@@ -1431,6 +1434,7 @@ export function PhdDetailPage() {
                               <p data-testid={`phd-cosupervisor-option-name-${o.id}`} dir="auto" className="text-body-sm font-medium text-fg">
                                 {o.display_name}
                               </p>
+                              <AltName name={o.alt_name} testId={`phd-cosupervisor-option-alt-name-${o.id}`} className="block" />
                               <p data-testid={`phd-cosupervisor-option-email-${o.id}`} className="text-caption text-fg-muted">
                                 {o.email}
                               </p>
