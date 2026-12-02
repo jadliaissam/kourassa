@@ -6,7 +6,6 @@ package roster
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -29,6 +28,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 	"github.com/jadliaissam/kourassa/backend/internal/mailer"
+	"github.com/jadliaissam/kourassa/backend/internal/names"
 )
 
 // PageSize is the roster list's page.
@@ -110,7 +110,7 @@ type ImportView struct {
 	Headers  []string   `json:"headers"`
 	RowCount int        `json:"row_count"`
 	Sample   [][]string `json:"sample"`
-	Mapping  Mapping    `json:"mapping"` // suggested from the headers
+	Mapping  Mapping    `json:"mapping"` // suggested from the headers and the sample
 }
 
 // create answers POST /app/classes/{id}/roster-imports {file_id}: the
@@ -179,8 +179,9 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	sample := t.Rows[:min(5, len(t.Rows))]
 	return httpx.JSON(w, http.StatusCreated, map[string]ImportView{"import": {
-		ID: imp.ID, FileName: f.Name, Headers: t.Headers, RowCount: len(t.Rows), Sample: t.Rows[:min(5, len(t.Rows))], Mapping: Suggest(t.Headers),
+		ID: imp.ID, FileName: f.Name, Headers: t.Headers, RowCount: len(t.Rows), Sample: sample, Mapping: Suggest(t.Headers, sample),
 	}})
 }
 
@@ -202,7 +203,8 @@ type AbsentEntry struct {
 	EntryID         *uuid.UUID `json:"entry_id"`
 	MemberID        *uuid.UUID `json:"member_id"`
 	InstitutionalID *string    `json:"institutional_id"`
-	Name            string     `json:"name"`
+	Name            string     `json:"name"`     // the version shown in the request's language
+	AltName         *string    `json:"alt_name"` // the other one, or null (N-T05s)
 }
 
 // PreviewSummary is the numbers of the import dialog.
@@ -297,7 +299,7 @@ func evaluate(ctx context.Context, q *dbq.Queries, c dbq.Class, t Table, m Mappi
 		return Preview{}, nil, httpx.Conflict("roster_too_large", "the class has too many entries or members for an import")
 	}
 	byID, byEmail := map[string]int{}, map[string]int{}
-	byNorm, byName := map[string][]int{}, map[string][]int{}
+	byNorm, byName, byNameAr := map[string][]int{}, map[string][]int{}, map[string][]int{}
 	for i, k := range keys {
 		if k.InstitutionalID != nil {
 			byID[strings.ToUpper(*k.InstitutionalID)] = i
@@ -307,7 +309,10 @@ func evaluate(ctx context.Context, q *dbq.Queries, c dbq.Class, t Table, m Mappi
 			byEmail[strings.ToLower(*k.Email)] = i
 		}
 		if k.State == "active" {
-			appendIdx(byName, strings.ToLower(k.Name), i)
+			appendIdx(byName, foldName(k.Name), i)
+			if k.NameAr != nil {
+				appendIdx(byNameAr, foldName(*k.NameAr), i)
+			}
 		}
 	}
 	mByID, mByEmail := map[string][]int{}, map[string][]int{}
@@ -379,8 +384,15 @@ func evaluate(ctx context.Context, q *dbq.Queries, c dbq.Class, t Table, m Mappi
 				for _, h := range byNorm[norm] {
 					near[h], row.NearMatch = true, true
 				}
-				for _, h := range byName[strings.ToLower(row.Name)] {
+				// Each version with the same one: name with name, Arabic
+				// name with Arabic name (NAMES.md decision 10).
+				for _, h := range byName[foldName(row.Name)] {
 					near[h], row.NearMatch = true, true
+				}
+				if row.NameAr != nil {
+					for _, h := range byNameAr[foldName(*row.NameAr)] {
+						near[h], row.NearMatch = true, true
+					}
 				}
 			}
 			if reachedMember && row.Status != "error" {
@@ -412,7 +424,7 @@ func evaluate(ctx context.Context, q *dbq.Queries, c dbq.Class, t Table, m Mappi
 		if k.State != "active" || touched[i] || near[i] {
 			continue
 		}
-		a := AbsentEntry{EntryID: &keys[i].ID, InstitutionalID: k.InstitutionalID, Name: k.Name}
+		a := AbsentEntry{EntryID: &keys[i].ID, InstitutionalID: k.InstitutionalID, Name: k.ShownName, AltName: names.Alt(k.AltName)}
 		p.absentEntryIDs = append(p.absentEntryIDs, k.ID)
 		digest = append(digest, "e:"+k.ID.String())
 		if k.ClaimedBy != nil && k.MemberStatus == "active" {
@@ -427,7 +439,7 @@ func evaluate(ctx context.Context, q *dbq.Queries, c dbq.Class, t Table, m Mappi
 		if matched[i] {
 			continue
 		}
-		a := AbsentEntry{MemberID: &members[i].MemberID, Name: members[i].DisplayName}
+		a := AbsentEntry{MemberID: &members[i].MemberID, Name: members[i].DisplayName, AltName: names.Alt(members[i].AltName)}
 		p.absentMemberIDs = append(p.absentMemberIDs, members[i].MemberID)
 		digest = append(digest, "m:"+members[i].MemberID.String())
 		listed(a)
@@ -666,12 +678,12 @@ func (s *Service) commit(w http.ResponseWriter, r *http.Request, a auth.Actor, t
 				}
 			}
 			err = q.UpdateRosterEntry(ctx, dbq.UpdateRosterEntryParams{ID: e.ID, OrgID: c.OrgID, ClassID: c.ID, ImportID: &imp.ID,
-				InstitutionalID: instID, Name: row.Name, Email: email, GroupIds: ids})
+				InstitutionalID: instID, Name: row.Name, SetNameAr: len(m.NameAr) > 0, NameAr: row.NameAr, Email: email, GroupIds: ids})
 			sum.Updated++
 		} else {
 			id := db.NewID()
 			err = q.CreateRosterEntry(ctx, dbq.CreateRosterEntryParams{ID: id, OrgID: c.OrgID, ClassID: c.ID, ImportID: &imp.ID,
-				InstitutionalID: instID, Name: row.Name, Email: email, GroupIds: ids})
+				InstitutionalID: instID, Name: row.Name, NameAr: row.NameAr, Email: email, GroupIds: ids})
 			sum.Created++
 			if invited[i] {
 				inviteEntries, inviteTo = append(inviteEntries, id), append(inviteTo, row.Email)
@@ -776,14 +788,16 @@ func (s *Service) discard(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 type Entry struct {
 	ID              uuid.UUID             `json:"id"`
 	InstitutionalID *string               `json:"institutional_id"`
-	Name            string                `json:"name"`
+	Name            string                `json:"name"`     // the version shown in the request's language
+	AltName         *string               `json:"alt_name"` // the other one, or null (N-T05s)
 	Email           *string               `json:"email"`
 	Claimed         bool                  `json:"claimed"`
 	Groups          []classes.MemberGroup `json:"groups"`
 }
 
 // list answers GET /app/classes/{id}/roster?cursor=&limit=: the class's
-// entries by name, with totals.
+// entries by the shown name, with totals; the cursor is tagged with the
+// request's locale (httpx.NameCursor), as the members list.
 func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
 	cid, err := pathID(r, "id")
 	if err != nil {
@@ -805,17 +819,11 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 		lim = n
 	}
 	p := dbq.ListRosterEntriesParams{OrgID: c.OrgID, ClassID: c.ID, Lim: int32(lim + 1)}
+	locale := db.ScopeLocale(ctx, a.Scope())
 	if cur := qs.Get("cursor"); cur != "" {
-		b, err := base64.RawURLEncoding.DecodeString(cur)
-		if err != nil || len(b) < 36 {
-			return httpx.BadRequest("bad_cursor", "invalid cursor")
+		if p.AfterID, p.AfterName, err = httpx.ParseNameCursor(cur, locale); err != nil {
+			return err
 		}
-		id, err := uuid.Parse(string(b[:36]))
-		if err != nil {
-			return httpx.BadRequest("bad_cursor", "invalid cursor")
-		}
-		name := string(b[36:])
-		p.AfterID, p.AfterName = &id, &name
 	}
 	rows, err := q.ListRosterEntries(ctx, p)
 	if err != nil {
@@ -834,14 +842,14 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 	for i, e := range rows {
 		if i == lim {
 			prev := rows[i-1]
-			out.Next = base64.RawURLEncoding.EncodeToString([]byte(prev.ID.String() + prev.SortName))
+			out.Next = httpx.NameCursor(locale, prev.ID, prev.SortName)
 			break
 		}
 		var groups []classes.MemberGroup
 		if err := json.Unmarshal(e.Groups, &groups); err != nil {
 			return err
 		}
-		out.Entries = append(out.Entries, Entry{e.ID, e.InstitutionalID, e.Name, e.Email, e.ClaimedBy != nil, groups})
+		out.Entries = append(out.Entries, Entry{e.ID, e.InstitutionalID, e.Name, names.Alt(e.AltName), e.Email, e.ClaimedBy != nil, groups})
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, out)

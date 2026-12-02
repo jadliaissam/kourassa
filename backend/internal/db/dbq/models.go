@@ -1298,6 +1298,7 @@ type RosterEntry struct {
 	State           string
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
+	NameAr          *string
 }
 
 type RosterImport struct {

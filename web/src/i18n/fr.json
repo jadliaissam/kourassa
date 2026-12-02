@@ -3415,8 +3415,10 @@
   "roster.rowError.group_too_long": "nom de groupe trop long",
   "roster.rowError.invalid_email": "e-mail invalide",
   "roster.rowError.invalid_id": "numéro invalide",
+  "roster.rowError.invalid_name_ar": "nom en arabe trop long",
   "roster.rowError.missing_key": "ni numéro ni e-mail",
   "roster.rowError.missing_name": "nom manquant",
+  "roster.rowError.name_ar_not_arabic": "nom en arabe avec des caractères non arabes",
   "roster.rowError.name_too_long": "nom trop long",
   "roster.rows": {
     "one": "{count} ligne lue dans « {name} ». Indiquez les colonnes.",

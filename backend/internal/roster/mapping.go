@@ -12,13 +12,17 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/names"
 )
 
 // Mapping says which columns (zero-based) hold each field. Name may join
-// several columns (Nom, Prénom); the groups are one column per kind.
+// several columns (Nom, Prénom), and so may NameAr, the Arabic-script name
+// (NAMES.md decision 10: optional; none keeps the stored one on update); the
+// groups are one column per kind.
 type Mapping struct {
 	InstitutionalID *int  `json:"institutional_id"`
 	Name            []int `json:"name"`
+	NameAr          []int `json:"name_ar"`
 	Email           *int  `json:"email"`
 	Cours           *int  `json:"cours"`
 	TD              *int  `json:"td"`
@@ -30,16 +34,24 @@ func (m Mapping) groupCols() map[string]*int {
 }
 
 // check refuses a mapping that names no name column, neither an ID nor an
-// email column (a roster entry is matched by one of them, M1-T09), or a
-// column the sheet does not have.
+// email column (a roster entry is matched by one of them, M1-T09), more
+// than 3 columns for a name, a column in both names, or a column the sheet
+// does not have.
 func (m Mapping) check(cols int) error {
 	bad := httpx.BadRequest("invalid_mapping", "map a name column and an ID or email column, within the sheet")
 	in := func(p *int) bool { return p == nil || (*p >= 0 && *p < cols) }
-	if len(m.Name) == 0 || len(m.Name) > 3 || (m.InstitutionalID == nil && m.Email == nil) {
+	if len(m.Name) == 0 || len(m.Name) > 3 || len(m.NameAr) > 3 || (m.InstitutionalID == nil && m.Email == nil) {
 		return bad
 	}
+	latin := map[int]bool{}
 	for _, c := range m.Name {
 		if c < 0 || c >= cols {
+			return bad
+		}
+		latin[c] = true
+	}
+	for _, c := range m.NameAr {
+		if c < 0 || c >= cols || latin[c] {
 			return bad
 		}
 	}
@@ -61,16 +73,63 @@ func fold(s string) string {
 	return out
 }
 
+// arabicVariants folds the Arabic letter variants one to one, as app_fold
+// (00159): the alef forms to ا, ؤ to و, ئ ى ی to ي, ک to ك, ة to ه.
+var arabicVariants = strings.NewReplacer("أ", "ا", "إ", "ا", "آ", "ا", "ٱ", "ا", "ؤ", "و", "ئ", "ي", "ى", "ي", "ی", "ي", "ک", "ك", "ة", "ه", "ـ", "")
+
+// foldName is a name as the near match compares it (NAMES.md decision 10):
+// Arabic letter variants and tatweel folded, then fold (lower case, marks
+// such as accents and tashkeel dropped), spaces collapsed.
+func foldName(s string) string {
+	return strings.Join(strings.Fields(fold(arabicVariants.Replace(s))), " ")
+}
+
 // words splits a folded header into words (letters and digits).
 func words(s string) []string {
 	return strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 }
 
+// arabicColumn reports whether most of the sample's non-empty cells of
+// column c hold an Arabic letter (an empty column is Latin).
+func arabicColumn(sample [][]string, c int) bool {
+	ar, other := 0, 0
+	for _, row := range sample {
+		switch v := at(row, &c); {
+		case v == "":
+		case names.HasArabicLetter(v):
+			ar++
+		default:
+			other++
+		}
+	}
+	return ar > other
+}
+
+// nameCols are the name columns Suggest found in one script.
+type nameCols struct{ last, first, full *int }
+
+func (n nameCols) cols() []int {
+	switch {
+	case n.full != nil:
+		return []int{*n.full}
+	case n.last != nil && n.first != nil:
+		return []int{*n.last, *n.first}
+	case n.last != nil:
+		return []int{*n.last}
+	case n.first != nil:
+		return []int{*n.first}
+	}
+	return nil
+}
+
 // Suggest guesses a mapping from the headers (fr, ar and en names), word by
 // word: "id" is a word, not part of "Candidat"; a phone column is never an ID.
-func Suggest(headers []string) Mapping {
+// A column the headers name as a name goes to Name or NameAr by the script
+// of most of its cells in the sample, not by its header (NAMES.md decision
+// 10): "الاسم العائلي" over Latin cells is the Latin name.
+func Suggest(headers []string, sample [][]string) Mapping {
 	var m Mapping
-	var last, first, full *int
+	var latin, arabic nameCols
 	for i, h := range headers {
 		ws := words(fold(h))
 		has := func(any ...string) bool {
@@ -88,6 +147,10 @@ func Suggest(headers []string) Mapping {
 				*p = &i
 			}
 		}
+		nc := &latin
+		if arabicColumn(sample, i) {
+			nc = &arabic
+		}
 		switch {
 		case has("tel", "telephone", "phone", "mobile", "gsm", "portable", "هاتف", "الهاتف"):
 			// Never the ID, even when it says "numéro" or "رقم".
@@ -102,22 +165,18 @@ func Suggest(headers []string) Mapping {
 		case has("apogee", "cne", "matricule", "massar", "id", "رقم", "الرقم") || (has("code") && !has("postal")):
 			set(&m.InstitutionalID)
 		case has("complet", "fullname", "etudiant", "student", "الكامل") || (has("nom") && has("prenom")):
-			set(&full)
+			set(&nc.full)
 		case has("prenom", "first", "firstname", "الشخصي"):
-			set(&first)
+			set(&nc.first)
 		case has("nom", "name", "last", "lastname", "surname", "النسب", "الاسم", "العائلي"):
-			set(&last)
+			set(&nc.last)
 		}
 	}
-	switch {
-	case full != nil:
-		m.Name = []int{*full}
-	case last != nil && first != nil:
-		m.Name = []int{*last, *first}
-	case last != nil:
-		m.Name = []int{*last}
-	case first != nil:
-		m.Name = []int{*first}
+	m.Name, m.NameAr = latin.cols(), arabic.cols()
+	// An Arabic-only list: its names are the required name (the only one
+	// it has), as before N-T05s.
+	if m.Name == nil {
+		m.Name, m.NameAr = m.NameAr, nil
 	}
 	return m
 }
@@ -127,12 +186,14 @@ type Row struct {
 	Line            int               `json:"line"` // in the file, the header being line 1
 	InstitutionalID string            `json:"institutional_id"`
 	Name            string            `json:"name"`
+	NameAr          *string           `json:"name_ar"` // nil: empty or no Arabic column
 	Email           string            `json:"email"`
 	Groups          map[string]string `json:"groups"` // kind → group name
 	Status          string            `json:"status"` // new, update, error
 	Errors          []string          `json:"errors"`
-	// NearMatch: a new row whose ID (up to punctuation and case) or name is
-	// an existing entry's; to check before importing (UX4-T03s).
+	// NearMatch: a new row whose ID (up to punctuation and case), name or
+	// Arabic name (each folded, compared with the same version) is an
+	// existing entry's; to check before importing (UX4-T03s, N-T05s).
 	NearMatch bool `json:"near_match"`
 	// Enrolled: the row is someone already in the class (an entry claimed by
 	// an active member, or a member whose profile ID or verified institutional
@@ -163,6 +224,18 @@ func read(t Table, m Mapping) []Row {
 			}
 		}
 		r.Name = strings.Join(parts, " ")
+		// The Arabic name is checked as an account's (package names): an
+		// empty cell is no name (it clears the stored one on update).
+		var arErr *httpx.Error
+		if len(m.NameAr) > 0 {
+			parts = parts[:0]
+			for _, c := range m.NameAr {
+				if v := at(raw, &c); v != "" {
+					parts = append(parts, v)
+				}
+			}
+			r.NameAr, arErr = names.Arabic(strings.Join(parts, " "))
+		}
 		// IDs compare without case (ab12 is AB12).
 		r.InstitutionalID = strings.ToUpper(at(raw, m.InstitutionalID))
 		r.Email = strings.ToLower(at(raw, m.Email))
@@ -176,6 +249,9 @@ func read(t Table, m Mapping) []Row {
 			r.Errors = append(r.Errors, "missing_name")
 		case utf8.RuneCountInString(r.Name) > 200:
 			r.Errors = append(r.Errors, "name_too_long")
+		}
+		if arErr != nil {
+			r.Errors = append(r.Errors, arErr.Code)
 		}
 		if r.InstitutionalID == "" && r.Email == "" {
 			r.Errors = append(r.Errors, "missing_key")
