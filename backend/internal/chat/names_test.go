@@ -1,6 +1,8 @@
 package chat_test
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -37,6 +39,15 @@ func TestMessageNamesByLocale(t *testing.T) {
 		}
 		if m2.ReplyTo == nil || m2.ReplyTo.Author == nil || *m2.ReplyTo.Author != x.amal {
 			t.Errorf("%s reply author: %+v", x.locale, m2.ReplyTo)
+		}
+	}
+	// The send answer goes to its sender only: her name and the reply's
+	// author in her language (N-T04s).
+	for i, x := range []struct{ locale, amal string }{{"fr", latin.amal}, {"ar", "أمل"}} {
+		body, _ := json.Marshal(map[string]any{"client_id": fmt.Sprintf("names-own-%d", i), "body": "Re", "reply_to": first.ID})
+		m := msgOf(t, authztest.RequestIn(f.h, x.locale, "POST", msgsPath(c.channel), string(body), c.amalC))
+		if m.Sender == nil || m.Sender.Name != x.amal || m.ReplyTo == nil || m.ReplyTo.Author == nil || *m.ReplyTo.Author != x.amal {
+			t.Errorf("%s send answer: %+v %+v", x.locale, m.Sender, m.ReplyTo)
 		}
 	}
 }

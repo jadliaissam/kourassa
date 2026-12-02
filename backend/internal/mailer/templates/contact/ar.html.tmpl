@@ -1,4 +1,4 @@
-{{define "title"}}رسالة من {{.Data.name}}{{end}}
+{{define "title"}}رسالة من {{isolate .Data.name}}{{end}}
 {{define "content" -}}
 <p style="margin:0 0 16px;">كتب <strong><bdi>{{.Data.name}}</bdi></strong> &lt;<span dir="ltr">{{.Data.email}}</span>&gt; ({{if eq .Data.role "professor"}}أستاذ{{else if eq .Data.role "student"}}طالب{{else}}آخر{{end}}) من الصفحة الرئيسية:</p>
 <p style="margin:0 0 24px;white-space:pre-wrap;" dir="auto">{{.Data.message}}</p>

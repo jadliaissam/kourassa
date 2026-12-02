@@ -1312,7 +1312,7 @@ func (q *Queries) ChatRecentDecisionsBefore(ctx context.Context, arg ChatRecentD
 
 const chatReplyTarget = `-- name: ChatReplyTarget :one
 
-SELECT m.id, pa.display_name AS sender_name,
+SELECT m.id, coalesce(app_name(pa.display_name, pa.display_name_ar), '')::text AS sender_name,
        left(btrim(regexp_replace(m.body, '\s+', ' ', 'g')), 141)::text AS excerpt, coalesce(f.name, '')::text AS file_name
 FROM chat_messages m
 LEFT JOIN accounts pa ON pa.id = m.sender_id AND (pa.org_id IS NULL OR pa.org_id = m.org_id)
@@ -1328,7 +1328,7 @@ type ChatReplyTargetParams struct {
 
 type ChatReplyTargetRow struct {
 	ID         uuid.UUID
-	SenderName *string
+	SenderName string
 	Excerpt    string
 	FileName   string
 }
@@ -1650,7 +1650,7 @@ SELECT ch.id, ch.org_id, ch.kind, ch.class_id, ch.project_id, ch.last_message_id
        coalesce(c.owner_id, p.supervisor_id)::uuid AS owner_id, dm.account_id AS dm_account_id,
        coalesce(c.archived_at, p.archived_at) AS class_archived_at, o.archived_at AS org_archived_at,
        (CASE WHEN ow.status <> 'active' THEN ow.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
-       me.display_name AS my_name, me.kind AS my_kind,
+       app_name(me.display_name, me.display_name_ar) AS my_name, me.kind AS my_kind,
        -- The caller muted in this class channel (M8-T04a; never in a DM or project).
        (ch.kind = 'class' AND EXISTS (
           SELECT 1 FROM class_members mm

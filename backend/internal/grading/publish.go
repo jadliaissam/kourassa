@@ -111,7 +111,7 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, c dbq.Class, ids []uui
 			}
 			// No grade in the email: the class, its teacher, and the link.
 			if _, err := mailer.Enqueue(ctx, tx, mailer.Payload{Template: emailTemplate, To: r.Email, Locale: r.Locale, Data: map[string]string{
-				"class": c.Title, "professor": info.Professor, "url": s.baseURL + "/home",
+				"class": c.Title, "professor": mailer.Name(info.Professor, info.ProfessorAr, r.Locale), "url": s.baseURL + "/home",
 			}}); err != nil {
 				return out, err
 			}

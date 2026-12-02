@@ -1,5 +1,5 @@
 {{define "content" -}}
-{{.Data.name}} <{{.Data.email}}> ({{if eq .Data.role "professor"}}professeur{{else if eq .Data.role "student"}}étudiant{{else}}autre{{end}}) a écrit depuis la page d'accueil :
+{{isolate .Data.name}} <{{.Data.email}}> ({{if eq .Data.role "professor"}}professeur{{else if eq .Data.role "student"}}étudiant{{else}}autre{{end}}) a écrit depuis la page d'accueil :
 
 {{.Data.message}}
 

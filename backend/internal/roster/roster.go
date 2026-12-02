@@ -697,7 +697,7 @@ func (s *Service) commit(w http.ResponseWriter, r *http.Request, a auth.Actor, t
 		}
 		for _, to := range inviteTo {
 			if _, err := mailer.Enqueue(ctx, tx, mailer.Payload{Template: "roster_invite", To: to, Locale: prof.Locale, Data: map[string]string{
-				"class": c.Title, "professor": prof.DisplayName, "code": c.JoinCode, "url": s.baseURL + "/join?code=" + c.JoinCode,
+				"class": c.Title, "professor": mailer.Name(prof.DisplayName, prof.DisplayNameAr, prof.Locale), "code": c.JoinCode, "url": s.baseURL + "/join?code=" + c.JoinCode,
 			}}); err != nil {
 				return err
 			}

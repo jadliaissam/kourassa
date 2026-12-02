@@ -222,7 +222,10 @@ func (s *Service) socketTyping(ctx context.Context, a auth.Actor, data json.RawM
 		realtime.Unthrottle(ctx, key)
 		return nil, err
 	}
-	payload := map[string]any{"channel": in.ChannelID, "account_id": a.AccountID, "name": a.DisplayName}
+	// Many viewers, one payload: name stays the Latin name (an open old tab
+	// still shows one) and name_ar is the Arabic one or null; the web picks
+	// (docs/plans/NAMES.md decision 7).
+	payload := map[string]any{"channel": in.ChannelID, "account_id": a.AccountID, "name": a.DisplayName, "name_ar": a.DisplayNameAr}
 	for _, t := range topics {
 		s.hub.Publish(t, EventTyping, payload)
 	}

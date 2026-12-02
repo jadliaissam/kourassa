@@ -250,7 +250,7 @@ LIMIT 2000;
 -- Whether the org sends the grade email, and the class's teacher by name.
 -- name: PublicationContext :one
 -- scope-exempt: the class is filtered by org_id; the org is the class's, and the owner is a professor (a global account).
-SELECT o.grade_email_enabled, acc.display_name AS professor
+SELECT o.grade_email_enabled, acc.display_name AS professor, acc.display_name_ar AS professor_ar
 FROM classes c
 JOIN orgs o ON o.id = c.org_id
 JOIN accounts acc ON acc.id = c.owner_id
@@ -317,6 +317,15 @@ JOIN student_profiles p ON p.account_id = m.account_id AND p.org_id = m.org_id
 WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active' AND p.institutional_id IS NOT NULL
   -- Confirmed only: a student may type any number, unconfirmed (M3-T22 review).
   AND p.institutional_id_confirmed_at IS NOT NULL;
+
+-- The export's second name column (docs/plans/NAMES.md decision 7): the
+-- version the export's language does not show (app_alt_name in the
+-- export's app.locale), for the students who have an Arabic name.
+-- name: GradebookAltNames :many
+SELECT m.id AS member_id, coalesce(app_alt_name(acc.display_name, acc.display_name_ar), '')::text AS alt_name
+FROM class_members m
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active' AND acc.display_name_ar IS NOT NULL;
 
 -- Assignments (M5-T02a): whether a manual column is an assignment's, and
 -- whether students submitted to it.

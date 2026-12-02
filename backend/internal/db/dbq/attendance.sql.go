@@ -1132,7 +1132,7 @@ func (q *Queries) GridSessions(ctx context.Context, arg GridSessionsParams) ([]G
 }
 
 const gridStudents = `-- name: GridStudents :many
-SELECT m.id AS member_id, app_name(a.display_name, a.display_name_ar) AS display_name
+SELECT m.id AS member_id, app_name(a.display_name, a.display_name_ar) AS display_name, coalesce(app_alt_name(a.display_name, a.display_name_ar), '')::text AS alt_name
 FROM class_members m
 JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id
 WHERE m.org_id = $1 AND m.class_id = $2 AND m.status = 'active'
@@ -1152,6 +1152,7 @@ type GridStudentsParams struct {
 type GridStudentsRow struct {
 	MemberID    uuid.UUID
 	DisplayName string
+	AltName     string
 }
 
 // The grid's rows: the class's active students (of a group), by name.
@@ -1169,7 +1170,7 @@ func (q *Queries) GridStudents(ctx context.Context, arg GridStudentsParams) ([]G
 	var items []GridStudentsRow
 	for rows.Next() {
 		var i GridStudentsRow
-		if err := rows.Scan(&i.MemberID, &i.DisplayName); err != nil {
+		if err := rows.Scan(&i.MemberID, &i.DisplayName, &i.AltName); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1669,7 +1670,7 @@ func (q *Queries) OpenAttendanceSession(ctx context.Context, arg OpenAttendanceS
 }
 
 const projectorCheckIns = `-- name: ProjectorCheckIns :many
-SELECT r.status, r.checked_in_at, a.display_name
+SELECT r.status, r.checked_in_at, a.display_name, a.display_name_ar
 FROM attendance_records r
 JOIN class_members m ON m.id = r.member_id AND m.org_id = r.org_id
 JOIN accounts a ON a.id = m.account_id AND a.org_id = r.org_id
@@ -1684,9 +1685,10 @@ type ProjectorCheckInsParams struct {
 }
 
 type ProjectorCheckInsRow struct {
-	Status      string
-	CheckedInAt *time.Time
-	DisplayName string
+	Status        string
+	CheckedInAt   *time.Time
+	DisplayName   string
+	DisplayNameAr *string
 }
 
 // The projector's ticker: the latest check-ins with the student's name
@@ -1700,7 +1702,12 @@ func (q *Queries) ProjectorCheckIns(ctx context.Context, arg ProjectorCheckInsPa
 	var items []ProjectorCheckInsRow
 	for rows.Next() {
 		var i ProjectorCheckInsRow
-		if err := rows.Scan(&i.Status, &i.CheckedInAt, &i.DisplayName); err != nil {
+		if err := rows.Scan(
+			&i.Status,
+			&i.CheckedInAt,
+			&i.DisplayName,
+			&i.DisplayNameAr,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

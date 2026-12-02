@@ -124,12 +124,12 @@ func (s *Service) stats(w http.ResponseWriter, r *http.Request, a auth.Actor, tx
 
 // exportLabels are the export's words per language.
 var exportLabels = map[string]struct {
-	student, whole, present, late, absent, excused, rate, sheet string
-	letters                                                     map[byte]string
+	name, alt, whole, present, late, absent, excused, rate, sheet string
+	letters                                                       map[byte]string
 }{
-	"fr": {"Étudiant", "Toute la classe", "Présent", "Retard", "Absent", "Excusé", "Taux (%)", "Présences",
+	"fr": {"Nom", "Nom en arabe", "Toute la classe", "Présent", "Retard", "Absent", "Excusé", "Taux (%)", "Présences",
 		map[byte]string{'P': "P", 'L': "R", 'A': "A", 'E': "E", '-': "-", '.': ""}},
-	"ar": {"الطالب", "القسم كله", "حاضر", "متأخر", "غائب", "معذور", "النسبة (%)", "الحضور",
+	"ar": {"الاسم", "الاسم بالحروف اللاتينية", "القسم كله", "حاضر", "متأخر", "غائب", "معذور", "النسبة (%)", "الحضور",
 		map[byte]string{'P': "ح", 'L': "م", 'A': "غ", 'E': "ع", '-': "-", '.': ""}},
 }
 
@@ -164,7 +164,12 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 	var g builtGrid
 	var info classes.ExportInfo
 	var title string
-	err = db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
+	// Names in the export's language (app.locale), not the interface's:
+	// that version first and the rows sorted by it, the other version in the
+	// second column (docs/plans/NAMES.md decision 7).
+	scope := a.Scope()
+	scope.Locale = lang
+	err = db.InTx(ctx, s.pool, scope, func(tx pgx.Tx) error {
 		q := dbq.New(tx)
 		c, err := classes.Owned(ctx, q, a, cid)
 		if err != nil {
@@ -193,7 +198,7 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 		}
 		return v
 	}
-	header := []string{L.student}
+	header := []string{L.name, L.alt}
 	for _, col := range g.cols {
 		name := col.GroupName
 		if name == "" {
@@ -204,7 +209,7 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 	header = append(header, L.present, L.late, L.absent, L.excused, L.rate)
 	line := func(row GridRow) []string {
 		out := make([]string, 0, len(header))
-		out = append(out, text(row.Name))
+		out = append(out, text(row.Name), text(row.alt))
 		var p, l, ab, ex int32
 		for i := 0; i < len(row.Cells); i++ {
 			c := row.Cells[i]

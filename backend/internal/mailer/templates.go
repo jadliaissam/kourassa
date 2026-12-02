@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	texttemplate "text/template"
+
+	"github.com/jadliaissam/kourassa/backend/internal/names"
 )
 
 // Templates live in templates/<name>/ as <locale>.subject.tmpl, <locale>.txt.tmpl
@@ -77,6 +79,22 @@ var (
 	byName      map[string]map[string]*compiled // name -> locale -> templates
 )
 
+// Isolate wraps a person's name in U+2068 (first strong isolate) and U+2069
+// (pop directional isolate), so a Latin name in Arabic text, or the
+// reverse, keeps its order in the text part, the subject and the HTML
+// title, where <bdi> cannot go (docs/plans/NAMES.md, Rules). Templates call
+// it as isolate.
+func Isolate(name string) string { return "\u2068" + name + "\u2069" }
+
+var textFuncs = texttemplate.FuncMap{"isolate": Isolate}
+
+// Name is the version of a person's name an email shows its recipient: the
+// Arabic one in an email written in Arabic, when the person has one, as the
+// template's language is picked (docs/plans/NAMES.md decision 7).
+func Name(latin string, arabic *string, recipientLocale string) string {
+	return names.Pick(latin, arabic, NormalizeLocale(recipientLocale))
+}
+
 func compileAll() {
 	byName = map[string]map[string]*compiled{}
 	entries, err := fs.ReadDir(templateFS, "templates")
@@ -102,13 +120,13 @@ func compileAll() {
 			dir := "templates/" + name + "/" + loc
 			c := &compiled{}
 			var err error
-			if c.subject, err = texttemplate.New("subject").Parse(read(dir + ".subject.tmpl")); err == nil {
-				if c.text, err = texttemplate.New("layout").Parse(layoutText); err == nil {
+			if c.subject, err = texttemplate.New("subject").Funcs(textFuncs).Parse(read(dir + ".subject.tmpl")); err == nil {
+				if c.text, err = texttemplate.New("layout").Funcs(textFuncs).Parse(layoutText); err == nil {
 					_, err = c.text.Parse(read(dir + ".txt.tmpl"))
 				}
 			}
 			if err == nil {
-				if c.html, err = htmltemplate.New("layout").Parse(layoutHTML); err == nil {
+				if c.html, err = htmltemplate.New("layout").Funcs(htmltemplate.FuncMap(textFuncs)).Parse(layoutHTML); err == nil {
 					_, err = c.html.Parse(read(dir + ".html.tmpl"))
 				}
 			}

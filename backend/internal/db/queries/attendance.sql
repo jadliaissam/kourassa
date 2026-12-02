@@ -232,7 +232,7 @@ WHERE s.id = @id AND s.org_id = @org_id AND c.owner_id = @owner_id;
 -- The projector's ticker: the latest check-ins with the student's name
 -- (bounded), and the counts.
 -- name: ProjectorCheckIns :many
-SELECT r.status, r.checked_in_at, a.display_name
+SELECT r.status, r.checked_in_at, a.display_name, a.display_name_ar
 FROM attendance_records r
 JOIN class_members m ON m.id = r.member_id AND m.org_id = r.org_id
 JOIN accounts a ON a.id = m.account_id AND a.org_id = r.org_id
@@ -382,7 +382,7 @@ LIMIT @lim;
 
 -- The grid's rows: the class's active students (of a group), by name.
 -- name: GridStudents :many
-SELECT m.id AS member_id, app_name(a.display_name, a.display_name_ar) AS display_name
+SELECT m.id AS member_id, app_name(a.display_name, a.display_name_ar) AS display_name, coalesce(app_alt_name(a.display_name, a.display_name_ar), '')::text AS alt_name
 FROM class_members m
 JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id
 WHERE m.org_id = @org_id AND m.class_id = @class_id AND m.status = 'active'

@@ -1,7 +1,7 @@
 {{define "content" -}}
 Bonjour,
 
-{{.Data.professor}} n'a pas accepté votre demande pour rejoindre la classe {{.Data.class}}. Si c'est une erreur, contactez votre professeur : vous pourrez refaire la demande avec le code de la classe.
+{{isolate .Data.professor}} n'a pas accepté votre demande pour rejoindre la classe {{.Data.class}}. Si c'est une erreur, contactez votre professeur : vous pourrez refaire la demande avec le code de la classe.
 
 Ouvrir Kourassa : {{.Data.url}}
 {{- end}}

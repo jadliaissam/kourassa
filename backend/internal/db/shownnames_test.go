@@ -38,11 +38,9 @@ var shownNamesAllowed = map[string]string{
 	"ExportClasses":    "data export",
 	"ExportProjects":   "data export",
 	"ExportPhdRecords": "data export",
-	// Outputs to someone other than the requester: N-T04s (decision 7).
-	"PublicationContext": "pending N-T04s: the professor's name in the grade email",
-	"ProjectorCheckIns":  "pending N-T04s: the projector ticker (TickerName of each)",
-	"ChatWriteTarget":    "pending N-T04s: my_name goes into the socket payloads",
-	"ChatReplyTarget":    "pending N-T04s: the reply's author goes into the socket payload",
+	// Outputs to someone other than the requester (decision 7, N-T04s).
+	"PublicationContext": "email: both names, mailer.Name picks per recipient's locale",
+	"ProjectorCheckIns":  "projector: both names, TickerName of each; the room's screen picks",
 	// The French order of the org's student look-ups is the index's
 	// (accounts_org_active_students_idx, 00139); the Ar variants on the Arabic one (00158).
 	"SearchOrgActiveStudents":         "French order: lower(display_name), the index's expression (the Ar variant in Arabic)",

@@ -27,12 +27,12 @@ import (
 )
 
 type exportLabel struct {
-	student, id, average, final, result, passed, failed, excused, missing, draft, rattrapage, counts, sheet, dropped string
+	name, alt, id, average, final, result, passed, failed, excused, missing, draft, rattrapage, counts, sheet, dropped string
 }
 
 var exportLabels = map[string]exportLabel{
-	"fr": {"Étudiant", "N° étudiant", "Moyenne", "Moyenne générale (/20)", "Résultat", "Validé", "Non validé", "Dispensé", "Absent", "brouillon", "rattrapage de", "compte", "Notes", "non comptée"},
-	"ar": {"الطالب", "رقم الطالب", "معدل", "المعدل العام (/20)", "النتيجة", "ناجح", "غير ناجح", "معفى", "غائب", "مسودة", "استدراك", "يُحتسب", "النقط", "غير محتسبة"},
+	"fr": {"Nom", "Nom en arabe", "N° étudiant", "Moyenne", "Moyenne générale (/20)", "Résultat", "Validé", "Non validé", "Dispensé", "Absent", "brouillon", "rattrapage de", "compte", "Notes", "non comptée"},
+	"ar": {"الاسم", "الاسم بالحروف اللاتينية", "رقم الطالب", "معدل", "المعدل العام (/20)", "النتيجة", "ناجح", "غير ناجح", "معفى", "غائب", "مسودة", "استدراك", "يُحتسب", "النقط", "غير محتسبة"},
 }
 
 // exportText keeps free text (names, titles) from starting a spreadsheet
@@ -72,7 +72,7 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 	lang := r.URL.Query().Get("lang")
 	L, ok := exportLabels[lang]
 	if !ok {
-		L = exportLabels["fr"]
+		lang, L = "fr", exportLabels["fr"]
 	}
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
@@ -83,8 +83,13 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 	truncated := false
 	var info classes.ExportInfo
 	var className string
-	ids := map[uuid.UUID]string{}
-	err = db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
+	ids, alts := map[uuid.UUID]string{}, map[uuid.UUID]string{}
+	// Names in the export's language (app.locale), not the interface's:
+	// that version first and the rows sorted by it, the other version in the
+	// second column (docs/plans/NAMES.md decision 7).
+	scope := a.Scope()
+	scope.Locale = lang
+	err = db.InTx(ctx, s.pool, scope, func(tx pgx.Tx) error {
 		q := dbq.New(tx)
 		c, err := classes.Owned(ctx, q, a, id)
 		if err != nil {
@@ -111,6 +116,13 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 				ids[x.MemberID] = *x.InstitutionalID
 			}
 		}
+		others, err := q.GradebookAltNames(ctx, dbq.GradebookAltNamesParams{ClassID: c.ID, OrgID: c.OrgID})
+		if err != nil {
+			return err
+		}
+		for _, x := range others {
+			alts[x.MemberID] = x.AltName
+		}
 		truncated = len(book.Students) >= maxBookStudents
 		return audit.Org(ctx, q, a, c.OrgID, "gradebook.exported", "class", c.ID,
 			map[string]any{"format": format, "students": len(book.Students), "columns": len(book.Columns), "truncated": truncated})
@@ -129,7 +141,7 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 	for _, c := range book.Columns {
 		title[c.ID] = c.Title
 	}
-	header := []string{L.student, L.id}
+	header := []string{L.name, L.alt, L.id}
 	for _, c := range book.Columns {
 		h := c.Title + " (/20)"
 		if c.CategoryID != nil {
@@ -155,7 +167,7 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 	rows := make([][]xlsx.Cell, 0, len(book.Students))
 	for _, st := range book.Students {
 		line := make([]xlsx.Cell, 0, len(header))
-		line = append(line, xlsx.Text(exportText(st.Name)), xlsx.Text(exportText(ids[st.MemberID])))
+		line = append(line, xlsx.Text(exportText(st.Name)), xlsx.Text(exportText(alts[st.MemberID])), xlsx.Text(exportText(ids[st.MemberID])))
 		for _, cell := range st.Cells {
 			n := len(line)
 			switch cell.Status {

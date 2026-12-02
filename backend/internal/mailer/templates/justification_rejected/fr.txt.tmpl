@@ -1,7 +1,7 @@
 {{define "content" -}}
 Bonjour,
 
-{{.Data.professor}} n'a pas accepté votre justificatif d'absence dans la classe {{.Data.class}}. Vous pouvez en envoyer un autre depuis la page de la classe.
+{{isolate .Data.professor}} n'a pas accepté votre justificatif d'absence dans la classe {{.Data.class}}. Vous pouvez en envoyer un autre depuis la page de la classe.
 {{if .Data.note}}
 Note du professeur : {{.Data.note}}
 {{end}}

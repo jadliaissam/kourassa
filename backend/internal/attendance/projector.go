@@ -82,11 +82,25 @@ func TickerName(display string) string {
 	return f[0] + " " + string(r) + "."
 }
 
+// tickerNames is TickerName of each version of a name: the Latin one, and
+// the Arabic one or nil.
+func tickerNames(latin string, arabic *string) (string, *string) {
+	if arabic == nil || *arabic == "" {
+		return TickerName(latin), nil
+	}
+	ar := TickerName(*arabic)
+	return TickerName(latin), &ar
+}
+
 // Tick is one check-in on the projector.
 type Tick struct {
 	Status string    `json:"status"`
 	At     time.Time `json:"at"`
 	Name   string    `json:"name,omitempty"`
+	// NameAr is TickerName of the Arabic name, null without one or when
+	// names are hidden: the room's screen picks (docs/plans/NAMES.md
+	// decision 7).
+	NameAr *string `json:"name_ar"`
 	// For the staff channel (M1-T14), not in the projector's push.
 	member uuid.UUID
 	source string
@@ -161,7 +175,7 @@ func (s *Service) projector(ctx context.Context, a auth.Actor, data json.RawMess
 		for _, r := range rows {
 			t := Tick{Status: r.Status, At: *r.CheckedInAt}
 			if x.ProjectorShowNames {
-				t.Name = TickerName(r.DisplayName)
+				t.Name, t.NameAr = tickerNames(r.DisplayName, r.DisplayNameAr)
 			}
 			out.Ticker = append(out.Ticker, t)
 		}
@@ -200,6 +214,6 @@ func (s *Service) publishCheckIn(session uuid.UUID, t Tick) {
 		return
 	}
 	at := t.At
-	s.pub.Publish(ProjectorTopic(session), ProjectorCheckedIn, map[string]any{"session_id": session, "tick": Tick{Status: t.Status, At: t.At, Name: t.Name}})
+	s.pub.Publish(ProjectorTopic(session), ProjectorCheckedIn, map[string]any{"session_id": session, "tick": Tick{Status: t.Status, At: t.At, Name: t.Name, NameAr: t.NameAr}})
 	s.pub.Publish(StaffTopic(session), RosterUpdate, RosterRow{MemberID: t.member, Status: &t.Status, CheckedInAt: &at, Source: &t.source, SessionID: session})
 }
