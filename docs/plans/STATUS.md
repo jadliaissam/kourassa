@@ -79,7 +79,8 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 |---|---|---|
 | M9-T01 | Key storage | split into T01a, T01b, T01c (rule 2) |
 | M9-T08 ★ | Release `v1.6` (T08a data rights, T08b journey + note) | done 2026-11-19 (T08a, T08b; T08b local, merge pending); the `v1.6` tag waits for the owner's production checks with a real key of each provider (`docs/releases/v1.6.md`) |
-| M9-T09 | Prompts: class system prompt, section prompt (generates section content), professor prompt (sent with every AI prompt, question bank included) | todo (owner request 2026-11-19; recorded in `docs/plans/M9.md`) |
+| M9-T09s | Prompts (server): professor, class (per professor) and section prompts; section generation; layers in every AI request | doing (migration `00161` reserved; bounds set by the controller 2026-12-02: 4,000 characters per layer, course context cut like T04a's pages; final order as M9.md: professor, class, section, then the fixed instructions and data) |
+| M9-T09 | Prompts (screens): class settings, section, account AI settings, "Générer le contenu" | todo (after M9-T09s) |
 ## M10 — Assessment depth + sharing (`v1.7`; plan `docs/plans/M10.md`, written 2026-11-19 under the owner's delegation)
 | ID | Task | Status |
 |---|---|---|
