@@ -4,6 +4,10 @@ import { afterEach } from 'vitest'
 
 afterEach(() => {
   cleanup()
+  // A test that signs in an account in another language leaves the locale
+  // cookie behind; the next test would start in that language and switch
+  // (and reconnect its socket, N-T09) on its first account read.
+  document.cookie = 'kourassa-locale=; Max-Age=0; Path=/'
 })
 
 // jsdom has no scrollTo; the router calls it on navigation.
