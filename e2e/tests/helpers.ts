@@ -11,11 +11,28 @@ export function requireAdminEnv() {
   if (!adminEmail || !adminPassword) throw new Error('set E2E_ADMIN_EMAIL and E2E_ADMIN_PASSWORD to the seeded admin')
 }
 
+// The admin's session cookies, kept for the worker after the first sign-in:
+// every spec signs the admin in, and a full run signed in often enough to hit
+// the login rate limit ("Trop de tentatives") on its last specs.
+let adminCookies: Awaited<ReturnType<ReturnType<Page['context']>['cookies']>> | null = null
+
 export async function signIn(page: Page, returnTo: string) {
+  if (adminCookies) {
+    await page.context().addCookies(adminCookies)
+    // Still signed in: done. A spec that ended the session (sign-out, revocation) sends us to the form.
+    if ((await page.request.get('/app/me')).ok()) {
+      await page.goto(returnTo)
+      return
+    }
+    adminCookies = null
+    await page.context().clearCookies()
+  }
   await page.goto(`/login?returnTo=${encodeURIComponent(returnTo)}`)
   await page.getByTestId('login-email').fill(adminEmail!)
   await page.getByTestId('login-password').fill(adminPassword!)
   await page.getByTestId('login-submit').click()
+  await page.waitForURL((u) => !u.pathname.startsWith('/login'))
+  adminCookies = await page.context().cookies()
 }
 
 /** The org's id, found through the API across every page of the list (null if absent). */
