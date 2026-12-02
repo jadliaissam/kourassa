@@ -271,6 +271,8 @@ func callFor(ctx context.Context, q *dbq.Queries, req dbq.AiRequest, org *uuid.U
 			return call{}, CodeCourseGone, nil
 		}
 		return c, "", err
+	case KindSection:
+		return sectionCall(ctx, q, req)
 	case KindKeyTest:
 		return call{
 			// MaxTokens is left to the provider: a reasoning model may spend a

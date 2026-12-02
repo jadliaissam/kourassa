@@ -92,6 +92,7 @@ type AiGeneration struct {
 	DroppedInvalid   int32
 	DroppedDuplicate int32
 	ReplacesDraftID  *uuid.UUID
+	ClassID          *uuid.UUID
 }
 
 type AiQuestionDraft struct {
@@ -133,6 +134,18 @@ type AiRequest struct {
 	CreatedAt    time.Time
 	StartedAt    *time.Time
 	FinishedAt   *time.Time
+}
+
+type AiSectionDraft struct {
+	RequestID uuid.UUID
+	OwnerID   uuid.UUID
+	CourseID  uuid.UUID
+	SectionID uuid.UUID
+	ClassID   uuid.UUID
+	Language  string
+	Markdown  *string
+	CreatedAt time.Time
+	ExpiresAt time.Time
 }
 
 type AiSuggestion struct {
@@ -561,6 +574,13 @@ type Class struct {
 	BannerFileID            *uuid.UUID
 }
 
+type ClassAiPrompt struct {
+	ClassID   uuid.UUID
+	OwnerID   uuid.UUID
+	Prompt    string
+	UpdatedAt time.Time
+}
+
 type ClassEngagement struct {
 	ClassID     uuid.UUID
 	OrgID       uuid.UUID
@@ -677,6 +697,14 @@ type CourseSection struct {
 	Position    int32
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+}
+
+type CourseSectionAiPrompt struct {
+	SectionID uuid.UUID
+	CourseID  uuid.UUID
+	OwnerID   uuid.UUID
+	Prompt    string
+	UpdatedAt time.Time
 }
 
 type EmailVerification struct {
@@ -1182,6 +1210,12 @@ type ProfessorAiKey struct {
 	UpdatedAt       time.Time
 	PriceInPerMtok  pgtype.Numeric
 	PriceOutPerMtok pgtype.Numeric
+}
+
+type ProfessorAiSetting struct {
+	OwnerID   uuid.UUID
+	Prompt    string
+	UpdatedAt time.Time
 }
 
 type Project struct {

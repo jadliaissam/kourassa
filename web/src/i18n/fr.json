@@ -203,6 +203,8 @@
   "aiGen.error.tags": "9 étiquettes au plus (l’étiquette IA est ajoutée), 40 caractères chacune.",
   "aiGen.error.topic": "Indiquez un sujet (500 caractères au plus).",
   "aiGen.error.unsupported": "Ce fournisseur n’est pas disponible pour la génération.",
+  "aiPrompt.error.tooLong": "Ces consignes dépassent 4 000 caractères : raccourcissez-les.",
+  "aiPrompt.error.invalid": "Les consignes n’ont pas pu être lues : réessayez.",
   "aiGen.expires": "gardé jusqu’au {when}",
   "aiGen.failed": "Échec : {reason}",
   "aiGen.failure.courseGone": "le cours a été supprimé pendant la génération.",
