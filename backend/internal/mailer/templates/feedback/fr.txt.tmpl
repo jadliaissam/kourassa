@@ -1,5 +1,5 @@
 {{define "content" -}}
-{{.Data.author}} <{{.Data.author_email}}> ({{.Data.org}}) a envoyé un retour.
+{{isolate .Data.author}} <{{.Data.author_email}}> ({{.Data.org}}) a envoyé un retour.
 
 Page : {{.Data.page}}
 Version : {{.Data.app_sha}}

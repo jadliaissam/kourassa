@@ -70,7 +70,8 @@ test('the shelf: the six badges, earned ones dated, the rest as goals; live on b
   await waitFor(() => expect(screen.getByTestId('student-badge-steady_5')).toHaveAttribute('data-earned', 'false'))
 
   fireEvent.click(screen.getByTestId('student-class-shell-topbar-language'))
-  expect(screen.getByTestId('student-badges-title')).toHaveTextContent('شاراتي')
+  // The switch resets the queries (NAMES.md decision 6): the screen reloads before it reads.
+  expect(await screen.findByTestId('student-badges-title')).toHaveTextContent('شاراتي')
   expect(screen.getByTestId('student-badge-first_checkin-name')).toHaveTextContent('أول حضور')
   fireEvent.click(screen.getByTestId('student-class-shell-topbar-language'))
 })

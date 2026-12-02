@@ -47,11 +47,11 @@ LIMIT @lim;
 
 -- name: AdminHomeTopProfessorUsage :many
 -- scope-exempt: the platform admin reads across professors (files admin_read; professors are global accounts)
-SELECT f.owner_id AS account_id, a.display_name, count(*) AS files, sum(f.size)::bigint AS bytes
+SELECT f.owner_id AS account_id, app_name(a.display_name, a.display_name_ar) AS display_name, count(*) AS files, sum(f.size)::bigint AS bytes
 FROM files f
 JOIN accounts a ON a.id = f.owner_id
 WHERE f.org_id IS NULL AND f.uploaded_at IS NOT NULL
-GROUP BY f.owner_id, a.display_name
+GROUP BY f.owner_id, a.id
 ORDER BY bytes DESC, f.owner_id
 LIMIT @lim;
 

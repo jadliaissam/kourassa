@@ -1,5 +1,5 @@
 {{define "content" -}}
-كتب {{.Data.name}} <{{.Data.email}}> ({{if eq .Data.role "professor"}}أستاذ{{else if eq .Data.role "student"}}طالب{{else}}آخر{{end}}) من الصفحة الرئيسية:
+كتب {{isolate .Data.name}} <{{.Data.email}}> ({{if eq .Data.role "professor"}}أستاذ{{else if eq .Data.role "student"}}طالب{{else}}آخر{{end}}) من الصفحة الرئيسية:
 
 {{.Data.message}}
 

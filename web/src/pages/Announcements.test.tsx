@@ -411,9 +411,11 @@ test('a list that fails to load shows the generic error, never "no longer exists
 })
 
 /** Switches to Arabic with the header's toggle, runs `check`, and back to French (the choice persists). */
-async function inArabic(toggle: string, check: () => Promise<void> | void) {
+async function inArabic(toggle: string, check: () => Promise<void> | void, ready?: string) {
   fireEvent.click(await screen.findByTestId(toggle))
   await waitFor(() => expect(document.documentElement).toHaveAttribute('dir', 'rtl'))
+  // The switch resets the queries (NAMES.md decision 6): the screen reloads before it is read.
+  if (ready) await screen.findByTestId(ready)
   try {
     await check()
   } finally {
@@ -435,7 +437,7 @@ test("the professor's tab in Arabic", async () => {
     expect(screen.getByTestId('announcements-form-title')).toHaveTextContent('إعلان جديد')
     expect(screen.getByTestId('announcements-form-submit')).toHaveTextContent('نشر')
     expectEveryElementHasTestId(container)
-  })
+  }, 'announcements-a-a1-state')
 })
 
 test.each([
@@ -617,7 +619,7 @@ test("the student's card in Arabic", async () => {
     expect(screen.getByTestId('student-announcement-b2-group')).toHaveTextContent('أعمال موجهة · G1')
     expect(screen.getByTestId('student-announcements-more')).toHaveTextContent('عرض المزيد')
     expectEveryElementHasTestId(container)
-  })
+  }, 'student-announcements-title')
 })
 
 test('the student with no announcement sees the empty card', async () => {

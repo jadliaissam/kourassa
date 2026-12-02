@@ -11,7 +11,10 @@ export interface Account {
   id: string
   kind: AccountKind
   email: string
+  /** The Latin-script name (always set). */
   display_name: string
+  /** The Arabic-script name; null or absent: none (NAMES.md decision 1). */
+  display_name_ar?: string | null
   locale: 'fr' | 'ar'
   theme: 'system' | 'light' | 'dark'
   active_org_id: string | null

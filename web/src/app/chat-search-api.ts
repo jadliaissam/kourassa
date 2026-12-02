@@ -58,6 +58,8 @@ export interface ChatFileHit {
 export interface ChatPersonHit {
   id: string
   name: ChatHighlight
+  /** The other name version with its own highlight, or null without an Arabic name (NAMES.md decision 9). */
+  alt_name: ChatHighlight | null
   role: 'professor' | 'student'
   /** The caller's readable DM with this person; null for herself and when there is none. */
   dm_channel_id: string | null

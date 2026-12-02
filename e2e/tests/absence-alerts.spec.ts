@@ -38,7 +38,7 @@ test('limit 4: the third absence warns, the fourth tells the student and the pro
   await ensureSemester(page, orgId)
   const prof = await (await browser.newContext()).newPage()
   await prof.goto(`/invite#${await invite(page, orgId, `abs-prof-${Date.now()}@e2e.test`)}`)
-  await prof.getByTestId('invite-name').fill('E2E Absences Prof')
+  await prof.getByTestId('invite-name').fill('Test Absences Prof')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-to-courses')).toBeVisible()

@@ -29,6 +29,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/grading"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/names"
 	"github.com/jadliaissam/kourassa/backend/internal/notify"
 	"github.com/jadliaissam/kourassa/backend/internal/risk"
 )
@@ -52,6 +53,7 @@ func (s *Service) profileRoutes(reg *authz.Registry) {
 type ProfileMember struct {
 	ID          uuid.UUID  `json:"id"`
 	DisplayName string     `json:"display_name"`
+	AltName     *string    `json:"alt_name"`
 	Email       string     `json:"email"`
 	JoinedAt    time.Time  `json:"joined_at"`
 	Groups      []GroupRef `json:"groups"`
@@ -288,7 +290,7 @@ func (s *Service) profile(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 		return err
 	}
 	out := Profile{ServerTime: now, Activity: []Event{}}
-	out.Member = ProfileMember{ID: m.ID, DisplayName: m.DisplayName, Email: m.Email, JoinedAt: m.JoinedAt, Groups: []GroupRef{},
+	out.Member = ProfileMember{ID: m.ID, DisplayName: m.DisplayName, AltName: names.Alt(m.AltName), Email: m.Email, JoinedAt: m.JoinedAt, Groups: []GroupRef{},
 		Muted: timeOf(m.MutedAt) != nil, AccountActive: m.AccountStatus == "active"}
 	if m.HasRoster {
 		out.Member.Matched = &m.RosterMatched

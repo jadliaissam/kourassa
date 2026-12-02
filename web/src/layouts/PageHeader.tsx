@@ -7,7 +7,7 @@ interface PageHeaderProps {
   title: string
   /** Before the title: the entity's logo (MD-T03). */
   logo?: ReactNode
-  description?: string
+  description?: ReactNode
   /** Buttons aligned to the inline end (wrap below the title on phones). */
   actions?: ReactNode
   /** Above the title: a Breadcrumb or a BackLink (ui/Breadcrumb). */

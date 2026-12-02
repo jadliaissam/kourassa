@@ -253,7 +253,7 @@ func (q *Queries) GetClassMemberForUpdate(ctx context.Context, arg GetClassMembe
 }
 
 const getMemberForDeletion = `-- name: GetMemberForDeletion :one
-SELECT m.id, m.account_id, m.status, a.display_name, a.email
+SELECT m.id, m.account_id, m.status, app_name(a.display_name, a.display_name_ar) AS display_name, coalesce(app_alt_name(a.display_name, a.display_name_ar), '')::text AS alt_name, a.email
 FROM class_members m
 JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id
 WHERE m.id = $1 AND m.org_id = $2 AND m.class_id = $3
@@ -270,6 +270,7 @@ type GetMemberForDeletionRow struct {
 	AccountID   uuid.UUID
 	Status      string
 	DisplayName string
+	AltName     string
 	Email       string
 }
 
@@ -284,6 +285,7 @@ func (q *Queries) GetMemberForDeletion(ctx context.Context, arg GetMemberForDele
 		&i.AccountID,
 		&i.Status,
 		&i.DisplayName,
+		&i.AltName,
 		&i.Email,
 	)
 	return i, err
@@ -344,7 +346,7 @@ func (q *Queries) ListClassGroups(ctx context.Context, arg ListClassGroupsParams
 
 const listClassMembers = `-- name: ListClassMembers :many
 SELECT m.id, m.account_id, m.status, m.joined_at, (CASE WHEN m.chat_muted_at IS NOT NULL AND (m.chat_muted_until IS NULL OR m.chat_muted_until > $1::timestamptz) THEN m.chat_muted_at END) AS chat_muted_at,
-       (CASE WHEN m.chat_muted_at IS NOT NULL AND m.chat_muted_until > $1::timestamptz THEN m.chat_muted_until END) AS chat_muted_until, a.display_name, a.email, lower(a.display_name)::text AS sort_name,
+       (CASE WHEN m.chat_muted_at IS NOT NULL AND m.chat_muted_until > $1::timestamptz THEN m.chat_muted_until END) AS chat_muted_until, app_name(a.display_name, a.display_name_ar) AS display_name, a.email, lower(app_name(a.display_name, a.display_name_ar))::text AS sort_name,
        coalesce((SELECT jsonb_agg(jsonb_build_object('id', g.id, 'kind', g.kind, 'name', g.name) ORDER BY g.kind, g.name)
                  FROM member_groups mg JOIN class_groups g ON g.id = mg.group_id AND g.org_id = mg.org_id
                  WHERE mg.member_id = m.id AND mg.org_id = m.org_id), '[]')::jsonb AS groups
@@ -355,8 +357,8 @@ WHERE m.org_id = $2 AND m.class_id = $3 AND m.status = $4
         SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = $5::uuid))
   AND (NOT $6::boolean OR NOT EXISTS (
         SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id))
-  AND ($7::uuid IS NULL OR (lower(a.display_name), m.id) > ($8::text, $7::uuid))
-ORDER BY lower(a.display_name), m.id
+  AND ($7::uuid IS NULL OR (lower(app_name(a.display_name, a.display_name_ar)), m.id) > ($8::text, $7::uuid))
+ORDER BY lower(app_name(a.display_name, a.display_name_ar)), m.id
 LIMIT $9
 `
 

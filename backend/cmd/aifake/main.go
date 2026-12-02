@@ -25,7 +25,8 @@
 // "grading_suggestion", M9-T05) gets, with a rubric, the highest level of
 // each criterion the prompt lists plus one repeat (dropped by the server),
 // else 14.5 points (clamped by the server to the item's points); and a
-// French comment either way.
+// French comment either way. A section generation (its schema named
+// "section_content", M9-T09s) gets a short French Markdown text.
 package main
 
 import (
@@ -80,6 +81,17 @@ func main() {
 			sug := aifake.New()
 			sug.SetDefault(aifake.Reply{Content: suggestion(body), TokensIn: 700, TokensOut: 150})
 			sug.ServeHTTP(w, r)
+			return
+		}
+		if bytes.Contains(body, []byte(`section_content`)) {
+			sec := aifake.New()
+			sec.SetDefault(aifake.Reply{Content: `{"markdown":"## Contenu proposé
+
+Une **pile** suit le principe LIFO : le dernier élément empilé est le premier dépilé.
+
+- empiler
+- dépiler"}`, TokensIn: 1500, TokensOut: 250})
+			sec.ServeHTTP(w, r)
 			return
 		}
 		if bytes.Contains(body, []byte(`"questions"`)) {

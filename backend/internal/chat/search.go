@@ -106,7 +106,10 @@ type FileHit struct {
 type PersonHit struct {
 	ID   uuid.UUID `json:"id"`
 	Name Highlight `json:"name"`
-	Role string    `json:"role"`
+	// AltName is the version of the name not shown, highlighted too, or
+	// null (docs/plans/NAMES.md decision 9): a hit on it is explained.
+	AltName *Highlight `json:"alt_name"`
+	Role    string     `json:"role"`
 	// DMChannelID is the caller's readable DM with this person, or null.
 	DMChannelID *uuid.UUID `json:"dm_channel_id"`
 }
@@ -537,13 +540,14 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	}
 	for _, p := range people {
 		hl.add(p.Name)
+		hl.add(p.AltName)
 	}
 	if err := hl.load(); err != nil {
 		return err
 	}
-	sender := func(id *uuid.UUID, name, kind *string) *Sender {
-		if id != nil && name != nil && kind != nil {
-			return &Sender{*id, *name, *kind}
+	sender := func(id *uuid.UUID, name string, kind *string) *Sender {
+		if id != nil && name != "" && kind != nil {
+			return &Sender{*id, name, *kind}
 		}
 		return nil
 	}
@@ -596,6 +600,10 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 		out.People = []PersonHit{}
 		for _, p := range people {
 			ph := PersonHit{ID: p.ID, Name: hl.cut(p.Name, maxHighlightLen), Role: p.Kind}
+			if p.AltName != "" {
+				alt := hl.cut(p.AltName, maxHighlightLen)
+				ph.AltName = &alt
+			}
 			if ch, ok := dmWith[p.ID]; ok {
 				c := ch
 				ph.DMChannelID = &c
@@ -889,8 +897,8 @@ func (s *Service) sharedFiles(w http.ResponseWriter, r *http.Request, a auth.Act
 	out := make([]SharedFile, 0, len(rows))
 	for _, f := range rows {
 		sf := SharedFile{MessageID: f.MessageID, File: File{f.FileID, f.FileName, f.FileMime, f.FileSize}, CreatedAt: f.CreatedAt}
-		if f.SenderID != nil && f.SenderName != nil && f.SenderKind != nil {
-			sf.Sender = &Sender{*f.SenderID, *f.SenderName, *f.SenderKind}
+		if f.SenderID != nil && f.SenderName != "" && f.SenderKind != nil {
+			sf.Sender = &Sender{*f.SenderID, f.SenderName, *f.SenderKind}
 		}
 		out = append(out, sf)
 	}

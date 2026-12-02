@@ -471,8 +471,8 @@ func (q *Queries) DeletePhdYearlyReportFiles(ctx context.Context, arg DeletePhdY
 
 const getMyPhdRecord = `-- name: GetMyPhdRecord :one
 SELECT p.id, p.org_id, p.supervisor_id, p.student_id, p.title, p.abstract_md, p.laboratory, p.specialty, p.enrollment_year, p.state, p.started_on, p.defended_on, p.created_at, p.updated_at,
-       sup.display_name AS supervisor_name,
-       st.display_name AS student_name,
+       app_name(sup.display_name, sup.display_name_ar) AS supervisor_name,
+       app_name(st.display_name, st.display_name_ar) AS student_name,
        st.email AS student_email,
        st.status AS student_status,
        sp.institutional_id AS student_institutional_id,
@@ -800,8 +800,8 @@ func (q *Queries) GetPhdRecordAccessForUpdate(ctx context.Context, arg GetPhdRec
 
 const getPhdRecordForProfessor = `-- name: GetPhdRecordForProfessor :one
 SELECT p.id, p.org_id, p.supervisor_id, p.student_id, p.title, p.abstract_md, p.laboratory, p.specialty, p.enrollment_year, p.state, p.started_on, p.defended_on, p.created_at, p.updated_at,
-       sup.display_name AS supervisor_name,
-       st.display_name AS student_name,
+       app_name(sup.display_name, sup.display_name_ar) AS supervisor_name,
+       app_name(st.display_name, st.display_name_ar) AS student_name,
        st.email AS student_email,
        st.status AS student_status,
        sp.institutional_id AS student_institutional_id,
@@ -1095,8 +1095,8 @@ func (q *Queries) ListActivePhdCosupervisorIDs(ctx context.Context, arg ListActi
 
 const listMyPhdRecords = `-- name: ListMyPhdRecords :many
 SELECT p.id, p.org_id, p.supervisor_id, p.student_id, p.title, p.abstract_md, p.laboratory, p.specialty, p.enrollment_year, p.state, p.started_on, p.defended_on, p.created_at, p.updated_at,
-       sup.display_name AS supervisor_name,
-       st.display_name AS student_name,
+       app_name(sup.display_name, sup.display_name_ar) AS supervisor_name,
+       app_name(st.display_name, st.display_name_ar) AS student_name,
        st.email AS student_email,
        st.status AS student_status,
        sp.institutional_id AS student_institutional_id,
@@ -1201,7 +1201,7 @@ func (q *Queries) ListMyPhdRecords(ctx context.Context, arg ListMyPhdRecordsPara
 
 const listPhdComments = `-- name: ListPhdComments :many
 SELECT c.id, c.org_id, c.phd_id, c.author_id, c.target_kind, c.target_id, c.body_md, c.created_at,
-       a.display_name AS author_name, a.kind AS author_kind
+       app_name(a.display_name, a.display_name_ar) AS author_name, a.kind AS author_kind
 FROM phd_comments c
 JOIN accounts a ON a.id = c.author_id
 WHERE c.phd_id = $1 AND c.org_id = $2
@@ -1271,7 +1271,7 @@ func (q *Queries) ListPhdComments(ctx context.Context, arg ListPhdCommentsParams
 }
 
 const listPhdCosupervisorsBatch = `-- name: ListPhdCosupervisorsBatch :many
-SELECT pc.phd_id, pc.professor_id, a.display_name, a.email, a.status,
+SELECT pc.phd_id, pc.professor_id, app_name(a.display_name, a.display_name_ar) AS display_name, a.email, a.status,
        coalesce(om.status, '')::text AS membership_status, pc.added_at
 FROM phd_cosupervisors pc
 JOIN accounts a ON a.id = pc.professor_id AND a.org_id IS NULL
@@ -1425,7 +1425,7 @@ func (q *Queries) ListPhdStages(ctx context.Context, arg ListPhdStagesParams) ([
 const listPhdTimeline = `-- name: ListPhdTimeline :many
 (SELECT 'comment_posted'::text AS event_type, c.created_at AS at, 5::int AS rank, c.id AS source_id,
         ''::text AS title, c.target_kind::text AS kind, ''::text AS status, c.target_id AS target_id,
-        left(c.body_md, 280)::text AS excerpt, a.display_name::text AS actor_name,
+        left(c.body_md, 280)::text AS excerpt, app_name(a.display_name, a.display_name_ar)::text AS actor_name,
         (CASE WHEN a.kind = 'student' THEN 'student'
               WHEN c.author_id = $2::uuid THEN 'supervisor'
               ELSE 'cosupervisor' END)::text AS actor_role
@@ -1459,7 +1459,7 @@ UNION ALL
  ORDER BY r.created_at DESC, r.id DESC
  LIMIT $1)
 UNION ALL
-(SELECT 'report_reviewed', rr.reviewed_at, 4, rr.id, rr.year_label, '', '', NULL::uuid, '', coalesce(rv.display_name, ''), 'supervisor'
+(SELECT 'report_reviewed', rr.reviewed_at, 4, rr.id, rr.year_label, '', '', NULL::uuid, '', coalesce(app_name(rv.display_name, rv.display_name_ar), ''), 'supervisor'
  FROM phd_yearly_reports rr
  LEFT JOIN accounts rv ON rv.id = rr.reviewed_by
  WHERE rr.phd_id = $3 AND rr.org_id = $4 AND rr.state = 'reviewed' AND rr.reviewed_at IS NOT NULL
@@ -1601,7 +1601,7 @@ func (q *Queries) ListPhdYearlyReportFilesBatch(ctx context.Context, arg ListPhd
 
 const listPhdYearlyReports = `-- name: ListPhdYearlyReports :many
 SELECT r.id, r.org_id, r.phd_id, r.year_label, r.summary_md, r.state, r.reviewer_note_md,
-       r.reviewed_at, r.reviewed_by, coalesce(rv.display_name, '')::text AS reviewer_name,
+       r.reviewed_at, r.reviewed_by, coalesce(app_name(rv.display_name, rv.display_name_ar), '')::text AS reviewer_name,
        r.created_at, r.updated_at
 FROM phd_yearly_reports r
 LEFT JOIN accounts rv ON rv.id = r.reviewed_by
@@ -1668,8 +1668,8 @@ func (q *Queries) ListPhdYearlyReports(ctx context.Context, arg ListPhdYearlyRep
 
 const listProfessorPhdRecords = `-- name: ListProfessorPhdRecords :many
 SELECT p.id, p.org_id, p.supervisor_id, p.student_id, p.title, p.abstract_md, p.laboratory, p.specialty, p.enrollment_year, p.state, p.started_on, p.defended_on, p.created_at, p.updated_at,
-       sup.display_name AS supervisor_name,
-       st.display_name AS student_name,
+       app_name(sup.display_name, sup.display_name_ar) AS supervisor_name,
+       app_name(st.display_name, st.display_name_ar) AS student_name,
        st.email AS student_email,
        st.status AS student_status,
        sp.institutional_id AS student_institutional_id,
@@ -1942,7 +1942,7 @@ func (q *Queries) ReviewPhdYearlyReport(ctx context.Context, arg ReviewPhdYearly
 }
 
 const searchOrgActiveProfessors = `-- name: SearchOrgActiveProfessors :many
-SELECT a.id, a.display_name, a.email
+SELECT a.id, app_name(a.display_name, a.display_name_ar) AS display_name, coalesce(app_alt_name(a.display_name, a.display_name_ar), '')::text AS alt_name, a.email
 FROM org_memberships om
 JOIN accounts a ON a.id = om.professor_id AND a.org_id IS NULL
 WHERE om.org_id = $1
@@ -1950,9 +1950,9 @@ WHERE om.org_id = $1
   AND a.kind = 'professor'
   AND a.status = 'active'
   AND ($2::text IS NULL
-       OR lower(a.display_name) LIKE $2::text
+       OR (lower(a.display_name) LIKE $2::text OR lower(a.display_name_ar) LIKE $2::text)
        OR lower(a.email) LIKE $2::text)
-ORDER BY lower(a.display_name), a.id
+ORDER BY lower(app_name(a.display_name, a.display_name_ar)), a.id
 LIMIT $3
 `
 
@@ -1965,6 +1965,7 @@ type SearchOrgActiveProfessorsParams struct {
 type SearchOrgActiveProfessorsRow struct {
 	ID          uuid.UUID
 	DisplayName string
+	AltName     string
 	Email       string
 }
 
@@ -1979,7 +1980,12 @@ func (q *Queries) SearchOrgActiveProfessors(ctx context.Context, arg SearchOrgAc
 	var items []SearchOrgActiveProfessorsRow
 	for rows.Next() {
 		var i SearchOrgActiveProfessorsRow
-		if err := rows.Scan(&i.ID, &i.DisplayName, &i.Email); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.DisplayName,
+			&i.AltName,
+			&i.Email,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1991,7 +1997,7 @@ func (q *Queries) SearchOrgActiveProfessors(ctx context.Context, arg SearchOrgAc
 }
 
 const searchOrgActiveStudentsForPhd = `-- name: SearchOrgActiveStudentsForPhd :many
-SELECT a.id, a.display_name, a.email, sp.institutional_id
+SELECT a.id, app_name(a.display_name, a.display_name_ar) AS display_name, coalesce(app_alt_name(a.display_name, a.display_name_ar), '')::text AS alt_name, a.email, sp.institutional_id
 FROM accounts a
 LEFT JOIN student_profiles sp ON sp.account_id = a.id AND sp.org_id = a.org_id
 WHERE a.org_id = $1
@@ -1999,7 +2005,7 @@ WHERE a.org_id = $1
   AND a.status = 'active'
   AND a.email NOT LIKE ('former-%' || chr(64) || 'deleted.invalid')
   AND ($2::text IS NULL
-       OR lower(a.display_name) LIKE $2::text
+       OR (lower(a.display_name) LIKE $2::text OR lower(a.display_name_ar) LIKE $2::text)
        OR lower(a.email) LIKE $2::text
        OR lower(sp.institutional_id) LIKE $2::text)
 ORDER BY lower(a.display_name), a.id
@@ -2015,6 +2021,7 @@ type SearchOrgActiveStudentsForPhdParams struct {
 type SearchOrgActiveStudentsForPhdRow struct {
 	ID              uuid.UUID
 	DisplayName     string
+	AltName         string
 	Email           string
 	InstitutionalID *string
 }
@@ -2032,6 +2039,68 @@ func (q *Queries) SearchOrgActiveStudentsForPhd(ctx context.Context, arg SearchO
 		if err := rows.Scan(
 			&i.ID,
 			&i.DisplayName,
+			&i.AltName,
+			&i.Email,
+			&i.InstitutionalID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const searchOrgActiveStudentsForPhdAr = `-- name: SearchOrgActiveStudentsForPhdAr :many
+SELECT a.id, app_name(a.display_name, a.display_name_ar) AS display_name, coalesce(app_alt_name(a.display_name, a.display_name_ar), '')::text AS alt_name, a.email, sp.institutional_id
+FROM accounts a
+LEFT JOIN student_profiles sp ON sp.account_id = a.id AND sp.org_id = a.org_id
+WHERE a.org_id = $1
+  AND a.kind = 'student'
+  AND a.status = 'active'
+  AND a.email NOT LIKE ('former-%' || chr(64) || 'deleted.invalid')
+  AND ($2::text IS NULL
+       OR (lower(a.display_name) LIKE $2::text OR lower(a.display_name_ar) LIKE $2::text)
+       OR lower(a.email) LIKE $2::text
+       OR lower(sp.institutional_id) LIKE $2::text)
+ORDER BY lower(coalesce(a.display_name_ar, a.display_name)), a.id
+LIMIT $3
+`
+
+type SearchOrgActiveStudentsForPhdArParams struct {
+	OrgID   *uuid.UUID
+	Pattern *string
+	Lim     int32
+}
+
+type SearchOrgActiveStudentsForPhdArRow struct {
+	ID              uuid.UUID
+	DisplayName     string
+	AltName         string
+	Email           string
+	InstitutionalID *string
+}
+
+// The Arabic interface's order (docs/plans/NAMES.md decision 6): the shown
+// name, which in Arabic is coalesce(display_name_ar, display_name), the
+// expression of accounts_org_active_students_ar_idx (00158). SearchOrgActiveStudentsForPhd
+// keeps the French order on accounts_org_active_students_idx (00139): there
+// the shown name is display_name.
+func (q *Queries) SearchOrgActiveStudentsForPhdAr(ctx context.Context, arg SearchOrgActiveStudentsForPhdArParams) ([]SearchOrgActiveStudentsForPhdArRow, error) {
+	rows, err := q.db.Query(ctx, searchOrgActiveStudentsForPhdAr, arg.OrgID, arg.Pattern, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SearchOrgActiveStudentsForPhdArRow
+	for rows.Next() {
+		var i SearchOrgActiveStudentsForPhdArRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.DisplayName,
+			&i.AltName,
 			&i.Email,
 			&i.InstitutionalID,
 		); err != nil {

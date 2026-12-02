@@ -1033,7 +1033,7 @@ func (q *Queries) OwnedQuiz(ctx context.Context, arg OwnedQuizParams) (OwnedQuiz
 }
 
 const professorAttempt = `-- name: ProfessorAttempt :one
-SELECT t.id, t.member_id, t.attempt_no, t.state, t.started_at, t.submitted_at, coalesce(t.score, 0)::float8 AS score, acc.display_name, m.account_id
+SELECT t.id, t.member_id, t.attempt_no, t.state, t.started_at, t.submitted_at, coalesce(t.score, 0)::float8 AS score, app_name(acc.display_name, acc.display_name_ar) AS display_name, m.account_id
 FROM attempts t
 JOIN class_members m ON m.id = t.member_id AND m.org_id = t.org_id
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = t.org_id
@@ -1078,7 +1078,7 @@ func (q *Queries) ProfessorAttempt(ctx context.Context, arg ProfessorAttemptPara
 }
 
 const questionGradingQueue = `-- name: QuestionGradingQueue :many
-SELECT t.id AS attempt_id, t.member_id, t.attempt_no, t.state, t.submitted_at, acc.display_name,
+SELECT t.id AS attempt_id, t.member_id, t.attempt_no, t.state, t.submitted_at, app_name(acc.display_name, acc.display_name_ar) AS display_name,
        aq.points::float8 AS points, (aq.snapshot ->> 'kind')::text AS kind,
        ans.answer,
        (g.attempt_id IS NOT NULL)::boolean AS graded, coalesce(g.points, 0)::float8 AS grade_points, g.comment AS grade_comment, g.rubric_scores, g.updated_at AS graded_at,
@@ -1090,7 +1090,7 @@ JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = t.org_id
 LEFT JOIN attempt_answers ans ON ans.attempt_id = t.id AND ans.question_id = aq.question_id AND ans.org_id = t.org_id
 LEFT JOIN answer_grades g ON g.attempt_id = t.id AND g.question_id = aq.question_id AND g.org_id = t.org_id
 WHERE t.assessment_id = $2 AND t.org_id = $3 AND t.state IN ('grading', 'scored')
-ORDER BY lower(acc.display_name), t.member_id, t.attempt_no
+ORDER BY lower(app_name(acc.display_name, acc.display_name_ar)), t.member_id, t.attempt_no
 LIMIT 20000
 `
 
@@ -1212,7 +1212,7 @@ func (q *Queries) QuizItemQuestion(ctx context.Context, arg QuizItemQuestionPara
 }
 
 const quizProgress = `-- name: QuizProgress :many
-SELECT m.id AS member_id, acc.display_name,
+SELECT m.id AS member_id, app_name(acc.display_name, acc.display_name_ar) AS display_name,
        coalesce(e.extension_s, 0)::integer AS extension_s,
        t.id AS attempt_id, t.attempt_no, t.state, t.started_at, t.deadline_at, t.submitted_at,
        (SELECT count(*) FROM attempt_answers s WHERE s.attempt_id = t.id AND s.org_id = t.org_id AND s.answer <> 'null'::jsonb)::integer AS answered,
@@ -1227,7 +1227,7 @@ LEFT JOIN attempts t ON t.org_id = m.org_id AND t.id = (
   ORDER BY (y.state = 'in_progress') DESC, y.attempt_no DESC
   LIMIT 1)
 WHERE m.class_id = $2 AND m.org_id = $3 AND m.status = 'active'
-ORDER BY acc.display_name, m.id
+ORDER BY lower(app_name(acc.display_name, acc.display_name_ar)), m.id
 LIMIT 2000
 `
 

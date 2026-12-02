@@ -12,6 +12,8 @@ export type StudentStatus = 'active' | 'disabled' | 'pending_deletion'
 export interface StudentHit {
   id: string
   display_name: string
+  /** The name version not shown, or null (NAMES.md decision 9). */
+  alt_name?: string | null
   email: string
   status: StudentStatus
   institutional_id: string | null
@@ -25,6 +27,7 @@ export interface StudentHit {
 export interface MergeAccount {
   id: string
   display_name: string
+  alt_name?: string | null
   email: string
   status: StudentStatus
   institutional_id: string | null

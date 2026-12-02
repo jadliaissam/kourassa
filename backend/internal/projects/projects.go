@@ -29,6 +29,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/names"
 )
 
 const (
@@ -137,6 +138,7 @@ type LinkedStudent struct {
 type StudentOption struct {
 	ID              uuid.UUID `json:"id"`
 	DisplayName     string    `json:"display_name"`
+	AltName         *string   `json:"alt_name"`
 	Email           string    `json:"email"`
 	InstitutionalID *string   `json:"institutional_id"`
 }
@@ -958,11 +960,20 @@ func (s *Service) searchStudents(w http.ResponseWriter, r *http.Request, a auth.
 	if !member {
 		return httpx.NotFound("not_found")
 	}
-	rows, err := q.SearchOrgActiveStudents(ctx, dbq.SearchOrgActiveStudentsParams{
-		OrgID:   &a.ActiveOrgID,
-		Pattern: pattern,
-		Lim:     SearchLimit,
-	})
+	p := dbq.SearchOrgActiveStudentsParams{OrgID: &a.ActiveOrgID, Pattern: pattern, Lim: SearchLimit}
+	// The French order is the index's; the Arabic one sorts the shown name.
+	search := q.SearchOrgActiveStudents
+	if db.ScopeLocale(ctx, a.Scope()) == db.LocaleAr {
+		search = func(ctx context.Context, p dbq.SearchOrgActiveStudentsParams) ([]dbq.SearchOrgActiveStudentsRow, error) {
+			rows, err := q.SearchOrgActiveStudentsAr(ctx, dbq.SearchOrgActiveStudentsArParams(p))
+			out := make([]dbq.SearchOrgActiveStudentsRow, len(rows))
+			for i, x := range rows {
+				out[i] = dbq.SearchOrgActiveStudentsRow(x)
+			}
+			return out, err
+		}
+	}
+	rows, err := search(ctx, p)
 	if err != nil {
 		return err
 	}
@@ -971,6 +982,7 @@ func (s *Service) searchStudents(w http.ResponseWriter, r *http.Request, a auth.
 		out = append(out, StudentOption{
 			ID:              x.ID,
 			DisplayName:     x.DisplayName,
+			AltName:         names.Alt(x.AltName),
 			Email:           x.Email,
 			InstitutionalID: x.InstitutionalID,
 		})

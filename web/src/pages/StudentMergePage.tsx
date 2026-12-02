@@ -28,6 +28,7 @@ import type { MessageKey } from '../i18n/messages'
 import { TimeZoneProvider } from '../i18n/TimeZoneProvider'
 import { useFormat } from '../i18n/time-zone'
 import { PageHeader } from '../layouts/PageHeader'
+import { AltName } from '../ui/AltName'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Icon } from '../ui/Icon'
@@ -223,6 +224,7 @@ function Hit({ hit, testId }: { hit: StudentHit; testId: string }) {
         <span data-testid={`${testId}-name`} className="font-medium">
           {hit.display_name}
         </span>
+        <AltName name={hit.alt_name} testId={`${testId}-alt-name`} />
         <StatusBadge testId={`${testId}-status`} status={hit.status} />
       </div>
       <Isolated testId={`${testId}-email`}>{hit.email}</Isolated>
@@ -252,6 +254,7 @@ function AccountCard({ side, account }: { side: Side; account: MergeAccount }) {
         <span data-testid={`${id}-name`} className="font-medium">
           {account.display_name}
         </span>
+        <AltName name={account.alt_name} testId={`${id}-alt-name`} />
         <StatusBadge testId={`${id}-status`} status={account.status} />
       </div>
       <Isolated testId={`${id}-email`}>{account.email}</Isolated>

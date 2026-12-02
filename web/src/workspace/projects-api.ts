@@ -117,6 +117,8 @@ export interface LinkedStudent {
 export interface StudentOption {
   id: string
   display_name: string
+  /** The name version not shown, or null (NAMES.md decision 9). */
+  alt_name?: string | null
   email: string
   institutional_id: string | null
 }

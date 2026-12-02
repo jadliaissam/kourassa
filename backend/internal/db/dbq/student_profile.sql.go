@@ -149,7 +149,7 @@ func (q *Queries) StudentProfileLastMessage(ctx context.Context, arg StudentProf
 
 const studentProfileMember = `-- name: StudentProfileMember :one
 
-SELECT m.id, m.account_id, m.joined_at, a.display_name, a.email, a.status AS account_status,
+SELECT m.id, m.account_id, m.joined_at, app_name(a.display_name, a.display_name_ar) AS display_name, coalesce(app_alt_name(a.display_name, a.display_name_ar), '')::text AS alt_name, a.email, a.status AS account_status,
        (CASE WHEN m.chat_muted_at IS NOT NULL AND (m.chat_muted_until IS NULL OR m.chat_muted_until > $1::timestamptz) THEN m.chat_muted_at END) AS muted_at,
        (CASE WHEN m.chat_muted_at IS NOT NULL AND m.chat_muted_until > $1::timestamptz THEN m.chat_muted_until END) AS muted_until,
        EXISTS (SELECT 1 FROM roster_entries e WHERE e.claimed_by = m.id AND e.org_id = m.org_id AND e.class_id = m.class_id AND e.state = 'active')::boolean AS roster_matched,
@@ -171,6 +171,7 @@ type StudentProfileMemberRow struct {
 	AccountID     uuid.UUID
 	JoinedAt      time.Time
 	DisplayName   string
+	AltName       string
 	Email         string
 	AccountStatus string
 	MutedAt       interface{}
@@ -195,6 +196,7 @@ func (q *Queries) StudentProfileMember(ctx context.Context, arg StudentProfileMe
 		&i.AccountID,
 		&i.JoinedAt,
 		&i.DisplayName,
+		&i.AltName,
 		&i.Email,
 		&i.AccountStatus,
 		&i.MutedAt,

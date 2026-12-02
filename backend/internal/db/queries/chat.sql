@@ -143,7 +143,7 @@ SELECT ch.id, ch.org_id, ch.kind, ch.class_id, ch.project_id, ch.last_message_id
        coalesce(c.owner_id, p.supervisor_id)::uuid AS owner_id, dm.account_id AS dm_account_id,
        coalesce(c.archived_at, p.archived_at) AS class_archived_at, o.archived_at AS org_archived_at,
        (CASE WHEN ow.status <> 'active' THEN ow.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
-       me.display_name AS my_name, me.kind AS my_kind,
+       app_name(me.display_name, me.display_name_ar) AS my_name, me.kind AS my_kind,
        -- The caller muted in this class channel (M8-T04a; never in a DM or project).
        (ch.kind = 'class' AND EXISTS (
           SELECT 1 FROM class_members mm
@@ -208,12 +208,12 @@ SELECT id, channel_id FROM chat_messages WHERE sender_id = @sender_id AND client
 -- One message as the channel shows it (a null sender: a deleted account;
 -- its file, M8-T03a).
 -- name: GetChatMessage :one
-SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
+SELECT m.id, m.channel_id, m.sender_id, coalesce(app_name(a.display_name, a.display_name_ar), '')::text AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
        m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size,
        -- The reply's parent (UX3-T01s): its sender, a 141-character excerpt
        -- (the handler cuts it), its attachment's name; deleted_at set: a
        -- tombstone (no text is read).
-       m.reply_to_id, pm.deleted_at AS reply_deleted_at, pa.display_name AS reply_sender_name,
+       m.reply_to_id, pm.deleted_at AS reply_deleted_at, coalesce(app_name(pa.display_name, pa.display_name_ar), '')::text AS reply_sender_name,
        coalesce(CASE WHEN pm.deleted_at IS NULL THEN left(btrim(regexp_replace(pm.body, '\s+', ' ', 'g')), 141) END, '')::text AS reply_excerpt,
        coalesce(CASE WHEN pm.deleted_at IS NULL THEN pf.name END, '')::text AS reply_file_name,
        (pin.message_id IS NOT NULL)::boolean AS pinned,
@@ -235,12 +235,12 @@ WHERE m.id = @id AND m.org_id = @org_id;
 -- A channel's page before a message, newest first (the newest page when
 -- before is null; the bound keeps it an index range).
 -- name: ChatMessagesBefore :many
-SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
+SELECT m.id, m.channel_id, m.sender_id, coalesce(app_name(a.display_name, a.display_name_ar), '')::text AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
        m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size,
        -- The reply's parent (UX3-T01s): its sender, a 141-character excerpt
        -- (the handler cuts it), its attachment's name; deleted_at set: a
        -- tombstone (no text is read).
-       m.reply_to_id, pm.deleted_at AS reply_deleted_at, pa.display_name AS reply_sender_name,
+       m.reply_to_id, pm.deleted_at AS reply_deleted_at, coalesce(app_name(pa.display_name, pa.display_name_ar), '')::text AS reply_sender_name,
        coalesce(CASE WHEN pm.deleted_at IS NULL THEN left(btrim(regexp_replace(pm.body, '\s+', ' ', 'g')), 141) END, '')::text AS reply_excerpt,
        coalesce(CASE WHEN pm.deleted_at IS NULL THEN pf.name END, '')::text AS reply_file_name,
        (pin.message_id IS NOT NULL)::boolean AS pinned,
@@ -264,12 +264,12 @@ LIMIT @lim;
 
 -- A channel's page after a message (oldest first).
 -- name: ChatMessagesAfter :many
-SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
+SELECT m.id, m.channel_id, m.sender_id, coalesce(app_name(a.display_name, a.display_name_ar), '')::text AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
        m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size,
        -- The reply's parent (UX3-T01s): its sender, a 141-character excerpt
        -- (the handler cuts it), its attachment's name; deleted_at set: a
        -- tombstone (no text is read).
-       m.reply_to_id, pm.deleted_at AS reply_deleted_at, pa.display_name AS reply_sender_name,
+       m.reply_to_id, pm.deleted_at AS reply_deleted_at, coalesce(app_name(pa.display_name, pa.display_name_ar), '')::text AS reply_sender_name,
        coalesce(CASE WHEN pm.deleted_at IS NULL THEN left(btrim(regexp_replace(pm.body, '\s+', ' ', 'g')), 141) END, '')::text AS reply_excerpt,
        coalesce(CASE WHEN pm.deleted_at IS NULL THEN pf.name END, '')::text AS reply_file_name,
        (pin.message_id IS NOT NULL)::boolean AS pinned,
@@ -358,7 +358,7 @@ SELECT id FROM chat_channels WHERE member_id = @member_id AND org_id = @org_id A
 -- (M8-T05a): the student's live messages above the owner's read mark, up
 -- to 100.
 -- name: ChatDMList :many
-SELECT ch.id, ch.member_id, a.display_name, ch.last_message_id, lm.created_at AS last_message_at,
+SELECT ch.id, ch.member_id, app_name(a.display_name, a.display_name_ar) AS display_name, ch.last_message_id, lm.created_at AS last_message_at,
        (SELECT count(*) FROM (
           SELECT 1 FROM chat_messages um
           WHERE um.channel_id = ch.id AND um.org_id = @org_id AND um.deleted_at IS NULL AND um.sender_id <> @account_id
@@ -406,8 +406,8 @@ RETURNING created_at;
 -- them in any plan (UX3-T04s).
 -- name: ListOpenChatReports :many
 SELECT r.id, r.kind, r.reason, r.created_at, r.handled_at, r.handled_by, r.decision, r.warned, r.mute_until,
-       r.reporter_id, ra.display_name AS reporter_name,
-       m.id AS message_id, m.channel_id, m.sender_id, sa.display_name AS sender_name, sa.kind AS sender_kind, m.body,
+       r.reporter_id, app_name(ra.display_name, ra.display_name_ar) AS reporter_name,
+       m.id AS message_id, m.channel_id, m.sender_id, coalesce(app_name(sa.display_name, sa.display_name_ar), '')::text AS sender_name, sa.kind AS sender_kind, m.body,
        m.created_at AS message_created_at, m.deleted_at, m.deleted_by,
        m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
 FROM chat_reports r
@@ -424,8 +424,8 @@ LIMIT @lim;
 
 -- name: ListHandledChatReports :many
 SELECT r.id, r.kind, r.reason, r.created_at, r.handled_at, r.handled_by, r.decision, r.warned, r.mute_until,
-       r.reporter_id, ra.display_name AS reporter_name,
-       m.id AS message_id, m.channel_id, m.sender_id, sa.display_name AS sender_name, sa.kind AS sender_kind, m.body,
+       r.reporter_id, app_name(ra.display_name, ra.display_name_ar) AS reporter_name,
+       m.id AS message_id, m.channel_id, m.sender_id, coalesce(app_name(sa.display_name, sa.display_name_ar), '')::text AS sender_name, sa.kind AS sender_kind, m.body,
        m.created_at AS message_created_at, m.deleted_at, m.deleted_by,
        m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
 FROM chat_reports r
@@ -523,7 +523,7 @@ ORDER BY m.id;
 -- A reply's parent: a live message of the channel (no row otherwise), with
 -- what the reply shows of it.
 -- name: ChatReplyTarget :one
-SELECT m.id, pa.display_name AS sender_name,
+SELECT m.id, coalesce(app_name(pa.display_name, pa.display_name_ar), '')::text AS sender_name,
        left(btrim(regexp_replace(m.body, '\s+', ' ', 'g')), 141)::text AS excerpt, coalesce(f.name, '')::text AS file_name
 FROM chat_messages m
 LEFT JOIN accounts pa ON pa.id = m.sender_id AND (pa.org_id IS NULL OR pa.org_id = m.org_id)
@@ -566,9 +566,9 @@ DELETE FROM chat_pins WHERE message_id = @message_id AND org_id = @org_id;
 -- A channel's pinned messages as the channel shows them, newest pin first,
 -- at most lim.
 -- name: ChatPinned :many
-SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
+SELECT m.id, m.channel_id, m.sender_id, coalesce(app_name(a.display_name, a.display_name_ar), '')::text AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
        m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size,
-       m.reply_to_id, pm.deleted_at AS reply_deleted_at, pa.display_name AS reply_sender_name,
+       m.reply_to_id, pm.deleted_at AS reply_deleted_at, coalesce(app_name(pa.display_name, pa.display_name_ar), '')::text AS reply_sender_name,
        coalesce(CASE WHEN pm.deleted_at IS NULL THEN left(btrim(regexp_replace(pm.body, '\s+', ' ', 'g')), 141) END, '')::text AS reply_excerpt,
        coalesce(CASE WHEN pm.deleted_at IS NULL THEN pf.name END, '')::text AS reply_file_name,
        (pin.message_id IS NOT NULL)::boolean AS pinned,
@@ -642,9 +642,9 @@ WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND handled_at IS N
 -- One report for the review screen: ListChatReports's row plus the author.
 -- name: ChatReportReview :one
 SELECT r.id, r.kind, r.reason, r.created_at, r.handled_at, r.handled_by, r.decision, r.warned, r.mute_until,
-       r.reporter_id, ra.display_name AS reporter_name, r.author_id,
-       aa.display_name AS author_name, mem.id AS author_member_id,
-       m.id AS message_id, m.channel_id, m.sender_id, sa.display_name AS sender_name, sa.kind AS sender_kind, m.body,
+       r.reporter_id, app_name(ra.display_name, ra.display_name_ar) AS reporter_name, r.author_id,
+       coalesce(app_name(aa.display_name, aa.display_name_ar), '')::text AS author_name, mem.id AS author_member_id,
+       m.id AS message_id, m.channel_id, m.sender_id, coalesce(app_name(sa.display_name, sa.display_name_ar), '')::text AS sender_name, sa.kind AS sender_kind, m.body,
        m.created_at AS message_created_at, m.deleted_at, m.deleted_by,
        m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
 FROM chat_reports r
@@ -704,7 +704,7 @@ CROSS JOIN (
 -- is not.
 -- name: ChatRecentDecisions :many
 SELECT r.id, r.kind, r.handled_at, r.decision, r.warned, r.mute_until, r.message_id, r.author_id,
-       ha.display_name AS handled_by_name, aa.display_name AS author_name, mem.id AS author_member_id
+       coalesce(app_name(ha.display_name, ha.display_name_ar), '')::text AS handled_by_name, coalesce(app_name(aa.display_name, aa.display_name_ar), '')::text AS author_name, mem.id AS author_member_id
 FROM chat_reports r
 LEFT JOIN accounts ha ON ha.id = r.handled_by AND (ha.org_id IS NULL OR ha.org_id = r.org_id)
 LEFT JOIN accounts aa ON aa.id = r.author_id AND aa.org_id = r.org_id
@@ -715,7 +715,7 @@ LIMIT @lim;
 
 -- name: ChatRecentDecisionsBefore :many
 SELECT r.id, r.kind, r.handled_at, r.decision, r.warned, r.mute_until, r.message_id, r.author_id,
-       ha.display_name AS handled_by_name, aa.display_name AS author_name, mem.id AS author_member_id
+       coalesce(app_name(ha.display_name, ha.display_name_ar), '')::text AS handled_by_name, coalesce(app_name(aa.display_name, aa.display_name_ar), '')::text AS author_name, mem.id AS author_member_id
 FROM chat_reports r
 LEFT JOIN accounts ha ON ha.id = r.handled_by AND (ha.org_id IS NULL OR ha.org_id = r.org_id)
 LEFT JOIN accounts aa ON aa.id = r.author_id AND aa.org_id = r.org_id

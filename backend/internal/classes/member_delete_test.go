@@ -536,3 +536,40 @@ func TestMemberDeleteRevokesTopicLive(t *testing.T) {
 		t.Errorf("audit: %v", got)
 	}
 }
+
+// TestMemberDeleteEitherNameVersion (N-T03s, docs/plans/NAMES.md decision
+// 9): the preview carries alt_name, the version not shown, and the
+// confirmation accepts either version, in either interface; another
+// student's Arabic name is still a mismatch.
+func TestMemberDeleteEitherNameVersion(t *testing.T) {
+	f := newFixture(t)
+	w := f.world
+	const ar = "إلودي مارتان"
+	for _, tc := range []struct{ lang, shown, alt, confirm string }{
+		{"fr", "Élodie Martin", ar, ar},
+		{"ar", ar, "Élodie Martin", " élodie MARTIN "},
+	} {
+		t.Run(tc.lang, func(t *testing.T) {
+			d := newDeleteFixture(t, f)
+			d.exec(t, `UPDATE accounts SET display_name_ar = $2 WHERE id = $1`, d.account, ar)
+			d.exec(t, `UPDATE accounts SET display_name_ar = 'طالب آخر' WHERE id = (SELECT account_id FROM class_members WHERE id = $1)`, d.other)
+			q := "?lang=" + tc.lang
+			p := decode[classes.DeletionPreview](t, f.do("GET", d.path(d.member)+"/deletion-preview"+q, "", w.ProfA))
+			if p.Member.DisplayName != tc.shown || p.Member.AltName == nil || *p.Member.AltName != tc.alt {
+				t.Fatalf("preview member: %+v", p.Member)
+			}
+			d.reauth(t)
+			if rec := f.do("POST", d.path(d.member)+"/delete"+q, confirmBody("طالب آخر"), w.ProfA); rec.Code != http.StatusBadRequest || errCode(rec) != "confirm_mismatch" {
+				t.Fatalf("another student's Arabic name: %d %s", rec.Code, rec.Body)
+			}
+			if rec := f.do("POST", d.path(d.member)+"/delete"+q, confirmBody(tc.confirm), w.ProfA); rec.Code != http.StatusOK {
+				t.Fatalf("delete with %q: %d %s", tc.confirm, rec.Code, rec.Body)
+			}
+		})
+	}
+	// Without an Arabic name the preview's alt_name is null.
+	d := newDeleteFixture(t, f)
+	if p := decode[classes.DeletionPreview](t, f.do("GET", d.path(d.member)+"/deletion-preview", "", w.ProfA)); p.Member.AltName != nil {
+		t.Errorf("alt_name without an Arabic name: %v", *p.Member.AltName)
+	}
+}

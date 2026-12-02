@@ -15,7 +15,7 @@ const PROF: Account = { ...PROFESSOR, active_org_id: 'org-a' }
 const T = 'search-page'
 const RESULT: SearchResult = {
   q: 'salma',
-  students: [{ id: 'm1', name: 'Salma Bennani', email: 'salma@etu.test', institutional_id: null, class_id: 'k1', class_title: 'L3 Info', class_archived: true }],
+  students: [{ id: 'm1', name: 'Salma Bennani', alt_name: 'سلمى بناني', email: 'salma@etu.test', institutional_id: null, class_id: 'k1', class_title: 'L3 Info', class_archived: true }],
   assignments: [],
   quizzes: [],
   labs: [],

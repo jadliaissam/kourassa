@@ -382,7 +382,7 @@ func (s *Service) decideTx(r *http.Request, a auth.Actor, tx pgx.Tx, to string, 
 	if err != nil {
 		return nil, nil, err
 	}
-	data := map[string]string{"class": c.Title, "professor": prof.DisplayName, "url": s.cfg.BaseURL + "/home/classes/" + c.ID.String()}
+	data := map[string]string{"class": c.Title, "professor": mailer.Name(prof.DisplayName, prof.DisplayNameAr, j.Locale), "url": s.cfg.BaseURL + "/home/classes/" + c.ID.String()}
 	if note != nil {
 		data["note"] = *note
 	}

@@ -122,6 +122,16 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("POST /app/classes/{id}/quizzes/{qid}/attempts/{aid}/grades/{questionId}/ai/suggest", authz.Professor, s.ownTx(authz.Create, s.suggestAnswer))
 	reg.Handle("GET /app/classes/{id}/quizzes/{qid}/questions/{questionId}/ai/suggestions", authz.Professor, s.own(authz.Read, s.answerSuggestions))
 
+	// The professor's layers and section generation (M9-T09s, prompts.go, section.go).
+	reg.Handle("GET /app/ai/prompt", authz.Professor, s.own(authz.Read, s.getProfessorPrompt))
+	reg.Handle("PUT /app/ai/prompt", authz.Professor, s.own(authz.Update, s.putProfessorPrompt))
+	reg.Handle("GET /app/classes/{id}/ai/prompt", authz.Professor, s.own(authz.Read, s.getClassPrompt))
+	reg.Handle("PUT /app/classes/{id}/ai/prompt", authz.Professor, s.own(authz.Update, s.putClassPrompt))
+	reg.Handle("GET /app/courses/{id}/sections/{sid}/ai/prompt", authz.Professor, s.own(authz.Read, s.getSectionPrompt))
+	reg.Handle("PUT /app/courses/{id}/sections/{sid}/ai/prompt", authz.Professor, s.own(authz.Update, s.putSectionPrompt))
+	reg.Handle("POST /app/courses/{id}/sections/{sid}/ai/generate", authz.Professor, s.ownTx(authz.Create, s.generateSection))
+	reg.Handle("GET /app/courses/{id}/sections/{sid}/ai/drafts", authz.Professor, s.own(authz.Read, s.sectionDrafts))
+
 	const org = "/app/admin/orgs/{orgId}/ai"
 	reg.Handle("GET "+org+"/keys", authz.Platform, s.admin(authz.Read, s.listOrg))
 	reg.Handle("PUT "+org+"/keys/{provider}", authz.Platform, s.admin(authz.Update, s.putOrg))

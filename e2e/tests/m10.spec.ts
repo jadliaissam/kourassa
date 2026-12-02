@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from '@playwright/test'
-import { adminPassword, ensureOrg, ensureSemester, invite, joinAs, mailDir, requireAdminEnv, signIn } from './helpers'
+import { adminPassword, ensureOrg, ensureSemester, invite, joinAs, mailDir, nameStamp, requireAdminEnv, signIn } from './helpers'
 
 test.beforeAll(requireAdminEnv)
 
@@ -130,8 +130,8 @@ test('M10 journey: draws, new question kinds, drop-lowest, prerequisite release,
   const years = (await (await page.request.get(`/app/admin/orgs/${orgId}/years`)).json()) as { years: { semesters: { id: string }[] }[] }
   const semester = years.years[0]!.semesters[0]!.id
 
-  const owner = await professor(browser, page, orgId, 'E2E M10 Prof')
-  const colleague = await professor(browser, page, orgB, 'E2E M10 Colleague')
+  const owner = await professor(browser, page, orgId, 'Test Dix Prof')
+  const colleague = await professor(browser, page, orgB, 'Test Dix Colleague')
   const { post, put } = owner
 
   // The course: the bank (true/false questions for the draw, one of each new kind), two sections.
@@ -197,8 +197,8 @@ test('M10 journey: draws, new question kinds, drop-lowest, prerequisite release,
 
   // The students: one in French, one in Arabic.
   const stamp = unique()
-  const sA = await joinAs(browser, cls.join_code, `Amina Benali ${stamp}`, `m10-a-${stamp}@e2e.test`)
-  const sB = await joinAs(browser, cls.join_code, `Youssef Alami ${stamp}`, `m10-b-${stamp}@e2e.test`)
+  const sA = await joinAs(browser, cls.join_code, `Amina Benali ${nameStamp(stamp)}`, `m10-a-${stamp}@e2e.test`)
+  const sB = await joinAs(browser, cls.join_code, `Youssef Alami ${nameStamp(stamp)}`, `m10-b-${stamp}@e2e.test`)
   await sB.goto('/home')
   await sB.getByTestId('home-shell-topbar-language').click()
   await expect(sB.locator('html')).toHaveAttribute('dir', 'rtl')
@@ -326,7 +326,7 @@ test('M10 journey: draws, new question kinds, drop-lowest, prerequisite release,
   await expect(colleague.page.locator('[data-testid^="courses-shared-link-"]', { hasText: 'Algorithmique M10' }).first()).toBeVisible()
 
   // 7. Merge: two accounts of one student (one in each class), a third account in the same class as the first.
-  const name = `M10 Fusion ${stamp}`
+  const name = `Fusion Dix ${nameStamp(stamp)}`
   await joinAs(browser, cls.join_code, name, `m10-keep-${stamp}@e2e.test`)
   await joinAs(browser, cls2.join_code, `${name} bis`, `m10-absorb-${stamp}@e2e.test`)
   await joinAs(browser, cls.join_code, `${name} doublon`, `m10-dup-${stamp}@e2e.test`)

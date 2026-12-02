@@ -47,6 +47,7 @@ db.InTx(ctx, pool, db.Scope{OrgID: s.ActiveOrgID, AccountID: s.AccountID, Role: 
 | `app.org_id` | `app_org_id()` uuid | `sessions.active_org_id` (a student's own org) |
 | `app.account_id` | `app_account_id()` uuid | the session's account |
 | `app.role` | `app_role()` text | `platform_admin`, `professor`, `student` |
+| `app.locale` | `app_name(fr, ar)` (00157) | `Scope.Locale`, else the request's (`db.WithLocale`), else `fr`: the language names are shown in ([`i18n.md`](i18n.md) "Names on the server") |
 
 Rules for the scope:
 

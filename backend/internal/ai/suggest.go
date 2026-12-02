@@ -520,7 +520,7 @@ func suggestCall(ctx context.Context, q *dbq.Queries, req dbq.AiRequest, org uui
 			return call{}, "", err
 		}
 		wk.title, wk.statement, wk.maxPoints, wk.answer, wk.rev = x.Title, x.BodyMd, x.MaxPoints, x.TextMd, x.SubmissionRev
-		who = identity{name: x.DisplayName, email: x.Email, studentNumber: deref(x.InstitutionalID), institutionalEmail: deref(x.InstitutionalEmail)}
+		who = identity{name: x.DisplayName, nameAr: deref(x.DisplayNameAr), email: x.Email, studentNumber: deref(x.InstitutionalID), institutionalEmail: deref(x.InstitutionalEmail)}
 	case targetAnswer:
 		if sg.AttemptID == nil || sg.QuestionID == nil {
 			return call{}, CodeTargetGone, nil
@@ -559,7 +559,7 @@ func suggestCall(ctx context.Context, q *dbq.Queries, req dbq.AiRequest, org uui
 		if sn.Kind == questions.Code {
 			wk.codeLanguage = sn.Data.Language
 		}
-		who = identity{name: x.DisplayName, email: x.Email, studentNumber: deref(x.InstitutionalID), institutionalEmail: deref(x.InstitutionalEmail)}
+		who = identity{name: x.DisplayName, nameAr: deref(x.DisplayNameAr), email: x.Email, studentNumber: deref(x.InstitutionalID), institutionalEmail: deref(x.InstitutionalEmail)}
 	default:
 		return call{}, CodeUnsupported, nil
 	}
@@ -567,11 +567,26 @@ func suggestCall(ctx context.Context, q *dbq.Queries, req dbq.AiRequest, org uui
 		wk.rubric = nil
 	}
 	wk.answer = pseudonymize(wk.answer, who)
-	fence := strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
+	// The professor's layers (M9-T09s): their prompt and their prompt for
+	// this class. No student data enters a layer: the professor writes them.
+	l, err := readLayers(ctx, q, req.OwnerID, &sg.ClassID)
+	if err != nil {
+		return call{}, "", err
+	}
+	texts := append(l.texts(), wk.title, wk.statement, wk.guidance, wk.answer)
+	if wk.rubric != nil {
+		for _, c := range wk.rubric.Criteria {
+			texts = append(texts, c.Title, c.Description)
+			for _, lv := range c.Levels {
+				texts = append(texts, lv.Title, lv.Description)
+			}
+		}
+	}
+	fence := pickFence(texts...)
 	rub := wk.rubric
 	return call{
 		req: provider.Request{
-			System:     suggestSystem(wk, fence),
+			System:     layeredSystem(l, suggestSystem(wk, fence), fence),
 			User:       suggestUser(wk, fence),
 			SchemaName: "grading_suggestion",
 			Schema:     suggestSchema(rub),

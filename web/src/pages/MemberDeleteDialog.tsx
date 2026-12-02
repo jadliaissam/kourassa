@@ -8,6 +8,7 @@ import GoogleNotice from '../auth/GoogleNotice'
 import { GoogleReauthButton } from '../auth/GoogleSignIn'
 import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
+import { AltName } from '../ui/AltName'
 import { Button } from '../ui/Button'
 import { buttonClasses } from '../ui/button-styles'
 import { Input } from '../ui/Input'
@@ -65,6 +66,7 @@ export function MemberDeleteDialog({ orgId, classId, memberId, name, google, onC
   const useGoogle = useQuery(meQuery).data?.has_password === false
   const p = preview.data
   const shownName = p?.member.display_name ?? name
+  const altName = p?.member.alt_name ?? null
   const remove = useMutation({
     mutationFn: () => deleteMember(queryClient, classId, memberId, typed, useGoogle ? null : password),
     onSuccess: () => {
@@ -77,7 +79,7 @@ export function MemberDeleteDialog({ orgId, classId, memberId, name, google, onC
   const close = () => {
     if (!remove.isPending) onClose()
   }
-  const ready = p !== undefined && !p.read_only && nameMatches(typed, shownName) && (useGoogle || password !== '')
+  const ready = p !== undefined && !p.read_only && (nameMatches(typed, shownName) || (altName !== null && nameMatches(typed, altName))) && (useGoogle || password !== '')
   const submit = (e: FormEvent) => {
     e.preventDefault()
     if (ready && !remove.isPending) remove.mutate()
@@ -111,6 +113,7 @@ export function MemberDeleteDialog({ orgId, classId, memberId, name, google, onC
             <bdi data-testid="member-delete-name" className="font-semibold">
               {shownName}
             </bdi>{' '}
+            <AltName name={altName} testId="member-delete-alt-name" />{' '}
             <bdi data-testid="member-delete-email" dir="ltr" className="text-fg-muted">
               {preview.data.member.email}
             </bdi>
@@ -132,6 +135,7 @@ export function MemberDeleteDialog({ orgId, classId, memberId, name, google, onC
           <Input
             testId="member-delete-name-input"
             label={t('memberDelete.typeName', { name: `⁨${shownName}⁩` })}
+            hint={t('memberDelete.typeNameHint')}
             autoComplete="off"
             value={typed}
             required

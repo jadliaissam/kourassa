@@ -26,6 +26,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/names"
 )
 
 const (
@@ -143,6 +144,7 @@ type Cosupervisor struct {
 type StudentOption struct {
 	ID              uuid.UUID `json:"id"`
 	DisplayName     string    `json:"display_name"`
+	AltName         *string   `json:"alt_name"`
 	Email           string    `json:"email"`
 	InstitutionalID *string   `json:"institutional_id"`
 }
@@ -151,6 +153,7 @@ type StudentOption struct {
 type ProfessorOption struct {
 	ID          uuid.UUID `json:"id"`
 	DisplayName string    `json:"display_name"`
+	AltName     *string   `json:"alt_name"`
 	Email       string    `json:"email"`
 }
 
@@ -953,11 +956,20 @@ func (s *Service) searchStudents(w http.ResponseWriter, r *http.Request, a auth.
 	if !member {
 		return httpx.NotFound("not_found")
 	}
-	rows, err := q.SearchOrgActiveStudentsForPhd(ctx, dbq.SearchOrgActiveStudentsForPhdParams{
-		OrgID:   &a.ActiveOrgID,
-		Pattern: pattern,
-		Lim:     SearchLimit,
-	})
+	p := dbq.SearchOrgActiveStudentsForPhdParams{OrgID: &a.ActiveOrgID, Pattern: pattern, Lim: SearchLimit}
+	// The French order is the index's; the Arabic one sorts the shown name.
+	search := q.SearchOrgActiveStudentsForPhd
+	if db.ScopeLocale(ctx, a.Scope()) == db.LocaleAr {
+		search = func(ctx context.Context, p dbq.SearchOrgActiveStudentsForPhdParams) ([]dbq.SearchOrgActiveStudentsForPhdRow, error) {
+			rows, err := q.SearchOrgActiveStudentsForPhdAr(ctx, dbq.SearchOrgActiveStudentsForPhdArParams(p))
+			out := make([]dbq.SearchOrgActiveStudentsForPhdRow, len(rows))
+			for i, x := range rows {
+				out[i] = dbq.SearchOrgActiveStudentsForPhdRow(x)
+			}
+			return out, err
+		}
+	}
+	rows, err := search(ctx, p)
 	if err != nil {
 		return err
 	}
@@ -966,6 +978,7 @@ func (s *Service) searchStudents(w http.ResponseWriter, r *http.Request, a auth.
 		out = append(out, StudentOption{
 			ID:              x.ID,
 			DisplayName:     x.DisplayName,
+			AltName:         names.Alt(x.AltName),
 			Email:           x.Email,
 			InstitutionalID: x.InstitutionalID,
 		})
@@ -1002,6 +1015,7 @@ func (s *Service) searchProfessors(w http.ResponseWriter, r *http.Request, a aut
 		out = append(out, ProfessorOption{
 			ID:          x.ID,
 			DisplayName: x.DisplayName,
+			AltName:     names.Alt(x.AltName),
 			Email:       x.Email,
 		})
 	}

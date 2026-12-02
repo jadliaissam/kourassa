@@ -113,7 +113,11 @@ func TestProjectorStream(t *testing.T) {
 	t.Cleanup(srv.Close)
 	class, td1, _ := f.class(t, 0, 0)
 	x := f.start(t, class, fmt.Sprintf(`{"group_id":%q,"late_after_minutes":5}`, td1))
-	st, _ := f.namedStudent(t, class, td1, "active", "Amina  Benali")
+	st, stID := f.namedStudent(t, class, td1, "active", "Amina  Benali")
+	// Both versions, each shortened (docs/plans/NAMES.md decision 7).
+	if _, err := f.owner.Exec(context.Background(), `UPDATE accounts SET display_name_ar = 'أمينة العلوي' WHERE id = (SELECT account_id FROM class_members WHERE id = $1)`, stID); err != nil {
+		t.Fatal(err)
+	}
 
 	proj := f.socket(t, srv, w.ProfA)
 	stuWS := f.socket(t, srv, st)
@@ -141,14 +145,14 @@ func TestProjectorStream(t *testing.T) {
 		Tick      attendance.Tick `json:"tick"`
 	}
 	if err := json.Unmarshal(push.Data, &got); err != nil || push.Topic != attendance.ProjectorTopic(x.ID) || push.Seq != 0 ||
-		got.SessionID != x.ID || got.Tick.Name != "Amina B." || got.Tick.Status != "present" {
+		got.SessionID != x.ID || got.Tick.Name != "Amina B." || got.Tick.NameAr == nil || *got.Tick.NameAr != "أمينة ع." || got.Tick.Status != "present" {
 		t.Errorf("push %s %v", push.raw, err)
 	}
 	// A repeat pushes nothing; the next request has the count and the ticker.
 	f.checkIn(st, x.ID, "token", token)
 	m = ask(t, proj, x.ID)
 	_ = json.Unmarshal(m.Data, &p)
-	if p.Present != 1 || len(p.Ticker) != 1 || p.Ticker[0].Name != "Amina B." {
+	if p.Present != 1 || len(p.Ticker) != 1 || p.Ticker[0].Name != "Amina B." || p.Ticker[0].NameAr == nil || *p.Ticker[0].NameAr != "أمينة ع." {
 		t.Errorf("after the check-in: %+v", p)
 	}
 
@@ -161,7 +165,7 @@ func TestProjectorStream(t *testing.T) {
 		t.Fatalf("check-in: %d %s", rec.Code, rec.Body)
 	}
 	push = next(t, proj, attendance.ProjectorCheckedIn)
-	if strings.Contains(push.raw, `"name"`) {
+	if strings.Contains(push.raw, `"name"`) || !strings.Contains(push.raw, `"name_ar":null`) {
 		t.Errorf("hidden names pushed: %s", push.raw)
 	}
 	m = ask(t, proj, x.ID)

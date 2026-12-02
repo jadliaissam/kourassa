@@ -21,6 +21,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/names"
 )
 
 // PageSize is the default and maximum page of both lists.
@@ -61,11 +62,13 @@ func (s *Service) run(act authz.Action, h handler) httpx.HandlerFunc {
 func (s *Service) read(h handler) httpx.HandlerFunc  { return s.run(authz.Read, h) }
 func (s *Service) write(h handler) httpx.HandlerFunc { return s.run(authz.Update, h) }
 
-// Professor is a row of the directory.
+// Professor is a row of the directory. AltName is the version of the name
+// not shown, or null (docs/plans/NAMES.md decision 9).
 type Professor struct {
 	ID          uuid.UUID  `json:"id"`
 	Email       string     `json:"email"`
 	DisplayName string     `json:"display_name"`
+	AltName     *string    `json:"alt_name"`
 	Status      string     `json:"status"`
 	LastSeenAt  *time.Time `json:"last_seen_at"`
 	CreatedAt   time.Time  `json:"created_at"`
@@ -156,7 +159,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.Actor, tx 
 			out.Next = encodeCursor(prev.Email, prev.ID.String())
 			break
 		}
-		out.Professors = append(out.Professors, Professor{row.ID, row.Email, row.DisplayName, row.Status, row.LastSeenAt, row.CreatedAt})
+		out.Professors = append(out.Professors, Professor{row.ID, row.Email, row.DisplayName, names.Alt(row.AltName), row.Status, row.LastSeenAt, row.CreatedAt})
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, out)
@@ -196,6 +199,13 @@ func (s *Service) professor(r *http.Request, q *dbq.Queries) (dbq.Account, error
 	return p, err
 }
 
+// shown is p as the admin sees it: the name in the request's language
+// (GetProfessor reads the whole row; docs/plans/NAMES.md decision 5).
+func shown(r *http.Request, p dbq.Account) Professor {
+	loc := db.LocaleFrom(r.Context())
+	return Professor{p.ID, p.Email, names.Pick(p.DisplayName, p.DisplayNameAr, loc), names.Other(p.DisplayName, p.DisplayNameAr, loc), p.Status, p.LastSeenAt, p.CreatedAt}
+}
+
 // get answers GET /app/admin/professors/{id}: the professor, their orgs and
 // the open invites for their address.
 func (s *Service) get(w http.ResponseWriter, r *http.Request, _ auth.Actor, tx pgx.Tx) error {
@@ -216,7 +226,7 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, _ auth.Actor, tx p
 		Professor Professor       `json:"professor"`
 		Orgs      []Membership    `json:"orgs"`
 		Invites   []PendingInvite `json:"invites"`
-	}{Professor: Professor{p.ID, p.Email, p.DisplayName, p.Status, p.LastSeenAt, p.CreatedAt}, Orgs: []Membership{}, Invites: []PendingInvite{}}
+	}{Professor: shown(r, p), Orgs: []Membership{}, Invites: []PendingInvite{}}
 	for _, o := range orgs {
 		out.Orgs = append(out.Orgs, Membership{o.ID, o.Name, o.ArchivedAt != nil, o.Status, o.CreatedAt, o.Timezone})
 	}
@@ -279,7 +289,7 @@ func (s *Service) setStatus(status string) handler {
 			}
 			p.Status = status
 		}
-		return httpx.JSON(w, http.StatusOK, map[string]Professor{"professor": {p.ID, p.Email, p.DisplayName, p.Status, p.LastSeenAt, p.CreatedAt}})
+		return httpx.JSON(w, http.StatusOK, map[string]Professor{"professor": shown(r, p)})
 	}
 }
 

@@ -317,7 +317,7 @@ func (s *Service) generate(w http.ResponseWriter, r *http.Request, a auth.Actor,
 	if err := q.InsertAIGeneration(ctx, dbq.InsertAIGenerationParams{RequestID: req.ID, OwnerID: a.AccountID, CourseID: courseID,
 		Topic: in.Topic, ItemIds: ids, Kinds: in.Kinds, Count: int32(in.Count), Language: in.Language,
 		SourceText: in.Text, SourceWords: int32(words), ExampleIds: exIDs, Level: in.Level, Tags: in.Tags,
-		Explain: in.Explain, CiteSource: in.CiteSource, AvoidDuplicates: in.AvoidDuplicates, Counts: counts}); err != nil {
+		Explain: in.Explain, CiteSource: in.CiteSource, AvoidDuplicates: in.AvoidDuplicates, Counts: counts, ClassID: in.ClassID}); err != nil {
 		return err
 	}
 	return httpx.JSON(w, http.StatusAccepted, map[string]any{"id": req.ID, "status": req.Status})
@@ -460,6 +460,12 @@ func (s *Service) regenerate(w http.ResponseWriter, r *http.Request, a auth.Acto
 			return httpx.BadRequest("invalid_class", "the class is not one of yours for this course in this organization")
 		}
 	}
+	// The class whose prompt frames the regeneration (M9-T09s): the one
+	// named now, or the original generation's when the provider is kept.
+	genClass := in.ClassID
+	if in.Provider == "" {
+		genClass = g.ClassID
+	}
 	k, err := resolveKey(ctx, q, a.AccountID, a.ActiveOrgID, classID, prov)
 	if err != nil {
 		return err
@@ -471,7 +477,7 @@ func (s *Service) regenerate(w http.ResponseWriter, r *http.Request, a auth.Acto
 	if err := q.InsertAIGeneration(ctx, dbq.InsertAIGenerationParams{RequestID: req.ID, OwnerID: a.AccountID, CourseID: courseID,
 		Topic: g.Topic, ItemIds: g.ItemIds, Kinds: []string{d.Kind}, Count: 1, Language: g.Language,
 		SourceText: g.SourceText, SourceWords: g.SourceWords, ExampleIds: g.ExampleIds, Level: g.Level, Tags: g.Tags,
-		Explain: g.Explain, CiteSource: g.CiteSource, AvoidDuplicates: g.AvoidDuplicates, ReplacesDraftID: &did}); err != nil {
+		Explain: g.Explain, CiteSource: g.CiteSource, AvoidDuplicates: g.AvoidDuplicates, ReplacesDraftID: &did, ClassID: genClass}); err != nil {
 		return err
 	}
 	return httpx.JSON(w, http.StatusAccepted, map[string]any{"id": req.ID, "status": req.Status})
@@ -721,20 +727,26 @@ func generateSystem(g dbq.AiGeneration, fence string, examples, existing bool) s
 // text first, then the pages, cut at the 30,000 characters they share (the
 // pages may have grown since the request).
 func cutMaterials(g dbq.AiGeneration, items []dbq.GenerationItemsRow) (text string, bodies []string) {
-	text = g.SourceText
-	if utf8.RuneCountInString(text) > maxMaterialChars {
-		text = string([]rune(text)[:maxMaterialChars])
+	bodies = make([]string, len(items))
+	for i, it := range items {
+		bodies[i] = it.BodyMd
 	}
-	n := utf8.RuneCountInString(text)
-	for _, it := range items {
-		body := it.BodyMd
-		if left := maxMaterialChars - n; utf8.RuneCountInString(body) > left {
-			body = string([]rune(body)[:max(left, 0)])
-		}
+	return shareCut(g.SourceText, bodies, maxMaterialChars)
+}
+
+// shareCut cuts first, then each body in turn, so that together they hold at
+// most limit characters (a body past the bound becomes empty). Question
+// generation's material and section generation's course share this rule.
+func shareCut(first string, bodies []string, limit int) (string, []string) {
+	first = firstRunes(first, limit)
+	n := utf8.RuneCountInString(first)
+	out := make([]string, len(bodies))
+	for i, body := range bodies {
+		body = firstRunes(body, max(limit-n, 0))
 		n += utf8.RuneCountInString(body)
-		bodies = append(bodies, body)
+		out[i] = body
 	}
-	return text, bodies
+	return first, out
 }
 
 // generateUser frames the topic, the pasted text, each page (its title
@@ -855,10 +867,24 @@ func generateCall(ctx context.Context, q *dbq.Queries, req dbq.AiRequest) (call,
 			existing = append([]string{firstRunes(old, promptCut)}, existing...)
 		}
 	}
-	fence := strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
+	// The professor's layers (M9-T09s): their prompt, and the prompt for the
+	// class the generation names.
+	l, err := readLayers(ctx, q, g.OwnerID, g.ClassID)
+	if err != nil {
+		return call{}, err
+	}
+	texts := append(l.texts(), g.Topic, g.SourceText)
+	for _, it := range items {
+		texts = append(texts, it.Title, it.BodyMd)
+	}
+	for _, ex := range examples {
+		texts = append(texts, ex.PromptMd, string(ex.Data), string(ex.AnswerKey))
+	}
+	texts = append(texts, existing...)
+	fence := pickFence(texts...)
 	return call{
 		req: provider.Request{
-			System:     generateSystem(g, fence, len(examples) > 0, len(existing) > 0),
+			System:     layeredSystem(l, generateSystem(g, fence, len(examples) > 0, len(existing) > 0), fence),
 			User:       generateUser(g, items, examples, existing, fence),
 			SchemaName: "questions",
 			Schema:     generateSchema(g.Kinds, g.CiteSource),
@@ -1087,11 +1113,14 @@ func storeDrafts(ctx context.Context, q *dbq.Queries, req dbq.AiRequest, g *dbq.
 }
 
 // PurgeDrafts is the sweeper task: drafts past their 7 days, and
-// generations older than 7 days, are deleted; so are grading suggestions
-// past their 7 days (M9-T05a).
+// generations older than 7 days, are deleted; so are section drafts
+// (M9-T09s) and grading suggestions (M9-T05a) past their 7 days.
 func (s *Service) PurgeDrafts(ctx context.Context) error {
 	return db.InTx(ctx, s.pool, db.Scope{}, func(tx pgx.Tx) error {
 		if _, err := dbq.New(tx).PurgeAIDrafts(ctx, time.Now()); err != nil {
+			return err
+		}
+		if _, err := dbq.New(tx).PurgeAISectionDrafts(ctx, time.Now()); err != nil {
 			return err
 		}
 		return purgeSuggestions(ctx, tx)

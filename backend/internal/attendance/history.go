@@ -139,6 +139,9 @@ type GridRow struct {
 	MemberID uuid.UUID `json:"member_id"`
 	Name     string    `json:"name"`
 	Cells    string    `json:"cells"`
+	// alt is the name's other version (app_alt_name, "" without an Arabic
+	// name): the export's second column only.
+	alt string
 }
 
 var cellOf = map[string]byte{"present": 'P', "late": 'L', "absent": 'A', "excused": 'E'}
@@ -226,7 +229,7 @@ func buildGrid(ctx context.Context, q *dbq.Queries, c dbq.Class, group *uuid.UUI
 				cells[j] = '.'
 			}
 		}
-		rows[i] = GridRow{MemberID: st.MemberID, Name: st.DisplayName}
+		rows[i] = GridRow{MemberID: st.MemberID, Name: st.DisplayName, alt: st.AltName}
 		row[st.MemberID] = i
 	}
 	for _, rec := range records {

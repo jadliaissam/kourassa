@@ -85,7 +85,7 @@ test('students take a quiz on a phone, in French and in Arabic, without layout s
   await ensureSemester(page, orgId)
   const prof = await (await browser.newContext()).newPage()
   await prof.goto(`/invite#${await invite(page, orgId, `quiz-prof-${Date.now()}@e2e.test`)}`)
-  await prof.getByTestId('invite-name').fill('E2E Quiz Prof')
+  await prof.getByTestId('invite-name').fill('Test Quiz Prof')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-to-courses')).toBeVisible()

@@ -120,6 +120,8 @@ Not notifications, never opt-out: invite, the roster invitation (`roster_invite`
 
 **The email** (`notification`, data `{kind, class, item, url}`): one sentence per kind (fr/ar, the recipient's language), the class and item titles (as stored, cut to 120 runes), a button to the same place as the bell: the student's class (`/home/classes/{class}`) or lab (`…/labs/{lab}`); the join request to `/workspace/{org of the notification}/classes/{class}`, whatever org the professor has active. Never a grade, a date, the feedback's mark or comment, or another student's name. The footer says the email follows the person's notification preferences. Links use `PUBLIC_BASE_URL` (`notify.SetBaseURL` at startup).
 
+**Names in emails** (docs/plans/NAMES.md decision 7, N-T04s): an email that names a person (the professor in `grades_published`, `join_approved`/`_rejected`, `justification_*`, `roster_invite`; the author of `feedback`) reads both stored names and picks with `mailer.Name(latin, arabic, recipient's accounts.locale)`, the rule that picks the template's language: the Arabic name in an Arabic email when there is one. `roster_invite` goes to an address with no account: the professor's language for both. The picked name stays in the queued job. Names are isolated: `<bdi>` in the HTML body, U+2068/U+2069 (`isolate`) in the text part, the subject and the HTML title. Notifications still store no name. Tests: `mailer` `TestRenderIsolatesNames`, `TestName`; `grading` `TestPublishGrades` (a French professor's Arabic name in an Arabic student's email).
+
 **API** (`authz.Self`, own account, `Cache-Control: no-store`; not audited, a preference on one's own data):
 
 | Route | |

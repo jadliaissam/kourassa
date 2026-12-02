@@ -3,10 +3,10 @@
 -- Keyset on (lower(email), id). pattern: a LIKE pattern (escaped by the
 -- caller) on email or name, NULL for all.
 -- name: ListProfessors :many
-SELECT id, email, display_name, status, last_seen_at, created_at FROM accounts
+SELECT id, email, app_name(display_name, display_name_ar) AS display_name, coalesce(app_alt_name(display_name, display_name_ar), '')::text AS alt_name, status, last_seen_at, created_at FROM accounts
 WHERE org_id IS NULL AND kind = 'professor'
   AND (@status::text = 'all' OR status = @status::text)
-  AND (sqlc.narg(pattern)::text IS NULL OR lower(email) LIKE sqlc.narg(pattern)::text OR lower(display_name) LIKE sqlc.narg(pattern)::text)
+  AND (sqlc.narg(pattern)::text IS NULL OR lower(email) LIKE sqlc.narg(pattern)::text OR (lower(display_name) LIKE sqlc.narg(pattern)::text OR lower(display_name_ar) LIKE sqlc.narg(pattern)::text))
   AND (sqlc.narg(after_id)::uuid IS NULL OR (lower(email), id) > (lower(sqlc.narg(after_email)::text), sqlc.narg(after_id)::uuid))
 ORDER BY lower(email), id
 LIMIT @lim;

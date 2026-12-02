@@ -1,7 +1,6 @@
 package materials
 
 import (
-	"encoding/base64"
 	"math"
 	"net/http"
 	"strconv"
@@ -14,6 +13,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/classes"
+	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 	"github.com/jadliaissam/kourassa/backend/internal/notify"
@@ -295,16 +295,9 @@ func (s *Service) notFinished(w http.ResponseWriter, r *http.Request, a auth.Act
 	visible := visibleSections(outline, s.now())
 	p := dbq.ListNotFinishedParams{ClassID: c.ID, OrgID: c.OrgID, CourseID: c.CourseID, OwnerID: a.AccountID, SectionIds: visible, Lim: int32(lim + 1)}
 	if cur := qs.Get("cursor"); cur != "" {
-		b, err := base64.RawURLEncoding.DecodeString(cur)
-		if err != nil || len(b) < 36 {
-			return httpx.BadRequest("bad_cursor", "invalid cursor")
+		if p.AfterID, p.AfterName, err = httpx.ParseNameCursor(cur, db.ScopeLocale(ctx, a.Scope())); err != nil {
+			return err
 		}
-		id, err := uuid.Parse(string(b[:36]))
-		if err != nil {
-			return httpx.BadRequest("bad_cursor", "invalid cursor")
-		}
-		name := string(b[36:])
-		p.AfterID, p.AfterName = &id, &name
 	}
 	count, err := q.CountNotFinished(ctx, dbq.CountNotFinishedParams{ClassID: c.ID, OrgID: c.OrgID, CourseID: c.CourseID, OwnerID: a.AccountID, SectionIds: visible})
 	if err != nil {
@@ -321,7 +314,7 @@ func (s *Service) notFinished(w http.ResponseWriter, r *http.Request, a auth.Act
 	}{Count: count, Students: []NotFinishedStudent{}}
 	for i, x := range rows {
 		if i == lim {
-			out.Next = base64.RawURLEncoding.EncodeToString([]byte(rows[i-1].ID.String() + rows[i-1].SortName))
+			out.Next = httpx.NameCursor(db.ScopeLocale(ctx, a.Scope()), rows[i-1].ID, rows[i-1].SortName)
 			break
 		}
 		out.Students = append(out.Students, NotFinishedStudent{x.ID, x.AccountID, x.DisplayName, x.Email})

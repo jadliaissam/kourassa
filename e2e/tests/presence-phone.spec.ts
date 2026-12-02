@@ -19,7 +19,7 @@ test('phone: the slot sheet creates a slot that shows in the week strip; the pag
   await ensureSemester(page, orgId)
   const prof = await (await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true })).newPage()
   await prof.goto(`/invite#${await invite(page, orgId, `ttp-prof-${Date.now()}@e2e.test`)}`)
-  await prof.getByTestId('invite-name').fill('E2E Phone Prof')
+  await prof.getByTestId('invite-name').fill('Test Phone Prof')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-to-courses')).toBeVisible()

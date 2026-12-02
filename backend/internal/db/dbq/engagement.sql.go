@@ -724,7 +724,7 @@ func (q *Queries) GetClassEngagement(ctx context.Context, arg GetClassEngagement
 }
 
 const leaderboardNames = `-- name: LeaderboardNames :many
-SELECT m.id AS member_id, a.display_name FROM class_members m
+SELECT m.id AS member_id, app_name(a.display_name, a.display_name_ar) AS display_name FROM class_members m
 JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id AND a.status = 'active'
 WHERE m.class_id = $1 AND m.org_id = $2 AND m.status = 'active' AND m.leaderboard_optin
 ORDER BY m.id

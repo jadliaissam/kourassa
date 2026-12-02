@@ -499,6 +499,46 @@ func (q *Queries) GradeCategoryNameTaken(ctx context.Context, arg GradeCategoryN
 	return exists, err
 }
 
+const gradebookAltNames = `-- name: GradebookAltNames :many
+SELECT m.id AS member_id, coalesce(app_alt_name(acc.display_name, acc.display_name_ar), '')::text AS alt_name
+FROM class_members m
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+WHERE m.class_id = $1 AND m.org_id = $2 AND m.status = 'active' AND acc.display_name_ar IS NOT NULL
+`
+
+type GradebookAltNamesParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type GradebookAltNamesRow struct {
+	MemberID uuid.UUID
+	AltName  string
+}
+
+// The export's second name column (docs/plans/NAMES.md decision 7): the
+// version the export's language does not show (app_alt_name in the
+// export's app.locale), for the students who have an Arabic name.
+func (q *Queries) GradebookAltNames(ctx context.Context, arg GradebookAltNamesParams) ([]GradebookAltNamesRow, error) {
+	rows, err := q.db.Query(ctx, gradebookAltNames, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GradebookAltNamesRow
+	for rows.Next() {
+		var i GradebookAltNamesRow
+		if err := rows.Scan(&i.MemberID, &i.AltName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const gradebookAssignmentExtensions = `-- name: GradebookAssignmentExtensions :many
 SELECT assessment_id, member_id, until FROM assignment_extensions
 WHERE class_id = $1 AND org_id = $2
@@ -856,13 +896,13 @@ func (q *Queries) GradebookStudentIDs(ctx context.Context, arg GradebookStudentI
 }
 
 const gradebookStudents = `-- name: GradebookStudents :many
-SELECT m.id, acc.display_name,
+SELECT m.id, app_name(acc.display_name, acc.display_name_ar) AS display_name,
        coalesce((SELECT array_agg(g.group_id ORDER BY g.group_id) FROM member_groups g
                  WHERE g.member_id = m.id AND g.org_id = m.org_id), '{}')::uuid[] AS group_ids
 FROM class_members m
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
 WHERE m.class_id = $1 AND m.org_id = $2 AND m.status = 'active'
-ORDER BY lower(acc.display_name), m.id
+ORDER BY lower(app_name(acc.display_name, acc.display_name_ar)), m.id
 LIMIT 2000
 `
 
@@ -1348,7 +1388,7 @@ func (q *Queries) MyGradesClass(ctx context.Context, arg MyGradesClassParams) (M
 }
 
 const publicationContext = `-- name: PublicationContext :one
-SELECT o.grade_email_enabled, acc.display_name AS professor
+SELECT o.grade_email_enabled, acc.display_name AS professor, acc.display_name_ar AS professor_ar
 FROM classes c
 JOIN orgs o ON o.id = c.org_id
 JOIN accounts acc ON acc.id = c.owner_id
@@ -1363,6 +1403,7 @@ type PublicationContextParams struct {
 type PublicationContextRow struct {
 	GradeEmailEnabled bool
 	Professor         string
+	ProfessorAr       *string
 }
 
 // Whether the org sends the grade email, and the class's teacher by name.
@@ -1370,7 +1411,7 @@ type PublicationContextRow struct {
 func (q *Queries) PublicationContext(ctx context.Context, arg PublicationContextParams) (PublicationContextRow, error) {
 	row := q.db.QueryRow(ctx, publicationContext, arg.ClassID, arg.OrgID)
 	var i PublicationContextRow
-	err := row.Scan(&i.GradeEmailEnabled, &i.Professor)
+	err := row.Scan(&i.GradeEmailEnabled, &i.Professor, &i.ProfessorAr)
 	return i, err
 }
 

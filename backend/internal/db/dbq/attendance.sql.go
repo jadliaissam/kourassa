@@ -989,7 +989,7 @@ func (q *Queries) GetProjectorSession(ctx context.Context, arg GetProjectorSessi
 }
 
 const getSessionMember = `-- name: GetSessionMember :one
-SELECT m.id, m.status, a.display_name, c.projector_show_names,
+SELECT m.id, m.status, app_name(a.display_name, a.display_name_ar) AS display_name, c.projector_show_names,
        (s.group_id IS NULL OR EXISTS (
          SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = s.org_id AND mg.group_id = s.group_id))::boolean AS in_group
 FROM attendance_sessions s
@@ -1132,13 +1132,13 @@ func (q *Queries) GridSessions(ctx context.Context, arg GridSessionsParams) ([]G
 }
 
 const gridStudents = `-- name: GridStudents :many
-SELECT m.id AS member_id, a.display_name
+SELECT m.id AS member_id, app_name(a.display_name, a.display_name_ar) AS display_name, coalesce(app_alt_name(a.display_name, a.display_name_ar), '')::text AS alt_name
 FROM class_members m
 JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id
 WHERE m.org_id = $1 AND m.class_id = $2 AND m.status = 'active'
   AND ($3::uuid IS NULL OR EXISTS (
     SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = $3::uuid))
-ORDER BY a.display_name, m.id
+ORDER BY lower(app_name(a.display_name, a.display_name_ar)), m.id
 LIMIT $4
 `
 
@@ -1152,6 +1152,7 @@ type GridStudentsParams struct {
 type GridStudentsRow struct {
 	MemberID    uuid.UUID
 	DisplayName string
+	AltName     string
 }
 
 // The grid's rows: the class's active students (of a group), by name.
@@ -1169,7 +1170,7 @@ func (q *Queries) GridStudents(ctx context.Context, arg GridStudentsParams) ([]G
 	var items []GridStudentsRow
 	for rows.Next() {
 		var i GridStudentsRow
-		if err := rows.Scan(&i.MemberID, &i.DisplayName); err != nil {
+		if err := rows.Scan(&i.MemberID, &i.DisplayName, &i.AltName); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1669,7 +1670,7 @@ func (q *Queries) OpenAttendanceSession(ctx context.Context, arg OpenAttendanceS
 }
 
 const projectorCheckIns = `-- name: ProjectorCheckIns :many
-SELECT r.status, r.checked_in_at, a.display_name
+SELECT r.status, r.checked_in_at, a.display_name, a.display_name_ar
 FROM attendance_records r
 JOIN class_members m ON m.id = r.member_id AND m.org_id = r.org_id
 JOIN accounts a ON a.id = m.account_id AND a.org_id = r.org_id
@@ -1684,9 +1685,10 @@ type ProjectorCheckInsParams struct {
 }
 
 type ProjectorCheckInsRow struct {
-	Status      string
-	CheckedInAt *time.Time
-	DisplayName string
+	Status        string
+	CheckedInAt   *time.Time
+	DisplayName   string
+	DisplayNameAr *string
 }
 
 // The projector's ticker: the latest check-ins with the student's name
@@ -1700,7 +1702,12 @@ func (q *Queries) ProjectorCheckIns(ctx context.Context, arg ProjectorCheckInsPa
 	var items []ProjectorCheckInsRow
 	for rows.Next() {
 		var i ProjectorCheckInsRow
-		if err := rows.Scan(&i.Status, &i.CheckedInAt, &i.DisplayName); err != nil {
+		if err := rows.Scan(
+			&i.Status,
+			&i.CheckedInAt,
+			&i.DisplayName,
+			&i.DisplayNameAr,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1744,7 +1751,7 @@ func (q *Queries) ReadOnlyOpenSessions(ctx context.Context, lim int32) ([]ReadOn
 }
 
 const sessionCheckInNotes = `-- name: SessionCheckInNotes :many
-SELECT r.member_id, a.display_name, r.check_in_ip AS ip, r.check_in_device AS device, r.checked_in_at
+SELECT r.member_id, app_name(a.display_name, a.display_name_ar) AS display_name, r.check_in_ip AS ip, r.check_in_device AS device, r.checked_in_at
 FROM attendance_records r
 JOIN class_members m ON m.id = r.member_id AND m.org_id = r.org_id
 JOIN accounts a ON a.id = m.account_id AND a.org_id = r.org_id
@@ -1822,7 +1829,7 @@ func (q *Queries) SessionClassReadOnly(ctx context.Context, arg SessionClassRead
 }
 
 const sessionRoster = `-- name: SessionRoster :many
-SELECT m.id AS member_id, a.display_name, r.status, r.checked_in_at, r.source
+SELECT m.id AS member_id, app_name(a.display_name, a.display_name_ar) AS display_name, r.status, r.checked_in_at, r.source
 FROM attendance_sessions s
 JOIN class_members m ON m.class_id = s.class_id AND m.org_id = s.org_id AND m.status = 'active'
 JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id
@@ -1830,7 +1837,7 @@ LEFT JOIN attendance_records r ON r.session_id = s.id AND r.member_id = m.id AND
 WHERE s.id = $1 AND s.org_id = $2
   AND (s.group_id IS NULL OR EXISTS (
     SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = s.org_id AND mg.group_id = s.group_id))
-ORDER BY a.display_name, m.id
+ORDER BY lower(app_name(a.display_name, a.display_name_ar)), m.id
 LIMIT 2000
 `
 
@@ -1876,7 +1883,7 @@ func (q *Queries) SessionRoster(ctx context.Context, arg SessionRosterParams) ([
 }
 
 const studentAttendanceTotals = `-- name: StudentAttendanceTotals :many
-SELECT m.id AS member_id, a.display_name,
+SELECT m.id AS member_id, app_name(a.display_name, a.display_name_ar) AS display_name,
        count(r.member_id) FILTER (WHERE r.status = 'present')::int AS present,
        count(r.member_id) FILTER (WHERE r.status = 'late')::int AS late,
        count(r.member_id) FILTER (WHERE r.status = 'absent')::int AS absent,
@@ -1889,8 +1896,8 @@ LEFT JOIN (attendance_records r JOIN attendance_sessions s ON s.id = r.session_i
 WHERE m.org_id = $2 AND m.class_id = $3 AND m.status = 'active'
   AND ($1::uuid IS NULL OR EXISTS (
     SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = $1::uuid))
-GROUP BY m.id, a.display_name
-ORDER BY a.display_name, m.id
+GROUP BY m.id, a.id
+ORDER BY lower(app_name(a.display_name, a.display_name_ar)), m.id
 LIMIT 2000
 `
 

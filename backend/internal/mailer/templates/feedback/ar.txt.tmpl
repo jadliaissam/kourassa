@@ -1,5 +1,5 @@
 {{define "content" -}}
-أرسل {{.Data.author}} <{{.Data.author_email}}> ({{.Data.org}}) ملاحظة.
+أرسل {{isolate .Data.author}} <{{.Data.author_email}}> ({{.Data.org}}) ملاحظة.
 
 الصفحة: {{.Data.page}}
 الإصدار: {{.Data.app_sha}}

@@ -8,6 +8,7 @@ import { useI18n } from '../i18n/i18n-context'
 import type { MessageKey } from '../i18n/messages'
 import { formatNumber, formatPercent, gradeParts } from '../i18n/format'
 import { useFormat } from '../i18n/time-zone'
+import { AltName } from '../ui/AltName'
 import { Avatar } from '../ui/Avatar'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -166,6 +167,7 @@ export function ProfileHeader({ d, profile, actions }: { d: MemberDetails; profi
             </Badge>
           )}
         </div>
+        <AltName name={m.alt_name ?? profile?.member.alt_name} testId="student-details-alt-name" className="mt-0.5 block" />
         <div data-testid="student-details-meta" className="mt-1.5 flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-body-sm text-fg-muted max-md:justify-center">
           <span data-testid="student-details-header-email" dir="ltr">
             {m.email}

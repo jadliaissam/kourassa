@@ -14,6 +14,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/names"
 )
 
 var _ auth.GoogleInvites = (*Service)(nil)
@@ -41,7 +42,8 @@ func (s *Service) AcceptWithGoogle(ctx context.Context, token string, id auth.Go
 	case !auth.SameEmail(first.Link.Email, id.Email):
 		return refuse(auth.GoogleEmailMismatch)
 	}
-	acct, err := s.accept(ctx, token, first.OrgID, newProfessor{google: &id, displayName: googleName(id.Name, first.Link.Email)})
+	acct, err := s.accept(ctx, token, first.OrgID, newProfessor{google: &id, displayName: googleName(id.Name, first.Link.Email),
+		displayNameAr: names.ArabicIfValid(id.Name)})
 	var he *httpx.Error
 	if errors.As(err, &he) && he.Code == "not_found" {
 		// The invite went away under the lock: a link code for the web.

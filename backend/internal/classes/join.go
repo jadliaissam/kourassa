@@ -365,7 +365,7 @@ func (s *Service) decide(to string) handler {
 				continue
 			}
 			if _, err := mailer.Enqueue(ctx, tx, mailer.Payload{Template: template, To: d.Email, Locale: d.Locale, Data: map[string]string{
-				"class": c.Title, "professor": prof.DisplayName, "url": s.baseURL + "/home",
+				"class": c.Title, "professor": mailer.Name(prof.DisplayName, prof.DisplayNameAr, d.Locale), "url": s.baseURL + "/home",
 			}}); err != nil {
 				return err
 			}

@@ -224,11 +224,11 @@ func (q *Queries) AdminHomeTopOrgUsage(ctx context.Context, lim int32) ([]AdminH
 }
 
 const adminHomeTopProfessorUsage = `-- name: AdminHomeTopProfessorUsage :many
-SELECT f.owner_id AS account_id, a.display_name, count(*) AS files, sum(f.size)::bigint AS bytes
+SELECT f.owner_id AS account_id, app_name(a.display_name, a.display_name_ar) AS display_name, count(*) AS files, sum(f.size)::bigint AS bytes
 FROM files f
 JOIN accounts a ON a.id = f.owner_id
 WHERE f.org_id IS NULL AND f.uploaded_at IS NOT NULL
-GROUP BY f.owner_id, a.display_name
+GROUP BY f.owner_id, a.id
 ORDER BY bytes DESC, f.owner_id
 LIMIT $1
 `

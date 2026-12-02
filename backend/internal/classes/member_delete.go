@@ -35,6 +35,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 	"github.com/jadliaissam/kourassa/backend/internal/jobs"
+	personnames "github.com/jadliaissam/kourassa/backend/internal/names"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 )
 
@@ -63,8 +64,11 @@ type DeletionMember struct {
 	ID          uuid.UUID `json:"id"`
 	AccountID   uuid.UUID `json:"account_id"`
 	DisplayName string    `json:"display_name"`
-	Email       string    `json:"email"`
-	Status      string    `json:"status"`
+	// AltName is the version of the name not shown, or null; the
+	// confirmation accepts either (docs/plans/NAMES.md decision 9).
+	AltName *string `json:"alt_name"`
+	Email   string  `json:"email"`
+	Status  string  `json:"status"`
 }
 
 // DeletionPreview answers GET .../members/{memberId}/deletion-preview.
@@ -141,7 +145,7 @@ func (s *Service) deletionPreview(w http.ResponseWriter, r *http.Request, a auth
 		return err
 	}
 	return httpx.JSON(w, http.StatusOK, DeletionPreview{
-		Member:   DeletionMember{ID: m.ID, AccountID: m.AccountID, DisplayName: m.DisplayName, Email: m.Email, Status: m.Status},
+		Member:   DeletionMember{ID: m.ID, AccountID: m.AccountID, DisplayName: m.DisplayName, AltName: personnames.Alt(m.AltName), Email: m.Email, Status: m.Status},
 		Counts:   d.Counts,
 		ReadOnly: ReadOnly(c, org, "active"),
 	})
@@ -151,9 +155,11 @@ func (s *Service) deletionPreview(w http.ResponseWriter, r *http.Request, a auth
 // trimmed, Unicode NFC; the comparison then folds case (strings.EqualFold).
 func confirmKey(s string) string { return strings.TrimSpace(norm.NFC.String(strings.TrimSpace(s))) }
 
-// confirmMatches reports whether typed confirms the display name.
-func confirmMatches(typed, displayName string) bool {
-	return strings.EqualFold(confirmKey(typed), confirmKey(displayName))
+// confirmMatches reports whether typed confirms the name: the shown version
+// or the other one (alt, empty when the account has no Arabic name).
+func confirmMatches(typed, displayName, alt string) bool {
+	k := confirmKey(typed)
+	return strings.EqualFold(k, confirmKey(displayName)) || (alt != "" && strings.EqualFold(k, confirmKey(alt)))
 }
 
 // deleteAttempts is the delete's first try and its retries on a deadlock.
@@ -233,7 +239,7 @@ func (s *Service) deleteMember(w http.ResponseWriter, r *http.Request) error {
 			if err != nil {
 				return notFoundIfNoRows(err)
 			}
-			if !confirmMatches(in.Confirm, m.DisplayName) {
+			if !confirmMatches(in.Confirm, m.DisplayName, m.AltName) {
 				return httpx.BadRequest("confirm_mismatch", "type the student's name to confirm")
 			}
 			since := s.clock().Add(-auth.ReauthWindow)

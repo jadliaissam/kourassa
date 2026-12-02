@@ -56,7 +56,7 @@ DELETE FROM org_ai_keys WHERE org_id = @org_id AND provider = @provider;
 -- archived or not; keyset on (title, id), at most @lim rows.
 -- name: ListOrgClassesForAI :many
 -- scope-exempt: classes filtered by org_id; accounts joined only for each class's owner name
-SELECT c.id, c.title, c.archived_at, c.ai_org_key_enabled, a.display_name AS owner_name
+SELECT c.id, c.title, c.archived_at, c.ai_org_key_enabled, app_name(a.display_name, a.display_name_ar) AS owner_name
 FROM classes c JOIN accounts a ON a.id = c.owner_id
 WHERE c.org_id = @org_id
   AND (sqlc.narg(after_title)::text IS NULL OR (c.title, c.id) > (sqlc.narg(after_title)::text, sqlc.narg(after_id)::uuid))
@@ -201,10 +201,10 @@ ORDER BY provider, key_source;
 -- name: OrgAIUsage :many
 -- scope-exempt: a definer that checks app.org_id itself; accounts joined only for each professor's name
 SELECT u.owner_id::uuid AS owner_id, u.provider::text AS provider, u.requests::integer AS requests,
-       u.tokens_in::bigint AS tokens_in, u.tokens_out::bigint AS tokens_out, a.display_name
+       u.tokens_in::bigint AS tokens_in, u.tokens_out::bigint AS tokens_out, app_name(a.display_name, a.display_name_ar) AS display_name
 FROM app_org_ai_usage(@org_id::uuid, @from_at::timestamptz, @to_at::timestamptz) AS u (owner_id, provider, requests, tokens_in, tokens_out)
 JOIN accounts a ON a.id = u.owner_id
-ORDER BY a.display_name, u.owner_id, u.provider
+ORDER BY lower(app_name(a.display_name, a.display_name_ar)), u.owner_id, u.provider
 LIMIT 3000;
 
 -- The org's timezone (the budget's month).
@@ -233,9 +233,9 @@ ORDER BY x.n;
 
 -- name: InsertAIGeneration :exec
 INSERT INTO ai_generations (request_id, owner_id, course_id, topic, item_ids, kinds, count, language,
-  source_text, source_words, example_ids, level, tags, explain, cite_source, avoid_duplicates, counts, replaces_draft_id)
+  source_text, source_words, example_ids, level, tags, explain, cite_source, avoid_duplicates, counts, replaces_draft_id, class_id)
 VALUES (@request_id, @owner_id, @course_id, @topic, @item_ids, @kinds, @count, @language,
-  @source_text, @source_words, @example_ids, @level, @tags, @explain, @cite_source, @avoid_duplicates, sqlc.narg(counts), sqlc.narg(replaces_draft_id));
+  @source_text, @source_words, @example_ids, @level, @tags, @explain, @cite_source, @avoid_duplicates, sqlc.narg(counts), sqlc.narg(replaces_draft_id), sqlc.narg(class_id));
 
 -- name: GetAIGeneration :one
 SELECT * FROM ai_generations WHERE request_id = @request_id AND owner_id = @owner_id;

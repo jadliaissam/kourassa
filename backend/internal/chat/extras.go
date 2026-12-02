@@ -26,6 +26,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/classes"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/names"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 )
 
@@ -82,7 +83,7 @@ func replyOf(x dbq.GetChatMessageRow) *ReplyTo {
 	if x.ReplyToID == nil {
 		return nil
 	}
-	r := &ReplyTo{ID: *x.ReplyToID, Author: x.ReplySenderName, Deleted: x.ReplyDeletedAt != nil}
+	r := &ReplyTo{ID: *x.ReplyToID, Author: names.Shown(x.ReplySenderName), Deleted: x.ReplyDeletedAt != nil}
 	if !r.Deleted {
 		r.Excerpt = excerptOf(x.ReplyExcerpt, x.ReplyFileName)
 	}

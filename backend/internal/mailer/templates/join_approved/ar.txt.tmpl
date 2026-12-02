@@ -1,7 +1,7 @@
 {{define "content" -}}
 مرحبًا،
 
-قبِل {{.Data.professor}} طلبك: أصبحت ضمن القسم {{.Data.class}}.
+قبِل {{isolate .Data.professor}} طلبك: أصبحت ضمن القسم {{.Data.class}}.
 
 افتح Kourassa: {{.Data.url}}
 {{- end}}

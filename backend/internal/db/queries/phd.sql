@@ -16,8 +16,8 @@ RETURNING *;
 -- name: GetPhdRecordForProfessor :one
 -- scope-exempt: phd_records is filtered by org_id; supervisor_id is a global professor account (org_id NULL)
 SELECT p.*,
-       sup.display_name AS supervisor_name,
-       st.display_name AS student_name,
+       app_name(sup.display_name, sup.display_name_ar) AS supervisor_name,
+       app_name(st.display_name, st.display_name_ar) AS student_name,
        st.email AS student_email,
        st.status AS student_status,
        sp.institutional_id AS student_institutional_id,
@@ -90,8 +90,8 @@ FOR NO KEY UPDATE;
 -- name: ListProfessorPhdRecords :many
 -- scope-exempt: phd_records is filtered by org_id; supervisor_id is a global professor account (org_id NULL)
 SELECT p.*,
-       sup.display_name AS supervisor_name,
-       st.display_name AS student_name,
+       app_name(sup.display_name, sup.display_name_ar) AS supervisor_name,
+       app_name(st.display_name, st.display_name_ar) AS student_name,
        st.email AS student_email,
        st.status AS student_status,
        sp.institutional_id AS student_institutional_id,
@@ -143,7 +143,7 @@ WHERE id = @id AND org_id = @org_id AND supervisor_id = @supervisor_id;
 -- Batch read of co-supervisors across a page of PhD records (no N+1).
 -- name: ListPhdCosupervisorsBatch :many
 -- scope-exempt: phd_cosupervisors is filtered by org_id; professor_id is a global professor account (org_id NULL)
-SELECT pc.phd_id, pc.professor_id, a.display_name, a.email, a.status,
+SELECT pc.phd_id, pc.professor_id, app_name(a.display_name, a.display_name_ar) AS display_name, a.email, a.status,
        coalesce(om.status, '')::text AS membership_status, pc.added_at
 FROM phd_cosupervisors pc
 JOIN accounts a ON a.id = pc.professor_id AND a.org_id IS NULL
@@ -180,7 +180,7 @@ WHERE om.org_id = @org_id AND om.professor_id = @professor_id;
 -- Bounded lookup of active professors in the org for co-supervisor selection.
 -- name: SearchOrgActiveProfessors :many
 -- scope-exempt: org_memberships is filtered by org_id; professor_id is a global professor account (org_id NULL)
-SELECT a.id, a.display_name, a.email
+SELECT a.id, app_name(a.display_name, a.display_name_ar) AS display_name, coalesce(app_alt_name(a.display_name, a.display_name_ar), '')::text AS alt_name, a.email
 FROM org_memberships om
 JOIN accounts a ON a.id = om.professor_id AND a.org_id IS NULL
 WHERE om.org_id = @org_id
@@ -188,9 +188,9 @@ WHERE om.org_id = @org_id
   AND a.kind = 'professor'
   AND a.status = 'active'
   AND (sqlc.narg(pattern)::text IS NULL
-       OR lower(a.display_name) LIKE sqlc.narg(pattern)::text
+       OR (lower(a.display_name) LIKE sqlc.narg(pattern)::text OR lower(a.display_name_ar) LIKE sqlc.narg(pattern)::text)
        OR lower(a.email) LIKE sqlc.narg(pattern)::text)
-ORDER BY lower(a.display_name), a.id
+ORDER BY lower(app_name(a.display_name, a.display_name_ar)), a.id
 LIMIT @lim;
 
 -- name: GetOrgStudentAccountForPhd :one
@@ -199,7 +199,7 @@ WHERE id = @id AND org_id = @org_id AND kind = 'student' AND email NOT LIKE ('fo
 
 -- Bounded lookup of active students in the org for PhD record creation.
 -- name: SearchOrgActiveStudentsForPhd :many
-SELECT a.id, a.display_name, a.email, sp.institutional_id
+SELECT a.id, app_name(a.display_name, a.display_name_ar) AS display_name, coalesce(app_alt_name(a.display_name, a.display_name_ar), '')::text AS alt_name, a.email, sp.institutional_id
 FROM accounts a
 LEFT JOIN student_profiles sp ON sp.account_id = a.id AND sp.org_id = a.org_id
 WHERE a.org_id = @org_id
@@ -207,18 +207,38 @@ WHERE a.org_id = @org_id
   AND a.status = 'active'
   AND a.email NOT LIKE ('former-%' || chr(64) || 'deleted.invalid')
   AND (sqlc.narg(pattern)::text IS NULL
-       OR lower(a.display_name) LIKE sqlc.narg(pattern)::text
+       OR (lower(a.display_name) LIKE sqlc.narg(pattern)::text OR lower(a.display_name_ar) LIKE sqlc.narg(pattern)::text)
        OR lower(a.email) LIKE sqlc.narg(pattern)::text
        OR lower(sp.institutional_id) LIKE sqlc.narg(pattern)::text)
 ORDER BY lower(a.display_name), a.id
+LIMIT @lim;
+
+-- The Arabic interface's order (docs/plans/NAMES.md decision 6): the shown
+-- name, which in Arabic is coalesce(display_name_ar, display_name), the
+-- expression of accounts_org_active_students_ar_idx (00158). SearchOrgActiveStudentsForPhd
+-- keeps the French order on accounts_org_active_students_idx (00139): there
+-- the shown name is display_name.
+-- name: SearchOrgActiveStudentsForPhdAr :many
+SELECT a.id, app_name(a.display_name, a.display_name_ar) AS display_name, coalesce(app_alt_name(a.display_name, a.display_name_ar), '')::text AS alt_name, a.email, sp.institutional_id
+FROM accounts a
+LEFT JOIN student_profiles sp ON sp.account_id = a.id AND sp.org_id = a.org_id
+WHERE a.org_id = @org_id
+  AND a.kind = 'student'
+  AND a.status = 'active'
+  AND a.email NOT LIKE ('former-%' || chr(64) || 'deleted.invalid')
+  AND (sqlc.narg(pattern)::text IS NULL
+       OR (lower(a.display_name) LIKE sqlc.narg(pattern)::text OR lower(a.display_name_ar) LIKE sqlc.narg(pattern)::text)
+       OR lower(a.email) LIKE sqlc.narg(pattern)::text
+       OR lower(sp.institutional_id) LIKE sqlc.narg(pattern)::text)
+ORDER BY lower(coalesce(a.display_name_ar, a.display_name)), a.id
 LIMIT @lim;
 
 -- Student reads: only PhD records where caller is student_id in their org.
 -- name: ListMyPhdRecords :many
 -- scope-exempt: phd_records is filtered by org_id; supervisor_id is a global professor account (org_id NULL)
 SELECT p.*,
-       sup.display_name AS supervisor_name,
-       st.display_name AS student_name,
+       app_name(sup.display_name, sup.display_name_ar) AS supervisor_name,
+       app_name(st.display_name, st.display_name_ar) AS student_name,
        st.email AS student_email,
        st.status AS student_status,
        sp.institutional_id AS student_institutional_id,
@@ -239,8 +259,8 @@ LIMIT @lim;
 -- name: GetMyPhdRecord :one
 -- scope-exempt: phd_records is filtered by org_id; supervisor_id is a global professor account (org_id NULL)
 SELECT p.*,
-       sup.display_name AS supervisor_name,
-       st.display_name AS student_name,
+       app_name(sup.display_name, sup.display_name_ar) AS supervisor_name,
+       app_name(st.display_name, st.display_name_ar) AS student_name,
        st.email AS student_email,
        st.status AS student_status,
        sp.institutional_id AS student_institutional_id,
@@ -272,7 +292,7 @@ FOR NO KEY UPDATE OF p;
 -- name: ListPhdComments :many
 -- scope-exempt: phd_comments is filtered by org_id; author_id may be a global professor account (org_id NULL)
 SELECT c.id, c.org_id, c.phd_id, c.author_id, c.target_kind, c.target_id, c.body_md, c.created_at,
-       a.display_name AS author_name, a.kind AS author_kind
+       app_name(a.display_name, a.display_name_ar) AS author_name, a.kind AS author_kind
 FROM phd_comments c
 JOIN accounts a ON a.id = c.author_id
 WHERE c.phd_id = @phd_id AND c.org_id = @org_id
@@ -350,7 +370,7 @@ WHERE phd_id = @phd_id AND org_id = @org_id AND position > @position;
 -- name: ListPhdYearlyReports :many
 -- scope-exempt: phd_yearly_reports is filtered by org_id; reviewed_by is a global professor account (org_id NULL)
 SELECT r.id, r.org_id, r.phd_id, r.year_label, r.summary_md, r.state, r.reviewer_note_md,
-       r.reviewed_at, r.reviewed_by, coalesce(rv.display_name, '')::text AS reviewer_name,
+       r.reviewed_at, r.reviewed_by, coalesce(app_name(rv.display_name, rv.display_name_ar), '')::text AS reviewer_name,
        r.created_at, r.updated_at
 FROM phd_yearly_reports r
 LEFT JOIN accounts rv ON rv.id = r.reviewed_by
@@ -482,7 +502,7 @@ WHERE id = @id AND phd_id = @phd_id AND org_id = @org_id AND created_by_role = @
 -- scope-exempt: every branch is filtered by org_id; comment authors and reviewers may be global professor accounts (org_id NULL)
 (SELECT 'comment_posted'::text AS event_type, c.created_at AS at, 5::int AS rank, c.id AS source_id,
         ''::text AS title, c.target_kind::text AS kind, ''::text AS status, c.target_id AS target_id,
-        left(c.body_md, 280)::text AS excerpt, a.display_name::text AS actor_name,
+        left(c.body_md, 280)::text AS excerpt, app_name(a.display_name, a.display_name_ar)::text AS actor_name,
         (CASE WHEN a.kind = 'student' THEN 'student'
               WHEN c.author_id = @supervisor_id::uuid THEN 'supervisor'
               ELSE 'cosupervisor' END)::text AS actor_role
@@ -516,7 +536,7 @@ UNION ALL
  ORDER BY r.created_at DESC, r.id DESC
  LIMIT @lim)
 UNION ALL
-(SELECT 'report_reviewed', rr.reviewed_at, 4, rr.id, rr.year_label, '', '', NULL::uuid, '', coalesce(rv.display_name, ''), 'supervisor'
+(SELECT 'report_reviewed', rr.reviewed_at, 4, rr.id, rr.year_label, '', '', NULL::uuid, '', coalesce(app_name(rv.display_name, rv.display_name_ar), ''), 'supervisor'
  FROM phd_yearly_reports rr
  LEFT JOIN accounts rv ON rv.id = rr.reviewed_by
  WHERE rr.phd_id = @phd_id AND rr.org_id = @org_id AND rr.state = 'reviewed' AND rr.reviewed_at IS NOT NULL

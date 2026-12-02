@@ -1,7 +1,7 @@
 {{define "content" -}}
 مرحباً،
 
-نشر {{.Data.professor}} نقطاً في قسم {{.Data.class}}. سجّل الدخول للاطلاع عليها.
+نشر {{isolate .Data.professor}} نقطاً في قسم {{.Data.class}}. سجّل الدخول للاطلاع عليها.
 
 عرض نقطي: {{.Data.url}}
 {{- end}}

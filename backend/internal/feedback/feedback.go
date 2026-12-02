@@ -183,7 +183,7 @@ func (s *Service) notify(ctx context.Context, tx pgx.Tx, q *dbq.Queries, a auth.
 	}
 	for _, ad := range admins {
 		if _, err := mailer.Enqueue(ctx, tx, mailer.Payload{Template: "feedback", To: ad.Email, Locale: ad.Locale, Data: map[string]string{
-			"org": org.Name, "author": a.DisplayName, "author_email": a.Email, "page": fb.Page, "app_sha": sha, "body": fb.Body,
+			"org": org.Name, "author": mailer.Name(a.DisplayName, a.DisplayNameAr, ad.Locale), "author_email": a.Email, "page": fb.Page, "app_sha": sha, "body": fb.Body,
 			"screenshot": shot, "url": s.cfg.BaseURL + "/admin/feedback",
 		}}); err != nil {
 			return err

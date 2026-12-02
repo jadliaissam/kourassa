@@ -73,7 +73,7 @@ async function setup(page: Page, browser: Browser): Promise<Setup> {
   await ensureSemester(page, orgId)
   const prof = await (await browser.newContext()).newPage()
   await prof.goto(`/invite#${await invite(page, orgId, `m8-prof-${unique()}@e2e.test`)}`)
-  await prof.getByTestId('invite-name').fill('E2E M8 Prof')
+  await prof.getByTestId('invite-name').fill('Test Huit Prof')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-to-courses')).toBeVisible()

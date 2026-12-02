@@ -24,6 +24,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/classes"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/names"
 )
 
 // Decisions (the report's decision column).
@@ -323,8 +324,8 @@ func (s *Service) review(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	history := []HistoryItem{}
 	var stats *Stats
 	var author *Author
-	if x.AuthorID != nil && x.AuthorMemberID != nil && x.AuthorName != nil {
-		author = &Author{*x.AuthorMemberID, *x.AuthorName}
+	if x.AuthorID != nil && x.AuthorMemberID != nil && x.AuthorName != "" {
+		author = &Author{*x.AuthorMemberID, x.AuthorName}
 		rows, err := q.ChatAuthorHistory(ctx, dbq.ChatAuthorHistoryParams{AuthorID: x.AuthorID, ClassID: c.ID, OrgID: c.OrgID, ExceptID: x.ID, Lim: HistoryLimit})
 		if err != nil {
 			return err
@@ -426,9 +427,9 @@ func (s *Service) recent(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 		if d == nil {
 			continue
 		}
-		rd := RecentDecision{ReportID: x.ID, MessageID: x.MessageID, Kind: kindName(x.Kind), Decision: *d, DecidedBy: x.HandledByName}
-		if x.AuthorMemberID != nil && x.AuthorName != nil {
-			rd.Author = &Author{*x.AuthorMemberID, *x.AuthorName}
+		rd := RecentDecision{ReportID: x.ID, MessageID: x.MessageID, Kind: kindName(x.Kind), Decision: *d, DecidedBy: names.Shown(x.HandledByName)}
+		if x.AuthorMemberID != nil && x.AuthorName != "" {
+			rd.Author = &Author{*x.AuthorMemberID, x.AuthorName}
 		}
 		out = append(out, rd)
 	}

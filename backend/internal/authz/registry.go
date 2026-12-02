@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
+	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 )
 
@@ -79,7 +80,11 @@ func (g *Registry) Handle(pattern string, access Access, h httpx.HandlerFunc, op
 }
 
 func (g *Registry) wrap(rt Route, h httpx.HandlerFunc) httpx.HandlerFunc {
-	inner := h
+	// A public route shows names in the request's language without an
+	// account; RequireSession sets it with the account's (NAMES.md decision 5).
+	inner := func(w http.ResponseWriter, r *http.Request) error {
+		return h(w, r.WithContext(db.WithLocale(r.Context(), httpx.RequestLocale(r, ""))))
+	}
 	if rt.Access != Public {
 		guarded := func(w http.ResponseWriter, r *http.Request) error {
 			a, _ := auth.ActorFrom(r.Context())

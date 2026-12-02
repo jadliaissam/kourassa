@@ -246,6 +246,7 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		// Professors' and the admin's.
 		"absence_justifications.decided_by": notStudent, "ai_generations.owner_id": notStudent,
 		"ai_question_drafts.owner_id": notStudent, "ai_requests.owner_id": notStudent, "ai_suggestions.owner_id": notStudent,
+		"professor_ai_settings.owner_id": notStudent, "class_ai_prompts.owner_id": notStudent, "course_section_ai_prompts.owner_id": notStudent, "ai_section_drafts.owner_id": notStudent, // M9-T09s: a professor's prompts and section drafts
 		"announcements.author_id": notStudent, "answer_grades.graded_by": notStudent,
 		"assessment_extensions.updated_by": notStudent, "assignment_extensions.granted_by": notStudent,
 		"assignment_feedback.updated_by": notStudent, "attendance_records.corrected_by": notStudent, "assignment_annotations.author_id": notStudent, "lab_help_requests.taken_by": notStudent,
@@ -274,18 +275,22 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 	// Every other not_student FK must be NO ACTION, so a student id found
 	// there rolls the merge back instead of silently losing a row.
 	notStudentOnDelete := map[string]string{
-		"ai_requests.owner_id":         "c", // a professor's AI usage: the professor's own rows, never a student's
-		"ai_generations.owner_id":      "c", // a professor's AI question generation
-		"ai_question_drafts.owner_id":  "c", // a professor's AI question drafts
-		"ai_suggestions.owner_id":      "c", // the professor who asked for a grading suggestion
-		"professor_ai_keys.owner_id":   "c", // a professor's own provider keys
-		"sessions.impersonator_id":     "c", // the admin impersonating: a platform admin, never a student
-		"password_resets.requested_by": "n", // the admin who sent a professor a reset link
-		"chat_reports.handled_by":      "n", // the class's professor who handled a report
-		"chat_pins.pinned_by":          "n", // the class's owner who pinned a message
-		"chat_answers.marked_by":       "n", // the class's owner who marked an answer
-		"org_ai_keys.created_by":       "n", // the admin who set an org's key
-		"org_ai_budgets.updated_by":    "n", // the admin who set an org's AI budget
+		"ai_requests.owner_id":               "c", // a professor's AI usage: the professor's own rows, never a student's
+		"ai_generations.owner_id":            "c", // a professor's AI question generation
+		"ai_question_drafts.owner_id":        "c", // a professor's AI question drafts
+		"professor_ai_settings.owner_id":     "c", // M9-T09s: a professor's own AI prompt
+		"class_ai_prompts.owner_id":          "c", // a professor's prompt for a class
+		"course_section_ai_prompts.owner_id": "c", // a professor's prompt for a section of their course
+		"ai_section_drafts.owner_id":         "c", // a professor's generated section drafts
+		"ai_suggestions.owner_id":            "c", // the professor who asked for a grading suggestion
+		"professor_ai_keys.owner_id":         "c", // a professor's own provider keys
+		"sessions.impersonator_id":           "c", // the admin impersonating: a platform admin, never a student
+		"password_resets.requested_by":       "n", // the admin who sent a professor a reset link
+		"chat_reports.handled_by":            "n", // the class's professor who handled a report
+		"chat_pins.pinned_by":                "n", // the class's owner who pinned a message
+		"chat_answers.marked_by":             "n", // the class's owner who marked an answer
+		"org_ai_keys.created_by":             "n", // the admin who set an org's key
+		"org_ai_budgets.updated_by":          "n", // the admin who set an org's AI budget
 	}
 	// Not account references, though named like one: excluded from the scan.
 	excluded := map[string]string{
@@ -850,5 +855,25 @@ func TestMergeRace(t *testing.T) {
 	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM class_members WHERE class_id = $1`, late).Scan(&lateMembers)
 	if lateMembers != 0 {
 		t.Errorf("the late join landed: %d", lateMembers)
+	}
+}
+
+// TestMergeKeepsNames (N-T01s): the kept account keeps its two names; the
+// absorbed account's names go with it.
+func TestMergeKeepsNames(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	keep, absorb := f.student(t, "Keep Name", "active"), f.student(t, "Absorb Name", "active")
+	f.exec(t, `UPDATE accounts SET display_name_ar = CASE WHEN id = $1 THEN 'الاسم المحفوظ' ELSE 'الاسم المدمج' END WHERE id IN ($1, $2)`, keep, absorb)
+	f.member(t, f.class(t, "Names"), absorb, "active")
+	f.reauth(t)
+	if rec := f.merge(keep, absorb); rec.Code != http.StatusOK {
+		t.Fatalf("merge: %d %s", rec.Code, rec.Body)
+	}
+	var name, nameAr string
+	var left int
+	if err := f.owner.QueryRow(ctx, `SELECT display_name, display_name_ar, (SELECT count(*) FROM accounts WHERE display_name_ar = 'الاسم المدمج' OR id = $2)
+		FROM accounts WHERE id = $1`, keep, absorb).Scan(&name, &nameAr, &left); err != nil || name != "Keep Name" || nameAr != "الاسم المحفوظ" || left != 0 {
+		t.Errorf("kept %q %q, absorbed left %d, %v", name, nameAr, left, err)
 	}
 }

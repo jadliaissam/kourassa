@@ -90,7 +90,7 @@ func (q *Queries) DeleteParticipationMark(ctx context.Context, arg DeletePartici
 }
 
 const getActiveMember = `-- name: GetActiveMember :one
-SELECT m.id, a.display_name
+SELECT m.id, app_name(a.display_name, a.display_name_ar) AS display_name
 FROM class_members m
 JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id
 WHERE m.id = $1 AND m.class_id = $2 AND m.org_id = $3 AND m.status = 'active'

@@ -144,17 +144,43 @@ func TestFourHundredRowsWithinMemoryCap(t *testing.T) {
 }
 
 func TestSuggest(t *testing.T) {
-	m := Suggest([]string{"N° Apogée", "NOM", "Prénom", "Courriel", "Groupe TD", "TP", "Cours"})
+	m := Suggest([]string{"N° Apogée", "NOM", "Prénom", "Courriel", "Groupe TD", "TP", "Cours"}, nil)
 	if m.InstitutionalID == nil || *m.InstitutionalID != 0 || fmt.Sprint(m.Name) != "[1 2]" || *m.Email != 3 || *m.TD != 4 || *m.TP != 5 || *m.Cours != 6 {
 		t.Errorf("%+v", m)
 	}
-	m = Suggest([]string{"Nom complet", "CNE"})
+	m = Suggest([]string{"Nom complet", "CNE"}, nil)
 	if fmt.Sprint(m.Name) != "[0]" || *m.InstitutionalID != 1 {
 		t.Errorf("%+v", m)
 	}
 	// Whole words: "Candidat" holds no ID, "Économie" no name; a phone number is no ID.
-	m = Suggest([]string{"Candidat", "Économie", "رقم الهاتف", "Nom et prénom", "Nom du groupe", "N° Apogée"})
+	m = Suggest([]string{"Candidat", "Économie", "رقم الهاتف", "Nom et prénom", "Nom du groupe", "N° Apogée"}, nil)
 	if fmt.Sprint(m.Name) != "[3]" || *m.InstitutionalID != 5 || *m.TD != 4 {
+		t.Errorf("%+v", m)
+	}
+}
+
+// The script of most of a name column's sample cells, not its header,
+// decides the Latin or the Arabic name (NAMES.md decision 10).
+func TestSuggestByScript(t *testing.T) {
+	headers := []string{"الاسم العائلي", "الاسم الشخصي", "Nom", "Prénom", "CNE"}
+	sample := [][]string{
+		{"Alaoui", "Amina", "العلوي", "أمينة", "R1"},
+		{"Bennani", "", "بناني", "Badr", "R2"},
+		{"Chraibi", "Chama", "Chraibi", "", "R3"},
+	}
+	m := Suggest(headers, sample)
+	// Column 3 has one Arabic cell and one Latin: no majority, so Latin, but
+	// column 1 already holds the Latin first name.
+	if fmt.Sprint(m.Name) != "[0 1]" || fmt.Sprint(m.NameAr) != "[2]" {
+		t.Errorf("%+v", m)
+	}
+	// An Arabic-only list: its names are the (required) name, as before.
+	m = Suggest([]string{"CNE", "النسب", "الاسم الشخصي"}, [][]string{{"R1", "العلوي", "أمينة"}, {"R2", "بناني", "بدر"}})
+	if fmt.Sprint(m.Name) != "[1 2]" || m.NameAr != nil {
+		t.Errorf("Arabic only: %+v", m)
+	}
+	// No sample: the headers' name columns are the Latin name, as before.
+	if m := Suggest(headers, nil); fmt.Sprint(m.Name) != "[0 1]" || m.NameAr != nil {
 		t.Errorf("%+v", m)
 	}
 }

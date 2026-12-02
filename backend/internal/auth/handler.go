@@ -51,18 +51,23 @@ func (s *Service) RequireSession(next httpx.HandlerFunc) httpx.HandlerFunc {
 		if refreshed != nil {
 			s.setCookie(w, token, *refreshed)
 		}
-		return next(w, r.WithContext(context.WithValue(r.Context(), actorKey{}, a)))
+		a.ViewLocale = httpx.RequestLocale(r, a.Locale)
+		ctx := db.WithLocale(context.WithValue(r.Context(), actorKey{}, a), a.ViewLocale)
+		return next(w, r.WithContext(ctx))
 	}
 }
 
 type accountView struct {
-	ID          uuid.UUID  `json:"id"`
-	Kind        string     `json:"kind"`
-	Email       string     `json:"email"`
-	DisplayName string     `json:"display_name"`
-	Locale      string     `json:"locale"`
-	Theme       string     `json:"theme"`
-	ActiveOrgID *uuid.UUID `json:"active_org_id"`
+	ID          uuid.UUID `json:"id"`
+	Kind        string    `json:"kind"`
+	Email       string    `json:"email"`
+	DisplayName string    `json:"display_name"`
+	// DisplayNameAr is the Arabic-script name, null when unset: the own
+	// account carries both stored names (docs/plans/NAMES.md decision 5).
+	DisplayNameAr *string    `json:"display_name_ar"`
+	Locale        string     `json:"locale"`
+	Theme         string     `json:"theme"`
+	ActiveOrgID   *uuid.UUID `json:"active_org_id"`
 	// ImpersonatorID is set during a read-only impersonation: the web app
 	// shows the banner (M0-T20).
 	ImpersonatorID *uuid.UUID `json:"impersonator_id"`
@@ -90,7 +95,7 @@ type accountView struct {
 // read on its own short transaction (orgs has no RLS).
 func (s *Service) writeAccount(w http.ResponseWriter, ctx context.Context, status int, a Actor) error {
 	v := accountView{
-		ID: a.AccountID, Kind: a.Kind, Email: a.Email, DisplayName: a.DisplayName,
+		ID: a.AccountID, Kind: a.Kind, Email: a.Email, DisplayName: a.DisplayName, DisplayNameAr: a.DisplayNameAr,
 		Locale: a.Locale, Theme: a.Theme, ActiveOrgID: uuidPtr(a.ActiveOrgID), ImpersonatorID: uuidPtr(a.ImpersonatorID),
 		EmailVerified: a.EmailVerified, PrefsSaved: a.PrefsSaved, PinnedSections: a.PinnedSections,
 		HasPassword: a.HasPassword, GoogleLinked: a.GoogleLinked,

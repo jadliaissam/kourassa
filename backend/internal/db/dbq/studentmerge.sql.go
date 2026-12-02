@@ -13,7 +13,7 @@ import (
 )
 
 const getMergeStudent = `-- name: GetMergeStudent :one
-SELECT a.id, a.display_name, a.email, a.status, p.institutional_id, p.institutional_email, a.created_at, a.last_seen_at
+SELECT a.id, app_name(a.display_name, a.display_name_ar) AS display_name, coalesce(app_alt_name(a.display_name, a.display_name_ar), '')::text AS alt_name, a.email, a.status, p.institutional_id, p.institutional_email, a.created_at, a.last_seen_at
 FROM accounts a
 LEFT JOIN student_profiles p ON p.account_id = a.id AND p.org_id = $1
 WHERE a.id = $2 AND a.org_id = $1 AND a.kind = 'student' AND a.email NOT LIKE 'former-%@deleted.invalid'
@@ -27,6 +27,7 @@ type GetMergeStudentParams struct {
 type GetMergeStudentRow struct {
 	ID                 uuid.UUID
 	DisplayName        string
+	AltName            string
 	Email              string
 	Status             string
 	InstitutionalID    *string
@@ -43,6 +44,7 @@ func (q *Queries) GetMergeStudent(ctx context.Context, arg GetMergeStudentParams
 	err := row.Scan(
 		&i.ID,
 		&i.DisplayName,
+		&i.AltName,
 		&i.Email,
 		&i.Status,
 		&i.InstitutionalID,
@@ -79,13 +81,13 @@ func (q *Queries) MergeStudents(ctx context.Context, arg MergeStudentsParams) ([
 
 const searchMergeStudents = `-- name: SearchMergeStudents :many
 
-SELECT a.id, a.display_name, a.email, a.status, p.institutional_id, a.created_at, a.last_seen_at,
+SELECT a.id, app_name(a.display_name, a.display_name_ar) AS display_name, coalesce(app_alt_name(a.display_name, a.display_name_ar), '')::text AS alt_name, a.email, a.status, p.institutional_id, a.created_at, a.last_seen_at,
        (SELECT count(*) FROM class_members m WHERE m.org_id = $1 AND m.account_id = a.id)::integer AS classes
 FROM accounts a
 LEFT JOIN student_profiles p ON p.account_id = a.id AND p.org_id = $1
 WHERE a.org_id = $1 AND a.kind = 'student' AND a.email NOT LIKE 'former-%@deleted.invalid'
-  AND (lower(a.display_name) LIKE $2::text OR lower(a.email) LIKE $2::text OR lower(p.institutional_id) LIKE $2::text)
-ORDER BY lower(a.display_name), a.id
+  AND ((lower(a.display_name) LIKE $2::text OR lower(a.display_name_ar) LIKE $2::text) OR lower(a.email) LIKE $2::text OR lower(p.institutional_id) LIKE $2::text)
+ORDER BY lower(app_name(a.display_name, a.display_name_ar)), a.id
 LIMIT $3
 `
 
@@ -98,6 +100,7 @@ type SearchMergeStudentsParams struct {
 type SearchMergeStudentsRow struct {
 	ID              uuid.UUID
 	DisplayName     string
+	AltName         string
 	Email           string
 	Status          string
 	InstitutionalID *string
@@ -123,6 +126,7 @@ func (q *Queries) SearchMergeStudents(ctx context.Context, arg SearchMergeStuden
 		if err := rows.Scan(
 			&i.ID,
 			&i.DisplayName,
+			&i.AltName,
 			&i.Email,
 			&i.Status,
 			&i.InstitutionalID,

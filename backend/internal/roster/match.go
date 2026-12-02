@@ -16,6 +16,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/classes"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/names"
 )
 
 // Roster matching (M1-T09): a class member whose Apogee/CNE ID or verified
@@ -41,6 +42,7 @@ type MatchMember struct {
 	ID                 uuid.UUID `json:"id"`
 	AccountID          uuid.UUID `json:"account_id"`
 	DisplayName        string    `json:"display_name"`
+	AltName            *string   `json:"alt_name"`
 	Email              string    `json:"email"`
 	InstitutionalID    *string   `json:"institutional_id"`
 	InstitutionalEmail *string   `json:"institutional_email"`
@@ -49,7 +51,8 @@ type MatchMember struct {
 // MatchEntry is the roster entry of a suggestion.
 type MatchEntry struct {
 	ID              uuid.UUID             `json:"id"`
-	Name            string                `json:"name"`
+	Name            string                `json:"name"`     // the version shown in the request's language
+	AltName         *string               `json:"alt_name"` // the other one, or null (N-T05s)
 	InstitutionalID *string               `json:"institutional_id"`
 	Email           *string               `json:"email"`
 	Groups          []classes.MemberGroup `json:"groups"`
@@ -110,7 +113,7 @@ func (s *Service) matches(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 		}
 	}
 	for _, x := range rows {
-		m := MatchMember{ID: x.MemberID, AccountID: x.AccountID, DisplayName: x.DisplayName, Email: x.Email, InstitutionalID: x.ProfileID}
+		m := MatchMember{ID: x.MemberID, AccountID: x.AccountID, DisplayName: x.DisplayName, AltName: names.Alt(x.AltName), Email: x.Email, InstitutionalID: x.ProfileID}
 		if x.ProfileEmail != "" {
 			m.InstitutionalEmail = &x.ProfileEmail
 		}
@@ -127,7 +130,7 @@ func (s *Service) matches(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 			by = "id"
 		}
 		out.Matches = append(out.Matches, Match{Member: m, By: by,
-			Entry: MatchEntry{ID: *x.EntryID, Name: *x.EntryName, InstitutionalID: x.EntryInstitutionalID, Email: x.EntryEmail, Groups: groups}})
+			Entry: MatchEntry{ID: *x.EntryID, Name: x.EntryName, AltName: names.Alt(x.EntryAltName), InstitutionalID: x.EntryInstitutionalID, Email: x.EntryEmail, Groups: groups}})
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, out)
@@ -226,6 +229,7 @@ type Review struct {
 	MemberID           uuid.UUID `json:"member_id"`
 	AccountID          uuid.UUID `json:"account_id"`
 	DisplayName        string    `json:"display_name"`
+	AltName            *string   `json:"alt_name"`
 	Email              string    `json:"email"`
 	OldInstitutionalID string    `json:"old_institutional_id"`
 	NewInstitutionalID *string   `json:"new_institutional_id"`
@@ -251,7 +255,7 @@ func (s *Service) reviews(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 	}
 	out := make([]Review, 0, len(rows))
 	for _, x := range rows {
-		out = append(out, Review{ID: x.ID, MemberID: x.MemberID, AccountID: x.AccountID, DisplayName: x.DisplayName, Email: x.Email,
+		out = append(out, Review{ID: x.ID, MemberID: x.MemberID, AccountID: x.AccountID, DisplayName: x.DisplayName, AltName: names.Alt(x.AltName), Email: x.Email,
 			OldInstitutionalID: x.OldInstitutionalID, NewInstitutionalID: x.NewInstitutionalID, CreatedAt: x.CreatedAt})
 	}
 	w.Header().Set("Cache-Control", "no-store")

@@ -203,3 +203,30 @@ describe('workspace and org switcher', () => {
     expect(switches).toEqual(['org-b'])
   })
 })
+
+test('invite: the Arabic name is optional and sent when given', async () => {
+  const { bodies } = inviteBackend(() => json(200, { invite: link() }), { signsIn: { ...PROFESSOR, email: 'new@univ.test', active_org_id: 'org-a' } })
+  renderApp('/invite#tok-123')
+  fireEvent.change(await screen.findByTestId('invite-name'), { target: { value: 'Nouvelle Prof' } })
+  expect(screen.getByTestId('invite-name-ar')).not.toBeRequired()
+  fireEvent.change(screen.getByTestId('invite-name-ar'), { target: { value: 'أستاذة جديدة' } })
+  fireEvent.change(screen.getByTestId('invite-password'), { target: { value: 'long-enough-pw' } })
+  fireEvent.click(screen.getByTestId('invite-submit'))
+  await waitFor(() => expect(bodies).toHaveLength(1))
+  expect(bodies[0]).toMatchObject({ display_name: 'Nouvelle Prof', display_name_ar: 'أستاذة جديدة' })
+})
+
+test('invite: a Latin name with the wrong script is refused under its field', async () => {
+  fakeApi({
+    routes: {
+      'POST /public/invites/lookup': () => json(200, { invite: link() }),
+      'POST /public/invites/accept': () => apiError(400, 'name_not_latin'),
+    },
+  })
+  renderApp('/invite#tok-123')
+  fireEvent.change(await screen.findByTestId('invite-name'), { target: { value: 'أستاذة' } })
+  fireEvent.change(screen.getByTestId('invite-password'), { target: { value: 'long-enough-pw' } })
+  fireEvent.click(screen.getByTestId('invite-submit'))
+  expect(await screen.findByTestId('invite-name-error')).toHaveTextContent('lettres latines')
+  expect(screen.queryByTestId('invite-accept-error')).not.toBeInTheDocument()
+})

@@ -47,8 +47,8 @@ Code: `backend/internal/phd`, migration `00145_phd_records.sql`, queries `intern
 | `GET /app/phd/{id}` | Professor | Returns `200 {phd}` for supervisor or linked co-supervisor. |
 | `PATCH /app/phd/{id}` | Professor | Supervisor only. Partial update of `title`, `abstract_md`, `laboratory`, `specialty`, `enrollment_year`, `state`, `started_on`, `defended_on`. Unchanged save writes nothing. Returns `200 {phd}`. |
 | `DELETE /app/phd/{id}` | Professor | Supervisor only. Deletes a non-archived PhD record (cascading co-supervisors and comments). Returns `204`. |
-| `GET /app/phd/students?q=` | Professor | Bounded search (limit 20) of active student accounts in the active org. Empty `q` lists up to 20; non-empty `q` must be 2–100 characters (`400 invalid_query`). |
-| `GET /app/phd/professors?q=` | Professor | Bounded search (limit 20) of active professors in the active org via `org_memberships` for co-supervisor selection. |
+| `GET /app/phd/students?q=` | Professor | Bounded search (limit 20) of active student accounts in the active org. Empty `q` lists up to 20; non-empty `q` must be 2–100 characters (`400 invalid_query`). Names match on both versions (`display_name`, `display_name_ar`); each option has `alt_name`, the version not shown, or `null` (N-T03s). |
+| `GET /app/phd/professors?q=` | Professor | Bounded search (limit 20) of active professors in the active org via `org_memberships` for co-supervisor selection. Names match on both versions (`display_name`, `display_name_ar`); each option has `alt_name`, the version not shown, or `null` (N-T03s). |
 | `POST /app/phd/{id}/cosupervisors` | Professor | Supervisor only. Body `{professor_id}`: links an active professor in the org (max 3, not self). Returns `201 {phd}`. |
 | `DELETE /app/phd/{id}/cosupervisors/{professorId}` | Professor | Supervisor only. Unlinks a co-supervisor. Returns `204`. |
 | `GET /app/phd/{id}/comments?limit=&cursor=` | Professor | Supervisor or linked co-supervisor. Bounded keyset-paginated comments (1–50, default 50, newest first). |

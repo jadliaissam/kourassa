@@ -26,6 +26,8 @@ export interface StudentProfile {
   member: {
     id: string
     display_name: string
+    /** The name version not shown, or null (NAMES.md decision 9). */
+    alt_name?: string | null
     email: string
     joined_at: string
     groups: { id: string; kind: GroupKind; name: string }[]

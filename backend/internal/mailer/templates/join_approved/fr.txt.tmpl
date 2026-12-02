@@ -1,7 +1,7 @@
 {{define "content" -}}
 Bonjour,
 
-{{.Data.professor}} a accepté votre demande : vous faites partie de la classe {{.Data.class}}.
+{{isolate .Data.professor}} a accepté votre demande : vous faites partie de la classe {{.Data.class}}.
 
 Ouvrir Kourassa : {{.Data.url}}
 {{- end}}

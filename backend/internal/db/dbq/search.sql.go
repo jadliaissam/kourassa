@@ -276,20 +276,22 @@ const searchStudents = `-- name: SearchStudents :many
 WITH s AS (SELECT app_fold($1::text) AS q), hits AS (
   SELECT DISTINCT ON (a.id)
     m.id AS member_id, c.id AS class_id, c.title AS class_title, (c.archived_at IS NOT NULL)::boolean AS class_archived,
-    a.display_name, a.email, p.institutional_id,
-    least(app_match_rank(app_fold(a.display_name), s.q), app_match_rank(app_fold(a.email), s.q),
-          app_match_rank(app_fold(p.institutional_id), s.q))::integer AS rank
+    app_name(a.display_name, a.display_name_ar) AS display_name, coalesce(app_alt_name(a.display_name, a.display_name_ar), '')::text AS alt_name,
+    a.email, p.institutional_id,
+    least(app_match_rank(app_fold(a.display_name), s.q), app_match_rank(app_fold(a.display_name_ar), s.q),
+          app_match_rank(app_fold(a.email), s.q), app_match_rank(app_fold(p.institutional_id), s.q))::integer AS rank
   FROM s
   JOIN classes c ON c.owner_id = $2 AND c.org_id = $3
   JOIN class_members m ON m.class_id = c.id AND m.org_id = c.org_id AND m.status = 'active'
   JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id AND a.kind = 'student' AND a.status = 'active'
   LEFT JOIN student_profiles p ON p.account_id = a.id AND p.org_id = a.org_id
   WHERE app_match_rank(app_fold(a.display_name), s.q) IS NOT NULL
+     OR app_match_rank(app_fold(a.display_name_ar), s.q) IS NOT NULL
      OR app_match_rank(app_fold(a.email), s.q) IS NOT NULL
      OR app_match_rank(app_fold(p.institutional_id), s.q) IS NOT NULL
   ORDER BY a.id, (c.archived_at IS NOT NULL), m.joined_at DESC, m.id
 )
-SELECT member_id, class_id, class_title, class_archived, display_name, email, institutional_id, rank
+SELECT member_id, class_id, class_title, class_archived, display_name, alt_name, email, institutional_id, rank
 FROM hits
 ORDER BY rank, lower(display_name), member_id
 LIMIT 5
@@ -307,6 +309,7 @@ type SearchStudentsRow struct {
 	ClassTitle      string
 	ClassArchived   bool
 	DisplayName     string
+	AltName         string
 	Email           string
 	InstitutionalID *string
 	Rank            int32
@@ -319,6 +322,8 @@ type SearchStudentsRow struct {
 // prefix, 2 substring (app_match_rank); at most 5 rows a kind.
 // Students: active members of the caller's classes, active accounts only. One
 // row a student (the class chosen: not archived first, then the latest join).
+// Both name versions are matched, the better rank kept (N-T03s); alt_name is
+// the version not shown (app_alt_name, 00159).
 func (q *Queries) SearchStudents(ctx context.Context, arg SearchStudentsParams) ([]SearchStudentsRow, error) {
 	rows, err := q.db.Query(ctx, searchStudents, arg.Q, arg.OwnerID, arg.OrgID)
 	if err != nil {
@@ -334,6 +339,7 @@ func (q *Queries) SearchStudents(ctx context.Context, arg SearchStudentsParams) 
 			&i.ClassTitle,
 			&i.ClassArchived,
 			&i.DisplayName,
+			&i.AltName,
 			&i.Email,
 			&i.InstitutionalID,
 			&i.Rank,

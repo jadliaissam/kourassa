@@ -197,3 +197,29 @@ test('an account without a password confirms with Google: the dialog reopens and
   await waitFor(() => expect(order).toEqual(['delete']))
   expect(bodies.delete).toEqual([{ confirm: 'Amina Benali' }])
 })
+
+test('the hint says either version works; the other version is shown and either one unlocks the button', async () => {
+  const alt = { ...PREVIEW, member: { ...PREVIEW.member, alt_name: 'أمينة بنعلي' } }
+  backend({ preview: () => json(200, alt) })
+  renderApp(PAGE)
+  await openDialog()
+  expect(screen.getByTestId('member-delete-name-input-hint')).toHaveTextContent('lettres latines ou en arabe')
+  const alias = screen.getByTestId('member-delete-alt-name')
+  expect(alias.tagName).toBe('BDI')
+  expect(alias).toHaveTextContent('أمينة بنعلي')
+  fill('أمينة بنعلي', 'secret')
+  expect(screen.getByTestId('member-delete-submit')).toBeEnabled()
+  fill('Amina Benali', 'secret')
+  expect(screen.getByTestId('member-delete-submit')).toBeEnabled()
+  fill('Amina', 'secret')
+  expect(screen.getByTestId('member-delete-submit')).toBeDisabled()
+})
+
+test('no other version: no alternative line, the Arabic text does not match', async () => {
+  backend()
+  renderApp(PAGE)
+  await openDialog()
+  expect(screen.queryByTestId('member-delete-alt-name')).toBeNull()
+  fill('أمينة بنعلي', 'secret')
+  expect(screen.getByTestId('member-delete-submit')).toBeDisabled()
+})

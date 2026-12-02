@@ -2,6 +2,7 @@ import { Link } from '@tanstack/react-router'
 import type { Account } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import type { Locale } from '../i18n/messages'
+import { personName } from '../i18n/person-name'
 import { useThemePref, type ThemePref } from '../theme'
 import { Avatar } from '../ui/Avatar'
 import { PRESS, TOUCH_TARGET } from '../ui/button-styles'
@@ -10,6 +11,7 @@ import { Icon, type IconName } from '../ui/Icon'
 import { iconButtonClasses } from '../ui/icon-button-styles'
 import { Menu, MenuItem } from '../ui/Menu'
 import { menuItemClass } from '../ui/menu-styles'
+import { PersonName } from '../ui/PersonName'
 
 /** One text button that switches to the other language, named in that language (Français ↔ العربية). */
 export function LanguageSwitch({ testId }: { testId: string }) {
@@ -69,17 +71,18 @@ export function ThemeMenu({ testId }: { testId: string }) {
 
 /** The signed-in account as the accent avatar with its initials, opening: name and address, account, sign out. `onFeedback` adds "Send feedback" (professors, M1-T24). */
 export function UserMenu({ testId, account, onSignOut, onFeedback }: { testId: string; account: Account; onSignOut: () => void; onFeedback?: () => void }) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
+  const shown = personName(locale, account.display_name, account.display_name_ar)
   return (
     <Menu
       testId={testId}
-      label={t('header.userMenu', { name: account.display_name })}
+      label={t('header.userMenu', { name: shown })}
       triggerClassName={cn('ms-1.5 rounded-full', TOUCH_TARGET)}
-      trigger={<Avatar testId={`${testId}-initials`} name={account.display_name.trim() || account.email} size={34} self />}
+      trigger={<Avatar testId={`${testId}-initials`} name={shown.trim() || account.email} size={34} self />}
       header={
         <>
           <p data-testid={`${testId}-name`} className="truncate font-medium">
-            {account.display_name}
+            <PersonName testId={`${testId}-name-text`} name={account.display_name} nameAr={account.display_name_ar} />
           </p>
           <p data-testid={`${testId}-email`} className="truncate text-xs text-fg-muted">
             <bdi data-testid={`${testId}-email-text`}>{account.email}</bdi>

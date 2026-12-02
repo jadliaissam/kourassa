@@ -483,7 +483,7 @@ func (q *Queries) ChatClassTitle(ctx context.Context, arg ChatClassTitleParams) 
 }
 
 const chatDMList = `-- name: ChatDMList :many
-SELECT ch.id, ch.member_id, a.display_name, ch.last_message_id, lm.created_at AS last_message_at,
+SELECT ch.id, ch.member_id, app_name(a.display_name, a.display_name_ar) AS display_name, ch.last_message_id, lm.created_at AS last_message_at,
        (SELECT count(*) FROM (
           SELECT 1 FROM chat_messages um
           WHERE um.channel_id = ch.id AND um.org_id = $1 AND um.deleted_at IS NULL AND um.sender_id <> $2
@@ -688,12 +688,12 @@ func (q *Queries) ChatMessageInChannel(ctx context.Context, arg ChatMessageInCha
 }
 
 const chatMessagesAfter = `-- name: ChatMessagesAfter :many
-SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
+SELECT m.id, m.channel_id, m.sender_id, coalesce(app_name(a.display_name, a.display_name_ar), '')::text AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
        m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size,
        -- The reply's parent (UX3-T01s): its sender, a 141-character excerpt
        -- (the handler cuts it), its attachment's name; deleted_at set: a
        -- tombstone (no text is read).
-       m.reply_to_id, pm.deleted_at AS reply_deleted_at, pa.display_name AS reply_sender_name,
+       m.reply_to_id, pm.deleted_at AS reply_deleted_at, coalesce(app_name(pa.display_name, pa.display_name_ar), '')::text AS reply_sender_name,
        coalesce(CASE WHEN pm.deleted_at IS NULL THEN left(btrim(regexp_replace(pm.body, '\s+', ' ', 'g')), 141) END, '')::text AS reply_excerpt,
        coalesce(CASE WHEN pm.deleted_at IS NULL THEN pf.name END, '')::text AS reply_file_name,
        (pin.message_id IS NOT NULL)::boolean AS pinned,
@@ -725,7 +725,7 @@ type ChatMessagesAfterRow struct {
 	ID              uuid.UUID
 	ChannelID       uuid.UUID
 	SenderID        *uuid.UUID
-	SenderName      *string
+	SenderName      string
 	SenderKind      *string
 	Body            string
 	CreatedAt       time.Time
@@ -737,7 +737,7 @@ type ChatMessagesAfterRow struct {
 	FileSize        *int64
 	ReplyToID       *uuid.UUID
 	ReplyDeletedAt  *time.Time
-	ReplySenderName *string
+	ReplySenderName string
 	ReplyExcerpt    string
 	ReplyFileName   string
 	Pinned          bool
@@ -797,12 +797,12 @@ func (q *Queries) ChatMessagesAfter(ctx context.Context, arg ChatMessagesAfterPa
 }
 
 const chatMessagesBefore = `-- name: ChatMessagesBefore :many
-SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
+SELECT m.id, m.channel_id, m.sender_id, coalesce(app_name(a.display_name, a.display_name_ar), '')::text AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
        m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size,
        -- The reply's parent (UX3-T01s): its sender, a 141-character excerpt
        -- (the handler cuts it), its attachment's name; deleted_at set: a
        -- tombstone (no text is read).
-       m.reply_to_id, pm.deleted_at AS reply_deleted_at, pa.display_name AS reply_sender_name,
+       m.reply_to_id, pm.deleted_at AS reply_deleted_at, coalesce(app_name(pa.display_name, pa.display_name_ar), '')::text AS reply_sender_name,
        coalesce(CASE WHEN pm.deleted_at IS NULL THEN left(btrim(regexp_replace(pm.body, '\s+', ' ', 'g')), 141) END, '')::text AS reply_excerpt,
        coalesce(CASE WHEN pm.deleted_at IS NULL THEN pf.name END, '')::text AS reply_file_name,
        (pin.message_id IS NOT NULL)::boolean AS pinned,
@@ -835,7 +835,7 @@ type ChatMessagesBeforeRow struct {
 	ID              uuid.UUID
 	ChannelID       uuid.UUID
 	SenderID        *uuid.UUID
-	SenderName      *string
+	SenderName      string
 	SenderKind      *string
 	Body            string
 	CreatedAt       time.Time
@@ -847,7 +847,7 @@ type ChatMessagesBeforeRow struct {
 	FileSize        *int64
 	ReplyToID       *uuid.UUID
 	ReplyDeletedAt  *time.Time
-	ReplySenderName *string
+	ReplySenderName string
 	ReplyExcerpt    string
 	ReplyFileName   string
 	Pinned          bool
@@ -944,9 +944,9 @@ func (q *Queries) ChatMuteTarget(ctx context.Context, arg ChatMuteTargetParams) 
 }
 
 const chatPinned = `-- name: ChatPinned :many
-SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
+SELECT m.id, m.channel_id, m.sender_id, coalesce(app_name(a.display_name, a.display_name_ar), '')::text AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
        m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size,
-       m.reply_to_id, pm.deleted_at AS reply_deleted_at, pa.display_name AS reply_sender_name,
+       m.reply_to_id, pm.deleted_at AS reply_deleted_at, coalesce(app_name(pa.display_name, pa.display_name_ar), '')::text AS reply_sender_name,
        coalesce(CASE WHEN pm.deleted_at IS NULL THEN left(btrim(regexp_replace(pm.body, '\s+', ' ', 'g')), 141) END, '')::text AS reply_excerpt,
        coalesce(CASE WHEN pm.deleted_at IS NULL THEN pf.name END, '')::text AS reply_file_name,
        (pin.message_id IS NOT NULL)::boolean AS pinned,
@@ -975,7 +975,7 @@ type ChatPinnedRow struct {
 	ID              uuid.UUID
 	ChannelID       uuid.UUID
 	SenderID        *uuid.UUID
-	SenderName      *string
+	SenderName      string
 	SenderKind      *string
 	Body            string
 	CreatedAt       time.Time
@@ -987,7 +987,7 @@ type ChatPinnedRow struct {
 	FileSize        *int64
 	ReplyToID       *uuid.UUID
 	ReplyDeletedAt  *time.Time
-	ReplySenderName *string
+	ReplySenderName string
 	ReplyExcerpt    string
 	ReplyFileName   string
 	Pinned          bool
@@ -1169,7 +1169,7 @@ func (q *Queries) ChatReadOf(ctx context.Context, arg ChatReadOfParams) (uuid.UU
 
 const chatRecentDecisions = `-- name: ChatRecentDecisions :many
 SELECT r.id, r.kind, r.handled_at, r.decision, r.warned, r.mute_until, r.message_id, r.author_id,
-       ha.display_name AS handled_by_name, aa.display_name AS author_name, mem.id AS author_member_id
+       coalesce(app_name(ha.display_name, ha.display_name_ar), '')::text AS handled_by_name, coalesce(app_name(aa.display_name, aa.display_name_ar), '')::text AS author_name, mem.id AS author_member_id
 FROM chat_reports r
 LEFT JOIN accounts ha ON ha.id = r.handled_by AND (ha.org_id IS NULL OR ha.org_id = r.org_id)
 LEFT JOIN accounts aa ON aa.id = r.author_id AND aa.org_id = r.org_id
@@ -1194,8 +1194,8 @@ type ChatRecentDecisionsRow struct {
 	MuteUntil      *time.Time
 	MessageID      uuid.UUID
 	AuthorID       *uuid.UUID
-	HandledByName  *string
-	AuthorName     *string
+	HandledByName  string
+	AuthorName     string
 	AuthorMemberID *uuid.UUID
 }
 
@@ -1239,7 +1239,7 @@ func (q *Queries) ChatRecentDecisions(ctx context.Context, arg ChatRecentDecisio
 
 const chatRecentDecisionsBefore = `-- name: ChatRecentDecisionsBefore :many
 SELECT r.id, r.kind, r.handled_at, r.decision, r.warned, r.mute_until, r.message_id, r.author_id,
-       ha.display_name AS handled_by_name, aa.display_name AS author_name, mem.id AS author_member_id
+       coalesce(app_name(ha.display_name, ha.display_name_ar), '')::text AS handled_by_name, coalesce(app_name(aa.display_name, aa.display_name_ar), '')::text AS author_name, mem.id AS author_member_id
 FROM chat_reports r
 LEFT JOIN accounts ha ON ha.id = r.handled_by AND (ha.org_id IS NULL OR ha.org_id = r.org_id)
 LEFT JOIN accounts aa ON aa.id = r.author_id AND aa.org_id = r.org_id
@@ -1267,8 +1267,8 @@ type ChatRecentDecisionsBeforeRow struct {
 	MuteUntil      *time.Time
 	MessageID      uuid.UUID
 	AuthorID       *uuid.UUID
-	HandledByName  *string
-	AuthorName     *string
+	HandledByName  string
+	AuthorName     string
 	AuthorMemberID *uuid.UUID
 }
 
@@ -1312,7 +1312,7 @@ func (q *Queries) ChatRecentDecisionsBefore(ctx context.Context, arg ChatRecentD
 
 const chatReplyTarget = `-- name: ChatReplyTarget :one
 
-SELECT m.id, pa.display_name AS sender_name,
+SELECT m.id, coalesce(app_name(pa.display_name, pa.display_name_ar), '')::text AS sender_name,
        left(btrim(regexp_replace(m.body, '\s+', ' ', 'g')), 141)::text AS excerpt, coalesce(f.name, '')::text AS file_name
 FROM chat_messages m
 LEFT JOIN accounts pa ON pa.id = m.sender_id AND (pa.org_id IS NULL OR pa.org_id = m.org_id)
@@ -1328,7 +1328,7 @@ type ChatReplyTargetParams struct {
 
 type ChatReplyTargetRow struct {
 	ID         uuid.UUID
-	SenderName *string
+	SenderName string
 	Excerpt    string
 	FileName   string
 }
@@ -1449,9 +1449,9 @@ func (q *Queries) ChatReportForDecision(ctx context.Context, arg ChatReportForDe
 
 const chatReportReview = `-- name: ChatReportReview :one
 SELECT r.id, r.kind, r.reason, r.created_at, r.handled_at, r.handled_by, r.decision, r.warned, r.mute_until,
-       r.reporter_id, ra.display_name AS reporter_name, r.author_id,
-       aa.display_name AS author_name, mem.id AS author_member_id,
-       m.id AS message_id, m.channel_id, m.sender_id, sa.display_name AS sender_name, sa.kind AS sender_kind, m.body,
+       r.reporter_id, app_name(ra.display_name, ra.display_name_ar) AS reporter_name, r.author_id,
+       coalesce(app_name(aa.display_name, aa.display_name_ar), '')::text AS author_name, mem.id AS author_member_id,
+       m.id AS message_id, m.channel_id, m.sender_id, coalesce(app_name(sa.display_name, sa.display_name_ar), '')::text AS sender_name, sa.kind AS sender_kind, m.body,
        m.created_at AS message_created_at, m.deleted_at, m.deleted_by,
        m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
 FROM chat_reports r
@@ -1484,12 +1484,12 @@ type ChatReportReviewRow struct {
 	ReporterID       uuid.UUID
 	ReporterName     string
 	AuthorID         *uuid.UUID
-	AuthorName       *string
+	AuthorName       string
 	AuthorMemberID   *uuid.UUID
 	MessageID        uuid.UUID
 	ChannelID        uuid.UUID
 	SenderID         *uuid.UUID
-	SenderName       *string
+	SenderName       string
 	SenderKind       *string
 	Body             string
 	MessageCreatedAt time.Time
@@ -1650,7 +1650,7 @@ SELECT ch.id, ch.org_id, ch.kind, ch.class_id, ch.project_id, ch.last_message_id
        coalesce(c.owner_id, p.supervisor_id)::uuid AS owner_id, dm.account_id AS dm_account_id,
        coalesce(c.archived_at, p.archived_at) AS class_archived_at, o.archived_at AS org_archived_at,
        (CASE WHEN ow.status <> 'active' THEN ow.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
-       me.display_name AS my_name, me.kind AS my_kind,
+       app_name(me.display_name, me.display_name_ar) AS my_name, me.kind AS my_kind,
        -- The caller muted in this class channel (M8-T04a; never in a DM or project).
        (ch.kind = 'class' AND EXISTS (
           SELECT 1 FROM class_members mm
@@ -1831,12 +1831,12 @@ func (q *Queries) EnsureClassChannel(ctx context.Context, arg EnsureClassChannel
 }
 
 const getChatMessage = `-- name: GetChatMessage :one
-SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
+SELECT m.id, m.channel_id, m.sender_id, coalesce(app_name(a.display_name, a.display_name_ar), '')::text AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
        m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size,
        -- The reply's parent (UX3-T01s): its sender, a 141-character excerpt
        -- (the handler cuts it), its attachment's name; deleted_at set: a
        -- tombstone (no text is read).
-       m.reply_to_id, pm.deleted_at AS reply_deleted_at, pa.display_name AS reply_sender_name,
+       m.reply_to_id, pm.deleted_at AS reply_deleted_at, coalesce(app_name(pa.display_name, pa.display_name_ar), '')::text AS reply_sender_name,
        coalesce(CASE WHEN pm.deleted_at IS NULL THEN left(btrim(regexp_replace(pm.body, '\s+', ' ', 'g')), 141) END, '')::text AS reply_excerpt,
        coalesce(CASE WHEN pm.deleted_at IS NULL THEN pf.name END, '')::text AS reply_file_name,
        (pin.message_id IS NOT NULL)::boolean AS pinned,
@@ -1864,7 +1864,7 @@ type GetChatMessageRow struct {
 	ID              uuid.UUID
 	ChannelID       uuid.UUID
 	SenderID        *uuid.UUID
-	SenderName      *string
+	SenderName      string
 	SenderKind      *string
 	Body            string
 	CreatedAt       time.Time
@@ -1876,7 +1876,7 @@ type GetChatMessageRow struct {
 	FileSize        *int64
 	ReplyToID       *uuid.UUID
 	ReplyDeletedAt  *time.Time
-	ReplySenderName *string
+	ReplySenderName string
 	ReplyExcerpt    string
 	ReplyFileName   string
 	Pinned          bool
@@ -2051,8 +2051,8 @@ func (q *Queries) InsertDMChannel(ctx context.Context, arg InsertDMChannelParams
 
 const listHandledChatReports = `-- name: ListHandledChatReports :many
 SELECT r.id, r.kind, r.reason, r.created_at, r.handled_at, r.handled_by, r.decision, r.warned, r.mute_until,
-       r.reporter_id, ra.display_name AS reporter_name,
-       m.id AS message_id, m.channel_id, m.sender_id, sa.display_name AS sender_name, sa.kind AS sender_kind, m.body,
+       r.reporter_id, app_name(ra.display_name, ra.display_name_ar) AS reporter_name,
+       m.id AS message_id, m.channel_id, m.sender_id, coalesce(app_name(sa.display_name, sa.display_name_ar), '')::text AS sender_name, sa.kind AS sender_kind, m.body,
        m.created_at AS message_created_at, m.deleted_at, m.deleted_by,
        m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
 FROM chat_reports r
@@ -2088,7 +2088,7 @@ type ListHandledChatReportsRow struct {
 	MessageID        uuid.UUID
 	ChannelID        uuid.UUID
 	SenderID         *uuid.UUID
-	SenderName       *string
+	SenderName       string
 	SenderKind       *string
 	Body             string
 	MessageCreatedAt time.Time
@@ -2152,8 +2152,8 @@ func (q *Queries) ListHandledChatReports(ctx context.Context, arg ListHandledCha
 
 const listOpenChatReports = `-- name: ListOpenChatReports :many
 SELECT r.id, r.kind, r.reason, r.created_at, r.handled_at, r.handled_by, r.decision, r.warned, r.mute_until,
-       r.reporter_id, ra.display_name AS reporter_name,
-       m.id AS message_id, m.channel_id, m.sender_id, sa.display_name AS sender_name, sa.kind AS sender_kind, m.body,
+       r.reporter_id, app_name(ra.display_name, ra.display_name_ar) AS reporter_name,
+       m.id AS message_id, m.channel_id, m.sender_id, coalesce(app_name(sa.display_name, sa.display_name_ar), '')::text AS sender_name, sa.kind AS sender_kind, m.body,
        m.created_at AS message_created_at, m.deleted_at, m.deleted_by,
        m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
 FROM chat_reports r
@@ -2189,7 +2189,7 @@ type ListOpenChatReportsRow struct {
 	MessageID        uuid.UUID
 	ChannelID        uuid.UUID
 	SenderID         *uuid.UUID
-	SenderName       *string
+	SenderName       string
 	SenderKind       *string
 	Body             string
 	MessageCreatedAt time.Time

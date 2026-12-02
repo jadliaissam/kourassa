@@ -163,7 +163,7 @@ test('the list’s field opens it with its text: Entrée, or the row "Rechercher
 test('results: highlights from the spans (accents, Arabic), counts per scope, per conversation, a person, a file', async () => {
   const arabic = 'شرح الخَوارزمية الآن'
   const aStart = arabic.indexOf('الخَوارزمية')
-  const person: ChatPersonHit = { id: 'acc-o', name: text('Omar Berrada', 'omar'), role: 'student', dm_channel_id: DM }
+  const person: ChatPersonHit = { id: 'acc-o', name: text('Omar Berrada', 'omar'), alt_name: null, role: 'student', dm_channel_id: DM }
   const file: ChatFileHit = {
     message_id: 'f1',
     channel_id: CH,
@@ -381,6 +381,35 @@ test('picking another hit reads its own window; a hit in a private conversation 
   expect(screen.queryByTestId('discussion-search')).not.toBeInTheDocument()
 })
 
+test('a person found by the other name version shows it under the name with its own highlight', async () => {
+  const ar = 'عمر برادة'
+  professor({
+    search: () =>
+      json(
+        200,
+        base({
+          scope: 'people',
+          totals: { all: 2, messages: 0, people: 2, files: 0, capped: false },
+          channels: [dmChannel()],
+          messages: null,
+          files: null,
+          people: [
+            { id: 'acc-o', name: text('Omar Berrada', 'omar'), alt_name: { text: ar, cut_start: false, cut_end: false, matches: [{ start: 0, end: 3 }] }, role: 'student', dm_channel_id: DM },
+            { id: 'acc-z', name: text('Omar Zniber', 'omar'), alt_name: null, role: 'student', dm_channel_id: null },
+          ],
+        }),
+      ),
+  })
+  renderApp('/workspace/org-a/classes/k1?tab=discussion')
+  await openSearch('عمر')
+  fireEvent.click(await screen.findByTestId('discussion-search-scope-people'))
+  const alt = await screen.findByTestId('discussion-search-person-acc-o-alt-name')
+  expect(alt.tagName).toBe('BDI')
+  expect(alt).toHaveTextContent(ar)
+  expect(screen.getByTestId('discussion-search-person-acc-o-alt-name-mark-0')).toHaveTextContent('عمر')
+  expect(screen.queryByTestId('discussion-search-person-acc-z-alt-name')).toBeNull()
+})
+
 test('a person with a readable DM opens it; one without is not a button', async () => {
   professor({
     search: () =>
@@ -393,8 +422,8 @@ test('a person with a readable DM opens it; one without is not a button', async 
           messages: null,
           files: null,
           people: [
-            { id: 'acc-o', name: text('Omar Berrada', 'omar'), role: 'student', dm_channel_id: DM },
-            { id: 'acc-z', name: text('Omar Zniber', 'omar'), role: 'student', dm_channel_id: null },
+            { id: 'acc-o', name: text('Omar Berrada', 'omar'), alt_name: null, role: 'student', dm_channel_id: DM },
+            { id: 'acc-z', name: text('Omar Zniber', 'omar'), alt_name: null, role: 'student', dm_channel_id: null },
           ],
         }),
       ),

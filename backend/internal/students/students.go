@@ -582,7 +582,8 @@ func (s *Service) load(ctx context.Context, q *dbq.Queries, c dbq.Class, now tim
 		x.AccountActive = m.AccountStatus == "active"
 		x.groupIDs, x.kinds = map[uuid.UUID]bool{}, map[string]bool{}
 		x.fold = fold(m.DisplayName)
-		x.searchText = x.fold + "\n" + strings.ToLower(m.Email)
+		// q matches either name version (docs/plans/NAMES.md decision 8).
+		x.searchText = x.fold + "\n" + fold(m.AltName) + "\n" + strings.ToLower(m.Email)
 		if at, ok := m.ChatMutedAt.(time.Time); ok {
 			x.Muted, x.MutedAt = true, &at
 			if until, ok := m.ChatMutedUntil.(time.Time); ok {

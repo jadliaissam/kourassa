@@ -3,7 +3,7 @@
 -- for one row more to tell a cut list).
 
 -- name: ExportAccount :one
-SELECT a.email, a.email_verified_at, a.display_name, a.locale, a.theme, a.phone, a.photo_file_id, a.created_at, a.last_seen_at,
+SELECT a.email, a.email_verified_at, a.display_name, a.display_name_ar, a.locale, a.theme, a.phone, a.photo_file_id, a.created_at, a.last_seen_at,
        o.name AS org_name, o.timezone AS org_timezone,
        p.institutional_id, p.institutional_id_confirmed_at, p.institutional_email, p.institutional_email_verified_at
 FROM accounts a

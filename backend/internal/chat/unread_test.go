@@ -419,6 +419,7 @@ type typingEvent struct {
 	Channel   uuid.UUID `json:"channel"`
 	AccountID uuid.UUID `json:"account_id"`
 	Name      string    `json:"name"`
+	NameAr    *string   `json:"name_ar"`
 }
 
 // typingFrom reads until account's typing in channel (skipping the rest).
@@ -472,7 +473,9 @@ func TestChatTyping(t *testing.T) {
 	c := f.cohort(t)
 	f.dmSwitch(t, c.class, true)
 	dm := f.dmOf(t, c.class, nil, c.amalC, http.StatusCreated)
-	f.exec(t, `UPDATE accounts SET display_name = 'Amal Idrissi' WHERE id = $1`, c.amal)
+	// Both versions of her name in the one payload (docs/plans/NAMES.md
+	// decision 7); Badr has no Arabic name: null.
+	f.exec(t, `UPDATE accounts SET display_name = 'Amal Idrissi', display_name_ar = 'أمل الإدريسي' WHERE id = $1`, c.amal)
 	amal, badr, prof, stranger := dial(c.amalC), dial(c.badrC), dial(w.ProfA), dial(c.strangerC)
 	events := f.count(t, `SELECT count(*) FROM events`)
 
@@ -480,8 +483,8 @@ func TestChatTyping(t *testing.T) {
 	for _, cl := range []*client{badr, prof} {
 		e := typingFrom(t, cl, c.channel, c.amal)
 		var p typingEvent
-		if err := json.Unmarshal(e.Data, &p); err != nil || p.Name != "Amal Idrissi" ||
-			e.Topic != classes.ClassTopic(c.class) || e.Seq != 0 || strings.Count(string(e.Data), ":") != 3 {
+		if err := json.Unmarshal(e.Data, &p); err != nil || p.Name != "Amal Idrissi" || p.NameAr == nil || *p.NameAr != "أمل الإدريسي" ||
+			e.Topic != classes.ClassTopic(c.class) || e.Seq != 0 || strings.Count(string(e.Data), ":") != 4 {
 			t.Errorf("typing event: %s", e.raw)
 		}
 	}

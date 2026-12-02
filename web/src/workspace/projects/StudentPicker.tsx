@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { FormError } from '../../admin/period-ui'
 import { useI18n } from '../../i18n/i18n-context'
+import { AltName } from '../../ui/AltName'
 import { Button } from '../../ui/Button'
 import { SearchField } from '../../ui/SearchField'
 import { SkeletonText } from '../../ui/Skeleton'
@@ -67,6 +68,7 @@ export function StudentPicker({
                 <p data-testid={`${testId}-student-option-name-${o.id}`} dir="auto" className="text-body-sm font-medium text-fg">
                   {o.display_name}
                 </p>
+                <AltName name={o.alt_name} testId={`${testId}-student-option-alt-name-${o.id}`} className="block" />
                 <p data-testid={`${testId}-student-option-meta-${o.id}`} className="text-caption text-fg-muted">
                   {[o.email, o.institutional_id].filter(Boolean).join(' · ')}
                 </p>
