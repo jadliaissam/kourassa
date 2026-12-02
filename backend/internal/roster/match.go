@@ -51,7 +51,8 @@ type MatchMember struct {
 // MatchEntry is the roster entry of a suggestion.
 type MatchEntry struct {
 	ID              uuid.UUID             `json:"id"`
-	Name            string                `json:"name"`
+	Name            string                `json:"name"`     // the version shown in the request's language
+	AltName         *string               `json:"alt_name"` // the other one, or null (N-T05s)
 	InstitutionalID *string               `json:"institutional_id"`
 	Email           *string               `json:"email"`
 	Groups          []classes.MemberGroup `json:"groups"`
@@ -129,7 +130,7 @@ func (s *Service) matches(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 			by = "id"
 		}
 		out.Matches = append(out.Matches, Match{Member: m, By: by,
-			Entry: MatchEntry{ID: *x.EntryID, Name: *x.EntryName, InstitutionalID: x.EntryInstitutionalID, Email: x.EntryEmail, Groups: groups}})
+			Entry: MatchEntry{ID: *x.EntryID, Name: x.EntryName, AltName: names.Alt(x.EntryAltName), InstitutionalID: x.EntryInstitutionalID, Email: x.EntryEmail, Groups: groups}})
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, out)

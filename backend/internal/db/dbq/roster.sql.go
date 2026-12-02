@@ -102,8 +102,8 @@ func (q *Queries) CountRosterInvitesSince(ctx context.Context, arg CountRosterIn
 }
 
 const createRosterEntry = `-- name: CreateRosterEntry :exec
-INSERT INTO roster_entries (id, org_id, class_id, import_id, institutional_id, name, email, group_ids)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO roster_entries (id, org_id, class_id, import_id, institutional_id, name, name_ar, email, group_ids)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 `
 
 type CreateRosterEntryParams struct {
@@ -113,6 +113,7 @@ type CreateRosterEntryParams struct {
 	ImportID        *uuid.UUID
 	InstitutionalID *string
 	Name            string
+	NameAr          *string
 	Email           *string
 	GroupIds        []uuid.UUID
 }
@@ -125,6 +126,7 @@ func (q *Queries) CreateRosterEntry(ctx context.Context, arg CreateRosterEntryPa
 		arg.ImportID,
 		arg.InstitutionalID,
 		arg.Name,
+		arg.NameAr,
 		arg.Email,
 		arg.GroupIds,
 	)
@@ -254,13 +256,14 @@ func (q *Queries) GetRosterImportForUpdate(ctx context.Context, arg GetRosterImp
 }
 
 const listRosterEntries = `-- name: ListRosterEntries :many
-SELECT e.id, e.institutional_id, e.name, e.email, e.claimed_by, lower(e.name)::text AS sort_name,
+SELECT e.id, e.institutional_id, app_name(e.name, e.name_ar)::text AS name, coalesce(app_alt_name(e.name, e.name_ar), '')::text AS alt_name,
+       e.email, e.claimed_by, lower(app_name(e.name, e.name_ar))::text AS sort_name,
        coalesce((SELECT jsonb_agg(jsonb_build_object('id', g.id, 'kind', g.kind, 'name', g.name) ORDER BY g.kind, g.name)
                  FROM class_groups g WHERE g.org_id = e.org_id AND g.class_id = e.class_id AND g.id = ANY(e.group_ids)), '[]')::jsonb AS groups
 FROM roster_entries e
 WHERE e.org_id = $1 AND e.class_id = $2 AND e.state = 'active'
-  AND ($3::uuid IS NULL OR (lower(e.name), e.id) > ($4::text, $3::uuid))
-ORDER BY lower(e.name), e.id
+  AND ($3::uuid IS NULL OR (lower(app_name(e.name, e.name_ar)), e.id) > ($4::text, $3::uuid))
+ORDER BY lower(app_name(e.name, e.name_ar)), e.id
 LIMIT $5
 `
 
@@ -276,14 +279,16 @@ type ListRosterEntriesRow struct {
 	ID              uuid.UUID
 	InstitutionalID *string
 	Name            string
+	AltName         string
 	Email           *string
 	ClaimedBy       *uuid.UUID
 	SortName        string
 	Groups          []byte
 }
 
-// A page of the class's active entries by name, with their groups; keyset on
-// (lower(name), id).
+// A page of the class's active entries by the shown name (app_name: the
+// Arabic one in the Arabic interface when there is one), with the other
+// version (app_alt_name) and their groups; keyset on (lower(shown), id).
 func (q *Queries) ListRosterEntries(ctx context.Context, arg ListRosterEntriesParams) ([]ListRosterEntriesRow, error) {
 	rows, err := q.db.Query(ctx, listRosterEntries,
 		arg.OrgID,
@@ -303,6 +308,7 @@ func (q *Queries) ListRosterEntries(ctx context.Context, arg ListRosterEntriesPa
 			&i.ID,
 			&i.InstitutionalID,
 			&i.Name,
+			&i.AltName,
 			&i.Email,
 			&i.ClaimedBy,
 			&i.SortName,
@@ -319,7 +325,8 @@ func (q *Queries) ListRosterEntries(ctx context.Context, arg ListRosterEntriesPa
 }
 
 const listRosterKeys = `-- name: ListRosterKeys :many
-SELECT e.id, e.institutional_id, e.name, e.email, e.group_ids, e.claimed_by, e.state, coalesce(m.status, '')::text AS member_status
+SELECT e.id, e.institutional_id, e.name, e.name_ar, app_name(e.name, e.name_ar)::text AS shown_name,
+       coalesce(app_alt_name(e.name, e.name_ar), '')::text AS alt_name, e.email, e.group_ids, e.claimed_by, e.state, coalesce(m.status, '')::text AS member_status
 FROM roster_entries e
 LEFT JOIN class_members m ON m.id = e.claimed_by AND m.org_id = e.org_id AND m.class_id = e.class_id
 WHERE e.org_id = $1 AND e.class_id = $2
@@ -336,6 +343,9 @@ type ListRosterKeysRow struct {
 	ID              uuid.UUID
 	InstitutionalID *string
 	Name            string
+	NameAr          *string
+	ShownName       string
+	AltName         string
 	Email           *string
 	GroupIds        []uuid.UUID
 	ClaimedBy       *uuid.UUID
@@ -346,6 +356,8 @@ type ListRosterKeysRow struct {
 // The class's entries, to tell new rows from updates and the absent from the
 // file (UX4-T03s): the state, and the status of the claiming member. One more
 // than the cap, so the caller can refuse a class that exceeds it.
+// name and name_ar are the stored versions (the near match compares each
+// with the same one); shown_name and alt_name are for the absent list.
 func (q *Queries) ListRosterKeys(ctx context.Context, arg ListRosterKeysParams) ([]ListRosterKeysRow, error) {
 	rows, err := q.db.Query(ctx, listRosterKeys, arg.OrgID, arg.ClassID)
 	if err != nil {
@@ -359,6 +371,9 @@ func (q *Queries) ListRosterKeys(ctx context.Context, arg ListRosterKeysParams) 
 			&i.ID,
 			&i.InstitutionalID,
 			&i.Name,
+			&i.NameAr,
+			&i.ShownName,
+			&i.AltName,
 			&i.Email,
 			&i.GroupIds,
 			&i.ClaimedBy,
@@ -378,6 +393,7 @@ func (q *Queries) ListRosterKeys(ctx context.Context, arg ListRosterKeysParams) 
 const listUnclaimedMembers = `-- name: ListUnclaimedMembers :many
 SELECT m.id AS member_id,
        coalesce((SELECT app_name(a.display_name, a.display_name_ar) FROM accounts a WHERE a.id = m.account_id AND a.org_id = m.org_id), '')::text AS display_name,
+       coalesce((SELECT app_alt_name(a.display_name, a.display_name_ar) FROM accounts a WHERE a.id = m.account_id AND a.org_id = m.org_id), '')::text AS alt_name,
        coalesce(p.institutional_id, '')::text AS profile_id,
        CASE WHEN p.institutional_email_verified_at IS NOT NULL THEN lower(p.institutional_email) ELSE '' END::text AS profile_email
 FROM class_members m
@@ -396,6 +412,7 @@ type ListUnclaimedMembersParams struct {
 type ListUnclaimedMembersRow struct {
 	MemberID     uuid.UUID
 	DisplayName  string
+	AltName      string
 	ProfileID    string
 	ProfileEmail string
 }
@@ -415,6 +432,7 @@ func (q *Queries) ListUnclaimedMembers(ctx context.Context, arg ListUnclaimedMem
 		if err := rows.Scan(
 			&i.MemberID,
 			&i.DisplayName,
+			&i.AltName,
 			&i.ProfileID,
 			&i.ProfileEmail,
 		); err != nil {
@@ -468,14 +486,17 @@ func (q *Queries) RemoveRosterEntries(ctx context.Context, arg RemoveRosterEntri
 
 const updateRosterEntry = `-- name: UpdateRosterEntry :exec
 UPDATE roster_entries SET import_id = $1, institutional_id = coalesce($2, institutional_id), name = $3,
-  email = coalesce($4, email), group_ids = $5, state = 'active', updated_at = now()
-WHERE id = $6 AND org_id = $7 AND class_id = $8
+  name_ar = CASE WHEN $4::boolean THEN $5::text ELSE name_ar END,
+  email = coalesce($6, email), group_ids = $7, state = 'active', updated_at = now()
+WHERE id = $8 AND org_id = $9 AND class_id = $10
 `
 
 type UpdateRosterEntryParams struct {
 	ImportID        *uuid.UUID
 	InstitutionalID *string
 	Name            string
+	SetNameAr       bool
+	NameAr          *string
 	Email           *string
 	GroupIds        []uuid.UUID
 	ID              uuid.UUID
@@ -483,12 +504,16 @@ type UpdateRosterEntryParams struct {
 	ClassID         uuid.UUID
 }
 
-// An update keeps the ID and email the file leaves empty.
+// An update keeps the ID and email the file leaves empty. The Arabic name
+// is replaced (an empty cell clears it) only when the mapping has an Arabic
+// column (set_name_ar); otherwise the stored one stays (NAMES.md decision 10).
 func (q *Queries) UpdateRosterEntry(ctx context.Context, arg UpdateRosterEntryParams) error {
 	_, err := q.db.Exec(ctx, updateRosterEntry,
 		arg.ImportID,
 		arg.InstitutionalID,
 		arg.Name,
+		arg.SetNameAr,
+		arg.NameAr,
 		arg.Email,
 		arg.GroupIds,
 		arg.ID,

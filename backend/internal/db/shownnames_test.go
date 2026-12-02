@@ -295,3 +295,133 @@ func TestFunctionsShowAppName(t *testing.T) {
 		}
 	}
 }
+
+// "Every shown official-list name goes through app_name" (NAMES.md decisions
+// 9 and 10, N-T05s): a query that reads roster_entries.name through an alias
+// (or as roster_entries.name, or the whole row) shows it as
+// app_name(e.name, e.name_ar) or app_alt_name(e.name, e.name_ar), or is on
+// rosterNamesAllowed with its reason. Writes are not reads. A bare "name" is
+// not checked: too many tables have one; the roster queries alias the table.
+var rosterNamesAllowed = map[string]string{
+	"ListRosterKeys":          "near match: compares the stored versions, each with the same one (decision 10); shows app_name",
+	"GetRosterEntryForUpdate": "whole row (SELECT *): the confirmation checks the claim and the keys, shows no name",
+}
+
+var (
+	rosterAlias   = regexp.MustCompile(`(?i)\broster_entries\b(?:\s+(?:as\s+)?([a-z_]\w*))?`)
+	rosterAppName = regexp.MustCompile(`(?i)\bapp_(?:alt_)?name\(\s*(\w+)\.name\s*,\s*(\w+)\.name_ar\s*\)`)
+	rosterStar    = regexp.MustCompile(`(?is)\bselect\s+\*\s+from\s+roster_entries\b|\breturning\s+\*`)
+	rosterWrite   = regexp.MustCompile(`(?i)\bname(?:_ar)?\s*=\s*(@|sqlc\.|case\b)`)
+	rosterInsert  = regexp.MustCompile(`(?is)\binsert\s+into\s+roster_entries\s*\([^)]*\)`)
+	rosterNameRef = regexp.MustCompile(`(?i)\b(\w+)\.name\b`)
+)
+
+// rawRosterNameRead returns the first raw read of roster_entries.name in body,
+// "" when it has none.
+func rawRosterNameRead(body string) string {
+	aliases := map[string]bool{}
+	present := false
+	for _, m := range rosterAlias.FindAllStringSubmatch(body, -1) {
+		present = true
+		if a := strings.ToLower(m[1]); a != "" && !sqlKeywords[a] {
+			aliases[a] = true
+		}
+	}
+	if !present {
+		return ""
+	}
+	aliases["roster_entries"] = true
+	if m := rosterStar.FindString(body); m != "" {
+		return m
+	}
+	for a := range aliases {
+		if a == "roster_entries" {
+			continue
+		}
+		if m := wholeRow(body, a); m != "" {
+			return m
+		}
+	}
+	rest := rosterAppName.ReplaceAllStringFunc(body, func(m string) string {
+		g := rosterAppName.FindStringSubmatch(m)
+		if strings.EqualFold(g[1], g[2]) {
+			return " "
+		}
+		return m
+	})
+	rest = rosterWrite.ReplaceAllString(rest, " ${1}")
+	rest = rosterInsert.ReplaceAllString(rest, " ")
+	for _, m := range rosterNameRef.FindAllStringSubmatch(rest, -1) {
+		if aliases[strings.ToLower(m[1])] {
+			return m[0]
+		}
+	}
+	return ""
+}
+
+func TestRosterNamesUseAppName(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join("queries", "*.sql"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no query files: %v", err)
+	}
+	seen := map[string]bool{}
+	var bad []string
+	for _, f := range files {
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := string(src)
+		idx := queryHeader.FindAllStringSubmatchIndex(s, -1)
+		for i, m := range idx {
+			end := len(s)
+			if i+1 < len(idx) {
+				end = idx[i+1][0]
+			}
+			name := s[m[2]:m[3]]
+			body := sqlBlockComment.ReplaceAllString(s[m[0]:end], " ")
+			body = sqlLineComment.ReplaceAllString(body, "")
+			raw := rawRosterNameRead(body)
+			if raw == "" {
+				continue
+			}
+			seen[name] = true
+			if _, ok := rosterNamesAllowed[name]; !ok {
+				bad = append(bad, filepath.Base(f)+": "+name+" reads "+raw+" without app_name(e.name, e.name_ar)")
+			}
+		}
+	}
+	for name := range rosterNamesAllowed {
+		if !seen[name] {
+			bad = append(bad, name+": on the allow-list but reads no stored roster name (remove it)")
+		}
+	}
+	sort.Strings(bad)
+	for _, b := range bad {
+		t.Error(b)
+	}
+}
+
+func TestRawRosterNameRead(t *testing.T) {
+	cases := []struct {
+		sql  string
+		want bool
+	}{
+		{"SELECT e.name FROM roster_entries e", true},
+		{"SELECT x FROM roster_entries e ORDER BY lower(e.name)", true},
+		{"SELECT roster_entries.name FROM roster_entries", true},
+		{"SELECT * FROM roster_entries WHERE id = @id", true},
+		{"SELECT to_jsonb(e) FROM roster_entries e", true},
+		{"SELECT app_name(e.name, e.name_ar), coalesce(app_alt_name(e.name, e.name_ar), '') FROM roster_entries e ORDER BY lower(app_name(e.name, e.name_ar))", false},
+		{"SELECT app_name(e.name, c.name_ar) FROM roster_entries e JOIN roster_entries c ON true", true},
+		{"SELECT g.name FROM roster_entries e JOIN class_groups g ON g.id = ANY(e.group_ids)", false},
+		{"INSERT INTO roster_entries (id, name, name_ar) VALUES (@id, @name, sqlc.narg(name_ar))", false},
+		{"UPDATE roster_entries SET name = @name, name_ar = CASE WHEN @set THEN @v ELSE name_ar END WHERE id = @id", false},
+		{"SELECT 1 FROM roster_entries c WHERE c.claimed_by = @id", false},
+	}
+	for _, c := range cases {
+		if got := rawRosterNameRead(c.sql) != ""; got != c.want {
+			t.Errorf("%q: raw read %v, want %v", c.sql, got, c.want)
+		}
+	}
+}

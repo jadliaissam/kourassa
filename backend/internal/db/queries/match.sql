@@ -18,7 +18,7 @@ WITH mb AS (
     AND NOT EXISTS (SELECT 1 FROM roster_entries c WHERE c.org_id = m.org_id AND c.class_id = m.class_id AND c.claimed_by = m.id)
 )
 SELECT mb.member_id, mb.account_id, mb.display_name, mb.alt_name, mb.email, mb.profile_id, coalesce(mb.profile_email, '')::text AS profile_email,
-       e.id AS entry_id, e.name AS entry_name, e.institutional_id AS entry_institutional_id, e.email AS entry_email,
+       e.id AS entry_id, coalesce(app_name(e.name, e.name_ar), '')::text AS entry_name, coalesce(app_alt_name(e.name, e.name_ar), '')::text AS entry_alt_name, e.institutional_id AS entry_institutional_id, e.email AS entry_email,
        coalesce(mb.profile_id IS NOT NULL AND upper(regexp_replace(e.institutional_id, '[^A-Za-z0-9]', '', 'g')) = mb.profile_id, false)::boolean AS by_id,
        coalesce((SELECT jsonb_agg(jsonb_build_object('id', g.id, 'kind', g.kind, 'name', g.name) ORDER BY g.kind, g.name)
                  FROM class_groups g WHERE g.org_id = e.org_id AND g.class_id = e.class_id AND g.id = ANY(e.group_ids)), '[]')::jsonb AS entry_groups
@@ -26,7 +26,7 @@ FROM mb
 LEFT JOIN roster_entries e ON e.org_id = @org_id AND e.class_id = @class_id AND e.state = 'active' AND e.claimed_by IS NULL
   AND ((mb.profile_id IS NOT NULL AND upper(regexp_replace(e.institutional_id, '[^A-Za-z0-9]', '', 'g')) = mb.profile_id)
        OR (mb.profile_email IS NOT NULL AND lower(e.email) = mb.profile_email))
-ORDER BY lower(mb.display_name), mb.member_id, lower(e.name), e.id
+ORDER BY lower(mb.display_name), mb.member_id, lower(app_name(e.name, e.name_ar)), e.id
 LIMIT @lim;
 
 -- name: GetRosterEntryForUpdate :one

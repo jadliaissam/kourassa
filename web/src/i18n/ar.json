@@ -3691,8 +3691,10 @@
   "roster.rowError.group_too_long": "اسم المجموعة طويل جدًا",
   "roster.rowError.invalid_email": "بريد غير صالح",
   "roster.rowError.invalid_id": "رقم غير صالح",
+  "roster.rowError.invalid_name_ar": "الاسم بالعربية طويل جدًا",
   "roster.rowError.missing_key": "لا رقم ولا بريد",
   "roster.rowError.missing_name": "الاسم ناقص",
+  "roster.rowError.name_ar_not_arabic": "الاسم بالعربية يحتوي على حروف غير عربية",
   "roster.rowError.name_too_long": "الاسم طويل جدًا",
   "roster.rows": {
     "zero": "لا يوجد أي سطر في «{name}».",

@@ -41,6 +41,8 @@ export type RowError =
   | 'duplicate_id'
   | 'duplicate_email'
   | 'conflicting_entry'
+  | 'invalid_name_ar'
+  | 'name_ar_not_arabic'
 
 export interface PreviewRow {
   line: number
