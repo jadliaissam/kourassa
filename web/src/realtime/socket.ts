@@ -7,7 +7,7 @@ import { events as defaultRegistry, type EventRegistry, type SocketEvent } from 
 
 /**
  * - `idle`: not started (anonymous visitor) or stopped.
- * - `connecting`: the first attempt since start.
+ * - `connecting`: the first attempt since start, or one asked for by `reconnect`.
  * - `online`: the server sent `subscribed`.
  * - `offline`: the connection dropped or could not be made; a retry is scheduled.
  * - `ended`: the server closed with 4401 (session ended); no retry.
@@ -215,6 +215,26 @@ export class SocketClient {
     this.attempt = 0
     this.failAll('stopped', 'the socket was stopped')
     this.setState({ status: 'idle' })
+  }
+
+  /**
+   * Drops the current connection (or the attempt in flight) and connects
+   * again at once, keeping the run: the upgrade carries the cookies again,
+   * so a language switch reaches the server, which picks names per
+   * connection (docs/plans/NAMES.md decision 5). As after any drop, stored
+   * topics resume from their seqs and unacked messages go again with their
+   * ids on the new connection. A no-op when idle or ended.
+   */
+  reconnect() {
+    if (this.state.status === 'idle' || this.state.status === 'ended') return
+    clearTimeout(this.reconnectTimer)
+    const ws = this.ws
+    this.detach()
+    ws?.close(1000, 'reconnect')
+    this.attempt = 0
+    // Not `offline`: nothing was lost, and no offline banner or fallback should start.
+    if (this.state.status === 'online') this.setState({ status: 'connecting' })
+    this.connect()
   }
 
   /** No more retries: closes the socket if any and forgets the seqs. */

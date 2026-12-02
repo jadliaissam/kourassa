@@ -11,10 +11,11 @@ export function App({ app }: { app: AppInstance }) {
   return (
     <I18nProvider>
       <QueryClientProvider client={app.queryClient}>
-        <LocaleQueryReset />
         {/* Dates in the account's org zone (M7-T09); signed out, the default. */}
         <AccountTimeZone>
           <RealtimeProvider socket={app.socket}>
+            {/* Inside the provider: a language switch reconnects the socket. */}
+            <LocaleQueryReset />
             <AppToasts>
               <RouterProvider router={app.router} />
             </AppToasts>
