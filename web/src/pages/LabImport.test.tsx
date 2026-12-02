@@ -6,6 +6,9 @@ import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import type { LabSummary } from '../workspace/labs-api'
+import { stubDesktopViewport } from '../test/viewport'
+
+stubDesktopViewport()
 
 // Lab import between classes (M4-T08): the TP tab's dialog.
 

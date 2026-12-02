@@ -96,11 +96,13 @@ test('a lab from opening to grade and import', async ({ page, browser }) => {
   await expect(s.getByTestId(`student-lab-exercise-${ex}-feedback`)).toContainText('Bien, pensez aux alias.')
 
   // Graded /20 in TP, from the lab; the grade typed in the grid.
+  await prof.getByTestId('lab-tabs-tab-settings').click()
   await prof.getByTestId('lab-grade-category').selectOption(tp)
   // Controlled: it turns checked once the server has made the column.
   await prof.getByTestId('lab-grade-on').click()
   await expect(prof.getByTestId('lab-grade-on')).toBeChecked()
   await expect(prof.getByTestId('lab-grade-published')).toHaveText('Notes en brouillon')
+  await prof.getByTestId('lab-tabs-tab-answers').click()
   const input = prof.getByTestId(`lab-grid-grade-${member}-input`)
   await input.fill('15,5')
   await input.press('Enter')

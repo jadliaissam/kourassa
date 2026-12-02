@@ -5,6 +5,9 @@ import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import { gridRows, patchCell, releaseColumn, sameGridRow } from '../workspace/lab-grid-api'
 import type { Lab, LabGrid, LabSubmissionSummary } from '../workspace/labs-api'
+import { stubDesktopViewport } from '../test/viewport'
+
+stubDesktopViewport()
 
 // The progress grid (M4-T04): the students × exercises of a lab, filled live
 // by the lab's staff channel (one cell per push, no full read), a live lab's
@@ -68,10 +71,10 @@ const GRID = '/app/classes/k/labs/l1/submissions'
 test('the grid fills live, one cell per push, opens an answer, and reads again after a reconnect', async () => {
   const b = backend(LAB, { students: [{ member_id: 'm1', name: 'Amina Benali' }, { member_id: 'm2', name: 'Badr Alaoui' }], submissions: [cell('s1', 'm1', 'e1', 1)] })
   const r = renderApp('/workspace/org-a/classes/k/labs/l1')
-  expect(await screen.findByTestId('lab-grid-cell-m1-e1-rev')).toHaveTextContent('version 1')
+  expect(await screen.findByTestId('lab-grid-cell-m1-e1-rev')).toHaveTextContent('v1')
   expect(screen.getByTestId('lab-grid-cell-m2-e1-none')).toBeInTheDocument()
-  expect(screen.getByTestId('lab-grid-col-e2-unreleased')).toHaveTextContent('Non diffusé')
-  expect(screen.queryByTestId('lab-grid-col-e1-unreleased')).not.toBeInTheDocument()
+  expect(screen.getByTestId('lab-grid-col-e2-not-open')).toHaveTextContent('Non diffusé')
+  expect(screen.queryByTestId('lab-grid-col-e1-not-open')).not.toBeInTheDocument()
 
   // Online: the grid attaches to the lab's channel, then reads again.
   await waitFor(() => expect(r.sockets.sockets).toHaveLength(1))
@@ -87,15 +90,15 @@ test('the grid fills live, one cell per push, opens an answer, and reads again a
 
   // Pushed saves: a first answer and a new version, each its cell, no read.
   act(() => r.sockets.last.receive({ type: 'lab.submission_updated', topic: 'lab:l1', ts: '2026-12-01T09:31:00Z', data: { lab_id: 'l1', exercise_id: 'e1', member_id: 'm2', submission_id: 's2', rev: 1 } }))
-  await waitFor(() => expect(screen.getByTestId('lab-grid-cell-m2-e1-rev')).toHaveTextContent('version 1'))
+  await waitFor(() => expect(screen.getByTestId('lab-grid-cell-m2-e1-rev')).toHaveTextContent('v1'))
   act(() => r.sockets.last.receive({ type: 'lab.submission_updated', topic: 'lab:l1', ts: '2026-12-01T09:32:00Z', data: { lab_id: 'l1', exercise_id: 'e1', member_id: 'm1', submission_id: 's1', rev: 2 } }))
-  await waitFor(() => expect(screen.getByTestId('lab-grid-cell-m1-e1-rev')).toHaveTextContent('version 2'))
+  await waitFor(() => expect(screen.getByTestId('lab-grid-cell-m1-e1-rev')).toHaveTextContent('v2'))
   expect(screen.getByTestId('lab-grid-cell-m1-e1-at')).toHaveTextContent('09:32')
   // Another lab's channel: not this grid.
   act(() => r.sockets.last.receive({ type: 'lab.submission_updated', topic: 'lab:l9', ts: NOW, data: { lab_id: 'l9', exercise_id: 'e2', member_id: 'm1', submission_id: 's9', rev: 1 } }))
   // The release: its column, no read.
   act(() => r.sockets.last.receive({ type: 'lab.exercise_released', topic: 'lab:l1', ts: '2026-12-01T09:33:00Z', data: { lab_id: 'l1', exercise_id: 'e2' } }))
-  await waitFor(() => expect(screen.queryByTestId('lab-grid-col-e2-unreleased')).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.queryByTestId('lab-grid-col-e2-not-open')).not.toBeInTheDocument())
   expect(screen.getByTestId('lab-exercise-e2-released')).toHaveTextContent('Diffusé le')
   await act(() => vi.advanceTimersByTimeAsync(50))
   expect(screen.queryByTestId('lab-grid-cell-m1-e2-open')).not.toBeInTheDocument()
@@ -135,7 +138,7 @@ test('the grid fills live, one cell per push, opens an answer, and reads again a
   await waitFor(() => expect(r.sockets.last.lastSent('lab.grid_watch')).toBeDefined())
   act(() => r.sockets.last.receive({ type: 'ack', id: r.sockets.last.lastSent('lab.grid_watch')!.id, ok: true, data: {} }))
   await waitFor(() => expect(b.calls(`GET ${GRID}`).length).toBeGreaterThan(reads))
-  await waitFor(() => expect(screen.getByTestId('lab-grid-cell-m1-e1-rev')).toHaveTextContent('version 3'))
+  await waitFor(() => expect(screen.getByTestId('lab-grid-cell-m1-e1-rev')).toHaveTextContent('v3'))
 
   // Leaving the page leaves the channel.
   fireEvent.click(screen.getByTestId('lab-back'))
@@ -160,7 +163,7 @@ test('a push while the first read is in flight, before any data: the grid is rea
   act(() => r.sockets.last.receive({ type: 'lab.submission_updated', topic: 'lab:l1', ts: NOW, data: { lab_id: 'l1', exercise_id: 'e1', member_id: 'm2', submission_id: 's2', rev: 1 } }))
   await waitFor(() => expect(b.calls(`GET ${GRID}`).length).toBeGreaterThan(reads))
   b.release()
-  await waitFor(() => expect(screen.getByTestId('lab-grid-cell-m2-e1-rev')).toHaveTextContent('version 1'))
+  await waitFor(() => expect(screen.getByTestId('lab-grid-cell-m2-e1-rev')).toHaveTextContent('v1'))
 })
 
 test('a normal lab: a student who answered and is no longer listed keeps a marked row; no class yet shows the empty note', async () => {
@@ -169,7 +172,7 @@ test('a normal lab: a student who answered and is no longer listed keeps a marke
   const r = renderApp('/workspace/org-a/classes/k/labs/l1')
   expect(await screen.findByTestId('lab-grid-row-m5-former')).toHaveTextContent('Hors liste')
   // A normal lab marks no column.
-  expect(screen.queryByTestId('lab-grid-col-e1-unreleased')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('lab-grid-col-e1-not-open')).not.toBeInTheDocument()
   expect(screen.queryByTestId('lab-grid-row-m1-former')).not.toBeInTheDocument()
   expectEveryElementHasTestId(r.container)
   expectNoDuplicateTestIds(r.container)
@@ -183,8 +186,8 @@ test('60 students × 6 exercises: every cell renders, a push changes one row onl
   const b = backend({ ...LAB, exercises: 6, exercises_list: exercises }, grid)
   const r = renderApp('/workspace/org-a/classes/k/labs/l1')
   expect(await screen.findByTestId('lab-grid-row-m60')).toBeInTheDocument()
-  expect(screen.getByTestId('lab-grid-body').querySelectorAll('td')).toHaveLength(360)
-  expect(screen.getByTestId('lab-grid-body').querySelectorAll('td button')).toHaveLength(180)
+  expect(screen.getByTestId('lab-grid-body').querySelectorAll('td')).toHaveLength(420)
+  expect(screen.getByTestId('lab-grid-body').querySelectorAll('td button')).toHaveLength(240)
   expectNoDuplicateTestIds(r.container)
   expectEveryElementHasTestId(r.container)
 
@@ -198,7 +201,7 @@ test('60 students × 6 exercises: every cell renders, a push changes one row onl
   const reads = b.calls(`GET ${GRID}`).length
   const started = performance.now()
   act(() => r.sockets.last.receive({ type: 'lab.submission_updated', topic: 'lab:l1', ts: NOW, data: { lab_id: 'l1', exercise_id: 'e2', member_id: 'm1', submission_id: 'new', rev: 1 } }))
-  await waitFor(() => expect(screen.getByTestId('lab-grid-cell-m1-e2-rev')).toHaveTextContent('version 1'))
+  await waitFor(() => expect(screen.getByTestId('lab-grid-cell-m1-e2-rev')).toHaveTextContent('v1'))
   expect(performance.now() - started).toBeLessThan(1_000)
   expect(b.calls(`GET ${GRID}`)).toHaveLength(reads)
 
