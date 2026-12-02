@@ -475,6 +475,8 @@ type CellView struct {
 	// ColumnIDs: the columns the line's cells are positional by, in order.
 	// A client whose copy lists others reads the gradebook again.
 	ColumnIDs []uuid.UUID `json:"column_ids"`
+	// Summary: the gradebook's KPIs after the write (UX11-T01s).
+	Summary BookSummary `json:"summary"`
 }
 
 // cellTarget locks the class and the column and checks the member: an active
@@ -513,7 +515,7 @@ func (s *Service) cell(w http.ResponseWriter, r *http.Request, q *dbq.Queries, c
 	if err != nil {
 		return err
 	}
-	out := CellView{ColumnIDs: make([]uuid.UUID, len(b.Columns))}
+	out := CellView{ColumnIDs: make([]uuid.UUID, len(b.Columns)), Summary: b.Summary}
 	found := 0
 	for j, x := range b.Columns {
 		out.ColumnIDs[j] = x.ID
@@ -580,6 +582,9 @@ func (s *Service) setGrade(w http.ResponseWriter, r *http.Request, a auth.Actor,
 		if err := q.DeleteBlankAssignmentFeedback(ctx, dbq.DeleteBlankAssignmentFeedbackParams{AssessmentID: x.ID, MemberID: mid, OrgID: c.OrgID}); err != nil {
 			return err
 		}
+		if err := ArmAutoRelease(ctx, q, c, x.ID, s.now()); err != nil {
+			return err
+		}
 	}
 	return s.cell(w, r, q, c, x.ID, mid)
 }
@@ -631,6 +636,9 @@ func (s *Service) setOverride(w http.ResponseWriter, r *http.Request, a auth.Act
 		if err := audit.Org(ctx, q, a, c.OrgID, "gradebook.override_set", "class", c.ID, map[string]any{"assessment": x.ID, "member": mid, "excused": in.Excused}); err != nil {
 			return err
 		}
+		if err := ArmAutoRelease(ctx, q, c, x.ID, s.now()); err != nil {
+			return err
+		}
 	}
 	return s.cell(w, r, q, c, x.ID, mid)
 }
@@ -651,6 +659,9 @@ func (s *Service) removeOverride(w http.ResponseWriter, r *http.Request, a auth.
 	}
 	if n > 0 {
 		if err := audit.Org(ctx, q, a, c.OrgID, "gradebook.override_removed", "class", c.ID, map[string]any{"assessment": x.ID, "member": mid}); err != nil {
+			return err
+		}
+		if err := ArmAutoRelease(ctx, q, c, x.ID, s.now()); err != nil {
 			return err
 		}
 	}

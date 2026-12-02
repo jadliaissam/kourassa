@@ -135,6 +135,9 @@ type BookColumn struct {
 	// LabID: the lab whose grade this manual column is (M4-T07); its
 	// ClosesAt is then the lab's end (labDue). Nothing else differs.
 	LabID *uuid.UUID
+	// Excluded: the professor left the column out of the averages
+	// (UX11-T01s); its cells are shown and count in nothing.
+	Excluded bool
 }
 
 // BookStudent is a member of the class; only active ones are listed.
@@ -253,6 +256,14 @@ type BookColumnView struct {
 	// ToGrade counts the listed students' cells waiting for a grade
 	// (Cell.ToGrade).
 	ToGrade int `json:"to_grade"`
+	// Excluded: left out of the averages and the final (UX11-T01s); a
+	// rattrapage follows its exam.
+	Excluded bool `json:"excluded"`
+	// Missing and Pending count the listed students' cells of that status.
+	Missing int `json:"missing"`
+	Pending int `json:"pending"`
+	// Readiness: what publishing the column would give (Readiness*).
+	Readiness string `json:"readiness"`
 }
 
 // BookCategoryView is a category as the book lists it.
@@ -289,6 +300,7 @@ type Book struct {
 	Categories []BookCategoryView `json:"categories"`
 	Columns    []BookColumnView   `json:"columns"`
 	Students   []BookRow          `json:"students"`
+	Summary    BookSummary        `json:"summary"`
 }
 
 // columnState is a column's state at now.
@@ -386,6 +398,7 @@ func Compute(cfg Config, cats []BookCategory, cols []BookColumn, students []Book
 	// a rattrapage column). rattOf[j]: the rattrapage column of column j, -1
 	// without one.
 	catOf, rattOf := make([]int, len(kept)), make([]int, len(kept))
+	isRattOf := make([]bool, len(kept))
 	for j := range rattOf {
 		rattOf[j] = -1
 	}
@@ -393,11 +406,17 @@ func Compute(cfg Config, cats []BookCategory, cols []BookColumn, students []Book
 		x, isRatt := anchor(c)
 		catOf[j] = of(x)
 		view := BookColumnView{ID: c.ID, Kind: c.Kind, Title: c.Title, CategoryID: x.CategoryID,
-			MaxPoints: c.MaxPoints, State: columnState(c, now), ClosesAt: c.ClosesAt, PublishedAt: c.PublishedAt, LabID: c.LabID}
+			MaxPoints: c.MaxPoints, State: columnState(c, now), ClosesAt: c.ClosesAt, PublishedAt: c.PublishedAt, LabID: c.LabID,
+			Excluded: x.Excluded}
+		if x.Excluded {
+			// Shown under its category, counted in nothing.
+			catOf[j] = -1
+		}
 		if catOf[j] == len(cats) {
 			catOf[j] = -1
 			view.CategoryID = nil
 		}
+		isRattOf[j] = c.Kind == KindManual && c.Replaces != nil
 		if isRatt {
 			catOf[j] = -1
 			rattOf[index[x.ID]] = j
@@ -441,6 +460,12 @@ func Compute(cfg Config, cats []BookCategory, cols []BookColumn, students []Book
 			if cell.ToGrade {
 				book.Columns[j].ToGrade++
 			}
+			switch cell.Status {
+			case Missing:
+				book.Columns[j].Missing++
+			case Pending:
+				book.Columns[j].Pending++
+			}
 		}
 		for j := range kept {
 			cell := &row.Cells[j]
@@ -448,7 +473,7 @@ func Compute(cfg Config, cats []BookCategory, cols []BookColumn, students []Book
 			v := exact[j]
 			// A rattrapage grade: the column counts for what the rule makes
 			// of the two, even where the student has nothing in it.
-			if r := rattOf[j]; r >= 0 && row.Cells[r].Status == Graded {
+			if r := rattOf[j]; r >= 0 && row.Cells[r].Status == Graded && !book.Columns[j].Excluded {
 				var own *float64
 				if has {
 					own = &exact[j]
@@ -509,7 +534,9 @@ func Compute(cfg Config, cats []BookCategory, cols []BookColumn, students []Book
 			mean := clean(colSum[j] / float64(n))
 			book.Columns[j].Mean = &mean
 		}
+		book.Columns[j].Readiness = readiness(book.Columns[j], isRattOf[j])
 	}
+	book.Summary = summarize(book)
 	return book
 }
 

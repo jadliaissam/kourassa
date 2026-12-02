@@ -67,7 +67,7 @@ RETURNING *;
 -- name: GradebookColumns :many
 SELECT a.id, a.kind, a.title, a.category_id, a.max_points::float8 AS max_points, a.state, a.opens_at, a.closes_at,
        a.scoring_policy, a.score_rounding::float8 AS score_rounding, a.created_at, a.replaces_assessment_id, a.grades_published_at,
-       a.lab_id, l.state AS lab_state, l.kind AS lab_kind, l.closes_at AS lab_closes_at, l.closed_at AS lab_closed_at,
+       a.excluded_from_average, a.lab_id, l.state AS lab_state, l.kind AS lab_kind, l.closes_at AS lab_closes_at, l.closed_at AS lab_closed_at,
        s.status AS session_status, s.ends_at AS session_ends_at
 FROM assessments a
 LEFT JOIN labs l ON l.id = a.lab_id AND l.org_id = a.org_id
@@ -151,7 +151,7 @@ SELECT EXISTS (SELECT 1 FROM assessments WHERE replaces_assessment_id = @assessm
 
 -- A column of the gradebook (a manual column, or a published quiz), locked.
 -- name: LockGradebookColumn :one
-SELECT id, kind, title, category_id, max_points::float8 AS max_points, state, closes_at, replaces_assessment_id, lab_id
+SELECT id, kind, title, category_id, max_points::float8 AS max_points, state, closes_at, replaces_assessment_id, lab_id, excluded_from_average
 FROM assessments
 WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND (kind = 'manual' OR state <> 'draft')
 FOR UPDATE;
@@ -209,7 +209,7 @@ DELETE FROM grade_overrides WHERE assessment_id = @assessment_id AND member_id =
 -- Publishes the given columns of the class's gradebook that are not
 -- published yet (a manual column, or a quiz out of draft): the ones it did.
 -- name: PublishGrades :many
-UPDATE assessments SET grades_published_at = @now, grades_withheld = false
+UPDATE assessments SET grades_published_at = @now, grades_withheld = false, grades_auto_at = NULL
 WHERE id = ANY(@ids::uuid[]) AND class_id = @class_id AND org_id = @org_id AND grades_published_at IS NULL
   AND (kind = 'manual' OR state <> 'draft')
 RETURNING id;
@@ -217,7 +217,7 @@ RETURNING id;
 -- Withdraws the publication of the given columns (owner, 2026-11-12): drafts
 -- again, held back from the automatic release. The ones it withdrew.
 -- name: UnpublishGrades :many
-UPDATE assessments SET grades_published_at = NULL, grades_withheld = true
+UPDATE assessments SET grades_published_at = NULL, grades_withheld = true, grades_auto_at = NULL
 WHERE id = ANY(@ids::uuid[]) AND class_id = @class_id AND org_id = @org_id AND grades_published_at IS NOT NULL
 RETURNING id;
 
@@ -281,6 +281,47 @@ WHERE a.class_id = @class_id AND a.org_id = @org_id AND a.kind = 'quiz' AND a.st
                   AND a.closes_at + e.extension_s * interval '1 second' > @now::timestamptz)
 ORDER BY a.created_at, a.id
 LIMIT 600;
+
+-- Gradebook rules (UX11-T01s). Leaves a column of the class's gradebook
+-- out of the averages, or brings it back; no row when it is so already.
+-- name: SetColumnExcluded :execrows
+UPDATE assessments SET excluded_from_average = @excluded, updated_at = now()
+WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND (kind = 'manual' OR state <> 'draft')
+  AND excluded_from_average IS DISTINCT FROM @excluded;
+
+-- Arms the automatic release's check of a draft manual column (not a
+-- rattrapage, not withdrawn) at @at. The caller checked the class is in
+-- auto mode.
+-- name: ArmAutoRelease :exec
+UPDATE assessments SET grades_auto_at = @at
+WHERE id = @id AND org_id = @org_id AND kind = 'manual' AND replaces_assessment_id IS NULL
+  AND grades_published_at IS NULL AND NOT grades_withheld;
+
+-- Arms every such column of a class switched to auto mode (100 manual
+-- columns at most per class).
+-- name: ArmClassAutoRelease :exec
+UPDATE assessments SET grades_auto_at = @at
+WHERE class_id = @class_id AND org_id = @org_id AND kind = 'manual' AND replaces_assessment_id IS NULL
+  AND grades_published_at IS NULL AND NOT grades_withheld;
+
+-- Disarms a class switched to manual mode.
+-- name: DisarmClassAutoRelease :exec
+UPDATE assessments SET grades_auto_at = NULL
+WHERE class_id = @class_id AND org_id = @org_id AND grades_auto_at IS NOT NULL;
+
+-- The class's armed columns due at @now, for the automatic release (the
+-- class row is locked first).
+-- name: ArmedColumnIDs :many
+SELECT a.id FROM assessments a
+WHERE a.class_id = @class_id AND a.org_id = @org_id AND a.kind = 'manual' AND a.grades_auto_at <= @now::timestamptz
+  AND a.grades_published_at IS NULL AND NOT a.grades_withheld
+ORDER BY a.created_at, a.id
+LIMIT 600;
+
+-- After its check: the column's next check (its date to come), or none.
+-- name: SetGradesAutoAt :exec
+UPDATE assessments SET grades_auto_at = sqlc.narg(at)
+WHERE id = @id AND org_id = @org_id;
 
 -- The student's grades (M3-T17): the class of an active member, with their
 -- member id. Anyone else gets no row.

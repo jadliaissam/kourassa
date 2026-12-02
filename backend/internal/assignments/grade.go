@@ -311,6 +311,13 @@ func (s *Service) setGrade(w http.ResponseWriter, r *http.Request, a auth.Actor,
 			return err
 		}
 	}
+	if n > 0 {
+		// The grade may complete the column: the automatic release checks
+		// it later (UX11-T01s).
+		if err := grading.ArmAutoRelease(ctx, q, c, col.ID, s.now()); err != nil {
+			return err
+		}
+	}
 	// The student's row and the assignment's ungraded count, as the queue reads them.
 	y, err := q.AssignmentGradingRow(ctx, dbq.AssignmentGradingRowParams{AssessmentID: col.ID, MemberID: mid, ClassID: c.ID, OrgID: c.OrgID})
 	if err != nil {

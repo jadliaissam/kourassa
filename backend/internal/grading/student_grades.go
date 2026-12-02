@@ -120,6 +120,9 @@ type StudentColumn struct {
 	// Feedback is the professor's on an assignment's cell (M5-T05), absent
 	// without any.
 	Feedback *ColumnFeedback `json:"feedback,omitempty"`
+	// Excluded: the professor left the column out of the averages
+	// (UX11-T01s): it counts in nothing.
+	Excluded bool `json:"excluded"`
 }
 
 // ColumnFeedback is the professor's feedback on the student's work for a
@@ -192,6 +195,9 @@ func StudentGrades(book Book, member uuid.UUID) (StudentGradesView, bool) {
 		catAt[c.ID] = i
 	}
 	total, published := make([]int, len(book.Categories)), make([]int, len(book.Categories))
+	// shown[i]: a published column is listed under category i, excluded or
+	// not.
+	shown := make([]bool, len(book.Categories))
 	counting, drafts := 0, 0 // the columns of the categories that weigh in the final
 	for _, c := range book.Columns {
 		if c.CategoryID == nil {
@@ -199,6 +205,11 @@ func StudentGrades(book Book, member uuid.UUID) (StudentGradesView, bool) {
 		}
 		i, ok := catAt[*c.CategoryID]
 		if !ok {
+			continue
+		}
+		shown[i] = shown[i] || c.PublishedAt != nil
+		// A column left out of the averages holds nothing back (UX11-T01s).
+		if c.Excluded {
 			continue
 		}
 		total[i]++
@@ -220,7 +231,7 @@ func StudentGrades(book Book, member uuid.UUID) (StudentGradesView, bool) {
 		}
 		cell := row.Cells[j]
 		col := StudentColumn{ID: c.ID, Kind: c.Kind, Title: c.Title, CategoryID: c.CategoryID, MaxPoints: c.MaxPoints, PublishedAt: *c.PublishedAt,
-			Cell: StudentCell{Status: cell.Status, Value: cell.Value, Points: cell.Points, Overridden: cell.Overridden}}
+			Cell: StudentCell{Status: cell.Status, Value: cell.Value, Points: cell.Points, Overridden: cell.Overridden}, Excluded: c.Excluded}
 		if cell.Overridden && c.Kind == KindQuiz {
 			col.Cell.Raw = cell.Raw
 		}
@@ -258,7 +269,7 @@ func StudentGrades(book Book, member uuid.UUID) (StudentGradesView, bool) {
 		out.Columns = append(out.Columns, col)
 	}
 	for i, c := range book.Categories {
-		if published[i] == 0 {
+		if !shown[i] {
 			continue
 		}
 		cat := StudentCategory{ID: c.ID, Name: c.Name, Weight: c.Weight, Complete: published[i] == total[i]}
@@ -314,6 +325,8 @@ type MemberColumn struct {
 	MaxPoints   float64    `json:"max_points"`
 	PublishedAt *time.Time `json:"published_at"`
 	Cell        Cell       `json:"cell"`
+	// Excluded: left out of the averages (UX11-T01s).
+	Excluded bool `json:"excluded"`
 }
 
 // MemberCategory is a category with the student's average.
@@ -407,7 +420,7 @@ func (s *Service) memberGrades(w http.ResponseWriter, r *http.Request, a auth.Ac
 		}
 		for j, col := range book.Columns {
 			out.Columns = append(out.Columns, MemberColumn{ID: col.ID, Kind: col.Kind, Title: col.Title, CategoryID: col.CategoryID, ReplacesID: col.ReplacesID,
-				MaxPoints: col.MaxPoints, PublishedAt: col.PublishedAt, Cell: row.Cells[j]})
+				MaxPoints: col.MaxPoints, PublishedAt: col.PublishedAt, Cell: row.Cells[j], Excluded: col.Excluded})
 		}
 	}
 	attempts, err := q.MemberQuizAttempts(ctx, dbq.MemberQuizAttemptsParams{MemberID: m.ID, ClassID: c.ID, OrgID: c.OrgID})
