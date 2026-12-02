@@ -17,7 +17,7 @@ import {
 } from './search-api'
 import { ApiError } from '../api/client'
 
-const student: StudentHit = { id: 'm1', name: 'Salma Bennani', email: 's@etu.test', institutional_id: null, class_id: 'k1', class_title: 'L3', class_archived: false }
+const student: StudentHit = { id: 'm1', name: 'Salma Bennani', email: 's@etu.test', institutional_id: null, class_id: 'k1', class_title: 'L3', class_archived: false, alt_name: null }
 const work: WorkHit = { id: 'w1', title: 'Devoir', state: 'open', class_id: 'k1', class_title: 'L3', class_archived: false }
 const lab: LabHit = { ...work, id: 'l1', kind: 'normal' }
 const page: MaterialHit = { id: 'i1', title: 'Tri', kind: 'page', course_id: 'c1', course_title: 'Algo', section_id: 's1', section_title: 'Tris' }
