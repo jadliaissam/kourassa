@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { expect, test, vi } from 'vitest'
+import { expect, onTestFinished, test, vi } from 'vitest'
 import type { Account } from '../auth/session'
 import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import { overviewFixture } from '../test/overview'
@@ -323,6 +323,12 @@ test('a new code, after a confirmation, shows the new code and reads the overvie
 })
 
 test('in Arabic the dashboard is right to left and draws the same parts', async () => {
+  // A returning user: the locale cookie already matches the account, so the
+  // first read is in Arabic (a mismatch is reset and read again, NAMES.md 5).
+  document.cookie = 'kourassa-locale=ar; Path=/'
+  onTestFinished(() => {
+    document.cookie = 'kourassa-locale=; Max-Age=0; Path=/'
+  })
   const api = fakeApi({
     account: { ...PROF, locale: 'ar', prefs_saved: true },
     routes: {
