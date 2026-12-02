@@ -1,7 +1,7 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useState, type ReactNode } from 'react'
-import { logout, meQuery } from '../auth/session'
+import { meQuery, signOutNow } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import { AppShell, type NavItem } from '../layouts/AppShell'
 import { FeedbackDialog } from './FeedbackDialog'
@@ -36,10 +36,10 @@ export function SignedInShell({ testId, nav, activeId, headerStart, search, acti
   // Feedback is the professors' (M1-T24); an impersonation cannot write.
   const [feedback, setFeedback] = useState(false)
   const canFeedback = me?.kind === 'professor' && !me.impersonator_id
-  const signOut = useMutation({
-    mutationFn: () => logout(queryClient),
-    onSettled: () => navigate({ to: '/login' }),
-  })
+  const signOut = () => {
+    void signOutNow(queryClient)
+    void navigate({ to: '/login' })
+  }
 
   return (
     <AppShell
@@ -63,7 +63,7 @@ export function SignedInShell({ testId, nav, activeId, headerStart, search, acti
             <UserMenu
               testId={`${testId}-topbar-user`}
               account={me}
-              onSignOut={() => signOut.mutate()}
+              onSignOut={signOut}
               onFeedback={canFeedback ? () => setFeedback(true) : undefined}
             />
           )}
