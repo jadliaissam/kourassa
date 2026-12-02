@@ -466,6 +466,13 @@ const workspaceLabRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/LabPage'), 'LabPage'),
 })
 
+// A live lab's projector (UX10-T04): full screen, outside the workspace shell, counts only.
+const workspaceLabProjectorRoute = createRoute({
+  getParentRoute: () => workspaceOrgRoute,
+  path: 'classes/$classId/labs/$labId/projector',
+  component: lazyRouteComponent(() => import('./pages/LabProjector'), 'LabProjectorPage'),
+})
+
 // An assignment's editor (M5-T02a).
 const workspaceAssignmentRoute = createRoute({
   getParentRoute: () => workspaceOrgRoute,
@@ -775,6 +782,7 @@ const routeTree = rootRoute.addChildren([
       workspaceClassesRoute,
       workspaceClassRoute,
       workspaceLabRoute,
+      workspaceLabProjectorRoute,
       workspaceQuizRoute,
       workspaceAssignmentRoute,
       workspaceAssignmentGraderRoute,

@@ -9,6 +9,11 @@
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
 import { lazy, Suspense, useState, type FormEvent } from 'react'
+import { useSocket } from '../realtime/socket-context'
+import { InfoBanner } from '../ui/InfoBanner'
+import { Modal } from '../ui/Modal'
+import { Select } from '../ui/Select'
+import { askHelp, HELP_NOTE_MAX, sendDrafting, withdrawHelp } from '../workspace/lab-live-api'
 import { FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
@@ -23,6 +28,7 @@ import {
   saveAnswer,
   uploadAnswerFile,
   type LabAnswer,
+  type MyLab,
   type MyLabExercise,
   type MyLabSummary,
 } from '../auth/student-labs-api'
@@ -179,6 +185,8 @@ function StudentLabPageIn() {
           )}
           {/* One boundary for every Markdown block: the lab appears in one
               pass, not block by block as each renders (layout shift). */}
+          {lab.data.kind === 'live' && lab.data.state === 'open' && lab.data.present === true && !(cls.data?.read_only ?? false) && <LiveTools classId={classId} lab={lab.data} />}
+          {lab.data.kind === 'live' && lab.data.room_message && <RoomMessageBanner message={lab.data.room_message} />}
           <Suspense fallback={<SkeletonText testId="student-lab-body-loading" lines={8} />}>
             {lab.data.body_md !== '' && (
               <div data-testid="student-lab-body" className="rounded-2xl border border-border bg-surface p-4 shadow-sm sm:p-6">
@@ -221,6 +229,7 @@ function StudentLabPageIn() {
                     key={e.id}
                     classId={classId}
                     labId={lab.data.id}
+                    live={lab.data.kind === 'live'}
                     exercise={e}
                     open={(reopened !== null || (lab.data.state === 'open' && lab.data.present !== false && !pastDue(lab.data.closes_at))) && !(cls.data?.read_only ?? false)}
                   />
@@ -231,6 +240,124 @@ function StudentLabPageIn() {
         </article>
       )}
     </StudentShell>
+  )
+}
+
+const HELP_ERRORS: Partial<Record<string, MessageKey>> = {
+  help_pending: 'student.help.errorPending',
+  help_limit: 'student.help.errorLimit',
+  not_present: 'labs.answerNotPresent',
+  lab_closed: 'labs.answerClosed',
+  class_read_only: 'labs.answerReadOnly',
+}
+
+/** The professor's message to the room, while it holds (ephemeral: the lab is read again when one arrives). */
+function RoomMessageBanner({ message }: { message: { text: string; until: string } }) {
+  const { t } = useI18n()
+  const now = useNow([message.until])
+  if (Date.parse(message.until) <= now) return null
+  return (
+    <InfoBanner testId="student-lab-room-message" tone="info" icon="megaphone" title={t('student.lab.roomMessage')} live="status">
+      <span data-testid="student-lab-room-message-content" dir="auto" className="whitespace-pre-wrap">
+        {message.text}
+      </span>
+    </InfoBanner>
+  )
+}
+
+/** A live lab's help button: ask the professor to come (about an exercise, with a note, both optional), see it taken, take it back. */
+function LiveTools({ classId, lab }: { classId: string; lab: MyLab }) {
+  const { t } = useI18n()
+  const qc = useQueryClient()
+  const [asking, setAsking] = useState(false)
+  const [exercise, setExercise] = useState('')
+  const [note, setNote] = useState('')
+  const ask = useMutation({
+    mutationFn: () => askHelp(qc, classId, lab.id, { exercise_id: exercise || null, note }),
+    onSuccess: () => {
+      setAsking(false)
+      setExercise('')
+      setNote('')
+    },
+  })
+  const withdraw = useMutation({ mutationFn: () => withdrawHelp(qc, classId, lab.id) })
+  const help = lab.help ?? null
+  const n = help?.exercise_id ? (lab.exercises.find((e) => e.id === help.exercise_id)?.position ?? -1) + 1 : 0
+  return (
+    <section data-testid="student-lab-help" aria-label={t('student.help.title')} className="flex flex-wrap items-center gap-3 rounded-2xl border border-border bg-surface p-4 shadow-sm">
+      {help ? (
+        <>
+          <p data-testid="student-lab-help-status" role="status" className="flex min-w-0 flex-1 basis-56 items-center gap-2 text-sm">
+            <Icon testId="student-lab-help-status-icon" name="hand" className={help.state === 'taken' ? 'size-4 shrink-0 text-success-fg' : 'size-4 shrink-0 text-todo-fg'} />
+            <span data-testid="student-lab-help-status-text" className="min-w-0">
+              {help.state === 'taken' ? t('student.help.taken') : t('student.help.waiting')}
+              {n > 0 && <span data-testid="student-lab-help-status-about" className="text-fg-muted">{` · ${t('labs.exerciseNumber', { n })}`}</span>}
+            </span>
+          </p>
+          <Button testId="student-lab-help-withdraw" variant="secondary" loading={withdraw.isPending} onClick={() => withdraw.mutate()}>
+            {t('student.help.withdraw')}
+          </Button>
+        </>
+      ) : (
+        <>
+          <p data-testid="student-lab-help-hint" className="min-w-0 flex-1 basis-56 text-sm text-fg-muted">
+            {t('student.help.hint')}
+          </p>
+          <Button testId="student-lab-help-ask" variant="secondary" onClick={() => setAsking(true)}>
+            <Icon testId="student-lab-help-ask-icon" name="hand" className="size-4" />
+            {t('student.help.ask')}
+          </Button>
+        </>
+      )}
+      {withdraw.isError && <FormError testId="student-lab-help-error" message={t(errorMessageKey(withdraw.error, HELP_ERRORS))} />}
+      <Modal
+        testId="student-lab-help-dialog"
+        open={asking}
+        onClose={() => {
+          setAsking(false)
+          ask.reset()
+        }}
+        title={t('student.help.title')}
+        description={t('student.help.dialogHint')}
+        closeLabel={t('common.close')}
+        busy={ask.isPending}
+        footer={
+          <>
+            <Button testId="student-lab-help-cancel" variant="ghost" onClick={() => setAsking(false)} disabled={ask.isPending}>
+              {t('common.cancel')}
+            </Button>
+            <Button testId="student-lab-help-send" loading={ask.isPending} onClick={() => ask.mutate()}>
+              {t('student.help.send')}
+            </Button>
+          </>
+        }
+      >
+        <div data-testid="student-lab-help-form" className="flex flex-col gap-3">
+          {lab.exercises.length > 0 && (
+            <Select
+              testId="student-lab-help-exercise"
+              label={t('student.help.exercise')}
+              placeholder={t('student.help.exerciseNone')}
+              value={exercise}
+              onChange={(e) => setExercise(e.target.value)}
+              options={lab.exercises.map((e) => ({ value: e.id, label: `${t('labs.exerciseNumber', { n: e.position + 1 })} · ${e.title}` }))}
+            />
+          )}
+          <Textarea
+            testId="student-lab-help-note"
+            label={t('student.help.note')}
+            hint={t('student.help.noteHint')}
+            dir="auto"
+            rows={3}
+            maxLength={HELP_NOTE_MAX}
+            counter
+            value={note}
+            onChange={(e) => setNote(e.target.value.replace(/[\r\n]+/g, ' '))}
+          />
+          {ask.isError && <FormError testId="student-lab-help-send-error" message={t(errorMessageKey(ask.error, HELP_ERRORS))} />}
+        </div>
+      </Modal>
+    </section>
   )
 }
 
@@ -293,8 +420,9 @@ const ANSWER_ERRORS: Partial<Record<string, MessageKey>> = {
  * save is refused, the draft stays, the stored answer shows beside it, and
  * the next save replaces it.
  */
-function AnswerForm({ classId, labId, exercise, open }: { classId: string; labId: string; exercise: MyLabExercise; open: boolean }) {
+function AnswerForm({ classId, labId, live, exercise, open }: { classId: string; labId: string; live: boolean; exercise: MyLabExercise; open: boolean }) {
   const { t } = useI18n()
+  const socket = useSocket()
   const fmt = useFormat()
   const qc = useQueryClient()
   const id = `student-lab-exercise-${exercise.id}-answer`
@@ -355,7 +483,13 @@ function AnswerForm({ classId, labId, exercise, open }: { classId: string; labId
   }
   return (
     <form data-testid={id} noValidate onSubmit={submit} className="mt-3 flex flex-col gap-3 border-t border-border pt-3">
-      <Textarea testId={`${id}-text`} label={t('labs.answer')} dir="auto" rows={5} maxLength={ANSWER_MAX} value={text} onChange={(e) => setText(e.target.value)} />
+      <Textarea testId={`${id}-text`} label={t('labs.answer')} dir="auto" rows={5} maxLength={ANSWER_MAX} value={text}
+        onChange={(e) => {
+          setText(e.target.value)
+          // A live lab's professor sees "en cours d’écriture" (ephemeral, at most every 15 s).
+          if (live) sendDrafting(socket, classId, labId, exercise.id)
+        }}
+      />
       {files.length > 0 && (
         <ul data-testid={`${id}-files`} className="flex flex-col gap-1">
           {files.map((f) => (

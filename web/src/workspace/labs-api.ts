@@ -82,6 +82,8 @@ export interface Lab extends LabSummary {
   exercises_list: LabExercise[]
   /** The lab's gradebook column (M4-T07); null (or absent): not graded. */
   grade?: LabGrade | null
+  /** A live lab's auto-release threshold (UX10-T02s), a percentage of the room; null (or absent): off. */
+  auto_release_percent?: number | null
 }
 
 /** The server's limits. */
@@ -329,6 +331,8 @@ export interface LabGrid {
   drafting?: LabDrafting[]
   /** Every reopen, also of a student no longer listed (absent: none). */
   extensions?: LabGridExtension[]
+  /** The server's figures as of the read (UX10-T01s); a live lab's median time per exercise is read from it. */
+  stats?: { per_exercise: { exercise_id: string; median_seconds: number | null }[] }
 }
 
 export const labGridKey = (classId: string, labId: string) => ['classes', 'lab-submissions', classId, labId] as const

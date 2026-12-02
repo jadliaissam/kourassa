@@ -209,10 +209,16 @@ function readAgain(qc: QueryClient, queryKey: readonly unknown[]) {
     .then(() => qc.invalidateQueries({ queryKey, exact: true }))
 }
 
+/** A live lab's room read and projection (UX10-T04) are read again: a push moved a count they hold. */
+function touchLive(qc: QueryClient, labId: string) {
+  void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'classes' && (q.queryKey[1] === 'lab-room' || q.queryKey[1] === 'lab-projection') && q.queryKey[3] === labId })
+}
+
 function onSubmission(event: SocketEvent, qc: QueryClient) {
   const labId = labOf(event.topic)
   const e = event.data as SubmissionPush | undefined
   if (!labId || !e || e.lab_id !== labId) return
+  touchLive(qc, labId)
   for (const q of qc.getQueryCache().findAll({ predicate: (q) => isGrid(q.queryKey, labId) })) {
     const grid = q.state.data as LabGrid | undefined
     // A read still in flight (the first one too, before any data) may have
@@ -234,6 +240,8 @@ function onReleased(event: SocketEvent, qc: QueryClient) {
   const e = event.data as { lab_id?: string; exercise_id?: string } | undefined
   if (!labId || !e?.exercise_id || e.lab_id !== labId) return
   const exercise = e.exercise_id
+  // A release (the professor's, or the threshold's) moves the room read's next exercise.
+  touchLive(qc, labId)
   for (const q of qc.getQueryCache().findAll({ predicate: (q) => isLab(q.queryKey, labId) })) {
     const lab = q.state.data as Lab | undefined
     // A read in flight may answer from before the release: read again.
@@ -245,6 +253,7 @@ function onReleased(event: SocketEvent, qc: QueryClient) {
 function onState(event: SocketEvent, qc: QueryClient) {
   const labId = labOf(event.topic)
   if (!labId) return
+  touchLive(qc, labId)
   // Opened or closed elsewhere (another screen, the due date): read the lab
   // and the class's list again.
   void qc.invalidateQueries({ predicate: (q) => isLab(q.queryKey, labId) || (q.queryKey[0] === 'classes' && q.queryKey[1] === 'labs') })

@@ -266,3 +266,62 @@ test('a save refused as not present shows its own message while the form stays',
   fireEvent.click(screen.getByTestId('student-lab-exercise-e1-answer-save'))
   expect(await screen.findByTestId('student-lab-exercise-e1-answer-error')).toHaveTextContent('pas noté présent')
 })
+
+test('a live lab: the present student asks for help (about an exercise, with a note), sees it taken, and withdraws it', async () => {
+  let lab: MyLab = { ...LIVE, help: null, room_message: null }
+  let asked: unknown = null
+  let withdrawn = 0
+  const b = fakeApi({
+    account: STUDENT,
+    routes: {
+      'GET /app/me/classes/k1': () => json(200, { class: CLASS }),
+      'GET /app/me/classes/k1/labs/l1': () => json(200, { lab }),
+      'POST /app/me/classes/k1/labs/l1/help': (init) => {
+        asked = JSON.parse(String(init?.body))
+        lab = { ...lab, help: { id: 'h1', exercise_id: 'e1', note: 'EXPLAIN échoue', state: 'open', taken_at: null, created_at: '2026-12-01T10:00:00Z' } }
+        return json(201, { help: lab.help })
+      },
+      'DELETE /app/me/classes/k1/labs/l1/help': () => {
+        withdrawn++
+        lab = { ...lab, help: null }
+        return json(200, { help: null })
+      },
+    },
+  })
+  const r = renderApp('/home/classes/k1/labs/l1')
+  fireEvent.click(await screen.findByTestId('student-lab-help-ask'))
+  fireEvent.change(await screen.findByTestId('student-lab-help-exercise'), { target: { value: 'e1' } })
+  fireEvent.change(screen.getByTestId('student-lab-help-note'), { target: { value: 'EXPLAIN échoue' } })
+  fireEvent.click(screen.getByTestId('student-lab-help-send'))
+  expect(await screen.findByTestId('student-lab-help-status')).toHaveTextContent('Votre demande est envoyée')
+  expect(asked).toEqual({ exercise_id: 'e1', note: 'EXPLAIN échoue' })
+  expect(screen.getByTestId('student-lab-help-status-about')).toHaveTextContent('Exercice 1')
+  // The professor takes it: pushed on the student's topic, the lab is read again.
+  lab = { ...lab, help: { ...lab.help!, state: 'taken', taken_at: '2026-12-01T10:02:00Z' } }
+  await waitFor(() => expect(r.sockets.sockets).toHaveLength(1))
+  r.sockets.last.receive({ type: 'lab.help_updated', topic: 'user:s1', ts: '2026-12-01T10:02:00Z', data: { lab_id: 'l1', help_id: 'h1', state: 'taken' } })
+  await waitFor(() => expect(screen.getByTestId('student-lab-help-status')).toHaveTextContent('Votre professeur arrive'))
+  fireEvent.click(screen.getByTestId('student-lab-help-withdraw'))
+  expect(await screen.findByTestId('student-lab-help-ask')).toBeInTheDocument()
+  expect(withdrawn).toBe(1)
+  expect(b.calls('POST /app/me/classes/k1/labs/l1/help')).toHaveLength(1)
+  expectEveryElementHasTestId(r.container)
+  expectNoDuplicateTestIds(r.container)
+})
+
+test('the help button is for a present student of a running live lab only; the professor’s message to the room shows', async () => {
+  backend({ ...LIVE, present: false })
+  const r = renderApp('/home/classes/k1/labs/l1')
+  expect(await screen.findByTestId('student-lab-not-present')).toBeInTheDocument()
+  expect(screen.queryByTestId('student-lab-help')).not.toBeInTheDocument()
+  r.unmount()
+  backend({ ...LAB, help: null })
+  const normal = renderApp('/home/classes/k1/labs/l1')
+  expect(await screen.findByTestId('student-lab-exercises')).toBeInTheDocument()
+  expect(screen.queryByTestId('student-lab-help')).not.toBeInTheDocument()
+  normal.unmount()
+  backend({ ...LIVE, room_message: { text: 'Pause de 5 minutes', at: '2026-12-01T10:00:00Z', until: '2099-12-01T10:30:00Z' } })
+  renderApp('/home/classes/k1/labs/l1')
+  expect(await screen.findByTestId('student-lab-room-message-content')).toHaveTextContent('Pause de 5 minutes')
+  expect(screen.getByTestId('student-lab-help-ask')).toBeInTheDocument()
+})
