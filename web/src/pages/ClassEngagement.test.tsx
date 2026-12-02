@@ -382,7 +382,8 @@ test('"Mes points": no points yet says so; a −1 line is negative; Arabic is ri
   expect(await screen.findByTestId('student-points-lines-participation-minus-points')).toHaveTextContent('−2')
   fireEvent.click(screen.getByTestId('student-class-shell-topbar-language'))
   expect(document.documentElement).toHaveAttribute('dir', 'rtl')
-  expect(screen.getByTestId('student-points-title')).toHaveTextContent('نقاطي')
+  // The switch resets the queries (NAMES.md decision 6): the screen reloads before it reads.
+  expect(await screen.findByTestId('student-points-title')).toHaveTextContent('نقاطي')
   expect(screen.getByTestId('student-points-total-value')).toHaveTextContent('4 نقاط')
   expect(screen.getByTestId('student-points-lines-attendance-present-points')).toHaveAttribute('dir', 'ltr')
   expect(screen.getByTestId('student-points-lines-attendance-present-label')).toHaveTextContent('الحضور')

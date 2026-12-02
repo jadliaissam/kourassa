@@ -149,6 +149,8 @@ export class TypingThrottle {
 export interface Typer {
   account_id: string
   name: string
+  /** The Arabic-script name, null without one (the frame carries both; the screen picks). */
+  name_ar: string | null
   /** When the last frame came (ms since the epoch, the browser's clock). */
   at: number
 }
@@ -159,12 +161,12 @@ const typing = new Map<string, readonly Typer[]>()
 const listeners = new Set<Listener>()
 const EMPTY: readonly Typer[] = []
 
-/** A `chat.typing {channel, account_id, name}` frame came. */
-export function noteTyping(channelId: string, accountId: string, name: string, now = Date.now()) {
+/** A `chat.typing {channel, account_id, name, name_ar}` frame came. */
+export function noteTyping(channelId: string, accountId: string, name: string, now = Date.now(), nameAr: string | null = null) {
   const cur = typing.get(channelId) ?? EMPTY
   // Expired ones go with the change.
   const kept = cur.filter((x) => x.account_id !== accountId && now - x.at < TYPING_SHOWN_MS)
-  typing.set(channelId, [...kept, { account_id: accountId, name, at: now }])
+  typing.set(channelId, [...kept, { account_id: accountId, name, name_ar: nameAr, at: now }])
   notify()
   // Once shown long enough, the screens read the store again and drop it.
   setTimeout(notify, TYPING_SHOWN_MS + 50)

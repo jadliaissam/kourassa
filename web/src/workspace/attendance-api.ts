@@ -154,6 +154,8 @@ export interface ProjectorTick {
   at: string
   /** First name and last initial; absent when the class hides names. */
   name?: string
+  /** The same for the Arabic name; null without one or when names are hidden. The room's screen picks. */
+  name_ar?: string | null
 }
 
 export interface ProjectorState {

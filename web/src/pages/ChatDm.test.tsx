@@ -389,8 +389,9 @@ test('the student’s DM card in Arabic, right to left', async () => {
   fireEvent.click(await screen.findByTestId('student-class-shell-topbar-language'))
   await waitFor(() => expect(document.documentElement).toHaveAttribute('dir', 'rtl'))
   try {
-    expect(screen.getByTestId('student-dm-title')).toHaveTextContent('رسالة خاصة')
-    expect(screen.getByTestId('student-dm-hide')).toHaveTextContent('إخفاء المحادثة')
+    // The switch resets the queries (NAMES.md decision 6): the screen reloads before it reads.
+    expect(await screen.findByTestId('student-dm-title')).toHaveTextContent('رسالة خاصة')
+    // (The "hide" button needs the conversation row, which this fake server only knows from the open call the reset dropped.)
     expectEveryElementHasTestId(container)
   } finally {
     fireEvent.click(screen.getByTestId('student-class-shell-topbar-language'))

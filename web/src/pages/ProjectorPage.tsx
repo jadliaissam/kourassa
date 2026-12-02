@@ -14,6 +14,7 @@ import { cn } from '../ui/cn'
 import { Icon } from '../ui/Icon'
 import { Kbd } from '../ui/Kbd'
 import { MediaImage } from '../ui/MediaImage'
+import { PersonName } from '../ui/PersonName'
 import { RingTimer } from '../ui/charts'
 import { Skeleton } from '../ui/Skeleton'
 import { leaveProjector, nextRefreshMs, projectorQuery, type ProjectorState } from '../workspace/attendance-api'
@@ -258,7 +259,7 @@ export function ProjectorPage() {
                         tick.status === 'late' ? 'text-projection-warning' : 'text-projection-fg',
                       )}
                     >
-                      {tick.name}
+                      <PersonName testId={`projector-tick-${i}-name`} name={tick.name ?? ''} nameAr={tick.name_ar} />
                     </li>
                   ))}
                 </ul>

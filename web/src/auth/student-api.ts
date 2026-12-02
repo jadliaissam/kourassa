@@ -23,7 +23,10 @@ export const joinClassQuery = (code: string) => ({
 
 export interface SignupInput {
   code: string
+  /** The Latin-script name (required). */
   name: string
+  /** The Arabic-script name; left out when none. */
+  name_ar?: string
   email: string
   password: string
   locale: 'fr' | 'ar'

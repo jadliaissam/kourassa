@@ -404,7 +404,9 @@ test('the student card in Arabic, right to left', async () => {
   fireEvent.click(await screen.findByTestId('student-class-shell-topbar-language'))
   await waitFor(() => expect(document.documentElement).toHaveAttribute('dir', 'rtl'))
   try {
-    expect(screen.getByTestId('student-chat-title')).toHaveTextContent('النقاش')
+    // The switch resets the queries (NAMES.md decision 6): the screen reloads before it reads.
+    expect(await screen.findByTestId('student-chat-title')).toHaveTextContent('النقاش')
+    await screen.findByTestId('student-chat-conversation-composer-send')
     expect(screen.getByTestId('student-chat-conversation-composer-send')).toHaveTextContent('إرسال')
     expect(screen.getByTestId('student-chat-conversation-composer-input')).toHaveAttribute('placeholder', 'اكتب رسالة…')
     // Logical layout only: own messages go to the end side, which is the left in RTL.
