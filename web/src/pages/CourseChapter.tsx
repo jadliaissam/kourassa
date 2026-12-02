@@ -10,6 +10,7 @@ import { IconButton } from '../ui/IconButton'
 import { useCourseAccess } from '../workspace/course-access'
 import { renameSection, sectionReleasesQuery } from '../workspace/sections-api'
 import { CourseItems } from './CourseItems'
+import { SectionAi } from './SectionAi'
 import { OUTLINE_ERRORS, type OutlineNode } from '../workspace/outline'
 
 export function CourseChapter({ courseId, node, prev, next, onSelect, onDelete }: { courseId: string; node: OutlineNode; prev: OutlineNode | undefined; next: OutlineNode | undefined; onSelect: (id: string) => void; onDelete: () => void }) {
@@ -84,6 +85,7 @@ export function CourseChapter({ courseId, node, prev, next, onSelect, onDelete }
           </div>
         )}
       </div>
+      <SectionAi key={`ai-${section.id}`} courseId={courseId} sectionId={section.id} />
       <CourseItems key={section.id} courseId={courseId} sectionId={section.id} chapter={chapter} />
     </section>
   )
