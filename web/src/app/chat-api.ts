@@ -1221,9 +1221,9 @@ const off = [
   }),
   // Ephemeral: who is typing where (shown 5 s; the screen ignores the viewer's own account).
   events.on('chat.typing', (event) => {
-    const d = event.data as { channel?: unknown; account_id?: unknown; name?: unknown } | undefined
+    const d = event.data as { channel?: unknown; account_id?: unknown; name?: unknown; name_ar?: unknown } | undefined
     if (typeof d?.channel !== 'string' || typeof d.account_id !== 'string') return
-    noteTyping(d.channel, d.account_id, typeof d.name === 'string' ? d.name : '')
+    noteTyping(d.channel, d.account_id, typeof d.name === 'string' ? d.name : '', Date.now(), typeof d.name_ar === 'string' ? d.name_ar : null)
   }),
   // A mute or an unmute, on the member's own user: topic (M8-T04a): her list says `muted` and `can_send`.
   events.on('chat.mute', (event, qc) => {

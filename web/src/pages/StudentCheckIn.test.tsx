@@ -296,7 +296,8 @@ test('the absence count against the limit: nothing without a limit, a warning at
   // Arabic: count-neutral.
   fireEvent.click(screen.getByTestId('student-class-shell-topbar-language'))
   await waitFor(() => expect(document.documentElement).toHaveAttribute('dir', 'rtl'))
-  expect(screen.getByTestId('student-absence-count')).toHaveTextContent('عدد الغيابات غير المبررة: 5 / 4')
+  // The switch resets the queries (NAMES.md decision 6): the screen reloads before it reads.
+  expect(await screen.findByTestId('student-absence-count')).toHaveTextContent('عدد الغيابات غير المبررة: 5 / 4')
   fireEvent.click(screen.getByTestId('student-class-shell-topbar-language'))
   await waitFor(() => expect(document.documentElement).toHaveAttribute('dir', 'ltr'))
 

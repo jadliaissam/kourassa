@@ -9,12 +9,13 @@ import GoogleNotice from '../auth/GoogleNotice'
 import GoogleSignIn from '../auth/GoogleSignIn'
 import { Preferences } from '../app/Preferences'
 import { logout, meQuery } from '../auth/session'
+import { nameErrors } from '../auth/name-errors'
+import { NameFields } from '../auth/NameFields'
 import { useI18n } from '../i18n/i18n-context'
 import { readLocaleCookie } from '../i18n/locale'
 import type { MessageKey } from '../i18n/messages'
 import { AuthLayout } from '../layouts/AuthLayout'
 import { Button } from '../ui/Button'
-import { Input } from '../ui/Input'
 import { MediaImage } from '../ui/MediaImage'
 import { PasswordInput } from '../ui/PasswordInput'
 import { MIN_PASSWORD } from '../workspace/password'
@@ -89,6 +90,7 @@ function InviteForm({ token, link }: { token: string; link: InviteLink }) {
   const queryClient = useQueryClient()
   const me = useQuery(meQuery).data
   const [name, setName] = useState('')
+  const [nameAr, setNameAr] = useState('')
   const [password, setPassword] = useState('')
 
   // The invite's language, unless the visitor already chose one.
@@ -97,7 +99,7 @@ function InviteForm({ token, link }: { token: string; link: InviteLink }) {
   }, [link.locale, setLocale])
 
   const accept = useMutation({
-    mutationFn: () => acceptInvite(token, name.trim(), password),
+    mutationFn: () => acceptInvite(token, name.trim(), nameAr.trim(), password),
     onSuccess: async (r: AcceptResult) => {
       const to = `/workspace/${r.org_id}`
       void queryClient.invalidateQueries({ queryKey: myOrgsQuery.queryKey })
@@ -115,6 +117,7 @@ function InviteForm({ token, link }: { token: string; link: InviteLink }) {
   const err = accept.error
   // Signed in as another account: joining must happen as the invited address.
   const otherAccount = me && me.email.toLowerCase() !== link.email.toLowerCase() ? me : null
+  const nameFailed = Boolean(nameErrors(err).latin || nameErrors(err).arabic)
   const fieldErr = (code: string) => (isApiError(err) && err.code === code ? t(linkError(err)) : undefined)
 
   const submit = (e: FormEvent) => {
@@ -152,16 +155,7 @@ function InviteForm({ token, link }: { token: string; link: InviteLink }) {
           <>
             {/* For password managers: the account the new password belongs to. */}
             <input data-testid="invite-username" type="email" autoComplete="username" value={link.email} readOnly hidden />
-            <Input
-              testId="invite-name"
-              label={t('inviteAccept.name')}
-              required
-              maxLength={100}
-              autoComplete="name"
-              value={name}
-              error={fieldErr('invalid_display_name') && t('inviteAccept.error.name')}
-              onChange={(e) => setName(e.target.value)}
-            />
+            <NameFields testId="invite-name" latin={name} arabic={nameAr} onLatin={setName} onArabic={setNameAr} errors={nameErrors(err)} />
             <PasswordInput
               testId="invite-password"
               label={t('inviteAccept.password')}
@@ -176,7 +170,7 @@ function InviteForm({ token, link }: { token: string; link: InviteLink }) {
             />
           </>
         )}
-        {err && !fieldErr('invalid_display_name') && !fieldErr('invalid_password') && (
+        {err && !nameFailed && !fieldErr('invalid_password') && (
           <InviteError testId="invite-accept-error" message={t(linkError(err))} />
         )}
         <Button testId="invite-submit" type="submit" loading={accept.isPending}>

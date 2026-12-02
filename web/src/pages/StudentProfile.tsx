@@ -17,6 +17,8 @@ import {
   verifyInstitutionalEmail,
   type Profile,
 } from '../auth/profile-api'
+import { nameErrors } from '../auth/name-errors'
+import { NameFields } from '../auth/NameFields'
 import { useI18n } from '../i18n/i18n-context'
 import { Badge } from '../ui/Badge'
 import { initials } from '../ui/avatar-tone'
@@ -32,7 +34,6 @@ import { useToast } from '../ui/toast-context'
 
 /** Server codes with their own message; anything else uses errorMessageKey. */
 const ERRORS: Record<string, string> = {
-  invalid_name: 'profile.error.name',
   invalid_phone: 'profile.error.phone',
   invalid_institutional_id: 'profile.error.id',
   invalid_email: 'profile.error.email',
@@ -88,12 +89,14 @@ function ContactCard({ p }: { p: Profile }) {
   const toast = useToast()
   const errorText = useErrorText()
   const [name, setName] = useState(p.display_name)
+  const [nameAr, setNameAr] = useState(p.display_name_ar ?? '')
   const [phone, setPhone] = useState(p.phone ?? '')
   const picker = useRef<HTMLInputElement>(null)
   const contact = useMutation({
-    mutationFn: () => saveContact(qc, { display_name: name, phone }),
+    mutationFn: () => saveContact(qc, { display_name: name, display_name_ar: nameAr, phone }),
     onSuccess: (saved) => {
       setName(saved.display_name)
+      setNameAr(saved.display_name_ar ?? '')
       setPhone(saved.phone ?? '')
       toast.push({ kind: 'success', message: t('profile.saved') })
     },
@@ -112,6 +115,8 @@ function ContactCard({ p }: { p: Profile }) {
     contact.mutate()
   }
   const nameInitials = initials(p.display_name)
+  const fieldErrors = contact.isError ? nameErrors(contact.error) : {}
+  const hasFieldErrors = Boolean(fieldErrors.latin || fieldErrors.arabic)
 
   return (
     <Card testId="profile-contact" title={t('profile.title')}>
@@ -159,7 +164,12 @@ function ContactCard({ p }: { p: Profile }) {
         </div>
       </div>
       <form data-testid="profile-contact-form" onSubmit={submit} className="flex flex-col gap-4" noValidate>
-        <Input testId="profile-name" label={t('student.name')} value={name} autoComplete="name" maxLength={200} onChange={(e) => setName(e.target.value)} />
+        {p.name_review && (
+          <p data-testid="profile-name-review" role="status" className="rounded-lg bg-warning-subtle px-3 py-2 text-sm text-warning-fg">
+            {t('names.review')}
+          </p>
+        )}
+        <NameFields testId="profile-name" latin={name} arabic={nameAr} onLatin={setName} onArabic={setNameAr} errors={fieldErrors} />
         <Input
           testId="profile-phone"
           label={t('profile.phone')}
@@ -171,7 +181,7 @@ function ContactCard({ p }: { p: Profile }) {
           maxLength={20}
           onChange={(e) => setPhone(e.target.value)}
         />
-        {contact.isError && <FormError testId="profile-contact-error" message={errorText(contact.error)} />}
+        {contact.isError && !hasFieldErrors && <FormError testId="profile-contact-error" message={errorText(contact.error)} />}
         <div data-testid="profile-contact-actions">
           <Button testId="profile-contact-save" type="submit" loading={contact.isPending}>
             {t('profile.save')}

@@ -7,7 +7,12 @@ import { meQuery } from './session'
 import { resizeImage } from '../api/resize-image'
 
 export interface Profile {
+  /** The Latin-script name. */
   display_name: string
+  /** The Arabic-script name; null: none. */
+  display_name_ar: string | null
+  /** The Latin field holds Arabic letters (a name from before the two fields): the page asks for the Latin name. */
+  name_review: boolean
   email: string
   phone: string | null
   photo_file_id: string | null
@@ -35,8 +40,8 @@ async function save(qc: QueryClient, p: Promise<{ profile: Profile }>): Promise<
   return profile
 }
 
-/** Name and phone (an empty phone removes it); the header's name follows. */
-export async function saveContact(qc: QueryClient, input: { display_name: string; phone: string }) {
+/** Names and phone (an empty phone removes it, an empty Arabic name clears it); the header's name follows. */
+export async function saveContact(qc: QueryClient, input: { display_name: string; display_name_ar: string; phone: string }) {
   const profile = await save(qc, api.put('/app/me/profile', input))
   await qc.invalidateQueries({ queryKey: meQuery.queryKey })
   return profile

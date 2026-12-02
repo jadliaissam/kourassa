@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useContext, useEffect, useState, useSyncExternalStore, type RefObject } from 'react'
 import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
+import { personName } from '../i18n/person-name'
 import type { TranslateFn } from '../i18n/translate'
 import { SocketContext } from '../realtime/socket-context'
 import { chatUnreadQuery, readMarker, refetchChatCounts } from './chat-api'
@@ -115,10 +116,11 @@ const SEP = '\u0000'
 /** The names typing in a channel now (frames of the last 5 s, never the viewer's own), oldest first; '' for a frame without a name. */
 export function useTypingNames(channelId: string): string[] {
   const me = useQuery({ ...meQuery, enabled: false }).data?.id
+  const { locale } = useI18n()
   // A string snapshot (each name after a SEP, so an empty one still counts): equal by value until the shown names change.
   const joined = useSyncExternalStore(subscribeTyping, () =>
     typingNow(typersOf(channelId), me)
-      .map((x) => SEP + x.name)
+      .map((x) => SEP + personName(locale, x.name, x.name_ar))
       .join(''),
   )
   return joined === '' ? [] : joined.split(SEP).slice(1)

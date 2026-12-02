@@ -355,9 +355,9 @@ test('typing: one frame per 3 s from the composer; the line names others, never 
   act(() => r.sockets.last.receive({ type: 'chat.typing', topic: 'class:k1', data: { channel: CH, account_id: 's1', name: 'Amina Alaoui' } }))
   expect(line).toHaveTextContent('')
   act(() => r.sockets.last.receive({ type: 'chat.typing', topic: 'class:k1', data: { channel: CH, account_id: 's2', name: 'Youssef Benali' } }))
-  expect(line).toHaveTextContent('Youssef Benali est en train d’écrire…')
+  expect(line).toHaveTextContent('⁨Youssef Benali⁩ est en train d’écrire…')
   act(() => r.sockets.last.receive({ type: 'chat.typing', topic: 'class:k1', data: { channel: CH, account_id: 's3', name: 'Salma' } }))
-  expect(line).toHaveTextContent('Youssef Benali et Salma sont en train d’écrire…')
+  expect(line).toHaveTextContent('⁨Youssef Benali⁩ et ⁨Salma⁩ sont en train d’écrire…')
   // A frame without a name: "Quelqu'un". Another channel's frame is not shown here.
   act(() => r.sockets.last.receive({ type: 'chat.typing', topic: 'class:k1', data: { channel: CH, account_id: 's4', name: '' } }))
   expect(line).toHaveTextContent('Plusieurs personnes sont en train d’écrire…')
@@ -382,8 +382,10 @@ test('the professor offline for the student; the card in Arabic', async () => {
   fireEvent.click(await screen.findByTestId('student-class-shell-topbar-language'))
   await waitFor(() => expect(document.documentElement).toHaveAttribute('dir', 'rtl'))
   try {
-    expect(screen.getByTestId('student-chat-presence-text')).toHaveTextContent('الأستاذ غير متصل')
-    expect(screen.getByTestId('student-chat-unread-label')).toHaveTextContent('4 رسائل غير مقروءة')
+    // The switch resets the queries (NAMES.md decision 6): the screen reloads before it reads.
+    expect(await screen.findByTestId('student-chat-presence-text')).toHaveTextContent('الأستاذ غير متصل')
+    expect(await screen.findByTestId('student-chat-unread-label')).toHaveTextContent('4 رسائل غير مقروءة')
+    await screen.findByTestId('student-class-shell-rail-item-classes')
     expect(screen.getByTestId('student-class-shell-rail-item-classes')).toHaveAccessibleName('الأقسام 5 رسائل غير مقروءة')
     expectEveryElementHasTestId(container)
   } finally {

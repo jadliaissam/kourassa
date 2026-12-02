@@ -19,5 +19,5 @@ export interface AcceptResult {
 
 export const lookupInvite = (token: string) => api.post<{ invite: InviteLink }>('/public/invites/lookup', { token }).then((r) => r.invite)
 
-export const acceptInvite = (token: string, displayName: string, password: string) =>
-  api.post<AcceptResult>('/public/invites/accept', { token, display_name: displayName, password })
+export const acceptInvite = (token: string, displayName: string, displayNameAr: string, password: string) =>
+  api.post<AcceptResult>('/public/invites/accept', { token, display_name: displayName, ...(displayNameAr && { display_name_ar: displayNameAr }), password })

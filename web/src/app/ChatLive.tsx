@@ -42,7 +42,8 @@ export function UnreadBadge({ testId, count, className }: { testId: string; coun
  */
 export function TypingLine({ testId, channelId, live = false, className }: { testId: string; channelId: string; live?: boolean; className?: string }) {
   const { t } = useI18n()
-  const names = useTypingNames(channelId).map((n) => n || t('chat.typing.someone'))
+  // Isolated (U+2068/U+2069) so a Latin name in Arabic text, or the reverse, keeps its order.
+  const names = useTypingNames(channelId).map((n) => (n ? `⁨${n}⁩` : t('chat.typing.someone')))
   const text =
     names.length === 0
       ? ''

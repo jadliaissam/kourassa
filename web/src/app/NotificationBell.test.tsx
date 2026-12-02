@@ -216,7 +216,8 @@ test('the absence alerts: the student is warned then told; the professor sees th
   expectEveryElementHasTestId(screen.getByTestId(`${PBELL}-panel`))
   fireEvent.click(screen.getByTestId('prof-shell-topbar-language'))
   await waitFor(() => expect(document.documentElement).toHaveAttribute('dir', 'rtl'))
-  expect(text(PBELL, 'p1')).toBe('بلغ Yassine Alami حد الغياب في L3 Info. عدد الغيابات غير المبررة: 4 (الحد: 4)')
+  // The switch resets the queries (NAMES.md decision 6): the member names are read again.
+  await waitFor(() => expect(text(PBELL, 'p1')).toBe('بلغ Yassine Alami حد الغياب في L3 Info. عدد الغيابات غير المبررة: 4 (الحد: 4)'))
   expect(text(PBELL, 'p2')).toBe('بلغ أحد الطلبة حد الغياب في L3 Info. عدد الغيابات غير المبررة: 5 (الحد: 4)')
   fireEvent.click(screen.getByTestId('prof-shell-topbar-language'))
   await waitFor(() => expect(document.documentElement).toHaveAttribute('dir', 'ltr'))

@@ -168,3 +168,48 @@ test('without a code: the student types one; a professor cannot join', async () 
   renderApp('/join?code=ABCD2345')
   expect(await screen.findByTestId('join-not-student')).toBeInTheDocument()
 })
+
+test('signup: the Arabic name is optional (left out when empty)', async () => {
+  const bodies: Record<string, unknown>[] = []
+  const { state } = fakeApi({
+    account: null,
+    routes: {
+      'POST /public/classes/lookup': () => json(200, { class: CLASS }),
+      'POST /public/students/signup': (init) => {
+        bodies.push(JSON.parse(String(init!.body)))
+        state.account = { ...STUDENT }
+        return json(201, { account: STUDENT })
+      },
+    },
+  })
+  renderApp('/signup?code=ABCD2345')
+  fireEvent.change(await screen.findByTestId('signup-name'), { target: { value: 'Amina Benali' } })
+  expect(screen.getByTestId('signup-name-ar')).not.toBeRequired()
+  fireEvent.change(screen.getByTestId('signup-email'), { target: { value: 'a@etu.test' } })
+  fireEvent.change(screen.getByTestId('signup-password'), { target: { value: 'a long password' } })
+  fireEvent.click(screen.getByTestId('signup-submit'))
+  await waitFor(() => expect(bodies).toHaveLength(1))
+  expect(bodies[0]).not.toHaveProperty('name_ar')
+})
+
+test('signup: per-script name errors show under their field', async () => {
+  const { calls } = fakeApi({
+    account: null,
+    routes: {
+      'POST /public/classes/lookup': () => json(200, { class: CLASS }),
+      'POST /public/students/signup': (init) => (JSON.parse(String(init!.body)).name_ar ? apiError(400, 'name_ar_not_arabic') : apiError(400, 'name_not_latin')),
+    },
+  })
+  renderApp('/signup?code=ABCD2345')
+  fireEvent.change(await screen.findByTestId('signup-name'), { target: { value: 'أمينة' } })
+  fireEvent.change(screen.getByTestId('signup-email'), { target: { value: 'a@etu.test' } })
+  fireEvent.change(screen.getByTestId('signup-password'), { target: { value: 'a long password' } })
+  fireEvent.click(screen.getByTestId('signup-submit'))
+  expect(await screen.findByTestId('signup-name-error')).toHaveTextContent('lettres latines')
+  expect(screen.queryByTestId('signup-error')).not.toBeInTheDocument()
+  fireEvent.change(screen.getByTestId('signup-name'), { target: { value: 'Amina' } })
+  fireEvent.change(screen.getByTestId('signup-name-ar'), { target: { value: 'Amina' } })
+  fireEvent.click(screen.getByTestId('signup-submit'))
+  expect(await screen.findByTestId('signup-name-ar-error')).toHaveTextContent('lettres arabes')
+  expect(JSON.parse(String(calls('POST /public/students/signup').at(-1)![1]!.body)).name_ar).toBe('Amina')
+})

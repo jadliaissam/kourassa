@@ -16,6 +16,8 @@ vi.mock('../api/resize-image', () => ({
 const STUDENT: Account = { ...PROFESSOR, id: 's1', kind: 'student', email: 'amina@gmail.test', display_name: 'Amina Benali', active_org_id: 'org-a', email_verified: true }
 const EMPTY: Profile = {
   display_name: 'Amina Benali',
+  display_name_ar: null,
+  name_review: false,
   email: 'amina@gmail.test',
   phone: null,
   photo_file_id: null,
@@ -43,7 +45,8 @@ function backend(start: Partial<Profile> = {}) {
       'PUT /app/me/profile': (init) => {
         const b = body(init)
         if (b.phone === 'x') return apiError(400, 'invalid_phone')
-        return set({ display_name: b.display_name!.trim(), phone: b.phone || null })
+        if (b.display_name === 'أمينة' && !p.name_review) return apiError(400, 'name_not_latin')
+        return set({ display_name: b.display_name!.trim(), display_name_ar: b.display_name_ar || null, name_review: false, phone: b.phone || null })
       },
       'POST /app/files': () =>
         json(201, {
@@ -150,4 +153,30 @@ test('the institutional email: a code, a wrong one, then verified; cancelling a 
   expect(calls('DELETE /app/me/institutional-email')).toHaveLength(0)
   fireEvent.click(screen.getByTestId('profile-email-remove'))
   expect(await screen.findByTestId('profile-email-input')).toBeInTheDocument()
+})
+
+test('both names: an empty Arabic field is sent to clear it', async () => {
+  const { calls } = backend({ display_name_ar: 'أمينة بنعلي' })
+  renderApp('/account')
+  expect(await screen.findByTestId('profile-name-ar')).toHaveValue('أمينة بنعلي')
+  expect(screen.queryByTestId('profile-name-review')).not.toBeInTheDocument()
+  fireEvent.change(screen.getByTestId('profile-name-ar'), { target: { value: '' } })
+  fireEvent.click(screen.getByTestId('profile-contact-save'))
+  await waitFor(() => expect(calls('PUT /app/me/profile')).toHaveLength(1))
+  expect(body(calls('PUT /app/me/profile')[0]![1])).toMatchObject({ display_name: 'Amina Benali', display_name_ar: '' })
+})
+
+test('the name review prompt asks for the Latin name when it holds Arabic letters', async () => {
+  backend({ display_name: 'أمينة', display_name_ar: 'أمينة', name_review: true })
+  renderApp('/account')
+  expect(await screen.findByTestId('profile-name-review')).toHaveTextContent('lettres latines')
+})
+
+test('a script error from the server shows under the Latin field, not as a general error', async () => {
+  backend()
+  renderApp('/account')
+  fireEvent.change(await screen.findByTestId('profile-name'), { target: { value: 'أمينة' } })
+  fireEvent.click(screen.getByTestId('profile-contact-save'))
+  expect(await screen.findByTestId('profile-name-error')).toHaveTextContent('lettres latines')
+  expect(screen.queryByTestId('profile-contact-error')).not.toBeInTheDocument()
 })
