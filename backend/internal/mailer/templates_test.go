@@ -174,3 +174,38 @@ func TestOneLine(t *testing.T) {
 		}
 	}
 }
+
+// A person's name keeps its order in the other script (docs/plans/NAMES.md,
+// Rules): <bdi> in the HTML body, U+2068/U+2069 in the text part, the
+// subject and the HTML title.
+func TestRenderIsolatesNames(t *testing.T) {
+	r, err := Render("grades_published", "ar", map[string]string{"class": "L3", "professor": "Ahmed Alami", "url": "https://x.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.Text, "\u2068Ahmed Alami\u2069") || !strings.Contains(r.HTML, "<bdi>Ahmed Alami</bdi>") {
+		t.Errorf("grades_published:\n%s\n%s", r.Text, r.HTML)
+	}
+	f, err := Render("feedback", "fr", map[string]string{"org": "O", "author": "أحمد", "author_email": "a@x.test", "page": "/", "app_sha": "1",
+		"body": "b", "screenshot": "no", "url": "https://x.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(f.Subject, "\u2068أحمد\u2069") || !strings.Contains(f.Text, "\u2068أحمد\u2069") || !strings.Contains(f.HTML, "<title>Retour de \u2068أحمد\u2069</title>") {
+		t.Errorf("feedback:\n%s\n%s\n%s", f.Subject, f.Text, f.HTML)
+	}
+}
+
+// Name picks the version the email's language shows.
+func TestName(t *testing.T) {
+	ar := "أحمد"
+	for _, c := range []struct {
+		arabic *string
+		locale string
+		want   string
+	}{{&ar, "ar", ar}, {&ar, "ar-MA", ar}, {&ar, "fr", "Ahmed"}, {&ar, "", "Ahmed"}, {nil, "ar", "Ahmed"}} {
+		if got := Name("Ahmed", c.arabic, c.locale); got != c.want {
+			t.Errorf("Name(%v, %q) = %q", c.arabic, c.locale, got)
+		}
+	}
+}

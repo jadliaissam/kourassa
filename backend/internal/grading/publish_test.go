@@ -83,6 +83,12 @@ func TestPublishGrades(t *testing.T) {
 	f.grade(t, exam, amina, 12)
 	f.grade(t, exam, bilal, 8)
 	f.attempt(t, quiz, amina, 1, "scored", 5, 10)
+	// A French professor with an Arabic name; Amina reads Arabic, Bilal
+	// French: each email names him in its own language (docs/plans/NAMES.md
+	// decision 7).
+	f.exec(t, `UPDATE accounts SET locale = 'fr', display_name_ar = 'الأستاذ أحمد' WHERE id = $1`, w.A.Professor.ID)
+	f.exec(t, `UPDATE accounts SET locale = 'ar' WHERE id = (SELECT account_id FROM class_members WHERE id = $1)`, amina)
+	f.exec(t, `UPDATE accounts SET locale = 'fr' WHERE id = (SELECT account_id FROM class_members WHERE id = $1)`, bilal)
 
 	book, _ := f.read(t)
 	for _, c := range book.Columns {
@@ -125,16 +131,35 @@ func TestPublishGrades(t *testing.T) {
 			t.Errorf("%s: %d emails, %d events", name, mails, events)
 		}
 	}
-	// The email names the class, its teacher and the link: no grade.
-	var payload string
-	if err := f.owner.QueryRow(ctx, `SELECT payload::text FROM jobs WHERE payload->>'template' = 'grades_published' LIMIT 1`).Scan(&payload); err != nil {
+	// The email names the class, its teacher (in the recipient's language)
+	// and the link: no grade.
+	var latin string
+	if err := f.owner.QueryRow(ctx, `SELECT display_name FROM accounts WHERE id = $1`, w.A.Professor.ID).Scan(&latin); err != nil {
 		t.Fatal(err)
 	}
-	var p struct {
-		Data map[string]string `json:"data"`
+	rows, err := f.owner.Query(ctx, `SELECT payload::text FROM jobs WHERE payload->>'template' = 'grades_published'`)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := json.Unmarshal([]byte(payload), &p); err != nil || len(p.Data) != 3 || p.Data["class"] != "L3" || p.Data["url"] != "https://kourassa.test/home" || p.Data["professor"] == "" {
-		t.Errorf("email payload: %s", payload)
+	seen := map[string]bool{}
+	for rows.Next() {
+		var payload string
+		if err := rows.Scan(&payload); err != nil {
+			t.Fatal(err)
+		}
+		var p struct {
+			Locale string            `json:"locale"`
+			Data   map[string]string `json:"data"`
+		}
+		want := map[string]string{"ar": "الأستاذ أحمد", "fr": latin}
+		if err := json.Unmarshal([]byte(payload), &p); err != nil || len(p.Data) != 3 || p.Data["class"] != "L3" || p.Data["url"] != "https://kourassa.test/home" ||
+			p.Data["professor"] != want[p.Locale] {
+			t.Errorf("email payload: %s", payload)
+		}
+		seen[p.Locale] = true
+	}
+	if rows.Err() != nil || !seen["ar"] || !seen["fr"] {
+		t.Errorf("emails by locale: %v %v", seen, rows.Err())
 	}
 	// The event carries the class only.
 	var ev string

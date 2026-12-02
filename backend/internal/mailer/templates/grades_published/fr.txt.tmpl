@@ -1,7 +1,7 @@
 {{define "content" -}}
 Bonjour,
 
-{{.Data.professor}} a publié des notes dans la classe {{.Data.class}}. Connectez-vous pour les consulter.
+{{isolate .Data.professor}} a publié des notes dans la classe {{.Data.class}}. Connectez-vous pour les consulter.
 
 Voir mes notes : {{.Data.url}}
 {{- end}}

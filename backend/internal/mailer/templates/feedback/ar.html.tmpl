@@ -1,4 +1,4 @@
-{{define "title"}}ملاحظة من {{.Data.author}}{{end}}
+{{define "title"}}ملاحظة من {{isolate .Data.author}}{{end}}
 {{define "content" -}}
 <p style="margin:0 0 16px;">أرسل <strong><bdi>{{.Data.author}}</bdi></strong> &lt;<span dir="ltr">{{.Data.author_email}}</span>&gt; (<bdi>{{.Data.org}}</bdi>) ملاحظة.</p>
 <p style="margin:0 0 4px;font-size:14px;color:#4b5563;">الصفحة: <span dir="ltr">{{.Data.page}}</span></p>

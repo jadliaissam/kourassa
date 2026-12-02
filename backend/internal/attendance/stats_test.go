@@ -102,8 +102,8 @@ func TestStatsAndExport(t *testing.T) {
 	}
 	check := func(name string, header []string, rows [][]string, letters map[byte]string, csvText bool) {
 		t.Helper()
-		// Student, one column per grid session (same order), 5 totals.
-		if len(header) != 1+len(g.Sessions)+5 {
+		// Both names, one column per grid session (same order), 5 totals.
+		if len(header) != 2+len(g.Sessions)+5 {
 			t.Fatalf("%s header: %v", name, header)
 		}
 		if len(rows) != len(g.Students) {
@@ -114,12 +114,12 @@ func TestStatsAndExport(t *testing.T) {
 			if csvText && strings.HasPrefix(want, "=") {
 				want = "'" + want // never a formula in a CSV
 			}
-			if rows[i][0] != want {
+			if rows[i][0] != want || rows[i][1] != "" {
 				t.Errorf("%s row %d: %v", name, i, rows[i])
 			}
 			for j := range g.Sessions {
-				if rows[i][1+j] != letters[r.Cells[j]] {
-					t.Errorf("%s cell %d,%d: %q for %c", name, i, j, rows[i][1+j], r.Cells[j])
+				if rows[i][2+j] != letters[r.Cells[j]] {
+					t.Errorf("%s cell %d,%d: %q for %c", name, i, j, rows[i][2+j], r.Cells[j])
 				}
 			}
 		}
@@ -136,7 +136,7 @@ func TestStatsAndExport(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("csv", all[0], all[1:], fr, true)
-	if all[0][0] != "Étudiant" || !strings.HasSuffix(all[0][1], "· TD1") || all[0][len(all[0])-1] != "Taux (%)" {
+	if all[0][0] != "Nom" || all[0][1] != "Nom en arabe" || !strings.HasSuffix(all[0][2], "· TD1") || all[0][len(all[0])-1] != "Taux (%)" {
 		t.Errorf("csv header: %v", all[0])
 	}
 	for _, row := range all[1:] {
@@ -150,10 +150,40 @@ func TestStatsAndExport(t *testing.T) {
 	}
 	ar := map[byte]string{'P': "ح", 'L': "م", 'A': "غ", 'E': "ع", '-': "-", '.': ""}
 	check("xlsx", tbl.Headers, tbl.Rows, ar, false)
-	if tbl.Headers[0] != "الطالب" {
+	if tbl.Headers[0] != "الاسم" || tbl.Headers[1] != "الاسم بالحروف اللاتينية" {
 		t.Errorf("xlsx header: %v", tbl.Headers)
 	}
-	if n := f.audits(t, "attendance.exported"); n != 2 {
+
+	// Both versions of a name (docs/plans/NAMES.md decision 7): the
+	// export's language's version first and the rows sorted by it, the other
+	// one second (empty without an Arabic name), formula-escaped in a CSV.
+	if _, err := f.owner.Exec(context.Background(), `UPDATE accounts SET display_name_ar = 'أمينة' WHERE id = (SELECT account_id FROM class_members WHERE id = $1)`, a1ID); err != nil {
+		t.Fatal(err)
+	}
+	names := func(lang string) map[string]string {
+		t.Helper()
+		r := csv.NewReader(bytes.NewReader(export("csv", lang)[3:]))
+		r.Comma = ';'
+		rows, err := r.ReadAll()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for i, row := range rows[1:] {
+			out[row[0]] = row[1]
+			if lang == "ar" && row[0] == "أمينة" && i != len(rows)-2 {
+				t.Errorf("ar: the Arabic name sorts after the Latin ones: %q", rows)
+			}
+		}
+		return out
+	}
+	if got := names("fr"); got["Amina Benali"] != "أمينة" || got[`'=HYPERLINK("x")`] != "" {
+		t.Errorf("fr names: %q", got)
+	}
+	if got := names("ar"); got["أمينة"] != "Amina Benali" || got["Amina Benali"] != "" || got[`'=HYPERLINK("x")`] != "" {
+		t.Errorf("ar names: %q", got)
+	}
+	if n := f.audits(t, "attendance.exported"); n != 4 {
 		t.Errorf("export audits: %d", n)
 	}
 

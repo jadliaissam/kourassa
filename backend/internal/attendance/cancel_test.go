@@ -435,9 +435,9 @@ func TestCancelCountsNowhere(t *testing.T) {
 	if err != nil || len(grid) != 1 || grid[0].ID != a.ID {
 		t.Errorf("grid columns: %+v %v", grid, err)
 	} else {
-		// The export is the grid: a student column, A, five totals.
+		// The export is the grid: two name columns, A, five totals.
 		rec = f.do("GET", "/app/classes/"+class.String()+"/attendance/export?format=csv", "", w.ProfA)
-		if lines := strings.Split(strings.TrimSpace(rec.Body.String()), "\n"); rec.Code != http.StatusOK || strings.Count(lines[0], ";") != 6 {
+		if lines := strings.Split(strings.TrimSpace(rec.Body.String()), "\n"); rec.Code != http.StatusOK || strings.Count(lines[0], ";") != 7 {
 			t.Errorf("export: %d %q", rec.Code, lines[0])
 		}
 	}

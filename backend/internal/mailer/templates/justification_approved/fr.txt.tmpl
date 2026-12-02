@@ -1,7 +1,7 @@
 {{define "content" -}}
 Bonjour,
 
-{{.Data.professor}} a accepté votre justificatif d'absence dans la classe {{.Data.class}}. L'absence est notée excusée.
+{{isolate .Data.professor}} a accepté votre justificatif d'absence dans la classe {{.Data.class}}. L'absence est notée excusée.
 {{if .Data.note}}
 Note du professeur : {{.Data.note}}
 {{end}}

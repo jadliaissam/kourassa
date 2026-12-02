@@ -1,7 +1,7 @@
 {{define "content" -}}
 Bonjour,
 
-{{.Data.professor}} vous invite à rejoindre la classe {{.Data.class}} sur Kourassa.
+{{isolate .Data.professor}} vous invite à rejoindre la classe {{.Data.class}} sur Kourassa.
 
 Ouvrez ce lien pour créer votre compte ou vous connecter, puis rejoindre la classe :
 {{.Data.url}}

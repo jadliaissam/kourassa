@@ -1,4 +1,4 @@
-{{define "title"}}Message de {{.Data.name}}{{end}}
+{{define "title"}}Message de {{isolate .Data.name}}{{end}}
 {{define "content" -}}
 <p style="margin:0 0 16px;"><strong><bdi>{{.Data.name}}</bdi></strong> &lt;<span dir="ltr">{{.Data.email}}</span>&gt; ({{if eq .Data.role "professor"}}professeur{{else if eq .Data.role "student"}}étudiant{{else}}autre{{end}}) a écrit depuis la page d'accueil :</p>
 <p style="margin:0 0 24px;white-space:pre-wrap;" dir="auto">{{.Data.message}}</p>

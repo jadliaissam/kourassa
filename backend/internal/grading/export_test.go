@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/csv"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // TestGradebookExport (M3-T22): the CSV is the gradebook as its professor
@@ -72,10 +75,10 @@ func TestGradebookExport(t *testing.T) {
 	// Each column under its category; the rattrapage names the exam (and is
 	// listed under its category, as in the grid); a decimal comma.
 	want := [][]string{
-		{"Étudiant", "N° étudiant", "Examen — Examen écrit (/20)", "Examen — Rattrapage (/20) [rattrapage de Examen écrit] [brouillon]", "Examen — Examen écrit (/20) [brouillon]", "Moyenne Examen (/20)", "Moyenne générale (/20)", "Résultat"},
-		{"'=Amina", "E123456", "15", "10", "12", "13,5", "13,5", "Validé"},
-		{"Bilal", "", "0 (Absent) → compte 14", "14", "", "14", "14", "Validé"},
-		{"Chadia", "", "Dispensé", "", "", "", "", ""},
+		{"Nom", "Nom en arabe", "N° étudiant", "Examen — Examen écrit (/20)", "Examen — Rattrapage (/20) [rattrapage de Examen écrit] [brouillon]", "Examen — Examen écrit (/20) [brouillon]", "Moyenne Examen (/20)", "Moyenne générale (/20)", "Résultat"},
+		{"'=Amina", "", "E123456", "15", "10", "12", "13,5", "13,5", "Validé"},
+		{"Bilal", "", "", "0 (Absent) → compte 14", "14", "", "14", "14", "Validé"},
+		{"Chadia", "", "", "Dispensé", "", "", "", "", ""},
 	}
 	if len(lines) != len(want) {
 		t.Fatalf("lines: %q", lines)
@@ -123,7 +126,7 @@ func TestGradebookExport(t *testing.T) {
 		t.Errorf("an unknown format: %d", rec.Code)
 	}
 	// Arabic labels.
-	if b := f.do("GET", path+"?format=csv&lang=ar", "", w.ProfA).Body.String(); !strings.Contains(b, "الطالب") || !strings.Contains(b, "معفى") {
+	if b := f.do("GET", path+"?format=csv&lang=ar", "", w.ProfA).Body.String(); !strings.Contains(b, "الاسم بالحروف اللاتينية") || !strings.Contains(b, "معفى") {
 		t.Errorf("ar: %s", b)
 	}
 
@@ -164,7 +167,7 @@ func TestGradebookExportDropLowest(t *testing.T) {
 	if err != nil || len(lines) != 2 {
 		t.Fatalf("lines %q %v", lines, err)
 	}
-	if got := strings.Join(lines[1], "|"); got != "Amina||12|4 (non comptée)|12|12|Validé" {
+	if got := strings.Join(lines[1], "|"); got != "Amina|||12|4 (non comptée)|12|12|Validé" {
 		t.Errorf("line: %q", got)
 	}
 }
@@ -193,5 +196,44 @@ func TestGradebookExportDropLowestRattrapage(t *testing.T) {
 	}
 	if got := strings.Join(lines[1], "|"); !strings.Contains(got, "6 → compte 8 (non comptée)") || strings.Count(got, "non comptée") != 1 {
 		t.Errorf("line: %q", got)
+	}
+}
+
+// Both versions of a name (docs/plans/NAMES.md decision 7, N-T04s): the
+// export's language's version first, the rows sorted by it, the other one
+// second (empty without an Arabic name), both formula-escaped.
+func TestGradebookExportNames(t *testing.T) {
+	f := newBookFixture(t)
+	amina, bilal := f.member(t, "=Amina", "active"), f.member(t, "Bilal", "active")
+	f.member(t, "Chadia", "active")
+	for m, ar := range map[uuid.UUID]string{amina: "ياسمين", bilal: "بلال"} {
+		f.exec(t, `UPDATE accounts SET display_name_ar = $2 WHERE id = (SELECT account_id FROM class_members WHERE id = $1)`, m, ar)
+	}
+	path := "/app/classes/" + f.class.String() + "/gradebook/export?format=csv&lang="
+	read := func(lang string) [][]string {
+		t.Helper()
+		rec := f.do("GET", path+lang, "", f.w.ProfA)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", lang, rec.Code, rec.Body)
+		}
+		r := csv.NewReader(bytes.NewReader(rec.Body.Bytes()[3:]))
+		r.Comma = ';'
+		lines, err := r.ReadAll()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := make([][]string, len(lines))
+		for i, l := range lines {
+			out[i] = l[:2]
+		}
+		return out
+	}
+	for lang, want := range map[string][][]string{
+		"fr": {{"Nom", "Nom en arabe"}, {"'=Amina", "ياسمين"}, {"Bilal", "بلال"}, {"Chadia", ""}},
+		"ar": {{"الاسم", "الاسم بالحروف اللاتينية"}, {"Chadia", ""}, {"بلال", "Bilal"}, {"ياسمين", "'=Amina"}},
+	} {
+		if got := read(lang); fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Errorf("%s:\n got %q\nwant %q", lang, got, want)
+		}
 	}
 }

@@ -1,7 +1,7 @@
 {{define "content" -}}
 مرحبًا،
 
-يدعوك {{.Data.professor}} إلى الانضمام إلى القسم {{.Data.class}} على Kourassa.
+يدعوك {{isolate .Data.professor}} إلى الانضمام إلى القسم {{.Data.class}} على Kourassa.
 
 افتح هذا الرابط لإنشاء حسابك أو تسجيل الدخول ثم الانضمام إلى القسم:
 {{.Data.url}}

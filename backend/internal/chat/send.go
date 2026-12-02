@@ -32,6 +32,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/names"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 )
 
@@ -360,7 +361,7 @@ func (s *Service) store(ctx context.Context, q *dbq.Queries, a auth.Actor, id uu
 	}
 	out := Message{ID: mid, ChannelID: ch.ID, Sender: &Sender{a.AccountID, ch.MyName, ch.MyKind}, Mine: true, Body: body, File: file, CreatedAt: at, Reactions: []Reaction{}}
 	if parent != nil {
-		out.ReplyTo = &ReplyTo{ID: parent.ID, Author: parent.SenderName, Excerpt: excerptOf(parent.Excerpt, parent.FileName)}
+		out.ReplyTo = &ReplyTo{ID: parent.ID, Author: names.Shown(parent.SenderName), Excerpt: excerptOf(parent.Excerpt, parent.FileName)}
 	}
 	return out, true, 0, nil
 }

@@ -310,7 +310,7 @@ func (s *Service) record(ctx context.Context, q *dbq.Queries, a auth.Actor, in c
 	if rec.Inserted {
 		push = &Tick{Status: rec.Status, At: at, member: *x.MemberID, source: rec.Source}
 		if x.ProjectorShowNames {
-			push.Name = TickerName(a.DisplayName)
+			push.Name, push.NameAr = tickerNames(a.DisplayName, a.DisplayNameAr)
 		}
 	}
 	return CheckIn{SessionID: x.ID, ClassID: x.ClassID, ClassTitle: x.ClassTitle, GroupName: x.GroupName, Status: rec.Status,
