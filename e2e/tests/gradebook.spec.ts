@@ -109,7 +109,7 @@ test('a professor types grades with the keyboard and overrides a quiz cell; the 
   const cell = (m: number, c: string) => prof.getByTestId(`gradebook-cell-${members[m]}-${c}`)
 
   // Keyboard only from here: the names are in order, Amina first.
-  await expect(prof.getByTestId(`gradebook-row-${members[0]}-name`)).toHaveText('Amina Benali')
+  await expect(prof.getByTestId(`gradebook-row-${members[0]}-label`)).toHaveText('Amina Benali')
   await cell(0, quiz.id).focus()
   await prof.keyboard.press('ArrowRight')
   await expect(cell(0, col)).toBeFocused()
@@ -121,8 +121,8 @@ test('a professor types grades with the keyboard and overrides a quiz cell; the 
   await expect(prof.getByTestId(`gradebook-cell-${members[0]}-${col}-value`)).toHaveText('30')
   await expect(prof.getByTestId(`gradebook-cell-${members[1]}-${col}-value`)).toHaveText('12,5')
   // 30 / 40 is 15 on 20, 12,5 / 40 is 6,25: under the pass mark, marked.
-  await expect(prof.getByTestId(`gradebook-final-${members[0]}`)).toHaveText('15')
-  await expect(prof.getByTestId(`gradebook-final-${members[1]}`)).toHaveText('6,25')
+  await expect(prof.getByTestId(`gradebook-final-${members[0]}-value`)).toHaveText('15')
+  await expect(prof.getByTestId(`gradebook-final-${members[1]}-value`)).toHaveText('6,25')
   await expect(prof.getByTestId(`gradebook-final-${members[1]}-below`)).toBeVisible()
   await expect(cell(1, col)).toHaveAttribute('data-below', 'true')
 
@@ -139,7 +139,7 @@ test('a professor types grades with the keyboard and overrides a quiz cell; the 
   await expect(prof.getByTestId(`gradebook-cell-${members[1]}-${quiz.id}-override`)).toBeVisible()
   await expect(prof.getByTestId(`gradebook-cell-${members[1]}-${quiz.id}-value`)).toHaveText('16')
   // (16 + 6,25) / 2
-  await expect(prof.getByTestId(`gradebook-final-${members[1]}`)).toHaveText('11,13')
+  await expect(prof.getByTestId(`gradebook-final-${members[1]}-value`)).toHaveText('11,13')
   await expect(prof.getByTestId('gradebook-active-override')).toContainText('Passé sur papier')
 
   // M3-T15: the exam's rattrapage column, right after it. 15 / 20 for the
@@ -160,8 +160,8 @@ test('a professor types grades with the keyboard and overrides a quiz cell; the 
   await expect(prof.getByTestId(`gradebook-cell-${members[1]}-${col}-counts`)).toHaveText('15/20')
   await expect(prof.getByTestId(`gradebook-cell-${members[1]}-${col}-value`)).toHaveText('12,5')
   // (16 + 15) / 2; the other student, without a rattrapage grade, keeps 15.
-  await expect(prof.getByTestId(`gradebook-final-${members[1]}`)).toHaveText('15,5')
-  await expect(prof.getByTestId(`gradebook-final-${members[0]}`)).toHaveText('15')
+  await expect(prof.getByTestId(`gradebook-final-${members[1]}-value`)).toHaveText('15,5')
+  await expect(prof.getByTestId(`gradebook-final-${members[0]}-value`)).toHaveText('15')
 
   // M3-T16: everything is a draft until published; one action, one email
   // per student, without a grade in it.

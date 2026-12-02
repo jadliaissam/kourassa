@@ -4,7 +4,8 @@ import { PROFESSOR, apiError, fakeApi, inZone, json } from '../test/fakeApi'
 import { zonedDayStart } from '../i18n/format'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
-import { entryOf, pointsOf, type BookCell, type BookColumn, type BookStudent, type Gradebook } from '../workspace/gradebook-api'
+import { completeBook, type BookColumnInput } from '../test/gradebook'
+import { entryOf, pointsOf, type BookCell, type BookStudent, type Gradebook } from '../workspace/gradebook-api'
 
 // The gradebook grid (M3-T14): keyboard entry of a manual column's grades,
 // manual columns, overrides with their marker, the markers for missing and
@@ -31,11 +32,12 @@ interface Override {
  */
 function backend({ students = 3, archived = false, quiz = {} as Record<string, number>, missing = [] as string[], groups = false, toGrade = [] as string[], dropped = [] as string[] } = {}) {
   const names = Array.from({ length: students }, (_, i) => ({ member_id: `m${i + 1}`, name: `Étudiant ${String(i + 1).padStart(2, '0')}`, group_ids: groups && i % 2 === 0 ? ['g-td1'] : [] }))
-  let columns: Omit<BookColumn, 'graded' | 'mean'>[] = [
+  let columns: Omit<BookColumnInput, 'graded' | 'mean'>[] = [
     { id: 'q1', kind: 'quiz', title: 'Quiz 1', category_id: 'cat', replaces_id: null, max_points: 10, state: 'closed', closes_at: '2026-11-01T10:00:00Z', published_at: null },
     { id: 'x1', kind: 'manual', title: 'Examen écrit', category_id: 'cat', replaces_id: null, max_points: 40, state: 'open', closes_at: null, published_at: null },
   ]
   const grades = new Map<string, number>()
+  const excluded = new Set<string>()
   const overrides = new Map<string, Override>()
   let n = 1
   const cell = (c: (typeof columns)[number], m: string): BookCell => {
@@ -70,23 +72,27 @@ function backend({ students = 3, archived = false, quiz = {} as Record<string, n
     const final = counted.length ? counted.reduce((sum, c) => sum + (c.counts ?? c.value ?? 0), 0) / counted.length : null
     return { ...s, cells, averages: [final], final, final_rounded: final === null ? null : Math.round(final * 100) / 100, passed: final === null ? null : final >= 10 }
   }
-  const col = (c: (typeof columns)[number]): BookColumn => {
+  const col = (c: (typeof columns)[number]): BookColumnInput => {
     const values = names.map((s) => cell(c, s.member_id)).filter((x) => x.status === 'graded')
     const waiting = names.filter((s) => cell(c, s.member_id).to_grade).length
     return { ...c, graded: values.length, mean: values.length ? values.reduce((sum, x) => sum + (x.value ?? 0), 0) / values.length : null, to_grade: waiting }
   }
-  const book = (): Gradebook => ({
+  const book = (): Gradebook => completeBook({
     rules: RULES,
     categories: [{ id: 'cat', name: 'Examens', weight: 1, position: 0, drop_lowest: 0 }],
     columns: columns.map(col),
     students: names.map(row),
+    excluded: [...excluded],
     server_time: '2026-11-12T10:00:00Z',
   })
   const target = (url: URL) => {
     const p = url.pathname.split('/')
     return { c: columns.find((x) => x.id === p[6])!, m: p[8]! }
   }
-  const answer = (c: (typeof columns)[number], m: string) => json(200, { student: row(names.find((s) => s.member_id === m)!), column: col(c), column_ids: columns.map((x) => x.id) })
+  const answer = (c: (typeof columns)[number], m: string) => {
+    const b = book()
+    return json(200, { student: b.students.find((s) => s.member_id === m)!, column: b.columns.find((x) => x.id === c.id)!, column_ids: columns.map((x) => x.id), summary: b.summary })
+  }
   const api = fakeApi({
     account: PROF,
     routes: {
@@ -126,6 +132,14 @@ function backend({ students = 3, archived = false, quiz = {} as Record<string, n
       'DELETE /app/classes/k/gradebook/columns/*': (_init, url) => {
         if (columns.some((c) => c.replaces_id === url.pathname.split('/').pop())) return apiError(409, 'has_rattrapage')
         columns = columns.filter((c) => c.id !== url.pathname.split('/').pop())
+        return json(200, book())
+      },
+      'PUT /app/classes/k/gradebook/columns/*/excluded': (init, url) => {
+        const { excluded: on } = JSON.parse(String(init!.body)) as { excluded: boolean }
+        const id = url.pathname.split('/')[6]!
+        if (columns.some((c) => c.id === id && c.replaces_id)) return apiError(409, 'rattrapage_column')
+        if (on) excluded.add(id)
+        else excluded.delete(id)
         return json(200, book())
       },
       'PUT /app/classes/k/gradebook/columns/*/grades/*': (init, url) => {
@@ -256,7 +270,7 @@ test('a refused grade is told and the cell goes back to what is stored', async (
   api.fetchMock.mockImplementation(async (input, init) => (init?.method === 'PUT' ? apiError(409, 'class_read_only') : impl(input, init)))
   key('Enter')
   expect(await screen.findByText(/lecture seule/i)).toBeInTheDocument()
-  await waitFor(() => expect(screen.getByTestId(`${cellId('m1', 'x1')}-value`)).toHaveTextContent(''))
+  await waitFor(() => expect(screen.getByTestId(`${cellId('m1', 'x1')}-value`)).toHaveTextContent('·'))
 })
 
 test('an answer computed over other columns than the ones shown is not placed: the gradebook is read again', async () => {
@@ -435,7 +449,8 @@ test('a manual column is added, changed and deleted', async () => {
   const dayStart = zonedDayStart('2026-12-01', 'Africa/Casablanca')!.toISOString()
   expect(sent('POST', /\/columns$/)[0]!.body).toEqual({ title: 'Oral', category_id: 'cat', max_points: 10, closes_at: dayStart })
   expect(screen.getByTestId('gradebook-col-x2-over')).toHaveTextContent('/10')
-  expect(screen.getByTestId('gradebook-col-q1-over')).toHaveTextContent('Quiz')
+  expect(screen.getByTestId('gradebook-col-q1-kind')).toHaveTextContent('Quiz')
+  expect(screen.queryByTestId('gradebook-col-q1-over')).not.toBeInTheDocument()
   // A quiz's header has no form; a manual column's opens it filled.
   expect(screen.queryByTestId('gradebook-col-q1-edit')).not.toBeInTheDocument()
   fireEvent.click(screen.getByTestId('gradebook-col-x2-edit'))
@@ -484,7 +499,8 @@ test('a rattrapage column follows its exam; a rattrapage grade changes what the 
   const head = await screen.findByTestId('gradebook-col-x2')
   expect(sent('POST', /\/columns$/)[0]!.body).toEqual({ title: 'Rattrapage', category_id: null, max_points: 20, closes_at: null, replaces_id: 'x1' })
   expect(head).toHaveAttribute('data-rattrapage', 'true')
-  expect(screen.getByTestId('gradebook-col-x2-over')).toHaveTextContent('Ratt. /20')
+  expect(screen.getByTestId('gradebook-col-x2-kind')).toHaveTextContent('Ratt.')
+  expect(screen.getByTestId('gradebook-col-x2-over')).toHaveTextContent('/20')
   // Right after its exam, before the category's average.
   const order = Array.from(screen.getByTestId('gradebook-columns').children).map((e) => e.getAttribute('data-testid'))
   expect(order.slice(1)).toEqual(['gradebook-col-q1', 'gradebook-col-x1', 'gradebook-col-x2', 'gradebook-avg-head-cat', 'gradebook-final-head'])
@@ -560,6 +576,7 @@ test('grades are a draft until published: one column, then the rest', async () =
   expect(await screen.findByTestId('gradebook-col-q1-published')).toHaveTextContent('Brouillon')
   expect(screen.getByTestId('gradebook-col-x1-published')).toHaveAttribute('data-published', 'false')
   // The export (M3-T22): a plain download in the page's language.
+  fireEvent.click(screen.getByTestId('gradebook-export-menu'))
   expect(screen.getByTestId('gradebook-export')).toHaveAttribute('href', '/app/classes/k/gradebook/export?format=xlsx&lang=fr')
   expect(screen.getByTestId('gradebook-export')).toHaveTextContent('Exporter (Excel)')
   expect(screen.getByTestId('gradebook-export-csv')).toHaveAttribute('href', '/app/classes/k/gradebook/export?format=csv&lang=fr')
@@ -616,6 +633,7 @@ test('an archived class: the grid is read, nothing is typed or overridden', asyn
   expect(screen.queryByTestId('gradebook-col-x1-edit')).not.toBeInTheDocument()
   expect(screen.queryByTestId('gradebook-publish')).not.toBeInTheDocument()
   // The export stays: the grades to keep before the class is purged.
+  fireEvent.click(screen.getByTestId('gradebook-export-menu'))
   expect(screen.getByTestId('gradebook-export')).toBeInTheDocument()
   cell.focus()
   key('5')
@@ -654,4 +672,81 @@ test("a column's day in a Pacific/Honolulu org starts at Honolulu's midnight and
   expect((sent('POST', /\/columns$/)[0]!.body as { closes_at: string }).closes_at).toBe('2026-12-01T10:00:00.000Z')
   fireEvent.click(screen.getByTestId('gradebook-col-x2-edit'))
   expect(await screen.findByTestId('gradebook-column-date')).toHaveValue('2026-12-01')
+})
+
+test('the KPIs, the views, the filter chips with their counts and the student search', async () => {
+  backend({ students: 3, quiz: { m1: 8, m2: 14 }, toGrade: ['m3:x1'] })
+  const { container } = renderApp('/workspace/org-a/classes/k?tab=grades')
+  expect(await screen.findByTestId('gradebook-kpi-validated-value')).toHaveTextContent('1 / 3')
+  expect(screen.getByTestId('gradebook-kpi-average-value')).toHaveTextContent('11')
+  expect(screen.getByTestId('gradebook-kpi-average-unit')).toHaveTextContent('/20')
+  expect(screen.getByTestId('gradebook-kpi-average-note')).toHaveTextContent('Examens 100 %')
+  expect(screen.getByTestId('gradebook-kpi-to-grade-value')).toHaveTextContent('1')
+  expect(screen.getByTestId('gradebook-kpi-drafts-value')).toHaveTextContent('2 colonnes')
+  expect(screen.getByTestId('gradebook-publish-count')).toHaveTextContent('2')
+  expect(screen.getByTestId('gradebook-filter-all')).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByTestId('gradebook-filter-unvalidated-count')).toHaveTextContent('2')
+  expect(screen.getByTestId('gradebook-filter-toGrade-count')).toHaveTextContent('1')
+  expect(screen.getByTestId('gradebook-filter-absences-count')).toHaveTextContent('0')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+  // Non validés: the two whose final does not reach the pass mark (or has none).
+  fireEvent.click(screen.getByTestId('gradebook-filter-unvalidated'))
+  expect(screen.getByTestId('gradebook-filter-unvalidated')).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByTestId('gradebook-row-m1')).toBeInTheDocument()
+  expect(screen.getByTestId('gradebook-row-m3')).toBeInTheDocument()
+  expect(screen.queryByTestId('gradebook-row-m2')).not.toBeInTheDocument()
+  expect(screen.getByTestId('gradebook-count')).toHaveTextContent('2 sur 3 étudiants')
+  fireEvent.click(screen.getByTestId('gradebook-filter-all'))
+  // The search ignores case and accents.
+  fireEvent.change(screen.getByTestId('gradebook-search'), { target: { value: 'ETUDIANT 02' } })
+  expect(screen.getByTestId('gradebook-row-m2')).toBeInTheDocument()
+  expect(screen.queryByTestId('gradebook-row-m1')).not.toBeInTheDocument()
+  fireEvent.change(screen.getByTestId('gradebook-search'), { target: { value: 'zzz' } })
+  expect(screen.getByTestId('gradebook-no-students-title')).toHaveTextContent('Aucun résultat')
+  fireEvent.change(screen.getByTestId('gradebook-search'), { target: { value: '' } })
+  // The second view holds the categories and the rules.
+  fireEvent.click(screen.getByTestId('gradebook-views-tab-rules'))
+  expect(await screen.findByTestId('grading-categories')).toBeInTheDocument()
+  expect(screen.queryByTestId('gradebook-scroller')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('gradebook-tools')).not.toBeInTheDocument()
+})
+
+test('a closed quiz nobody sat is warned about and excluded from the averages, then counted again', async () => {
+  const { sent } = backend({ students: 2, missing: ['m1', 'm2'] })
+  const { container } = renderApp('/workspace/org-a/classes/k?tab=grades')
+  const banner = await screen.findByTestId('gradebook-check-q1')
+  expect(banner).toHaveTextContent('Quiz 1 : aucune copie enregistrée, les 2 étudiants comptent « ABS 0 »')
+  expect(screen.getByTestId('gradebook-check-q1-open-link')).toHaveAttribute('href', '/workspace/org-a/classes/k/quizzes/q1')
+  expect(screen.getByTestId('gradebook-filter-absences-count')).toHaveTextContent('2')
+  expectEveryElementHasTestId(container)
+  fireEvent.click(screen.getByTestId('gradebook-check-q1-exclude'))
+  const chip = await screen.findByTestId('gradebook-col-q1-excluded')
+  expect(sent('PUT', /q1.excluded$/)[0]!.body).toEqual({ excluded: true })
+  expect(screen.queryByTestId('gradebook-check-q1')).not.toBeInTheDocument()
+  expect(screen.getByTestId('gradebook-col-q1')).toHaveAttribute('data-excluded', 'true')
+  expect(chip).toHaveAccessibleName(/la compter de nouveau/)
+  fireEvent.click(chip)
+  await waitFor(() => expect(screen.queryByTestId('gradebook-col-q1-excluded')).not.toBeInTheDocument())
+  expect(sent('PUT', /q1.excluded$/)[1]!.body).toEqual({ excluded: false })
+  expect(await screen.findByTestId('gradebook-check-q1')).toBeInTheDocument()
+})
+
+test('a handed-in work waits for its grade: the pill in the grid and the "Corriger" link on the active cell', async () => {
+  backend({ students: 2, quiz: { m1: 12 }, toGrade: ['m2:x1'] })
+  renderApp('/workspace/org-a/classes/k?tab=grades')
+  const cell = await screen.findByTestId(cellId('m2', 'x1'))
+  expect(screen.getByTestId(`${cellId('m2', 'x1')}-to-grade`)).toHaveTextContent('À noter')
+  expect(screen.queryByTestId('gradebook-active-card')).not.toBeInTheDocument()
+  cell.focus()
+  expect(await screen.findByTestId('gradebook-active-to-grade')).toBeInTheDocument()
+  expect(screen.getByTestId('gradebook-active-fix')).toHaveAttribute('href', '/workspace/org-a/classes/k/assignments/x1/grade?student=m2')
+})
+
+test('the weights of the categories are on their bands, and a category with no grade yet says so', async () => {
+  backend({ students: 2 })
+  renderApp('/workspace/org-a/classes/k?tab=grades')
+  expect(await screen.findByTestId('gradebook-band-cat-share')).toHaveTextContent('aucune note · ne compte pas encore')
+  expect(screen.getByTestId('gradebook-kpi-average-value')).toHaveTextContent('–')
+  expect(screen.getByTestId('gradebook-kpi-average-note')).toHaveTextContent('Examens pas encore noté')
 })

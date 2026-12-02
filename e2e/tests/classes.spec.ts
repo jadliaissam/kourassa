@@ -63,6 +63,7 @@ test('a professor creates a class, edits it, regenerates its join code and runs 
 
   // M3-T04: grade categories with relative weights, and the grading rules.
   await prof.getByTestId('class-tabs-tab-grades').click()
+  await prof.getByTestId('gradebook-views-tab-rules').click()
   await expect(prof.getByTestId('grading-categories-empty')).toBeVisible()
   for (const [name, weight] of [['Contrôle continu', '40'], ['Examen', '60']] as const) {
     await prof.getByTestId('grading-category-add-name').fill(name)
@@ -78,6 +79,7 @@ test('a professor creates a class, edits it, regenerates its join code and runs 
   await prof.getByTestId('grading-rules-save').click()
   await expect(prof.getByText('Règles enregistrées.')).toBeVisible()
   await prof.reload()
+  await prof.getByTestId('gradebook-views-tab-rules').click()
   await expect(prof.getByTestId('grading-rounding')).toHaveValue('0.5')
   await expect(prof.getByTestId('grading-rattrapage')).toHaveValue('replace_exam')
   await expect(shares).toHaveText(['40 %', '60 %'])
@@ -121,6 +123,7 @@ test('a professor creates a class, edits it, regenerates its join code and runs 
   await expect(prof.locator('[data-testid^="quizzes-q-"][data-testid$="-state"]')).toHaveText(['Programmé'])
   // A category a quiz uses cannot be deleted.
   await prof.getByTestId('class-tabs-tab-grades').click()
+  await prof.getByTestId('gradebook-views-tab-rules').click()
   const examen = prof.locator('[data-testid^="grading-category-"]', { has: prof.locator('[data-testid$="-label"]', { hasText: 'Examen' }) }).first()
   await examen.locator('[data-testid$="-actions"] [data-testid$="-delete"]').click()
   await prof.getByTestId('grading-category-delete-submit').click()

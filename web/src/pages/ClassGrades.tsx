@@ -1,7 +1,7 @@
-// The class's Grades tab: the gradebook grid (M3-T14, Gradebook.tsx), then
-// the grade categories with their weights and the class's grading rules
-// (M3-T04: pass mark, rounding of the final grade, rattrapage rule, how
-// grades reach students).
+// The class's Grades tab: the gradebook (M3-T14, UX11-T02, Gradebook.tsx)
+// with, as its second view, the grade categories with their weights and the
+// class's grading rules (M3-T04: pass mark, rounding of the final grade,
+// rattrapage rule, how grades reach students).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
 import { ConfirmModal, FormError } from '../admin/period-ui'
@@ -46,13 +46,20 @@ export function GradesTab({ classId, readOnly }: { classId: string; readOnly: bo
   return (
     <div data-testid="grading" className="flex flex-col gap-6">
       {readOnly && (
-        <p data-testid="grading-read-only" className="text-sm text-fg-muted">
+        <p data-testid="grading-read-only" role="status" className="rounded-xl bg-neutral-subtle px-3 py-2 text-body-sm text-fg-secondary">
           {t('class.error.readOnly')}
         </p>
       )}
-      <GradebookGrid classId={classId} readOnly={readOnly} />
-      <Categories classId={classId} grading={grading.data} readOnly={readOnly} />
-      <Rules classId={classId} rules={grading.data.rules} readOnly={readOnly} />
+      <GradebookGrid
+        classId={classId}
+        readOnly={readOnly}
+        settings={
+          <div data-testid="grading-settings" className="flex flex-col gap-6">
+            <Categories classId={classId} grading={grading.data} readOnly={readOnly} />
+            <Rules classId={classId} rules={grading.data.rules} readOnly={readOnly} />
+          </div>
+        }
+      />
     </div>
   )
 }

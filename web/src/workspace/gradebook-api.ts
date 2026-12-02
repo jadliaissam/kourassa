@@ -50,6 +50,33 @@ export interface BookColumn {
   mean: number | null
   /** The cells of the class waiting for a grade (`to_grade`). */
   to_grade?: number
+  /** Left out of the averages and the final by the professor (UX11-T01s). A rattrapage follows its exam. */
+  excluded: boolean
+  /** The listed students' cells missing (absences counting 0) and pending (nothing yet, not due). */
+  missing: number
+  pending: number
+  /** What publishing the column would give, first that applies: work to grade, nothing yet, only absences (check), some not due, ready. */
+  readiness: Readiness
+}
+
+export type Readiness = 'to_grade' | 'empty' | 'check' | 'pending' | 'ready'
+
+/** The class's numbers: the KPIs and the grid's filter counts (UX11-T01s). */
+export interface BookSummary {
+  students: number
+  /** The mean of the students' exact finals; null without any final. */
+  class_average: number | null
+  with_final: number
+  /** The students whose rounded final reaches the pass mark. */
+  validated: number
+  with_to_grade: number
+  with_missing: number
+  to_grade: number
+  /** The columns not published; `ready` of them can go as they are. */
+  drafts: number
+  ready: number
+  /** The categories where a student has a counted cell, in the categories' order. */
+  counted_categories: string[]
 }
 
 export interface BookCategory {
@@ -79,6 +106,7 @@ export interface Gradebook {
   categories: BookCategory[]
   columns: BookColumn[]
   students: BookStudent[]
+  summary: BookSummary
   server_time: string
 }
 
@@ -156,6 +184,10 @@ export async function unpublishGrades(qc: QueryClient, classId: string, ids: str
   return { withdrawn: published, notified }
 }
 
+/** Leaves a column out of the averages and the final, or counts it again (a rattrapage follows its exam: refused). */
+export const setExcluded = async (qc: QueryClient, classId: string, id: string, excluded: boolean) =>
+  store(qc, classId, await api.put<Gradebook>(`${column(classId, id)}/excluded`, { excluded }))
+
 export const deleteColumn = async (qc: QueryClient, classId: string, id: string) => store(qc, classId, await api.delete<Gradebook>(column(classId, id)))
 
 interface CellAnswer {
@@ -163,6 +195,7 @@ interface CellAnswer {
   column: BookColumn
   /** The columns the line's cells are positional by. */
   column_ids: string[]
+  summary: BookSummary
 }
 
 /**
@@ -187,6 +220,7 @@ async function patch(qc: QueryClient, classId: string, a: CellAnswer) {
     ...g,
     columns: g.columns.map((c) => (c.id === a.column.id ? a.column : c)),
     students: g.students.map((s) => (s.member_id === a.student.member_id ? a.student : s)),
+    summary: a.summary,
   })
   return a
 }
@@ -243,6 +277,8 @@ export const GRADEBOOK_ERRORS: Partial<Record<string, MessageKey>> = {
   rattrapage_exists: 'gradebook.error.rattrapageExists',
   has_rattrapage: 'gradebook.error.hasRattrapage',
   lab_column: 'gradebook.error.labColumn',
+  rattrapage_column: 'gradebook.error.rattrapageColumn',
+  invalid_excluded: 'gradebook.error.gone',
   too_many: 'gradebook.error.tooMany',
   not_found: 'gradebook.error.gone',
   class_read_only: 'class.error.readOnly',
