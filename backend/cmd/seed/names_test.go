@@ -23,3 +23,10 @@ func TestSeedNames(t *testing.T) {
 		}
 	}
 }
+
+// TestSeedProfessorName: the professor's Arabic name passes the rules too.
+func TestSeedProfessorName(t *testing.T) {
+	if got, err := names.Arabic(seedProfNadiaAr); err != nil || got == nil || *got != seedProfNadiaAr {
+		t.Errorf("Arabic %q: %v", seedProfNadiaAr, err)
+	}
+}
