@@ -6,7 +6,10 @@ import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api, isApiError } from '../api/client'
 import { uploadFile } from '../api/files'
 import { events } from '../realtime/registry'
+import type { MyHelp, RoomMessage } from '../workspace/lab-live-api'
 import type { LabFeedback, LabFile } from '../workspace/labs-api'
+// The live tools' pushes (a help request taken, a message to the room) are handled there.
+import '../workspace/lab-live-api'
 
 export interface MyLabSummary {
   id: string
@@ -55,6 +58,10 @@ export interface MyLab {
   /** Reopened for this student until then (M4-T06), while it runs: they answer, closed or not, present or not. Null or absent: none. */
   extension_until?: string | null
   server_time: string
+  /** A live lab: the student's pending help request (UX10-T02s); null or absent: none. */
+  help?: MyHelp | null
+  /** A live lab: the professor's latest message to the room while it holds; null or absent: none. */
+  room_message?: RoomMessage | null
 }
 
 const root = (classId: string) => `/app/me/classes/${encodeURIComponent(classId)}/labs`

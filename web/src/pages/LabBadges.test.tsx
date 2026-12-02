@@ -5,6 +5,9 @@ import fr from '../i18n/fr.json'
 import { PROFESSOR, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
+import { stubDesktopViewport } from '../test/viewport'
+
+stubDesktopViewport()
 
 // "TP en cours" (M4-T09b): the class list shows the labs in progress for
 // the student, sorts those classes first, follows lab.opened / lab.closed

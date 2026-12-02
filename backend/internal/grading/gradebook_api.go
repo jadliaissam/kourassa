@@ -78,7 +78,7 @@ func LoadBook(ctx context.Context, q *dbq.Queries, c dbq.Class, now time.Time) (
 	cols := make([]BookColumn, len(colRows))
 	for i, x := range colRows {
 		cols[i] = BookColumn{ID: x.ID, Kind: x.Kind, Title: x.Title, CategoryID: x.CategoryID, MaxPoints: x.MaxPoints, State: x.State,
-			OpensAt: x.OpensAt, ClosesAt: x.ClosesAt, Policy: x.ScoringPolicy, Rounding: x.ScoreRounding, CreatedAt: x.CreatedAt, Replaces: x.ReplacesAssessmentID, PublishedAt: x.GradesPublishedAt}
+			OpensAt: x.OpensAt, ClosesAt: x.ClosesAt, Policy: x.ScoringPolicy, Rounding: x.ScoreRounding, CreatedAt: x.CreatedAt, Replaces: x.ReplacesAssessmentID, PublishedAt: x.GradesPublishedAt, Excluded: x.ExcludedFromAverage}
 		if x.LabID != nil {
 			cols[i].LabID = x.LabID
 			cols[i].ClosesAt = labDue(x)

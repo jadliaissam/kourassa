@@ -19,10 +19,11 @@ const (
 	BestOfTwo    = "best_of_two"    // the better of the two
 	ReplaceExam  = "replace_exam"   // the rattrapage, when there is one
 	CappedAtPass = "capped_at_pass" // the better of the two, the rattrapage counted up to the pass mark
+	AverageOfTwo = "average_of_two" // the mean of the two (UX11-T01s)
 )
 
 // RattrapageRules are the rules, in the order the form lists them.
-var RattrapageRules = []string{BestOfTwo, ReplaceExam, CappedAtPass}
+var RattrapageRules = []string{BestOfTwo, ReplaceExam, CappedAtPass, AverageOfTwo}
 
 // Roundings are the steps a grade may be rounded to: 0 is two decimals, the
 // default (owner, Round 103); 0.25, 0.5 or 1 are a professor's choice.
@@ -30,7 +31,10 @@ var Roundings = []float64{0, 0.25, 0.5, 1}
 
 // Release modes: grades reach students when the professor publishes them, or
 // as soon as they exist.
-var ReleaseModes = []string{"manual", "auto"}
+var ReleaseModes = []string{"manual", ReleaseAuto}
+
+// ReleaseAuto is the release mode that publishes columns by itself.
+const ReleaseAuto = "auto"
 
 // Config is a class's grading config (classes.grading_config).
 type Config struct {
@@ -121,11 +125,12 @@ func Shares(weights []float64, counted []bool) []float64 {
 // replaces (both on 20) by the class's rule: what the column then counts
 // for. exam is nil when the student has nothing counted there (no grade
 // yet, or excused): the rattrapage then stands alone, still capped by
-// capped_at_pass.
+// capped_at_pass (and taken as it is by average_of_two).
 //   - best_of_two: the better of the two;
 //   - replace_exam: the rattrapage, even when it is lower;
 //   - capped_at_pass: the better of the exam and of the rattrapage counted up
-//     to the pass mark.
+//     to the pass mark;
+//   - average_of_two: the mean of the two.
 func (c Config) Rattrapage(exam *float64, rattrapage float64) float64 {
 	switch c.RattrapageRule {
 	case ReplaceExam:
@@ -135,6 +140,9 @@ func (c Config) Rattrapage(exam *float64, rattrapage float64) float64 {
 	}
 	if exam == nil {
 		return rattrapage
+	}
+	if c.RattrapageRule == AverageOfTwo {
+		return (*exam + rattrapage) / 2
 	}
 	return math.Max(*exam, rattrapage)
 }

@@ -5,6 +5,9 @@ import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import { patchMark, type Lab, type LabFeedback, type LabGrid, type LabSubmissionSummary } from '../workspace/labs-api'
+import { stubDesktopViewport } from '../test/viewport'
+
+stubDesktopViewport()
 
 // Quick feedback (M4-T05): the professor marks an answer OK or à refaire
 // with a comment from the answer under the grid; the grid shows the mark
@@ -95,7 +98,7 @@ test('the professor marks an answer; the grid shows marks, pushed too, until a n
   expect(screen.getByTestId('lab-grid-cell-m1-e1-open')).toHaveAccessibleName(/OK$/)
   // A newer version from Amina: the mark no longer holds.
   act(() => r.sockets.last.receive({ type: 'lab.submission_updated', topic: 'lab:l1', ts: NOW, data: { lab_id: 'l1', exercise_id: 'e1', member_id: 'm1', submission_id: 's1', rev: 2 } }))
-  await waitFor(() => expect(screen.getByTestId('lab-grid-cell-m1-e1-rev')).toHaveTextContent('version 2'))
+  await waitFor(() => expect(screen.getByTestId('lab-grid-cell-m1-e1-rev')).toHaveTextContent('v2'))
   expect(screen.queryByTestId('lab-grid-cell-m1-e1-mark')).not.toBeInTheDocument()
 })
 

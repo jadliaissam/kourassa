@@ -27,7 +27,7 @@ interface StatCardProps {
   testId: string
   label: string
   /** The figure as it should read ("13,4", "36 / 38"); format it with the locale. */
-  value: string
+  value: ReactNode
   /** After the value, smaller and muted ("/20", " %"). */
   unit?: string
   /** The value's color (MQuizResults draws "Sous 10" in red). */

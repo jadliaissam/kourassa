@@ -227,6 +227,8 @@ type Assessment struct {
 	LabID                *uuid.UUID
 	ShowRubric           bool
 	ReviewMode           string
+	ExcludedFromAverage  bool
+	GradesAutoAt         *time.Time
 }
 
 type AssessmentExtension struct {

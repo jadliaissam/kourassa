@@ -1,5 +1,6 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
-import type { Account } from '../auth/session'
+import { meQuery, type Account } from '../auth/session'
+import { writeLocaleCookie } from '../i18n/locale'
 import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import type { MockSocket } from '../test/mockSocket'
 import { renderApp } from '../test/renderApp'
@@ -126,6 +127,24 @@ test('the close elsewhere (stored event) and a reconnect ask again; leaving deta
 
   await open({}, { error: 'not_found' })
   expect(await screen.findByTestId('live-not-found')).toHaveTextContent('Séance introuvable')
+})
+
+test('a language switch reconnects the socket and asks the roster again: the names come in the new language', async () => {
+  onTestFinished(() => writeLocaleCookie('fr')) // the next tests start in French
+  const { sockets, app } = await open()
+  expect(await screen.findByTestId('live-row-m3-name')).toHaveTextContent('Omar Idrissi')
+  const first = sockets.last
+  // The account's language changes (another device): the app switches to Arabic.
+  await waitFor(() => expect(app.queryClient.isMutating() + app.queryClient.isFetching()).toBe(0))
+  act(() => app.queryClient.setQueryData<Account>(meQuery.queryKey, { ...PROF, locale: 'ar', prefs_saved: true }))
+  await waitFor(() => expect(document.documentElement).toHaveAttribute('lang', 'ar'))
+  // The socket's language is its upgrade's: a new connection, then the ask.
+  expect(first.closed).toEqual({ code: 1000, reason: 'reconnect' })
+  expect(first.sent.filter((m) => m.type === 'attendance.roster')).toHaveLength(1)
+  await waitFor(() => expect(sockets.sockets).toHaveLength(2))
+  act(() => sockets.last.accept(['user:p', 'class:k']))
+  await answer(sockets.last, { ...STATE, members: STATE.members.map((m) => (m.member_id === 'm3' ? { ...m, name: 'عمر الإدريسي' } : m)) })
+  await waitFor(() => expect(screen.getByTestId('live-row-m3-name')).toHaveTextContent('عمر الإدريسي'))
 })
 
 test('back from the projector, the roster is asked again (the channel re-attaches)', async () => {

@@ -10,7 +10,8 @@ Code: `backend/internal/grading` (`rules.go`: the pure rules; `grading.go`: rout
 - The class's rules stay on the class (00015): `classes.grade_release` (`manual` | `auto`) and `classes.grading_config` jsonb `{scale, pass_mark, rattrapage_rule, final_rounding}`.
   - `scale` is 20 and is not editable.
   - `pass_mark`: more than 0, at most 20, two decimals at most; 10 by default.
-  - `rattrapage_rule`: `best_of_two` (default), `replace_exam`, `capped_at_pass` (`Config.Rattrapage`; applied by the gradebook, `docs/specs/gradebook.md`).
+  - `rattrapage_rule`: `best_of_two` (default), `replace_exam`, `capped_at_pass`, `average_of_two` (UX11-T01s, "Moyenne des deux": the mean of the exam and the rattrapage) (`Config.Rattrapage`; applied by the gradebook, `docs/specs/gradebook.md`).
+  - `grade_release` `auto` publishes a class's closed quizzes and, since UX11-T01s, its fully graded manual columns (`docs/specs/gradebook.md`, Publishing); switching it arms or disarms them.
   - `final_rounding`: `0` (two decimals, the default; owner, Round 103), `0.25`, `0.5` or `1`. Migration 00051 moved classes still on the old untouched default (0.25) to two decimals.
   - A stored config with a field missing or out of the rules reads as that field's default (`ParseConfig`).
 

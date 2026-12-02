@@ -7,6 +7,9 @@ import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/t
 import { MAX_WAIT_MS, nextExpiry, useNow } from '../ui/useNow'
 import { wallClock } from '../workspace/attendance-api'
 import { patchExtension, type Lab, type LabGrid } from '../workspace/labs-api'
+import { stubDesktopViewport } from '../test/viewport'
+
+stubDesktopViewport()
 
 // Per-student reopen (M4-T06): the professor reopens a closed lab for one
 // student until a date from the grid's row (a dialog), changes or removes

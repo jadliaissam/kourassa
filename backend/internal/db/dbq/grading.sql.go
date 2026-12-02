@@ -12,6 +12,81 @@ import (
 	"github.com/google/uuid"
 )
 
+const armAutoRelease = `-- name: ArmAutoRelease :exec
+UPDATE assessments SET grades_auto_at = $1
+WHERE id = $2 AND org_id = $3 AND kind = 'manual' AND replaces_assessment_id IS NULL
+  AND grades_published_at IS NULL AND NOT grades_withheld
+`
+
+type ArmAutoReleaseParams struct {
+	At    *time.Time
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+// Arms the automatic release's check of a draft manual column (not a
+// rattrapage, not withdrawn) at @at. The caller checked the class is in
+// auto mode.
+func (q *Queries) ArmAutoRelease(ctx context.Context, arg ArmAutoReleaseParams) error {
+	_, err := q.db.Exec(ctx, armAutoRelease, arg.At, arg.ID, arg.OrgID)
+	return err
+}
+
+const armClassAutoRelease = `-- name: ArmClassAutoRelease :exec
+UPDATE assessments SET grades_auto_at = $1
+WHERE class_id = $2 AND org_id = $3 AND kind = 'manual' AND replaces_assessment_id IS NULL
+  AND grades_published_at IS NULL AND NOT grades_withheld
+`
+
+type ArmClassAutoReleaseParams struct {
+	At      *time.Time
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+// Arms every such column of a class switched to auto mode (100 manual
+// columns at most per class).
+func (q *Queries) ArmClassAutoRelease(ctx context.Context, arg ArmClassAutoReleaseParams) error {
+	_, err := q.db.Exec(ctx, armClassAutoRelease, arg.At, arg.ClassID, arg.OrgID)
+	return err
+}
+
+const armedColumnIDs = `-- name: ArmedColumnIDs :many
+SELECT a.id FROM assessments a
+WHERE a.class_id = $1 AND a.org_id = $2 AND a.kind = 'manual' AND a.grades_auto_at <= $3::timestamptz
+  AND a.grades_published_at IS NULL AND NOT a.grades_withheld
+ORDER BY a.created_at, a.id
+LIMIT 600
+`
+
+type ArmedColumnIDsParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+	Now     time.Time
+}
+
+// The class's armed columns due at @now, for the automatic release (the
+// class row is locked first).
+func (q *Queries) ArmedColumnIDs(ctx context.Context, arg ArmedColumnIDsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, armedColumnIDs, arg.ClassID, arg.OrgID, arg.Now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const assignmentHasSubmissions = `-- name: AssignmentHasSubmissions :one
 SELECT EXISTS (SELECT 1 FROM assignment_submissions WHERE assessment_id = $1 AND org_id = $2)::boolean
 `
@@ -375,6 +450,22 @@ func (q *Queries) DeleteManualColumn(ctx context.Context, arg DeleteManualColumn
 	return result.RowsAffected(), nil
 }
 
+const disarmClassAutoRelease = `-- name: DisarmClassAutoRelease :exec
+UPDATE assessments SET grades_auto_at = NULL
+WHERE class_id = $1 AND org_id = $2 AND grades_auto_at IS NOT NULL
+`
+
+type DisarmClassAutoReleaseParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+// Disarms a class switched to manual mode.
+func (q *Queries) DisarmClassAutoRelease(ctx context.Context, arg DisarmClassAutoReleaseParams) error {
+	_, err := q.db.Exec(ctx, disarmClassAutoRelease, arg.ClassID, arg.OrgID)
+	return err
+}
+
 const dueGradePublications = `-- name: DueGradePublications :many
 SELECT d.org_id::uuid AS org_id, d.class_id::uuid AS class_id
 FROM app_due_grade_publications($1::timestamptz, $2::integer) AS d (org_id, class_id)
@@ -643,7 +734,7 @@ const gradebookColumns = `-- name: GradebookColumns :many
 
 SELECT a.id, a.kind, a.title, a.category_id, a.max_points::float8 AS max_points, a.state, a.opens_at, a.closes_at,
        a.scoring_policy, a.score_rounding::float8 AS score_rounding, a.created_at, a.replaces_assessment_id, a.grades_published_at,
-       a.lab_id, l.state AS lab_state, l.kind AS lab_kind, l.closes_at AS lab_closes_at, l.closed_at AS lab_closed_at,
+       a.excluded_from_average, a.lab_id, l.state AS lab_state, l.kind AS lab_kind, l.closes_at AS lab_closes_at, l.closed_at AS lab_closed_at,
        s.status AS session_status, s.ends_at AS session_ends_at
 FROM assessments a
 LEFT JOIN labs l ON l.id = a.lab_id AND l.org_id = a.org_id
@@ -672,6 +763,7 @@ type GradebookColumnsRow struct {
 	CreatedAt            time.Time
 	ReplacesAssessmentID *uuid.UUID
 	GradesPublishedAt    *time.Time
+	ExcludedFromAverage  bool
 	LabID                *uuid.UUID
 	LabState             *string
 	LabKind              *string
@@ -712,6 +804,7 @@ func (q *Queries) GradebookColumns(ctx context.Context, arg GradebookColumnsPara
 			&i.CreatedAt,
 			&i.ReplacesAssessmentID,
 			&i.GradesPublishedAt,
+			&i.ExcludedFromAverage,
 			&i.LabID,
 			&i.LabState,
 			&i.LabKind,
@@ -1120,7 +1213,7 @@ func (q *Queries) LockAssignmentOfColumn(ctx context.Context, arg LockAssignment
 }
 
 const lockGradebookColumn = `-- name: LockGradebookColumn :one
-SELECT id, kind, title, category_id, max_points::float8 AS max_points, state, closes_at, replaces_assessment_id, lab_id
+SELECT id, kind, title, category_id, max_points::float8 AS max_points, state, closes_at, replaces_assessment_id, lab_id, excluded_from_average
 FROM assessments
 WHERE id = $1 AND class_id = $2 AND org_id = $3 AND (kind = 'manual' OR state <> 'draft')
 FOR UPDATE
@@ -1142,6 +1235,7 @@ type LockGradebookColumnRow struct {
 	ClosesAt             *time.Time
 	ReplacesAssessmentID *uuid.UUID
 	LabID                *uuid.UUID
+	ExcludedFromAverage  bool
 }
 
 // A column of the gradebook (a manual column, or a published quiz), locked.
@@ -1158,6 +1252,7 @@ func (q *Queries) LockGradebookColumn(ctx context.Context, arg LockGradebookColu
 		&i.ClosesAt,
 		&i.ReplacesAssessmentID,
 		&i.LabID,
+		&i.ExcludedFromAverage,
 	)
 	return i, err
 }
@@ -1466,7 +1561,7 @@ func (q *Queries) PublicationRecipients(ctx context.Context, arg PublicationReci
 
 const publishGrades = `-- name: PublishGrades :many
 
-UPDATE assessments SET grades_published_at = $1, grades_withheld = false
+UPDATE assessments SET grades_published_at = $1, grades_withheld = false, grades_auto_at = NULL
 WHERE id = ANY($2::uuid[]) AND class_id = $3 AND org_id = $4 AND grades_published_at IS NULL
   AND (kind = 'manual' OR state <> 'draft')
 RETURNING id
@@ -1600,8 +1695,53 @@ func (q *Queries) SetClassGrading(ctx context.Context, arg SetClassGradingParams
 	return i, err
 }
 
+const setColumnExcluded = `-- name: SetColumnExcluded :execrows
+UPDATE assessments SET excluded_from_average = $1, updated_at = now()
+WHERE id = $2 AND class_id = $3 AND org_id = $4 AND (kind = 'manual' OR state <> 'draft')
+  AND excluded_from_average IS DISTINCT FROM $1
+`
+
+type SetColumnExcludedParams struct {
+	Excluded bool
+	ID       uuid.UUID
+	ClassID  uuid.UUID
+	OrgID    uuid.UUID
+}
+
+// Gradebook rules (UX11-T01s). Leaves a column of the class's gradebook
+// out of the averages, or brings it back; no row when it is so already.
+func (q *Queries) SetColumnExcluded(ctx context.Context, arg SetColumnExcludedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setColumnExcluded,
+		arg.Excluded,
+		arg.ID,
+		arg.ClassID,
+		arg.OrgID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setGradesAutoAt = `-- name: SetGradesAutoAt :exec
+UPDATE assessments SET grades_auto_at = $1
+WHERE id = $2 AND org_id = $3
+`
+
+type SetGradesAutoAtParams struct {
+	At    *time.Time
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+// After its check: the column's next check (its date to come), or none.
+func (q *Queries) SetGradesAutoAt(ctx context.Context, arg SetGradesAutoAtParams) error {
+	_, err := q.db.Exec(ctx, setGradesAutoAt, arg.At, arg.ID, arg.OrgID)
+	return err
+}
+
 const unpublishGrades = `-- name: UnpublishGrades :many
-UPDATE assessments SET grades_published_at = NULL, grades_withheld = true
+UPDATE assessments SET grades_published_at = NULL, grades_withheld = true, grades_auto_at = NULL
 WHERE id = ANY($1::uuid[]) AND class_id = $2 AND org_id = $3 AND grades_published_at IS NOT NULL
 RETURNING id
 `

@@ -538,6 +538,11 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, t
 		if err := audit.Org(ctx, q, a, a.ActiveOrgID, "class.updated", "class", id, map[string]any{"fields": fields}); err != nil {
 			return err
 		}
+		if before.GradeRelease != c.GradeRelease {
+			if err := SyncAutoRelease(ctx, q, c, s.clock()); err != nil {
+				return err
+			}
+		}
 		// Another course: the students' open pages read it now (M2-T10a).
 		// Last in the transaction (realtime.Emit).
 		if before.CourseID != c.CourseID {
@@ -652,6 +657,11 @@ func (s *Service) setArchived(archive bool) handler {
 			if err := audit.Org(ctx, q, a, a.ActiveOrgID, action, "class", id, nil); err != nil {
 				return err
 			}
+			// Archived: nothing is published automatically any more, so its
+			// columns' checks go; unarchived, they are armed again if the class is in auto mode.
+			if err := SyncAutoRelease(ctx, q, c, s.clock()); err != nil {
+				return err
+			}
 		}
 		course, semester, err := names(ctx, q, a, c)
 		if err != nil {
@@ -659,4 +669,22 @@ func (s *Service) setArchived(archive bool) handler {
 		}
 		return httpx.JSON(w, http.StatusOK, map[string]View{"class": s.view(c, course, semester)})
 	}
+}
+
+// AutoReleaseSettle is how long a draft manual column of a class in auto
+// mode stays as it is after its last write before the automatic release
+// checks it (grading.AutoSettle, docs/specs/gradebook.md): a grade is never
+// sent while it is being typed.
+const AutoReleaseSettle = 10 * time.Minute
+
+// SyncAutoRelease follows the class's release mode on its columns' checks
+// (UX11-T01s): a writable class in auto mode has its draft manual columns
+// (not a rattrapage, not withdrawn) checked AutoReleaseSettle from now; any
+// other has none. Called once the class row is written, in its transaction.
+func SyncAutoRelease(ctx context.Context, q *dbq.Queries, c dbq.Class, now time.Time) error {
+	if c.GradeRelease == "auto" && c.ArchivedAt == nil {
+		at := now.Add(AutoReleaseSettle)
+		return q.ArmClassAutoRelease(ctx, dbq.ArmClassAutoReleaseParams{At: &at, ClassID: c.ID, OrgID: c.OrgID})
+	}
+	return q.DisarmClassAutoRelease(ctx, dbq.DisarmClassAutoReleaseParams{ClassID: c.ID, OrgID: c.OrgID})
 }

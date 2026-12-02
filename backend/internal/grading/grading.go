@@ -60,6 +60,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("POST /app/classes/{id}/gradebook/columns", authz.Professor, s.run(authz.Create, s.createColumn))
 	reg.Handle("PUT /app/classes/{id}/gradebook/columns/{aid}", authz.Professor, s.run(authz.Update, s.updateColumn))
 	reg.Handle("DELETE /app/classes/{id}/gradebook/columns/{aid}", authz.Professor, s.run(authz.Delete, s.deleteColumn))
+	reg.Handle("PUT /app/classes/{id}/gradebook/columns/{aid}/excluded", authz.Professor, s.run(authz.Update, s.setExcluded))
 	reg.Handle("PUT /app/classes/{id}/gradebook/columns/{aid}/grades/{mid}", authz.Professor, s.run(authz.Update, s.setGrade))
 	reg.Handle("PUT /app/classes/{id}/gradebook/columns/{aid}/overrides/{mid}", authz.Professor, s.run(authz.Update, s.setOverride))
 	reg.Handle("DELETE /app/classes/{id}/gradebook/columns/{aid}/overrides/{mid}", authz.Professor, s.run(authz.Delete, s.removeOverride))
@@ -178,7 +179,7 @@ func (s *Service) setConfig(w http.ResponseWriter, r *http.Request, a auth.Actor
 	case in.PassMark == nil || !ValidPassMark(*in.PassMark):
 		return httpx.BadRequest("invalid_pass_mark", "the pass mark is more than 0 and at most 20, with two decimals at most")
 	case !slices.Contains(RattrapageRules, in.RattrapageRule):
-		return httpx.BadRequest("invalid_rattrapage_rule", "rattrapage_rule is best_of_two, replace_exam or capped_at_pass")
+		return httpx.BadRequest("invalid_rattrapage_rule", "rattrapage_rule is best_of_two, replace_exam, capped_at_pass or average_of_two")
 	case in.FinalRounding == nil || !slices.Contains(Roundings, *in.FinalRounding):
 		return httpx.BadRequest("invalid_rounding", "final_rounding is 0, 0.25, 0.5 or 1")
 	case !slices.Contains(ReleaseModes, in.GradeRelease):
@@ -215,6 +216,14 @@ func (s *Service) setConfig(w http.ResponseWriter, r *http.Request, a auth.Actor
 		}
 		if err := audit.Org(ctx, q, a, c.OrgID, "class.grading_updated", "class", c.ID, map[string]any{"changed": changed}); err != nil {
 			return err
+		}
+		// The automatic release of manual columns (UX11-T01s): switched on,
+		// the class's draft manual columns are checked AutoSettle from now;
+		// switched off, their checks go.
+		if before.GradeRelease != after.GradeRelease {
+			if err := classes.SyncAutoRelease(ctx, q, c, s.now()); err != nil {
+				return err
+			}
 		}
 	}
 	return view(w, r, q, c, http.StatusOK)

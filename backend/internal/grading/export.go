@@ -27,12 +27,12 @@ import (
 )
 
 type exportLabel struct {
-	name, alt, id, average, final, result, passed, failed, excused, missing, draft, rattrapage, counts, sheet, dropped string
+	name, alt, id, average, final, result, passed, failed, excused, missing, draft, rattrapage, counts, sheet, dropped, excluded string
 }
 
 var exportLabels = map[string]exportLabel{
-	"fr": {"Nom", "Nom en arabe", "N° étudiant", "Moyenne", "Moyenne générale (/20)", "Résultat", "Validé", "Non validé", "Dispensé", "Absent", "brouillon", "rattrapage de", "compte", "Notes", "non comptée"},
-	"ar": {"الاسم", "الاسم بالحروف اللاتينية", "رقم الطالب", "معدل", "المعدل العام (/20)", "النتيجة", "ناجح", "غير ناجح", "معفى", "غائب", "مسودة", "استدراك", "يُحتسب", "النقط", "غير محتسبة"},
+	"fr": {"Nom", "Nom en arabe", "N° étudiant", "Moyenne", "Moyenne générale (/20)", "Résultat", "Validé", "Non validé", "Dispensé", "Absent", "brouillon", "rattrapage de", "compte", "Notes", "non comptée", "hors moyenne"},
+	"ar": {"الاسم", "الاسم بالحروف اللاتينية", "رقم الطالب", "معدل", "المعدل العام (/20)", "النتيجة", "ناجح", "غير ناجح", "معفى", "غائب", "مسودة", "استدراك", "يُحتسب", "النقط", "غير محتسبة", "خارج المعدل"},
 }
 
 // exportText keeps free text (names, titles) from starting a spreadsheet
@@ -152,6 +152,9 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 		}
 		if c.PublishedAt == nil {
 			h += " [" + L.draft + "]"
+		}
+		if c.Excluded {
+			h += " [" + L.excluded + "]"
 		}
 		header = append(header, exportText(h))
 	}
