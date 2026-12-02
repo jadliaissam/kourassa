@@ -73,8 +73,9 @@ test('the grid fills live, one cell per push, opens an answer, and reads again a
   const r = renderApp('/workspace/org-a/classes/k/labs/l1')
   expect(await screen.findByTestId('lab-grid-cell-m1-e1-rev')).toHaveTextContent('v1')
   expect(screen.getByTestId('lab-grid-cell-m2-e1-none')).toBeInTheDocument()
-  expect(screen.getByTestId('lab-grid-col-e2-not-open')).toHaveTextContent('Non diffusé')
-  expect(screen.queryByTestId('lab-grid-col-e1-not-open')).not.toBeInTheDocument()
+  // The live room draws a locked cell for an exercise not released yet, and none for a released one.
+  expect(screen.getByTestId('lab-grid-cell-m1-e2-locked')).toHaveAttribute('aria-label', 'Exercice 2 : Non diffusé')
+  expect(screen.queryByTestId('lab-grid-cell-m1-e1-locked')).not.toBeInTheDocument()
 
   // Online: the grid attaches to the lab's channel, then reads again.
   await waitFor(() => expect(r.sockets.sockets).toHaveLength(1))
@@ -98,7 +99,7 @@ test('the grid fills live, one cell per push, opens an answer, and reads again a
   act(() => r.sockets.last.receive({ type: 'lab.submission_updated', topic: 'lab:l9', ts: NOW, data: { lab_id: 'l9', exercise_id: 'e2', member_id: 'm1', submission_id: 's9', rev: 1 } }))
   // The release: its column, no read.
   act(() => r.sockets.last.receive({ type: 'lab.exercise_released', topic: 'lab:l1', ts: '2026-12-01T09:33:00Z', data: { lab_id: 'l1', exercise_id: 'e2' } }))
-  await waitFor(() => expect(screen.queryByTestId('lab-grid-col-e2-not-open')).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.queryByTestId('lab-grid-cell-m1-e2-locked')).not.toBeInTheDocument())
   expect(screen.getByTestId('lab-exercise-e2-released')).toHaveTextContent('Diffusé le')
   await act(() => vi.advanceTimersByTimeAsync(50))
   expect(screen.queryByTestId('lab-grid-cell-m1-e2-open')).not.toBeInTheDocument()
@@ -173,6 +174,7 @@ test('a normal lab: a student who answered and is no longer listed keeps a marke
   expect(await screen.findByTestId('lab-grid-row-m5-former')).toHaveTextContent('Hors liste')
   // A normal lab marks no column.
   expect(screen.queryByTestId('lab-grid-col-e1-not-open')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('lab-grid-cell-m1-e1-locked')).not.toBeInTheDocument()
   expect(screen.queryByTestId('lab-grid-row-m1-former')).not.toBeInTheDocument()
   expectEveryElementHasTestId(r.container)
   expectNoDuplicateTestIds(r.container)
@@ -186,8 +188,10 @@ test('60 students × 6 exercises: every cell renders, a push changes one row onl
   const b = backend({ ...LAB, exercises: 6, exercises_list: exercises }, grid)
   const r = renderApp('/workspace/org-a/classes/k/labs/l1')
   expect(await screen.findByTestId('lab-grid-row-m60')).toBeInTheDocument()
-  expect(screen.getByTestId('lab-grid-body').querySelectorAll('td')).toHaveLength(420)
-  expect(screen.getByTestId('lab-grid-body').querySelectorAll('td button')).toHaveLength(240)
+  // The live room: a card per student, one cell per exercise (handed in: a button; else an image-role cell).
+  expect(screen.getByTestId('lab-grid').querySelectorAll('li > div')).toHaveLength(60)
+  expect(screen.getByTestId('lab-grid').querySelectorAll('button')).toHaveLength(240)
+  expect(screen.getByTestId('lab-grid').querySelectorAll('[role="img"]')).toHaveLength(120 + 60) // the cells, and the 60 avatars
   expectNoDuplicateTestIds(r.container)
   expectEveryElementHasTestId(r.container)
 

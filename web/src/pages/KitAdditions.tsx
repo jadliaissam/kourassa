@@ -4,6 +4,7 @@
 import { useState, type ComponentType, type ReactNode } from 'react'
 import { AnswerChip, AnswerTile } from '../ui/AnswerTile'
 import { Avatar } from '../ui/Avatar'
+import { RoomCard, RoomCell } from '../ui/RoomCard'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Card } from '../ui/Card'
@@ -362,6 +363,34 @@ function Answers({ p }: { p: string }) {
   )
 }
 
+function Room({ p }: { p: string }) {
+  const [sel, setSel] = useState('a')
+  return (
+    <div data-testid={`${p}-room`} className="grid w-full max-w-2xl grid-cols-2 gap-2.5 sm:grid-cols-3">
+      <RoomCard testId={`${p}-card-a`} avatar={<Avatar testId={`${p}-card-a-avatar`} name="Brahim Fikri" toneKey="bf" size={26} />} name="Brahim Fikri">
+        <RoomCell testId={`${p}-cell-a1`} tone="done" label="Exercice 1 : rendu" selected={sel === 'a'} onClick={() => setSel('a')} />
+        <RoomCell testId={`${p}-cell-a2`} tone="done" label="Exercice 2 : rendu" selected={sel === 'b'} onClick={() => setSel('b')} />
+        <RoomCell testId={`${p}-cell-a3`} tone="typing" label="Exercice 3 : en cours d’écriture" />
+      </RoomCard>
+      <RoomCard
+        testId={`${p}-card-b`}
+        attention
+        avatar={<Avatar testId={`${p}-card-b-avatar`} name="Hasnae Bouhaddou" toneKey="hb" size={26} />}
+        name="Hasnae Bouhaddou"
+        flags={
+          <span data-testid={`${p}-card-b-asking`} role="img" aria-label="Demande de l’aide" className="text-todo-fg">
+            <Icon testId={`${p}-card-b-asking-icon`} name="hand" size={13} />
+          </span>
+        }
+      >
+        <RoomCell testId={`${p}-cell-b1`} tone="done" label="Exercice 1 : rendu" />
+        <RoomCell testId={`${p}-cell-b2`} tone="none" label="Exercice 2 : pas de réponse" />
+        <RoomCell testId={`${p}-cell-b3`} tone="locked" label="Exercice 3 : verrouillé" />
+      </RoomCard>
+    </div>
+  )
+}
+
 function Rows({ p }: { p: string }) {
   const [open, setOpen] = useState('ar')
   return (
@@ -645,6 +674,7 @@ const KIT_ADDITIONS = [
   { id: 'stats', title: 'Stat cards and grid', render: (p: string) => <Stats p={p} /> },
   { id: 'progress', title: 'Progress bars', render: (p: string) => <Progress p={p} /> },
   { id: 'answer-tiles', title: 'Answer tiles and chips (Lab, MLab)', render: (p: string) => <Answers p={p} /> },
+  { id: 'room-cards', title: 'Room cards and cells (LiveLab, MLiveLab)', render: (p: string) => <Room p={p} /> },
   { id: 'list-rows', title: 'List rows', render: (p: string) => <Rows p={p} /> },
   { id: 'selection', title: 'Selection bar', render: (p: string) => <Selection p={p} /> },
   { id: 'steppers', title: 'Stepper', render: (p: string) => <Steppers p={p} /> },

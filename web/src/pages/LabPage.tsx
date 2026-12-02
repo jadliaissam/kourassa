@@ -87,6 +87,8 @@ import {
   type LabFile,
 } from '../workspace/labs-api'
 import { ProfessorShell } from '../workspace/ProfessorShell'
+import { LiveAside, LiveHeaderActions, LiveKpis, RoomGrid, RoomLegend } from './LiveLab'
+import { behindExercise, liveFilterRows, LIVE_FILTERS, roomQuery, type LiveFilter } from '../workspace/lab-live-api'
 
 const MarkdownEditor = lazy(() => import('../markdown/MarkdownEditor'))
 const Markdown = lazy(() => import('../markdown/Markdown'))
@@ -165,6 +167,10 @@ function Editor({ classId, lab, readOnly }: { classId: string; lab: Lab; readOnl
     onSuccess: () => void navigate({ to: '/workspace/$orgId/classes/$classId', params: { orgId, classId }, search: { tab: 'labs' } }),
   })
   const editable = !readOnly && lab.state !== 'closed'
+  // A live lab that is running (LiveLab): its header says so, with the room's size and the session.
+  const liveOpen = lab.kind === 'live' && lab.state === 'open'
+  const phone = useIsPhone()
+  const room = useQuery({ ...roomQuery(classId, lab.id), enabled: liveOpen })
   const left = lab.state === 'open' && lab.closes_at ? timeLeft(t, lab.closes_at, now) : ''
   const meta = [
     lab.kind === 'live'
@@ -172,6 +178,21 @@ function Editor({ classId, lab, readOnly }: { classId: string; lab: Lab; readOnl
       : lab.opens_at && lab.state !== 'draft'
         ? t('lpage.meta.opened', { date: fmt.dateTime(lab.opens_at, 'short') })
         : '',
+    liveOpen && room.data ? t('lpage.live.present', { count: room.data.room }) : '',
+    liveOpen && lab.session_id ? (
+      <Link
+        key="session"
+        data-testid="lab-session-link"
+        to="/workspace/$orgId/classes/$classId/sessions/$sessionId/live"
+        params={{ orgId, classId, sessionId: lab.session_id }}
+        search={{}}
+        className="font-semibold text-accent hover:underline"
+      >
+        {t('lpage.live.session')}
+      </Link>
+    ) : (
+      ''
+    ),
     lab.kind === 'normal' && lab.closes_at ? `${t('labs.dueOn', { date: fmt.dateTime(lab.closes_at, 'short') })}${left ? ` · ${t('lpage.meta.in', { value: left })}` : ''}` : '',
     lab.grade ? t('lpage.meta.graded') : t('lpage.meta.notGraded'),
   ].filter(Boolean)
@@ -183,16 +204,19 @@ function Editor({ classId, lab, readOnly }: { classId: string; lab: Lab; readOnl
         meta={meta}
         titleAside={
           <>
-            <Badge testId="lab-kind" tone={lab.kind === 'live' ? 'accent' : 'neutral'} icon={lab.kind === 'live' ? 'live' : 'upload'}>
-              {t(`labs.kind.${lab.kind}`)}
-            </Badge>
-            <Badge testId="lab-state" tone={LAB_STATE_TONE[lab.state]}>
-              {t(`labs.state.${lab.state}`)}
+            {!liveOpen && (
+              <Badge testId="lab-kind" tone={lab.kind === 'live' ? 'accent' : 'neutral'} icon={lab.kind === 'live' ? 'live' : 'upload'}>
+                {t(`labs.kind.${lab.kind}`)}
+              </Badge>
+            )}
+            <Badge testId="lab-state" tone={liveOpen ? 'success' : LAB_STATE_TONE[lab.state]} dot={liveOpen}>
+              {t(liveOpen ? 'lpage.live.pill' : `labs.state.${lab.state}`)}
             </Badge>
           </>
         }
         actions={
           <div data-testid="lab-actions" className="flex flex-wrap items-center gap-2">
+            {liveOpen && <LiveHeaderActions orgId={orgId} classId={classId} lab={lab} readOnly={readOnly} phone={phone} />}
             {!readOnly && lab.state === 'draft' && (
               <Button testId="lab-open" loading={act.isPending} onClick={() => act.mutate('open')}>
                 {t('labs.open')}
@@ -200,8 +224,8 @@ function Editor({ classId, lab, readOnly }: { classId: string; lab: Lab; readOnl
             )}
             {!readOnly && lab.state === 'open' && (
               <Button testId="lab-close" variant="danger-outline" loading={act.isPending} onClick={() => act.mutate('close')}>
-                <Icon testId="lab-close-icon" name="lock" className="size-4" />
-                {t('labs.close')}
+                <Icon testId="lab-close-icon" name={liveOpen ? 'stop' : 'lock'} className="size-4" />
+                {t(liveOpen ? 'lpage.live.finish' : 'labs.close')}
               </Button>
             )}
             {!readOnly && lab.state === 'draft' && (
@@ -783,7 +807,7 @@ function ExerciseFile({ classId, lab, exercise, editable }: { classId: string; l
 // the lab's staff channel (lab-grid-api.ts); a cell opens the answer with
 // its revisions, newest first. Rows are memoized: a pushed cell re-renders
 // its row only.
-type RowFilter = 'all' | 'none' | 'done'
+type RowFilter = LiveFilter
 const ROW_FILTERS: RowFilter[] = ['all', 'none', 'done']
 
 /** The Réponses tab: a draft has no answers yet; otherwise the KPIs, the grid and, on a desktop, the side panels. */
@@ -801,7 +825,10 @@ function AnswersView({ classId, lab, readOnly, editable, onGoto }: { classId: st
   const socket = useSocket()
   const { status } = useSocketState()
   const phone = useIsPhone()
-  const grid = useQuery(labSubmissionsQuery(classId, lab.id))
+  // A live lab's room: the median times are the server's figures, read again each minute; the room read (help queue, idle students, threshold) each 30 s.
+  const liveRoom = lab.kind === 'live' && lab.state === 'open'
+  const grid = useQuery({ ...labSubmissionsQuery(classId, lab.id), refetchInterval: liveRoom ? 60_000 : false })
+  const room = useQuery({ ...roomQuery(classId, lab.id), enabled: liveRoom })
   const [open, setOpen] = useState<string | null>(null)
   const [filter, setFilter] = useState<RowFilter>('all')
   // The student whose answers a phone's sheet lists.
@@ -851,25 +878,17 @@ function AnswersView({ classId, lab, readOnly, editable, onGoto }: { classId: st
     columnId === null ? null : { student: gradeIndex < 0 ? undefined : bookStudents.get(memberId), index: gradeIndex, loaded: !book.isPending, onSave: readOnly ? null : saveGrade }
   const opened = open ? grid.data?.submissions.find((s) => s.id === open) : undefined
   const number = (exerciseId: string) => exercises.findIndex((e) => e.id === exerciseId) + 1
+  const helpSet = useMemo(() => new Set((room.data?.help ?? []).map((h) => h.member_id)), [room.data])
+  const idleSet = useMemo(() => new Set((room.data?.inactive ?? []).map((x) => x.member_id)), [room.data])
+  const behind = useMemo(() => behindExercise(lab), [lab])
+  const filterCtx = useMemo(() => ({ help: helpSet, idle: idleSet, openEx, behind }), [helpSet, idleSet, openEx, behind])
   const counts = useMemo(() => {
-    let none = 0
-    let done = 0
-    for (const r of rows) {
-      const { answered, total } = rowProgress(r, openEx)
-      if (answered === 0) none++
-      if (total > 0 && answered === total) done++
-    }
-    return { all: rows.length, none, done }
-  }, [rows, openEx])
-  const shown = useMemo(
-    () =>
-      rows.filter((r) => {
-        if (filter === 'all') return true
-        const { answered, total } = rowProgress(r, openEx)
-        return filter === 'none' ? answered === 0 : total > 0 && answered === total
-      }),
-    [rows, openEx, filter],
-  )
+    const c = {} as Record<RowFilter, number>
+    for (const f of LIVE_FILTERS) c[f] = liveFilterRows(rows, f, filterCtx).length
+    return c
+  }, [rows, filterCtx])
+  const shown = useMemo(() => liveFilterRows(rows, filter, filterCtx), [rows, filter, filterCtx])
+  const filters = liveRoom ? LIVE_FILTERS.filter((f) => f !== 'behind' || behind !== null) : ROW_FILTERS
   const sheetRow = sheet ? rows.find((r) => r.member_id === sheet) : undefined
   const closeSheet = () => {
     setSheet(null)
@@ -888,26 +907,28 @@ function AnswersView({ classId, lab, readOnly, editable, onGoto }: { classId: st
   )
   return (
     <div data-testid="lab-answers-view" className="flex flex-col gap-4">
-      <Kpis stats={stats} loading={grid.isPending} phone={phone} />
-      <div data-testid="lab-answers-main" className={cn('grid gap-4', !phone && 'lg:grid-cols-[minmax(0,1fr)_21rem] lg:items-start')}>
+      {liveRoom ? !phone && <LiveKpis lab={lab} stats={stats} grid={grid.data} room={room} loading={grid.isPending} /> : <Kpis stats={stats} loading={grid.isPending} phone={phone} />}
+      {liveRoom && phone && <LiveAside classId={classId} lab={lab} stats={stats} room={room} readOnly={readOnly} />}
+      <div data-testid="lab-answers-main" className={cn('grid gap-4', !phone && (liveRoom ? 'lg:grid-cols-[minmax(0,1fr)_24rem] lg:items-start' : 'lg:grid-cols-[minmax(0,1fr)_21rem] lg:items-start'))}>
         <section data-testid="lab-answers" aria-labelledby="lab-answers-title" className="flex min-w-0 flex-col rounded-2xl border border-border bg-surface shadow-sm">
           <div data-testid="lab-answers-bar" className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4.5 pt-4 max-md:px-4">
             <div data-testid="lab-answers-heading" className="flex flex-wrap items-center gap-3">
               <h2 id="lab-answers-title" data-testid="lab-answers-title" className="text-heading font-semibold">
-                {t('labs.answers')}
+                {t(liveRoom ? 'lpage.live.room' : 'labs.answers')}
               </h2>
               {lab.state === 'open' && status === 'online' && (
                 <Badge testId="lab-answers-live" tone="success" dot>
-                  {t('lpage.answers.live')}
+                  {t(liveRoom ? 'lpage.live.updating' : 'lpage.answers.live')}
                 </Badge>
               )}
+              {liveRoom && <RoomLegend />}
             </div>
             {rows.length > 0 && (
               <div data-testid="lab-answers-filters-slot" className="max-md:-mx-4 max-md:basis-full">
                 <ChipRow testId="lab-answers-filters" label={t('lpage.filter.label')} className="md:py-0 max-md:py-1">
-                  {ROW_FILTERS.map((f) => (
+                  {filters.map((f) => (
                     <FilterChip key={f} testId={`lab-answers-filter-${f}`} pressed={filter === f} count={counts[f]} onClick={() => setFilter(f)}>
-                      {t(`lpage.filter.${f}`)}
+                      {f === 'behind' ? t('lpage.filter.behind', { n: (behind ?? 0) + 1 }) : t(`lpage.filter.${f}`)}
                     </FilterChip>
                   ))}
                 </ChipRow>
@@ -944,6 +965,35 @@ function AnswersView({ classId, lab, readOnly, editable, onGoto }: { classId: st
                 }
               />
             </div>
+          ) : liveRoom ? (
+            <>
+              <div data-testid="lab-grid-slot" className="mt-3">
+                <RoomGrid
+                  rows={shown}
+                  exercises={exercises}
+                  openEx={openEx}
+                  help={helpSet}
+                  idle={idleSet}
+                  open={open}
+                  onOpen={toggle}
+                  onSheet={phone ? openSheet : null}
+                  onExtend={readOnly ? null : extend}
+                  now={now}
+                  phone={phone}
+                />
+              </div>
+              {room.data?.message && (
+                <p data-testid="lab-room-message" dir="auto" className="mx-4.5 mt-3 rounded-xl bg-surface-muted px-3 py-2 text-body-sm text-fg-secondary max-md:mx-4">
+                  <span data-testid="lab-room-message-label" className="font-semibold">
+                    {t('lpage.live.lastMessage')}
+                  </span>{' '}
+                  {room.data.message.text}
+                </p>
+              )}
+              <p data-testid="lab-room-hint" className="px-4.5 py-3 text-body-sm text-fg-muted max-md:px-4">
+                {t(phone ? 'lpage.grid.legend' : 'lpage.live.footer', { shown: shown.length, total: rows.length })}
+              </p>
+            </>
           ) : phone ? (
             <>
               <ul data-testid="lab-grid-list" aria-label={t('lpage.grid.label')} className="mt-2 flex flex-col divide-y divide-border border-t border-border px-4">
@@ -1013,7 +1063,7 @@ function AnswersView({ classId, lab, readOnly, editable, onGoto }: { classId: st
               </p>
             </>
           )}
-          {columnId !== null && rows.length > 0 && !phone && (
+          {columnId !== null && rows.length > 0 && !phone && !liveRoom && (
             <p data-testid="lab-grid-grade-hint" className="px-4.5 pb-3 text-body-sm text-fg-muted">
               {t('labs.grade.gridHint')}
             </p>
@@ -1024,8 +1074,14 @@ function AnswersView({ classId, lab, readOnly, editable, onGoto }: { classId: st
         {!phone && (
           <aside data-testid="lab-aside" aria-label={t('lpage.aside.label')} className="flex min-w-0 flex-col gap-4">
             {panel}
-            <AsideExercises lab={lab} stats={stats} editable={editable} onGoto={onGoto} />
-            <AsideGrade classId={classId} lab={lab} onGoto={onGoto} />
+            {liveRoom ? (
+              <LiveAside classId={classId} lab={lab} stats={stats} room={room} readOnly={readOnly} />
+            ) : (
+              <>
+                <AsideExercises lab={lab} stats={stats} editable={editable} onGoto={onGoto} />
+                <AsideGrade classId={classId} lab={lab} onGoto={onGoto} />
+              </>
+            )}
           </aside>
         )}
       </div>
