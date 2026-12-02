@@ -5,7 +5,7 @@ import { ADMIN, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 
-const P1: Professor = { id: 'p1', email: 'ali@univ.test', display_name: 'Ali Prof', status: 'active', last_seen_at: null, created_at: '2026-10-01T10:00:00Z' }
+const P1: Professor = { id: 'p1', email: 'ali@univ.test', display_name: 'Ali Prof', alt_name: 'علي أستاذ', status: 'active', last_seen_at: null, created_at: '2026-10-01T10:00:00Z' }
 const P2: Professor = { id: 'p2', email: 'sara@univ.test', display_name: 'Sara Prof', status: 'disabled', last_seen_at: '2026-10-29T10:00:00Z', created_at: '2026-10-02T10:00:00Z' }
 
 function professorsBackend({ bare = false } = {}) {
@@ -58,6 +58,9 @@ test('the directory searches and filters through the URL', async () => {
   const { app, container } = renderApp('/admin/professors')
   expect(await screen.findByTestId('professors-email-p1')).toHaveTextContent('ali@univ.test')
   expect(screen.getByTestId('professors-badge-p2')).toHaveTextContent('Désactivé')
+  expect(screen.getByTestId('professor-alt-name-p1').tagName).toBe('BDI')
+  expect(screen.getByTestId('professor-alt-name-p1')).toHaveTextContent('علي أستاذ')
+  expect(screen.queryByTestId('professor-alt-name-p2')).toBeNull()
   expect(screen.getByTestId('admin-shell-rail-item-professors')).toHaveAttribute('aria-current', 'page')
   expectNoDuplicateTestIds(container)
   expectEveryElementHasTestId(container)
@@ -77,6 +80,7 @@ test('the professor page deactivates (after confirming) and stays; reactivates; 
   const { app, container } = renderApp('/admin/professors/p1')
 
   expect(await screen.findByTestId('professor-header-title')).toHaveTextContent('Ali Prof')
+  expect(screen.getByTestId('professor-alt-name')).toHaveTextContent('علي أستاذ')
   expect(screen.getByTestId('professor-org-org-a')).toHaveTextContent('UH2')
   expectNoDuplicateTestIds(container)
   expectEveryElementHasTestId(container)

@@ -7,6 +7,7 @@ import { useEffect, useRef, type ReactNode } from 'react'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
 import type { MessageKey } from '../i18n/messages'
+import { AltName } from '../ui/AltName'
 import { Avatar } from '../ui/Avatar'
 import { StatusPill } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -70,11 +71,11 @@ function IconTile({ testId, name }: { testId: string; name: IconName }) {
 }
 
 /** Primary line, secondary line(s) and the leading image of a hit. */
-function describe(kind: SearchKind, hit: SearchHit, id: string): { title: string; meta: string[]; leading: ReactNode } {
+function describe(kind: SearchKind, hit: SearchHit, id: string): { title: string; alt?: string | null; meta: string[]; leading: ReactNode } {
   switch (kind) {
     case 'students': {
       const h = hit as StudentHit
-      return { title: h.name, meta: [h.email, h.class_title], leading: <Avatar testId={`${id}-avatar`} name={h.name} toneKey={h.id} size={36} /> }
+      return { title: h.name, alt: h.alt_name, meta: [h.email, h.class_title], leading: <Avatar testId={`${id}-avatar`} name={h.name} toneKey={h.id} size={36} /> }
     }
     case 'materials': {
       const h = hit as MaterialHit
@@ -276,10 +277,15 @@ export function SearchResults({ box, testId, listId, variant }: SearchResultsPro
                         leading={d.leading}
                         title={d.title}
                         meta={
-                          d.meta.length > 0 && (
-                            <bdi data-testid={`${id}-meta-text`} className="min-w-0 truncate">
-                              {d.meta.join(' · ')}
-                            </bdi>
+                          (d.alt || d.meta.length > 0) && (
+                            <>
+                              <AltName name={d.alt} testId={`${id}-alt-name`} className="min-w-0 truncate" />
+                              {d.meta.length > 0 && (
+                                <bdi data-testid={`${id}-meta-text`} className="min-w-0 truncate">
+                                  {d.meta.join(' · ')}
+                                </bdi>
+                              )}
+                            </>
                           )
                         }
                         trailing={

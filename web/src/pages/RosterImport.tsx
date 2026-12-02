@@ -5,6 +5,7 @@ import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
 import type { MessageKey } from '../i18n/messages'
+import { AltName } from '../ui/AltName'
 import { Badge } from '../ui/Badge'
 import { BottomSheet } from '../ui/BottomSheet'
 import { Button } from '../ui/Button'
@@ -193,7 +194,7 @@ export function RosterImportModal({
       }
       setDraft(d)
       // The server can send `name: null` when no column looks like a name (a nil list): read it as none.
-      setMapping({ ...d.mapping, name: d.mapping.name ?? [] })
+      setMapping({ ...d.mapping, name: d.mapping.name ?? [], name_ar: d.mapping.name_ar ?? [] })
     },
   })
   const check = useMutation({
@@ -246,17 +247,18 @@ export function RosterImportModal({
     clearPreview()
     setMapping((m) => {
       if (!m) return m
-      if (f === 'name') return m
+      if (f === 'name' || f === 'name_ar') return m
       return { ...m, [f]: v === '' ? null : Number(v) }
     })
   }
-  const setName = (i: 0 | 1, v: string) => {
+  const setName = (field: 'name' | 'name_ar', i: 0 | 1 | 2, v: string) => {
+    clearPreview()
     setMapping((m) => {
       if (!m) return m
-      const name = [...m.name]
-      if (v === '') name.splice(i)
-      else name[i] = Number(v)
-      return { ...m, name: name.filter((x) => x !== undefined) }
+      const cols = [...m[field]]
+      if (v === '') cols.splice(i)
+      else cols[i] = Number(v)
+      return { ...m, [field]: cols.filter((x) => x !== undefined) }
     })
   }
   const options = (headers: string[]) => headers.map((_, i) => ({ value: String(i), label: column(headers, i) }))
@@ -277,8 +279,8 @@ export function RosterImportModal({
   const needsRerun = commit.error !== null && isApiError(commit.error) && RERUN_CODES.includes(commit.error.code)
 
   const sample = draft?.sample[0] ?? []
-  const used = mapping ? new Set([...mapping.name, mapping.institutional_id, mapping.email, mapping.cours, mapping.td, mapping.tp].filter((x): x is number => x !== null)).size : 0
-  const select = (f: string, label: string, value: number | undefined, onChange: (v: string) => void, extra?: { disabled?: boolean; required?: boolean }) => (
+  const used = mapping ? new Set([...mapping.name, ...mapping.name_ar, mapping.institutional_id, mapping.email, mapping.cours, mapping.td, mapping.tp].filter((x): x is number => x !== null)).size : 0
+  const select = (f: string, label: string, value: number | undefined, onChange: (v: string) => void, extra?: { disabled?: boolean; required?: boolean; exclude?: number[] }) => (
     <Select
       testId={`roster-map-${f.replace('_', '-')}`}
       label={label}
@@ -287,7 +289,7 @@ export function RosterImportModal({
       value={value !== undefined ? String(value) : ''}
       onChange={(e) => onChange(e.target.value)}
       hint={value !== undefined && sample[value] ? t('roster.map.example', { value: sample[value] }) : undefined}
-      options={options(draft!.headers)}
+      options={options(draft!.headers).filter((o) => !extra?.exclude?.includes(Number(o.value)))}
     />
   )
 
@@ -396,14 +398,15 @@ export function RosterImportModal({
             {t('roster.map.title', { used, total: draft.headers.length })}
           </p>
           <div data-testid="roster-import-map" className="grid gap-3 md:grid-cols-2">
-            {select('name', t('roster.field.name'), mapping.name[0], (v) => {
-              clearPreview()
-              setName(0, v)
-            }, { required: true })}
-            {select('name2', t('roster.field.name2'), mapping.name[1], (v) => {
-              clearPreview()
-              setName(1, v)
-            }, { disabled: mapping.name.length === 0 })}
+            {select('name', t('roster.field.name'), mapping.name[0], (v) => setName('name', 0, v), { required: true, exclude: mapping.name_ar })}
+            {select('name2', t('roster.field.name2'), mapping.name[1], (v) => setName('name', 1, v), { disabled: mapping.name.length === 0, exclude: mapping.name_ar })}
+            {mapping.name.length >= 2 && select('name3', t('roster.field.name3'), mapping.name[2], (v) => setName('name', 2, v), { exclude: mapping.name_ar })}
+            {select('name_ar', t('roster.field.nameAr'), mapping.name_ar[0], (v) => setName('name_ar', 0, v), { exclude: mapping.name })}
+            {mapping.name_ar.length >= 1 && select('name_ar2', t('roster.field.nameAr2'), mapping.name_ar[1], (v) => setName('name_ar', 1, v), { exclude: mapping.name })}
+            {mapping.name_ar.length >= 2 && select('name_ar3', t('roster.field.nameAr3'), mapping.name_ar[2], (v) => setName('name_ar', 2, v), { exclude: mapping.name })}
+            <p data-testid="roster-map-name-ar-note" className="text-caption text-fg-muted md:col-span-2">
+              {t('roster.map.nameArHint')}
+            </p>
             {FIELDS.map((f) => (
               <div key={f} data-testid={`roster-map-cell-${f}`}>
                 {select(f, t(`roster.field.${f}`), mapping[f] ?? undefined, (v) => setField(f, v))}
@@ -555,6 +558,7 @@ export function RosterImportModal({
                   {(preview.absent ?? []).map((a, i) => (
                     <li key={a.entry_id ?? a.member_id ?? i} data-testid={`roster-absent-${i}`} className="flex flex-wrap gap-x-2 border-b border-border px-3 py-1.5 last:border-b-0">
                       <span data-testid={`roster-absent-name-${i}`}>{a.name}</span>
+                      <AltName name={a.alt_name} testId={`roster-absent-alt-name-${i}`} />
                       {a.institutional_id && (
                         <span data-testid={`roster-absent-id-${i}`} dir="ltr" className="font-mono text-xs text-fg-muted">
                           {a.institutional_id}
@@ -699,6 +703,7 @@ export function RosterList({ classId }: { classId: string }) {
             cell: (e) => (
               <span data-testid={`roster-name-${e.id}`} className="font-medium">
                 {e.name}
+                <AltName name={e.alt_name} testId={`roster-alt-name-${e.id}`} className="block font-normal" />
               </span>
             ),
           },

@@ -10,6 +10,8 @@ export interface Professor {
   id: string
   email: string
   display_name: string
+  /** The name version not shown, or null (NAMES.md decision 9). */
+  alt_name?: string | null
   status: ProfessorStatus
   last_seen_at: string | null
   created_at: string

@@ -15,6 +15,8 @@ export const ROSTER_MAX_BYTES = 2 << 20
 export interface RosterMapping {
   institutional_id: number | null
   name: number[]
+  /** The Arabic-script name, 0 to 3 columns joined like `name`; a column is in one name only (else `400 invalid_mapping`). */
+  name_ar: number[]
   email: number | null
   cours: number | null
   td: number | null
@@ -73,6 +75,7 @@ export interface AbsentPerson {
   member_id: string | null
   institutional_id: string | null
   name: string
+  alt_name?: string | null
 }
 
 export interface PreviewSummary {
@@ -117,6 +120,8 @@ export interface RosterEntry {
   id: string
   institutional_id: string | null
   name: string
+  /** The name version not shown, or null (NAMES.md decision 9). */
+  alt_name?: string | null
   email: string | null
   claimed: boolean
   groups: { id: string; kind: GroupKind; name: string }[]
@@ -177,6 +182,7 @@ export interface MatchMember {
   id: string
   account_id: string
   display_name: string
+  alt_name?: string | null
   email: string
   institutional_id: string | null
   institutional_email: string | null
@@ -184,7 +190,7 @@ export interface MatchMember {
 
 export interface Match {
   member: MatchMember
-  entry: { id: string; name: string; institutional_id: string | null; email: string | null; groups: RosterEntry['groups'] }
+  entry: { id: string; name: string; alt_name?: string | null; institutional_id: string | null; email: string | null; groups: RosterEntry['groups'] }
   by: 'id' | 'email'
 }
 
@@ -193,6 +199,7 @@ export interface IdentityReview {
   member_id: string
   account_id: string
   display_name: string
+  alt_name?: string | null
   email: string
   old_institutional_id: string
   /** null: the student asks to remove the ID. */

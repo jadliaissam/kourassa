@@ -19,7 +19,7 @@ const T = 'prof-shell-topbar-search'
 const EMPTY: SearchResult = { q: '', students: [], assignments: [], quizzes: [], labs: [], materials: [], classes: [] }
 const FULL: SearchResult = {
   q: 'tri',
-  students: [{ id: 'm1', name: 'Salma Bennani', email: 'salma@etu.test', institutional_id: null, class_id: 'k1', class_title: 'L3 Info', class_archived: false }],
+  students: [{ id: 'm1', name: 'Salma Bennani', alt_name: 'سلمى بناني', email: 'salma@etu.test', institutional_id: null, class_id: 'k1', class_title: 'L3 Info', class_archived: false }],
   assignments: [
     { id: 'a1', title: 'Devoir tri', state: 'draft', class_id: 'k1', class_title: 'L3 Info', class_archived: false },
     { id: 'a2', title: 'Tri fusion', state: 'open', class_id: 'k1', class_title: 'L3 Info', class_archived: false },
@@ -106,6 +106,10 @@ test('the answer is grouped by kind, in order, each group named by its heading',
   expect(screen.getByTestId(`${T}-hit-students-m1-row-title`)).toHaveTextContent('Salma Bennani')
   expect(screen.getByTestId(`${T}-hit-students-m1-row-meta`)).toHaveTextContent('salma@etu.test')
   expect(screen.getByTestId(`${T}-hit-students-m1-row-meta`)).toHaveTextContent('L3 Info')
+  // The other name version, isolated, on students only.
+  expect(screen.getByTestId(`${T}-hit-students-m1-alt-name`).tagName).toBe('BDI')
+  expect(screen.getByTestId(`${T}-hit-students-m1-alt-name`)).toHaveTextContent('سلمى بناني')
+  expect(screen.queryByTestId(`${T}-hit-assignments-a1-alt-name`)).not.toBeInTheDocument()
   expect(screen.getByTestId(`${T}-hit-materials-i1-row-meta`)).toHaveTextContent('Algo')
   // Pills only where the state adds something: draft, scheduled, closed, archived; an open work has none.
   expect(screen.getByTestId(`${T}-hit-assignments-a1-pill`)).toHaveTextContent('Brouillon')
