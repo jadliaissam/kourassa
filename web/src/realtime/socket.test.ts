@@ -491,3 +491,72 @@ test('a throwing handler is logged; the socket goes on, online before the refetc
   expect(error).toHaveBeenCalledTimes(2)
   expect(client.getState().status).toBe('online')
 })
+
+test('reconnect drops the connection and connects again at once: resumes, resends unacked messages once', async () => {
+  const { client, sockets, refetched } = setup()
+  client.start()
+  const old = sockets.last
+  old.accept([USER, SESSION])
+  old.receive(event(USER, 4))
+  const asked = client.send('a', 1) // m1, sent on the old connection, not acked yet
+  expect(old.sent).toEqual([{ id: 'm1', type: 'a', data: 1 }])
+  refetched.length = 0
+
+  client.reconnect()
+  expect(old.closed).toEqual({ code: 1000, reason: 'reconnect' })
+  expect(sockets.sockets).toHaveLength(2) // at once, no backoff
+  // Not offline: no banner, no fallback.
+  expect(client.getState()).toEqual({ status: 'connecting', pending: 1 })
+  const during = client.send('b', 2) // m2: waits for the new connection
+  // The old socket's late ack is not taken for an answer.
+  old.receive({ type: 'ack', id: 'm1', ok: true, data: 'old' })
+  expect(client.getState().pending).toBe(2)
+
+  const ws = sockets.last
+  ws.accept([USER, SESSION])
+  expect(client.getState().status).toBe('online')
+  expect(ws.sent).toEqual([
+    { id: 'm3', type: 'resume', data: { topics: { [USER]: 4 } } },
+    { id: 'm1', type: 'a', data: 1 },
+    { id: 'm2', type: 'b', data: 2 },
+  ])
+  expect(refetched).toEqual([[SESSION]])
+  ws.receive({ type: 'ack', id: 'm1', ok: true, data: 'new' })
+  ws.receive({ type: 'ack', id: 'm2', ok: true, data: 'two' })
+  await expect(asked).resolves.toBe('new')
+  await expect(during).resolves.toBe('two')
+  expect(client.getState().pending).toBe(0)
+  vi.advanceTimersByTime(60_000)
+  expect(sockets.sockets).toHaveLength(2)
+  expect(ws.sent).toHaveLength(3)
+})
+
+test('reconnect while offline connects at once, without a second socket from the backoff', () => {
+  const { client, sockets } = setup({ backoff: { baseMs: 1000, maxMs: 1000 } })
+  client.start()
+  sockets.last.accept([USER])
+  sockets.last.drop()
+  expect(client.getState().status).toBe('offline')
+  client.reconnect()
+  expect(sockets.sockets).toHaveLength(2)
+  vi.advanceTimersByTime(5_000)
+  expect(sockets.sockets).toHaveLength(2)
+  sockets.last.accept([USER])
+  expect(client.getState().status).toBe('online')
+})
+
+test('reconnect does nothing when idle or ended', () => {
+  const { client, sockets } = setup()
+  client.reconnect()
+  expect(sockets.sockets).toHaveLength(0)
+  expect(client.getState().status).toBe('idle')
+
+  client.start()
+  sockets.last.accept([USER])
+  sockets.last.drop(CLOSE_SESSION_ENDED)
+  expect(client.getState().status).toBe('ended')
+  client.reconnect()
+  vi.advanceTimersByTime(60_000)
+  expect(sockets.sockets).toHaveLength(1)
+  expect(client.getState().status).toBe('ended')
+})
