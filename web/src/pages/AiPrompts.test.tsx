@@ -102,7 +102,7 @@ test('professor prompt on Mon compte: counter, save, privacy line; hidden when A
   fireEvent.change(field, { target: { value: 'Soyez très bref.' } })
   fireEvent.click(screen.getByTestId('account-ai-prompt-prompt-save'))
   await waitFor(() => expect(api.calls('PUT /app/ai/prompt')).toHaveLength(1))
-  expect(JSON.parse(String(api.calls('PUT /app/ai/prompt')[0][1]!.body))).toEqual({ prompt: 'Soyez très bref.' })
+  expect(JSON.parse(String(api.calls('PUT /app/ai/prompt')[0]![1]!.body))).toEqual({ prompt: 'Soyez très bref.' })
   expect(await screen.findByTestId('account-ai-prompt-prompt-saved')).toBeInTheDocument()
   unmount()
 
@@ -193,7 +193,7 @@ test('section: prompt saved by the owner; class required; draft shown and not sa
   fireEvent.change(screen.getByTestId('section-ai-class'), { target: { value: 'k1' } })
   fireEvent.click(screen.getByTestId('section-ai-generate'))
   await waitFor(() => expect(api.calls('POST /app/courses/c1/sections/s1/ai/generate')).toHaveLength(1))
-  expect(JSON.parse(String(api.calls('POST /app/courses/c1/sections/s1/ai/generate')[0][1]!.body))).toEqual({ provider: 'anthropic', class_id: 'k1' })
+  expect(JSON.parse(String(api.calls('POST /app/courses/c1/sections/s1/ai/generate')[0]![1]!.body))).toEqual({ provider: 'anthropic', class_id: 'k1' })
   expect(await screen.findByTestId('section-ai-working')).toBeInTheDocument()
 
   // The request settles: the event refetches the drafts and the draft appears.
