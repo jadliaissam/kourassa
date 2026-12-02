@@ -215,6 +215,8 @@
   "aiGen.error.tags": "9 وسوم على الأكثر (يُضاف الوسم IA)، 40 حرفًا لكل منها.",
   "aiGen.error.topic": "أدخل موضوعًا (500 حرف على الأكثر).",
   "aiGen.error.unsupported": "هذا المزوّد غير متاح للتوليد.",
+  "aiPrompt.error.tooLong": "تتجاوز هذه التعليمات 4000 حرف: اختصرها.",
+  "aiPrompt.error.invalid": "تعذّرت قراءة التعليمات: أعد المحاولة.",
   "aiGen.expires": "محفوظة حتى {when}",
   "aiGen.failed": "فشل: {reason}",
   "aiGen.failure.courseGone": "حُذف المقرر أثناء التوليد.",

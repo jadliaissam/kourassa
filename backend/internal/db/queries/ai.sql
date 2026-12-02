@@ -233,9 +233,9 @@ ORDER BY x.n;
 
 -- name: InsertAIGeneration :exec
 INSERT INTO ai_generations (request_id, owner_id, course_id, topic, item_ids, kinds, count, language,
-  source_text, source_words, example_ids, level, tags, explain, cite_source, avoid_duplicates, counts, replaces_draft_id)
+  source_text, source_words, example_ids, level, tags, explain, cite_source, avoid_duplicates, counts, replaces_draft_id, class_id)
 VALUES (@request_id, @owner_id, @course_id, @topic, @item_ids, @kinds, @count, @language,
-  @source_text, @source_words, @example_ids, @level, @tags, @explain, @cite_source, @avoid_duplicates, sqlc.narg(counts), sqlc.narg(replaces_draft_id));
+  @source_text, @source_words, @example_ids, @level, @tags, @explain, @cite_source, @avoid_duplicates, sqlc.narg(counts), sqlc.narg(replaces_draft_id), sqlc.narg(class_id));
 
 -- name: GetAIGeneration :one
 SELECT * FROM ai_generations WHERE request_id = @request_id AND owner_id = @owner_id;

@@ -567,11 +567,26 @@ func suggestCall(ctx context.Context, q *dbq.Queries, req dbq.AiRequest, org uui
 		wk.rubric = nil
 	}
 	wk.answer = pseudonymize(wk.answer, who)
-	fence := strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
+	// The professor's layers (M9-T09s): their prompt and their prompt for
+	// this class. No student data enters a layer: the professor writes them.
+	l, err := readLayers(ctx, q, req.OwnerID, &sg.ClassID)
+	if err != nil {
+		return call{}, "", err
+	}
+	texts := append(l.texts(), wk.title, wk.statement, wk.guidance, wk.answer)
+	if wk.rubric != nil {
+		for _, c := range wk.rubric.Criteria {
+			texts = append(texts, c.Title, c.Description)
+			for _, lv := range c.Levels {
+				texts = append(texts, lv.Title, lv.Description)
+			}
+		}
+	}
+	fence := pickFence(texts...)
 	rub := wk.rubric
 	return call{
 		req: provider.Request{
-			System:     suggestSystem(wk, fence),
+			System:     layeredSystem(l, suggestSystem(wk, fence), fence),
 			User:       suggestUser(wk, fence),
 			SchemaName: "grading_suggestion",
 			Schema:     suggestSchema(rub),

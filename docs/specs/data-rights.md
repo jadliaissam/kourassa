@@ -166,6 +166,11 @@ Code: migration `00102_ai_data_rights.sql` (one added step in `app_purge_student
 
 Tests: `internal/attendance/m9_data_test.go` (`TestStudentExportM9`: her assignment is in the export, no suggestion, comment, criterion or request id; `TestStudentDeletionM9`: after the real purge, no suggestion of hers (an assignment's, a quiz answer's) though her member stays, none of her comments in any column, her requests kept with their tokens and nothing naming her, a classmate's suggestions untouched); `deletion_test.go` (`TestStudentDeletion` extended: her two suggestions with recognizable comments, covered by the scan of every column; Badr's stays); `purge_test.go` (`TestClassPurge` extended: two suggestions and their org-key requests in each class; after the purge the suggestions are gone, the requests stay with `class_id` NULL, the other class unchanged); `internal/ai/suggest_test.go` (`TestSuggestFormerStudent`: two requests queued, the real purge, the worker settles both `ai_target_gone` with 0 tokens and no provider call; a new suggestion on the "former" member refused `404`, no request or row created).
 
+**Prompts (M9-T09s, migration `00161_ai_prompts.sql`).** The professor's AI layers are the professor's own text, never a student's data: **not in any student export**.
+- **The professor's prompts leave with the professor:** `professor_ai_settings`, `class_ai_prompts`, `course_section_ai_prompts` and `ai_section_drafts` reference the account `ON DELETE CASCADE` (classified `not_student`, cascade, in `TestStudentPurgeCoversEveryAccountReference` and `TestMergeCoversEveryAccountReference`). A section prompt also goes with its section and its course (cascade).
+- **The class's prompts leave with the class:** `app_purge_class` (unchanged) deletes the class row; its `class_ai_prompts` and `ai_section_drafts` cascade, and `ai_generations.class_id` is set null. The `ai_requests` stay with ids and tokens (`class_id` null), as for suggestions. Section drafts also expire after 7 days (`app_purge_ai_section_drafts`, hourly).
+- Tests: `internal/ai/prompts_test.go` `TestPromptsDataRights`.
+
 ## Merge (M10-T07a)
 Code: migration `00113_student_merge.sql` (`app_merge_students`), package `internal/studentmerge`. Spec: [`student-merge.md`](student-merge.md), M10 decision 13.
 

@@ -440,7 +440,7 @@ func (q *Queries) GenerationItems(ctx context.Context, arg GenerationItemsParams
 }
 
 const getAIGeneration = `-- name: GetAIGeneration :one
-SELECT request_id, owner_id, course_id, topic, item_ids, kinds, count, language, drafts, dropped, created_at, source_text, source_words, example_ids, level, tags, explain, cite_source, avoid_duplicates, counts, dropped_invalid, dropped_duplicate, replaces_draft_id FROM ai_generations WHERE request_id = $1 AND owner_id = $2
+SELECT request_id, owner_id, course_id, topic, item_ids, kinds, count, language, drafts, dropped, created_at, source_text, source_words, example_ids, level, tags, explain, cite_source, avoid_duplicates, counts, dropped_invalid, dropped_duplicate, replaces_draft_id, class_id FROM ai_generations WHERE request_id = $1 AND owner_id = $2
 `
 
 type GetAIGenerationParams struct {
@@ -475,6 +475,7 @@ func (q *Queries) GetAIGeneration(ctx context.Context, arg GetAIGenerationParams
 		&i.DroppedInvalid,
 		&i.DroppedDuplicate,
 		&i.ReplacesDraftID,
+		&i.ClassID,
 	)
 	return i, err
 }
@@ -831,9 +832,9 @@ func (q *Queries) GetProfessorAIKeyForUpdate(ctx context.Context, arg GetProfess
 
 const insertAIGeneration = `-- name: InsertAIGeneration :exec
 INSERT INTO ai_generations (request_id, owner_id, course_id, topic, item_ids, kinds, count, language,
-  source_text, source_words, example_ids, level, tags, explain, cite_source, avoid_duplicates, counts, replaces_draft_id)
+  source_text, source_words, example_ids, level, tags, explain, cite_source, avoid_duplicates, counts, replaces_draft_id, class_id)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
-  $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+  $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
 `
 
 type InsertAIGenerationParams struct {
@@ -855,6 +856,7 @@ type InsertAIGenerationParams struct {
 	AvoidDuplicates bool
 	Counts          []byte
 	ReplacesDraftID *uuid.UUID
+	ClassID         *uuid.UUID
 }
 
 func (q *Queries) InsertAIGeneration(ctx context.Context, arg InsertAIGenerationParams) error {
@@ -877,6 +879,7 @@ func (q *Queries) InsertAIGeneration(ctx context.Context, arg InsertAIGeneration
 		arg.AvoidDuplicates,
 		arg.Counts,
 		arg.ReplacesDraftID,
+		arg.ClassID,
 	)
 	return err
 }
