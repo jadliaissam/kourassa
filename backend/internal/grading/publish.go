@@ -360,9 +360,9 @@ func (s *Service) unpublishRoute(w http.ResponseWriter, r *http.Request) error {
 }
 
 // PublishDue is the sweeper task of the automatic release: for each class in
-// auto mode, the quizzes that are closed, fully scored and not published
-// are published in one action (one email per student for the class's
-// batch). Manual columns are never published by it.
+// auto mode, the quizzes that are closed, fully scored and not published,
+// and the armed manual columns that are fully graded (UX11-T01s), are
+// published in one action (one email per student for the class's batch).
 func (s *Service) PublishDue(ctx context.Context) error {
 	now := s.now()
 	var due []dbq.DueGradePublicationsRow
@@ -387,8 +387,16 @@ func (s *Service) PublishDue(ctx context.Context) error {
 				return err
 			}
 			ids, err := q.AutoReleaseQuizIDs(ctx, dbq.AutoReleaseQuizIDsParams{ClassID: c.ID, OrgID: c.OrgID, Now: now})
-			if err != nil || len(ids) == 0 {
+			if err != nil {
 				return err
+			}
+			ready, err := s.checkArmed(ctx, q, c, now)
+			if err != nil {
+				return err
+			}
+			ids = append(ids, ready...)
+			if len(ids) == 0 {
+				return nil
 			}
 			done, err := s.publish(ctx, tx, c, ids, nil, now)
 			if err != nil {
@@ -404,4 +412,37 @@ func (s *Service) PublishDue(ctx context.Context) error {
 		}
 	}
 	return first
+}
+
+// checkArmed checks the armed manual columns of c due at now (UX11-T01s),
+// c's row locked: it answers the complete ones, for the caller to publish
+// (which clears their mark), and clears the others' mark: they wait for
+// their next write. Complete is every cell graded or excused: readiness
+// ready and no blank, even one counting 0 past the column's date. One
+// gradebook computed, whatever the number of columns.
+func (s *Service) checkArmed(ctx context.Context, q *dbq.Queries, c dbq.Class, now time.Time) ([]uuid.UUID, error) {
+	armed, err := q.ArmedColumnIDs(ctx, dbq.ArmedColumnIDsParams{ClassID: c.ID, OrgID: c.OrgID, Now: now})
+	if err != nil || len(armed) == 0 {
+		return nil, err
+	}
+	book, err := LoadBook(ctx, q, c, now)
+	if err != nil {
+		return nil, err
+	}
+	cols := make(map[uuid.UUID]BookColumnView, len(book.Columns))
+	for _, col := range book.Columns {
+		cols[col.ID] = col
+	}
+	var ready []uuid.UUID
+	for _, id := range armed {
+		col, ok := cols[id]
+		if ok && col.ReplacesID == nil && col.Readiness == ReadinessReady && col.Missing == 0 {
+			ready = append(ready, id)
+			continue
+		}
+		if err := q.SetGradesAutoAt(ctx, dbq.SetGradesAutoAtParams{At: nil, ID: id, OrgID: c.OrgID}); err != nil {
+			return nil, err
+		}
+	}
+	return ready, nil
 }

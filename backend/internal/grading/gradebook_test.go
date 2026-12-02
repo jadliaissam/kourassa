@@ -481,7 +481,7 @@ func TestGradebookShape(t *testing.T) {
 
 	// Nothing at all is an empty book with empty lists (never null).
 	raw, _ := json.Marshal(grading.Compute(grading.DefaultConfig(), nil, nil, nil, grading.Facts{}, bookNow))
-	if string(raw) != `{"categories":[],"columns":[],"students":[]}` {
+	if string(raw) != `{"categories":[],"columns":[],"students":[],"summary":{"students":0,"class_average":null,"with_final":0,"validated":0,"with_to_grade":0,"with_missing":0,"to_grade":0,"drafts":0,"ready":0,"counted_categories":[]}}` {
 		t.Errorf("empty book: %s", raw)
 	}
 }
