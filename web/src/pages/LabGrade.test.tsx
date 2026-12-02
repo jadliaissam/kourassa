@@ -5,7 +5,8 @@ import fr from '../i18n/fr.json'
 import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
-import { publishGrades, type BookCell, type BookColumn, type Gradebook } from '../workspace/gradebook-api'
+import { completeBook, type BookColumnInput } from '../test/gradebook'
+import { publishGrades, type BookCell, type Gradebook } from '../workspace/gradebook-api'
 import type { Lab, LabGrid } from '../workspace/labs-api'
 import { stubDesktopViewport } from '../test/viewport'
 
@@ -43,7 +44,7 @@ function backend({ graded = false, archived = false, overridden = [] as string[]
   let lab: Lab = graded ? { ...LAB, grade: { column_id: 'col', category_id: 'cat-tp', published_at: null } } : LAB
   const grades = new Map<string, number>()
   const names = GRID.students.map((s) => ({ member_id: s.member_id, name: s.name, group_ids: [] as string[] }))
-  const column = (): BookColumn | null =>
+  const column = (): BookColumnInput | null =>
     lab.grade ? { id: 'col', kind: 'manual', title: lab.title, category_id: lab.grade.category_id, replaces_id: null, max_points: 20, state: 'open', closes_at: null, published_at: null, lab_id: 'l1', graded: grades.size, mean: null } : null
   const cell = (m: string): BookCell => {
     if (overridden.includes(m)) return { status: 'graded', value: 12, points: 12, overridden: true, reason: 'r', raw: 8 }
@@ -56,13 +57,13 @@ function backend({ graded = false, archived = false, overridden = [] as string[]
   }
   const book = (): Gradebook => {
     const c = column()
-    return {
+    return completeBook({
       rules: RULES,
       categories: CATEGORIES,
       columns: c ? [c] : [],
       students: names.map(row),
       server_time: '2026-11-12T10:00:00Z',
-    }
+    })
   }
   const api = fakeApi({
     account: PROF,

@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import type { Account } from '../auth/session'
 import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
+import { completeBook } from '../test/gradebook'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import { dropLowestOf, passMarkOf, weightOf, type GradeCategory, type GradingRules } from '../workspace/grading-api'
@@ -32,7 +33,7 @@ function backend({ archived = false, seed = [] as [string, number][] } = {}) {
       'GET /app/classes/k/groups': () => json(200, { groups: [] }),
       'GET /app/classes/k/grading': () => json(200, view()),
       // The gradebook grid above them (Gradebook.test.tsx): empty here.
-      'GET /app/classes/k/gradebook': () => json(200, { rules, categories: [], columns: [], students: [], server_time: '2026-11-12T10:00:00Z' }),
+      'GET /app/classes/k/gradebook': () => json(200, completeBook({ rules, categories: [], columns: [], students: [], server_time: '2026-11-12T10:00:00Z' })),
       'PUT /app/classes/k/grading': (init) => {
         rules = { ...rules, ...(JSON.parse(String(init!.body)) as Partial<GradingRules>) }
         return json(200, view())
@@ -63,11 +64,15 @@ function backend({ archived = false, seed = [] as [string, number][] } = {}) {
   })
 }
 
+/** The categories and the rules are the Notes tab's second view (UX11-T02). */
+const openRules = async () => fireEvent.click(await screen.findByTestId('gradebook-views-tab-rules'))
+
 const body = (call: Parameters<typeof fetch> | undefined) => JSON.parse(String(call![1]!.body)) as Record<string, unknown>
 
 test('grade categories: added with a weight, their shares follow the total, edited, moved and deleted', async () => {
   const { calls } = backend()
   const { container } = renderApp('/workspace/org-a/classes/k?tab=grades')
+  await openRules()
   expect(await screen.findByTestId('grading-categories-empty')).toBeInTheDocument()
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
@@ -122,6 +127,7 @@ test('grade categories: added with a weight, their shares follow the total, edit
 test('a category\'s dropped cells: typed whole, sent with the save, and said on its line', async () => {
   const { calls } = backend({ seed: [['Contrôle continu', 40]] })
   const { container } = renderApp('/workspace/org-a/classes/k?tab=grades')
+  await openRules()
   expect(await screen.findByTestId('grading-category-g1-label')).toBeInTheDocument()
   expect(screen.queryByTestId('grading-category-g1-drop-value')).not.toBeInTheDocument()
   fireEvent.click(screen.getByTestId('grading-category-g1-edit'))
@@ -140,6 +146,7 @@ test('a category\'s dropped cells: typed whole, sent with the save, and said on 
 test('grading rules: the defaults, changed and saved; a pass mark out of the scale is not sent', async () => {
   const { calls } = backend({ seed: [['Examen', 60]] })
   const { container, app } = renderApp('/workspace/org-a/classes/k?tab=grades')
+  await openRules()
   const pass = await screen.findByTestId('grading-pass-mark')
   expect(pass).toHaveValue('10')
   expect(screen.getByTestId('grading-rounding')).toHaveValue('0')
@@ -177,6 +184,7 @@ test('grading rules: the defaults, changed and saved; a pass mark out of the sca
 test('an archived class: the categories and rules are read, nothing can be changed', async () => {
   backend({ archived: true, seed: [['Examen', 60], ['TP', 40]] })
   const { container } = renderApp('/workspace/org-a/classes/k?tab=grades')
+  await openRules()
   expect(await screen.findByTestId('grading-category-g1-share')).toHaveTextContent('60 %')
   expect(screen.getByTestId('grading-read-only')).toBeInTheDocument()
   expect(screen.queryByTestId('grading-category-add')).not.toBeInTheDocument()
