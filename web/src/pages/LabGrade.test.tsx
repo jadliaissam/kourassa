@@ -7,6 +7,9 @@ import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import { publishGrades, type BookCell, type BookColumn, type Gradebook } from '../workspace/gradebook-api'
 import type { Lab, LabGrid } from '../workspace/labs-api'
+import { stubDesktopViewport } from '../test/viewport'
+
+stubDesktopViewport()
 
 // The lab's grade (M4-T07): "Noter ce TP sur 20" on the lab's editor, the
 // grades typed in the progress grid's grade column (the gradebook's cell
@@ -109,6 +112,7 @@ test('grading on and off on the lab editor', async () => {
   expect(screen.getByTestId('lab-grade-on-label')).toHaveTextContent('Noter ce TP sur 20')
   expect(on).not.toBeChecked()
   // The class's categories, the first by default, and "none".
+  fireEvent.click(await screen.findByTestId('lab-tabs-tab-settings'))
   const select = screen.getByTestId('lab-grade-category') as HTMLSelectElement
   await waitFor(() => expect(select.value).toBe('cat-tp'))
   expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['TP', 'Examen', 'Hors catégorie (ne compte pas)'])

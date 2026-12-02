@@ -2,6 +2,7 @@
 // variant in a `.light` and a `.dark` panel (ThemePanels), with the
 // artboards' French samples. Test ids carry the theme (`kit-light-…`).
 import { useState, type ComponentType, type ReactNode } from 'react'
+import { AnswerChip, AnswerTile } from '../ui/AnswerTile'
 import { Avatar } from '../ui/Avatar'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -322,6 +323,45 @@ function Progress({ p }: { p: string }) {
   )
 }
 
+function Answers({ p }: { p: string }) {
+  const [sel, setSel] = useState('a')
+  return (
+    <div data-testid={`${p}-answers`} className="flex w-full max-w-2xl flex-col gap-4">
+      <div data-testid={`${p}-tiles`} className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <AnswerTile testId={`${p}-tile-a`} tone="done" selected={sel === 'a'} label="Brahim Fikri, exercice 1 : version 1" onClick={() => setSel('a')}>
+          <span data-testid={`${p}-tile-a-rev`} className="font-semibold">
+            v1
+          </span>{' '}
+          · 12/11
+        </AnswerTile>
+        <AnswerTile testId={`${p}-tile-b`} tone="done" selected={sel === 'b'} label="Brahim Fikri, exercice 2 : version 2" onClick={() => setSel('b')}>
+          <span data-testid={`${p}-tile-b-rev`} className="font-semibold">
+            v2
+          </span>{' '}
+          · 14/11
+        </AnswerTile>
+        <AnswerTile testId={`${p}-tile-typing`} tone="typing">
+          en cours d’écriture
+        </AnswerTile>
+        <AnswerTile testId={`${p}-tile-none`} tone="none">
+          —
+        </AnswerTile>
+      </div>
+      <div data-testid={`${p}-chips`} className="flex items-center gap-1.5">
+        <AnswerChip testId={`${p}-chip-1`} tone="done" label="Exercice 1 : rendu">
+          1
+        </AnswerChip>
+        <AnswerChip testId={`${p}-chip-2`} tone="typing" label="Exercice 2 : en cours d’écriture">
+          2
+        </AnswerChip>
+        <AnswerChip testId={`${p}-chip-3`} tone="none" label="Exercice 3 : rien">
+          3
+        </AnswerChip>
+      </div>
+    </div>
+  )
+}
+
 function Rows({ p }: { p: string }) {
   const [open, setOpen] = useState('ar')
   return (
@@ -604,6 +644,7 @@ const KIT_ADDITIONS = [
   { id: 'radio-cards', title: 'Radio cards and option rows', render: (p: string) => <RadioCards p={p} /> },
   { id: 'stats', title: 'Stat cards and grid', render: (p: string) => <Stats p={p} /> },
   { id: 'progress', title: 'Progress bars', render: (p: string) => <Progress p={p} /> },
+  { id: 'answer-tiles', title: 'Answer tiles and chips (Lab, MLab)', render: (p: string) => <Answers p={p} /> },
   { id: 'list-rows', title: 'List rows', render: (p: string) => <Rows p={p} /> },
   { id: 'selection', title: 'Selection bar', render: (p: string) => <Selection p={p} /> },
   { id: 'steppers', title: 'Stepper', render: (p: string) => <Steppers p={p} /> },

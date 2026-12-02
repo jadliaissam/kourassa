@@ -25,6 +25,24 @@ export interface LabSummary {
   closes_at: string | null
   exercises: number
   updated_at: string
+  /** The lab's gradebook column (UX10-T01s: also in the list); null (or absent): not graded. */
+  grade?: LabGrade | null
+  /** Who started and finished, as of the list's read (UX10-T01s); null (or absent): a draft, which nobody answers. */
+  progress?: LabProgress | null
+}
+
+/**
+ * A lab's progress over the students expected (UX10-T01s): `exercises` are
+ * the open ones (every exercise of a normal lab, the released ones of a live
+ * lab); finished: an answer to each of them.
+ */
+export interface LabProgress {
+  students: number
+  exercises: number
+  started: number
+  finished: number
+  in_progress: number
+  not_started: number
 }
 
 /** A lab's material or an exercise's file (M4-T01b); url is its download route. */
@@ -288,6 +306,14 @@ export interface LabGridStudent {
   extension_until?: string | null
 }
 
+/** A student typing an answer to an exercise, until that instant (the `lab.drafting` push, UX10-T01s). */
+export interface LabDrafting {
+  lab_id: string
+  exercise_id: string
+  member_id: string
+  until: string
+}
+
 /** A lab's reopen for a student (M4-T06), listed in the grid's rows or not. */
 export interface LabGridExtension {
   member_id: string
@@ -299,6 +325,8 @@ export interface LabGridExtension {
 export interface LabGrid {
   students: LabGridStudent[]
   submissions: LabSubmissionSummary[]
+  /** An answer being typed (UX10-T01s): ephemeral, until the instant; absent: none. */
+  drafting?: LabDrafting[]
   /** Every reopen, also of a student no longer listed (absent: none). */
   extensions?: LabGridExtension[]
 }

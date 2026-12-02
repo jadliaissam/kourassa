@@ -24,7 +24,7 @@ test('the kit gallery renders every component with unique test ids (dev only rou
     expect(screen.getByTestId(`kit-${theme}-avatars-online-more`)).toHaveTextContent('+8 en ligne')
   }
   // The kit additions (UX0-T05), every variant in a light and a dark panel.
-  const additions = ['switches', 'segmented', 'chips', 'radio-cards', 'stats', 'progress', 'list-rows', 'selection', 'steppers', 'banners', 'codes', 'days', 'pagination', 'empty-state']
+  const additions = ['switches', 'segmented', 'chips', 'radio-cards', 'stats', 'progress', 'answer-tiles', 'list-rows', 'selection', 'steppers', 'banners', 'codes', 'days', 'pagination', 'empty-state']
   for (const id of additions) expect(screen.getByTestId(`kit-section-${id}`)).toBeInTheDocument()
   for (const theme of ['light', 'dark']) {
     const p = (id: string) => `kit-${theme}-${id}`
@@ -36,6 +36,9 @@ test('the kit gallery renders every component with unique test ids (dev only rou
     expect(screen.getByTestId(p('segmented-students-requests-count'))).toHaveTextContent('3')
     expect(screen.getByTestId(p('chips-all'))).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByTestId(p('chips-all-count'))).toHaveTextContent('38')
+    expect(screen.getByTestId(p('answer-tiles-tile-a'))).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId(p('answer-tiles-tile-typing'))).toHaveTextContent('en cours d’écriture')
+    expect(screen.getByTestId(p('answer-tiles-chip-1'))).toHaveAttribute('aria-label', 'Exercice 1 : rendu')
     expect(screen.getByTestId(p('chips-gi2-swatch'))).toHaveClass('bg-category-cc')
     for (const g of ['ratt', 'see', 'decision', 'reason']) expect(screen.getByTestId(p(`radio-cards-${g}`)).tagName).toBe('FIELDSET')
     expect(screen.getByTestId(p('radio-cards-decision-delete-icon'))).toBeInTheDocument()

@@ -4,6 +4,9 @@ import { PROFESSOR, apiError, fakeApi, inZone, json, wallToInstant } from '../te
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import type { Lab, LabSettings } from '../workspace/labs-api'
+import { stubDesktopViewport } from '../test/viewport'
+
+stubDesktopViewport()
 
 // The labs (M4-T01a): a lab created from the TP tab (a normal one, or a
 // live one on a session), its text and dates, its exercises, its states; a
@@ -177,7 +180,7 @@ test('a live lab names a planned session of the class; a closed one is not offer
   const b = backend()
   renderApp('/workspace/org-a/classes/k?tab=labs')
   fireEvent.change(await screen.findByTestId('labs-new-title'), { target: { value: 'TP Jointures' } })
-  fireEvent.change(screen.getByTestId('labs-new-kind'), { target: { value: 'live' } })
+  fireEvent.click(screen.getByTestId('labs-new-kind-live'))
   expect(screen.getByTestId('labs-new-live-hint')).toBeInTheDocument()
   expect(screen.getByTestId('labs-new-submit')).toBeDisabled()
   const options = await waitFor(() => {
@@ -221,7 +224,7 @@ test('an archived class: no new lab, the editor read only', async () => {
   expect(await screen.findByTestId('lab-exercise-e1-body-view')).toHaveTextContent('Écrire la requête')
   // The students' answers: a grid, a row per student; a cell opens the answer, its revisions newest first.
   expect(await screen.findByTestId('lab-grid-row-m1-name')).toHaveTextContent('Amina Benali')
-  expect(screen.getByTestId('lab-grid-cell-m1-e1-rev')).toHaveTextContent('version 2')
+  expect(screen.getByTestId('lab-grid-cell-m1-e1-rev')).toHaveTextContent('v2')
   expect(screen.getByTestId('lab-grid-cell-m2-e1-none')).toBeInTheDocument()
   fireEvent.click(screen.getByTestId('lab-grid-cell-m1-e1-open'))
   expect(await screen.findByTestId('lab-grid-detail-title')).toHaveTextContent('Amina Benali · Exercice 1')
