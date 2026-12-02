@@ -1,0 +1,929 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Supports — Réseaux informatiques GRT1</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#F6F5F2}
+a{color:#4338CA}a:hover{color:#312E81}
+*{box-sizing:border-box}
+button{font:inherit;cursor:pointer}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #4338CA;outline-offset:2px}
+svg{transition:transform .2s ease}
+.tip{position:relative}
+.tip:hover,.tip:focus-visible{z-index:25}
+.tip::after{content:attr(data-tip);position:absolute;bottom:calc(100% + 8px);left:50%;transform:translate(-50%,4px);background:#18181B;color:#FFFFFF;font-size:12px;font-weight:500;line-height:1.35;padding:6px 9px;border-radius:7px;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .15s ease,transform .15s ease;z-index:60;letter-spacing:0}
+.tip:hover::after,.tip:focus-visible::after{opacity:1;transform:translate(-50%,0)}
+.ib{width:36px;height:36px;display:inline-flex;align-items:center;justify-content:center;border-radius:10px;border:1px solid transparent;background:transparent;color:#52525B;transition:background-color .15s,color .15s,transform .12s,border-color .15s;flex:none;padding:0}
+.ib:hover{background:#F0EFEC;color:#18181B}
+.ib:active{transform:scale(.92)}
+.add-btn:hover svg{transform:rotate(90deg)}
+.seg{position:relative;display:inline-flex;padding:3px;background:#F0EFEC;border-radius:12px}
+.seg-ind{position:absolute;top:3px;left:3px;width:36px;height:32px;border-radius:9px;transition:transform .34s cubic-bezier(.34,1.5,.55,1),background-color .25s ease;box-shadow:0 1px 3px rgba(24,24,27,.22)}
+.seg-btn{position:relative;z-index:1;width:36px;height:32px;border:0;background:transparent;display:inline-flex;align-items:center;justify-content:center;border-radius:9px;transition:color .2s;padding:0}
+.seg-btn:hover svg{transform:scale(1.15)}
+.ftab{position:relative;z-index:1;width:150px;height:40px;border:0;background:transparent;display:inline-flex;align-items:center;justify-content:center;gap:8px;border-radius:10px;font-size:14px;transition:color .2s}
+.ftab-ind{position:absolute;top:4px;left:4px;width:150px;height:40px;border-radius:10px;background:#FFFFFF;box-shadow:0 1px 3px rgba(24,24,27,.12);transition:transform .38s cubic-bezier(.34,1.35,.55,1)}
+.reveal{animation:reveal .34s cubic-bezier(.2,.8,.2,1)}
+@keyframes reveal{from{opacity:0;transform:translateY(-8px)}}
+.pop{animation:pop .2s cubic-bezier(.2,.9,.3,1.25);transform-origin:top right}
+@keyframes pop{from{opacity:0;transform:scale(.94) translateY(-6px)}}
+.flash{animation:flash 1.7s ease-out}
+@keyframes flash{0%{box-shadow:0 0 0 3px #A5B4FC;background-color:#EEF0FF}100%{box-shadow:0 0 0 0 rgba(165,180,252,0);background-color:#FFFFFF}}
+.toast{animation:toast .4s cubic-bezier(.2,.9,.3,1.25)}
+@keyframes toast{from{opacity:0;transform:translateY(24px) scale(.96)}}
+.card{transition:box-shadow .2s ease,border-color .2s ease}
+.card:hover{box-shadow:0 6px 24px rgba(24,24,27,.06)}
+.crow{transition:background-color .15s}
+.crow:hover{background-color:#FBFAF8}
+.mi{transition:background-color .12s}
+.mi:hover{background-color:#F4F4F6}
+.mi:hover .mi-tile{transform:scale(1.08)}
+.mi-tile{transition:transform .2s cubic-bezier(.3,1.4,.5,1)}
+.bar-fill{transition:width .7s cubic-bezier(.2,.8,.2,1)}
+.knob{transition:transform .3s cubic-bezier(.34,1.5,.55,1)}
+.track{transition:background-color .2s}
+.chip{transition:background-color .15s,border-color .15s,color .15s}
+.chip:hover{border-color:#A5B4FC}
+.ghost-add{transition:border-color .2s,background-color .2s,color .2s}
+.ghost-add:hover{border-color:#818CF8;background-color:#F5F5FF;color:#3730A3}
+.ghost-add:hover svg{transform:rotate(90deg)}
+.grip{width:28px;height:36px;margin-left:-6px;border:0;background:transparent;color:#A1A1AA;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;cursor:grab;flex:none;padding:0;transition:color .15s,background-color .15s}
+.grip:hover{color:#3F3F46;background:#F0EFEC}
+.grip:active{cursor:grabbing}
+.drop-line{position:absolute;left:8px;right:8px;height:3px;border-radius:3px;background:#4338CA;z-index:5;pointer-events:none;animation:grow .22s cubic-bezier(.2,.9,.3,1.2);transform-origin:left center}
+.drop-line::before{content:"";position:absolute;left:-6px;top:-3.5px;width:10px;height:10px;border-radius:50%;background:#FFFFFF;border:2.5px solid #4338CA;box-sizing:border-box}
+@keyframes grow{from{transform:scaleX(0);opacity:0}}
+.navlink{text-decoration:none;color:#52525B;padding:12px 2px;border-bottom:2px solid transparent;white-space:nowrap;font-size:15px}
+.navlink:hover{color:#18181B}
+</style>
+</helmet>
+<div onDragOver="{{clearOver}}" style="min-height: 100vh; background: #F6F5F2; font-family: Inter, system-ui, sans-serif; color: #18181B; font-size: 14px">
+<div style="max-width: 1200px; margin: 0 auto; padding: 32px 32px 140px; display: flex; flex-direction: column; gap: 24px">
+
+<!-- Course header -->
+<header style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 20px">
+<div style="display: flex; flex-direction: column; gap: 12px; flex: 1 1 560px; min-width: 0">
+<h1 style="margin: 0; font-size: 30px; line-height: 1.15; font-weight: 700; letter-spacing: -0.02em">Réseaux informatiques — Génie Réseaux et Télécoms 1re année (GRT1), S1</h1>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 14px; color: #52525B; font-size: 14px">
+<span style="background: #EEF0FF; color: #3730A3; font-weight: 600; padding: 5px 12px; border-radius: 999px; font-size: 13px">S1 (automne) · 2026–2027</span>
+<span>Réseaux informatiques</span>
+<span style="display: inline-flex; align-items: center; gap: 6px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M22 21v-2a4 4 0 0 0-3-3.9 M16 3.1a4 4 0 0 1 0 7.8"></path></svg>30 étudiants</span>
+</div>
+</div>
+<button style="height: 48px; padding: 0 22px; border: 0; border-radius: 12px; background: {{accent}}; color: #FFFFFF; font-weight: 600; font-size: 15px; display: inline-flex; align-items: center; gap: 10px"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"></path></svg>Démarrer une séance</button>
+</header>
+
+<nav aria-label="Sections du cours" style="display: flex; gap: 28px; border-bottom: 1px solid #E7E5E0; overflow-x: auto">
+<a class="navlink" href="#">Aperçu</a>
+<a class="navlink" href="#">Annonces</a>
+<a class="navlink" href="#">Discussion</a>
+<a class="navlink" href="#">Étudiants <span style="color: #6B6B73">30</span></a>
+<a class="navlink" href="#">Présence</a>
+<a class="navlink" href="#" aria-current="page" style="color: #18181B; font-weight: 600; border-bottom-color: {{accent}}">Supports</a>
+<a class="navlink" href="#">Quiz</a>
+<a class="navlink" href="#">Devoirs <span style="background: #FDF1E1; color: #92400E; font-size: 12px; font-weight: 600; padding: 2px 7px; border-radius: 999px">26</span></a>
+<a class="navlink" href="#">TP</a>
+<a class="navlink" href="#">Notes</a>
+</nav>
+
+<!-- Page title + primary actions -->
+<div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px">
+<div style="display: flex; flex-direction: column; gap: 4px">
+<h2 style="margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.01em">Supports</h2>
+<p style="margin: 0; color: #52525B; font-size: 14px">Organisez sections, chapitres et contenus, puis choisissez d’un clic ce que voient les étudiants.</p>
+</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px">
+<button class="tip" data-tip="Voir la page exactement comme un étudiant" role="switch" aria-checked="{{preview}}" onClick="{{togglePreview}}" style="height: 44px; padding: 0 14px 0 12px; border: 1px solid #E7E5E0; background: #FFFFFF; border-radius: 12px; display: inline-flex; align-items: center; gap: 10px; font-weight: 500; color: #18181B">
+<span class="track" style="width: 36px; height: 22px; border-radius: 999px; background: {{trackBg}}; position: relative; display: inline-block">
+<span class="knob" style="position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #FFFFFF; box-shadow: 0 1px 2px rgba(0,0,0,.25); transform: translateX({{knobX}})"></span>
+</span>
+Vue étudiant
+</button>
+<sc-if value="{{editing}}" hint-placeholder-val="{{ true }}">
+<button onClick="{{addSection}}" style="height: 44px; padding: 0 16px; border: 0; background: #18181B; color: #FFFFFF; border-radius: 12px; display: inline-flex; align-items: center; gap: 8px; font-weight: 600"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14 M5 12h14"></path></svg>Nouvelle section</button>
+</sc-if>
+</div>
+</div>
+
+<!-- Summary -->
+<section aria-label="Progression et légende" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px">
+<div style="background: #FFFFFF; border: 1px solid #E7E5E0; border-radius: 16px; padding: 20px; display: flex; align-items: center; gap: 20px">
+<div style="position: relative; width: 72px; height: 72px; flex: none">
+<svg width="72" height="72" viewBox="0 0 36 36" aria-hidden="true" style="transform: rotate(-90deg)"><circle cx="18" cy="18" r="15" fill="none" stroke="#EEEDE9" stroke-width="3.5"></circle><circle cx="18" cy="18" r="15" fill="none" stroke="{{accent}}" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="45.2 94.25"></circle></svg>
+<div style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 18px">48<span style="font-size: 11px; color: #6B6B73; margin-left: 1px">%</span></div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px; min-width: 0">
+<div style="font-weight: 600; font-size: 15px">Progression de la classe</div>
+<div style="color: #52525B; font-size: 13px; line-height: 1.5">265 / 551 marqués terminés · {{visibleContents}} contenus visibles · 29 étudiants</div>
+<div style="color: #6B6B73; font-size: 12.5px">Dernière activité : 23 oct. 2026</div>
+</div>
+</div>
+<div style="background: #FFFFFF; border: 1px solid #E7E5E0; border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 12px">
+<div style="font-weight: 600; font-size: 15px">Visibilité en un clic</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 13px; color: #3F3F46">
+<span style="display: inline-flex; align-items: center; gap: 8px"><span style="width: 26px; height: 24px; border-radius: 7px; background: #15803D; color: #FFFFFF; display: inline-flex; align-items: center; justify-content: center"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"></path></svg></span>Visible</span>
+<span style="display: inline-flex; align-items: center; gap: 8px"><span style="width: 26px; height: 24px; border-radius: 7px; background: #B45309; color: #FFFFFF; display: inline-flex; align-items: center; justify-content: center"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v5l3 2"></path></svg></span>Programmé</span>
+<span style="display: inline-flex; align-items: center; gap: 8px"><span style="width: 26px; height: 24px; border-radius: 7px; background: #52525B; color: #FFFFFF; display: inline-flex; align-items: center; justify-content: center"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18 M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.2 M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a10 10 0 0 0 5.4-1.6 M9.9 9.9a3 3 0 0 0 4.2 4.2"></path></svg></span>Masqué</span>
+</div>
+<div style="display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; color: #52525B; line-height: 1.5"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none; margin-top: 2px"><path d="M6 11h12v10H6z M8 11V7a4 4 0 0 1 8 0v4"></path></svg>Un chapitre suit toujours sa section : une section masquée cache tout ce qu’elle contient. Les nouveaux contenus sont créés masqués (brouillon).</div>
+</div>
+</section>
+
+<!-- Student preview banner -->
+<sc-if value="{{preview}}" hint-placeholder-val="{{ false }}">
+<div class="reveal" style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px; background: #EEF0FF; border: 1px solid #C7D2FE; color: #312E81; border-radius: 14px; padding: 14px 16px">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"></path></svg>
+<div style="flex: 1 1 300px; font-size: 14px"><strong>Vue étudiant.</strong> {{previewNote}}</div>
+<button onClick="{{togglePreview}}" style="height: 36px; padding: 0 14px; border: 1px solid #A5B4FC; background: #FFFFFF; color: #312E81; border-radius: 10px; font-weight: 600">Quitter l’aperçu</button>
+</div>
+</sc-if>
+
+<!-- Filter bar -->
+<sc-if value="{{editing}}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px">
+<div style="overflow-x: auto; max-width: 100%">
+<div role="tablist" aria-label="Filtrer par visibilité" style="position: relative; display: inline-flex; padding: 4px; background: #ECEBE7; border-radius: 14px">
+<span class="ftab-ind" aria-hidden="true" style="transform: translateX({{filterX}})"></span>
+<sc-for list="{{tabs}}" as="t" hint-placeholder-count="4">
+<button class="ftab" role="tab" aria-selected="{{t.active}}" onClick="{{t.pick}}" style="color: {{t.fg}}; font-weight: {{t.weight}}">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{t.icon}}"></path></svg>
+{{t.label}}
+<span style="min-width: 22px; height: 20px; padding: 0 6px; border-radius: 999px; background: {{t.countBg}}; color: #3F3F46; font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center">{{t.count}}</span>
+</button>
+</sc-for>
+</div>
+</div>
+<button class="tip" data-tip="{{foldTip}}" onClick="{{toggleAll}}" style="height: 40px; padding: 0 14px; border: 1px solid #E7E5E0; background: #FFFFFF; border-radius: 10px; display: inline-flex; align-items: center; gap: 8px; font-weight: 500; color: #3F3F46">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{foldIcon}}"></path></svg>{{foldLabel}}</button>
+</div>
+</sc-if>
+
+<!-- Click-away layer for open popovers -->
+<sc-if value="{{anyPop}}" hint-placeholder-val="{{ false }}">
+<div onClick="{{closePops}}" aria-hidden="true" style="position: fixed; inset: 0; z-index: 30"></div>
+</sc-if>
+
+<!-- Sections -->
+<div style="display: flex; flex-direction: column; gap: 16px">
+<sc-for list="{{sections}}" as="s" hint-placeholder-count="3">
+<article class="card {{s.flashCls}}" draggable="{{s.draggable}}" onDragStart="{{s.dragStart}}" onDragEnd="{{s.dragEnd}}" onDragOver="{{s.dragOver}}" onDrop="{{s.dropHere}}" style="position: relative; background: #FFFFFF; border: 1px solid #E7E5E0; border-radius: 18px; opacity: {{s.dragOp}}; transition: opacity .2s">
+<sc-if value="{{s.dropBefore}}" hint-placeholder-val="{{ false }}"><div class="drop-line" aria-hidden="true" style="top: -10px"></div></sc-if>
+<sc-if value="{{s.dropAfter}}" hint-placeholder-val="{{ false }}"><div class="drop-line" aria-hidden="true" style="bottom: -10px"></div></sc-if>
+
+<div onDragOver="{{s.headOver}}" onDrop="{{s.dropHere}}" style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px 14px; padding: 16px 18px; border-radius: 17px; background: {{s.intoBg}}; box-shadow: {{s.intoRing}}; transition: background-color .2s, box-shadow .2s">
+<sc-if value="{{s.canDrag}}" hint-placeholder-val="{{ true }}">
+<button class="grip tip" data-tip="Glisser pour déplacer · ↑ ↓ au clavier" aria-label="Déplacer la section « {{s.title}} »" onMouseDown="{{s.grab}}" onMouseUp="{{s.ungrab}}" onKeyDown="{{s.onKey}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M9 5h.01 M9 12h.01 M9 19h.01 M15 5h.01 M15 12h.01 M15 19h.01"></path></svg></button>
+</sc-if>
+
+<button class="ib tip" data-tip="{{s.toggleTip}}" aria-label="{{s.toggleTip}}" aria-expanded="{{s.open}}" onClick="{{s.toggle}}">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform: rotate({{s.chevRot}}); transition: transform .32s cubic-bezier(.3,1.4,.5,1)"><path d="M6 9l6 6 6-6"></path></svg>
+</button>
+<div aria-hidden="true" style="width: 34px; height: 34px; border-radius: 10px; background: #18181B; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 14px; flex: none">{{s.num}}</div>
+<div style="flex: 1 1 280px; min-width: 0; opacity: {{s.op}}; transition: opacity .25s">
+<h3 style="margin: 0; font-size: 17px; font-weight: 600; line-height: 1.3">{{s.title}}</h3>
+<div style="font-size: 13px; color: #6B6B73; margin-top: 3px">{{s.meta}}</div>
+</div>
+<div class="tip" data-tip="{{s.progTip}}" style="display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: #52525B">
+<svg width="26" height="26" viewBox="0 0 36 36" aria-hidden="true" style="transform: rotate(-90deg)"><circle cx="18" cy="18" r="15" fill="none" stroke="#EEEDE9" stroke-width="5"></circle><circle cx="18" cy="18" r="15" fill="none" stroke="#16A34A" stroke-width="5" stroke-linecap="round" stroke-dasharray="{{s.dash}}"></circle></svg>
+{{s.progLabel}}
+</div>
+<span class="tip" data-tip="{{s.v.pillTip}}" style="display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border-radius: 999px; font-size: 12.5px; font-weight: 600; background: {{s.v.pillBg}}; color: {{s.v.pillFg}}; white-space: nowrap; transition: background-color .25s, color .25s">
+<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{s.v.pillIcon}}"></path></svg>{{s.v.pillText}}</span>
+<sc-if value="{{s.edit}}" hint-placeholder-val="{{ true }}">
+<div style="display: inline-flex; align-items: center; gap: 8px">
+<div style="position: relative">
+<div class="seg" role="group" aria-label="Visibilité de la section pour les étudiants">
+<span class="seg-ind" aria-hidden="true" style="transform: translateX({{s.v.segX}}); background-color: {{s.v.segBg}}"></span>
+<button class="seg-btn tip" data-tip="Visible maintenant" aria-label="Visible maintenant" aria-pressed="{{s.v.isVis}}" onClick="{{s.v.setVisible}}" style="color: {{s.v.c0}}"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"></path></svg></button>
+<button class="seg-btn tip" data-tip="{{s.v.schedTip}}" aria-label="{{s.v.schedTip}}" aria-pressed="{{s.v.isSch}}" aria-expanded="{{s.v.schedOpen}}" onClick="{{s.v.setScheduled}}" style="color: {{s.v.c1}}"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v5l3 2"></path></svg></button>
+<button class="seg-btn tip" data-tip="Masquer aux étudiants" aria-label="Masquer aux étudiants" aria-pressed="{{s.v.isHid}}" onClick="{{s.v.setHidden}}" style="color: {{s.v.c2}}"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18 M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.2 M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a10 10 0 0 0 5.4-1.6 M9.9 9.9a3 3 0 0 0 4.2 4.2"></path></svg></button>
+</div>
+<sc-if value="{{s.v.schedOpen}}" hint-placeholder-val="{{ false }}">
+<div class="pop" role="dialog" aria-label="Programmer la publication" style="position: absolute; right: 0; top: calc(100% + 10px); width: 300px; background: #FFFFFF; border: 1px solid #E7E5E0; border-radius: 16px; box-shadow: 0 16px 40px rgba(24,24,27,.16); padding: 16px; z-index: 40; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#B45309" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v5l3 2"></path></svg>Programmer la publication</div>
+<div style="font-size: 12.5px; color: #52525B; line-height: 1.45">« {{s.title}} » apparaîtra automatiquement pour les étudiants.</div>
+<div style="display: flex; flex-wrap: wrap; gap: 6px">
+<sc-for list="{{s.v.quick}}" as="q" hint-placeholder-count="3"><button class="chip" onClick="{{q.pick}}" style="height: 30px; padding: 0 10px; border-radius: 999px; border: 1px solid {{q.border}}; background: {{q.bg}}; color: {{q.fg}}; font-size: 12.5px; font-weight: 500">{{q.label}}</button></sc-for>
+</div>
+<div style="display: flex; gap: 8px">
+<label style="flex: 1 1 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #52525B; font-weight: 500">Date<input type="date" value="{{s.v.draftDate}}" onChange="{{s.v.onDate}}" style="height: 38px; border: 1px solid #D4D4D8; border-radius: 9px; padding: 0 8px; font: inherit; font-size: 13px; color: #18181B"></label>
+<label style="width: 96px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #52525B; font-weight: 500">Heure<input type="time" value="{{s.v.draftTime}}" onChange="{{s.v.onTime}}" style="height: 38px; border: 1px solid #D4D4D8; border-radius: 9px; padding: 0 8px; font: inherit; font-size: 13px; color: #18181B"></label>
+</div>
+<div style="display: flex; justify-content: flex-end; gap: 8px">
+<button onClick="{{s.v.cancel}}" style="height: 36px; padding: 0 12px; border: 1px solid #E7E5E0; background: #FFFFFF; border-radius: 9px; font-weight: 500; color: #3F3F46">Annuler</button>
+<button onClick="{{s.v.confirm}}" style="height: 36px; padding: 0 14px; border: 0; background: #B45309; color: #FFFFFF; border-radius: 9px; font-weight: 600">Programmer</button>
+</div>
+</div>
+</sc-if>
+</div>
+<div style="position: relative">
+<button class="ib tip add-btn" data-tip="Ajouter un chapitre ou un contenu" aria-label="Ajouter un chapitre ou un contenu" aria-expanded="{{s.menuOpen}}" onClick="{{s.toggleMenu}}" style="border-color: #E7E5E0; background: #FFFFFF; color: #18181B"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14 M5 12h14"></path></svg></button>
+<sc-if value="{{s.menuOpen}}" hint-placeholder-val="{{ false }}">
+<div class="pop" role="menu" style="position: absolute; right: 0; top: calc(100% + 10px); width: 300px; background: #FFFFFF; border: 1px solid #E7E5E0; border-radius: 16px; box-shadow: 0 16px 40px rgba(24,24,27,.16); padding: 6px; z-index: 40">
+<div style="font-size: 11.5px; font-weight: 600; color: #6B6B73; padding: 10px 10px 6px; text-transform: uppercase; letter-spacing: .05em">Ajouter à la section {{s.num}}</div>
+<sc-for list="{{s.addOpts}}" as="o" hint-placeholder-count="7">
+<button class="mi" role="menuitem" onClick="{{o.pick}}" style="display: flex; width: 100%; align-items: center; gap: 12px; padding: 8px 10px; border: 0; background: transparent; border-radius: 10px; text-align: left; color: #18181B">
+<span class="mi-tile" style="width: 34px; height: 34px; border-radius: 9px; background: {{o.tint}}; color: {{o.fg}}; display: inline-flex; align-items: center; justify-content: center; flex: none"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{o.icon}}"></path></svg></span>
+<span style="display: flex; flex-direction: column; gap: 1px"><span style="font-size: 14px; font-weight: 600">{{o.label}}</span><span style="font-size: 12.5px; color: #6B6B73">{{o.desc}}</span></span>
+</button>
+</sc-for>
+</div>
+</sc-if>
+</div>
+</div>
+</sc-if>
+</div>
+
+<sc-if value="{{s.open}}" hint-placeholder-val="{{ true }}">
+<div class="reveal" style="border-top: 1px solid #EEEDE9; padding: 6px 18px 18px 18px; display: flex; flex-direction: column; gap: 10px">
+<sc-if value="{{s.hasNote}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: {{s.noteBg}}; color: {{s.noteFg}}; font-size: 13px">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none"><path d="M6 11h12v10H6z M8 11V7a4 4 0 0 1 8 0v4"></path></svg>{{s.note}}</div>
+</sc-if>
+
+<!-- Section-level contents -->
+<sc-if value="{{s.hasItems}}" hint-placeholder-val="{{ true }}">
+<div style="margin-top: 8px; border: 1px solid #EEEDE9; border-radius: 12px; overflow: visible">
+<div style="font-size: 11.5px; font-weight: 600; color: #6B6B73; padding: 10px 14px 4px; text-transform: uppercase; letter-spacing: .05em">Contenus de la section</div>
+<sc-for list="{{s.items}}" as="c" hint-placeholder-count="2">
+<div class="crow {{c.flashCls}}" draggable="{{c.draggable}}" onDragStart="{{c.dragStart}}" onDragEnd="{{c.dragEnd}}" onDragOver="{{c.dragOver}}" onDrop="{{c.dropHere}}" style="position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 10px 14px; border-top: 1px solid #F1F0EC; border-radius: 12px; opacity: {{c.dragOp}}">
+<sc-if value="{{c.dropBefore}}" hint-placeholder-val="{{ false }}"><div class="drop-line" aria-hidden="true" style="top: -2px"></div></sc-if>
+<sc-if value="{{c.dropAfter}}" hint-placeholder-val="{{ false }}"><div class="drop-line" aria-hidden="true" style="bottom: -2px"></div></sc-if>
+<sc-if value="{{c.canDrag}}" hint-placeholder-val="{{ true }}">
+<button class="grip tip" data-tip="Glisser pour déplacer · ↑ ↓ au clavier" aria-label="Déplacer le contenu « {{c.title}} »" onMouseDown="{{c.grab}}" onMouseUp="{{c.ungrab}}" onKeyDown="{{c.onKey}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M9 5h.01 M9 12h.01 M9 19h.01 M15 5h.01 M15 12h.01 M15 19h.01"></path></svg></button>
+</sc-if>
+
+<span style="width: 34px; height: 34px; border-radius: 9px; background: {{c.tint}}; color: {{c.fg}}; display: inline-flex; align-items: center; justify-content: center; flex: none"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{c.icon}}"></path></svg></span>
+<div style="flex: 1 1 260px; min-width: 0; opacity: {{c.op}}; transition: opacity .25s">
+<div style="font-size: 14px; font-weight: 500">{{c.title}}</div>
+<div style="font-size: 12.5px; color: #6B6B73; margin-top: 2px">{{c.sub}}</div>
+</div>
+<sc-if value="{{c.hasProg}}" hint-placeholder-val="{{ true }}">
+<div class="tip" data-tip="{{c.progTip}}" style="display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: #52525B; width: 130px">
+<span style="flex: 1; height: 6px; border-radius: 999px; background: #EEEDE9; overflow: hidden"><span class="bar-fill" style="display: block; height: 100%; width: {{c.barW}}; background: #16A34A; border-radius: 999px"></span></span>{{c.pctLabel}}</div>
+</sc-if>
+<span class="tip" data-tip="{{c.v.pillTip}}" style="display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: {{c.v.pillBg}}; color: {{c.v.pillFg}}; white-space: nowrap; transition: background-color .25s, color .25s"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{c.v.pillIcon}}"></path></svg>{{c.v.pillText}}</span>
+<sc-if value="{{c.edit}}" hint-placeholder-val="{{ true }}">
+<div style="position: relative">
+<div class="seg" role="group" aria-label="Visibilité du contenu pour les étudiants">
+<span class="seg-ind" aria-hidden="true" style="transform: translateX({{c.v.segX}}); background-color: {{c.v.segBg}}"></span>
+<button class="seg-btn tip" data-tip="Visible maintenant" aria-label="Visible maintenant" aria-pressed="{{c.v.isVis}}" onClick="{{c.v.setVisible}}" style="color: {{c.v.c0}}"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"></path></svg></button>
+<button class="seg-btn tip" data-tip="{{c.v.schedTip}}" aria-label="{{c.v.schedTip}}" aria-pressed="{{c.v.isSch}}" aria-expanded="{{c.v.schedOpen}}" onClick="{{c.v.setScheduled}}" style="color: {{c.v.c1}}"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v5l3 2"></path></svg></button>
+<button class="seg-btn tip" data-tip="Masquer aux étudiants" aria-label="Masquer aux étudiants" aria-pressed="{{c.v.isHid}}" onClick="{{c.v.setHidden}}" style="color: {{c.v.c2}}"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18 M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.2 M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a10 10 0 0 0 5.4-1.6 M9.9 9.9a3 3 0 0 0 4.2 4.2"></path></svg></button>
+</div>
+<sc-if value="{{c.v.schedOpen}}" hint-placeholder-val="{{ false }}">
+<div class="pop" role="dialog" aria-label="Programmer la publication" style="position: absolute; right: 0; top: calc(100% + 10px); width: 300px; background: #FFFFFF; border: 1px solid #E7E5E0; border-radius: 16px; box-shadow: 0 16px 40px rgba(24,24,27,.16); padding: 16px; z-index: 40; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#B45309" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v5l3 2"></path></svg>Programmer la publication</div>
+<div style="font-size: 12.5px; color: #52525B; line-height: 1.45">« {{c.title}} » apparaîtra automatiquement pour les étudiants.</div>
+<div style="display: flex; flex-wrap: wrap; gap: 6px">
+<sc-for list="{{c.v.quick}}" as="q" hint-placeholder-count="3"><button class="chip" onClick="{{q.pick}}" style="height: 30px; padding: 0 10px; border-radius: 999px; border: 1px solid {{q.border}}; background: {{q.bg}}; color: {{q.fg}}; font-size: 12.5px; font-weight: 500">{{q.label}}</button></sc-for>
+</div>
+<div style="display: flex; gap: 8px">
+<label style="flex: 1 1 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #52525B; font-weight: 500">Date<input type="date" value="{{c.v.draftDate}}" onChange="{{c.v.onDate}}" style="height: 38px; border: 1px solid #D4D4D8; border-radius: 9px; padding: 0 8px; font: inherit; font-size: 13px; color: #18181B"></label>
+<label style="width: 96px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #52525B; font-weight: 500">Heure<input type="time" value="{{c.v.draftTime}}" onChange="{{c.v.onTime}}" style="height: 38px; border: 1px solid #D4D4D8; border-radius: 9px; padding: 0 8px; font: inherit; font-size: 13px; color: #18181B"></label>
+</div>
+<div style="display: flex; justify-content: flex-end; gap: 8px">
+<button onClick="{{c.v.cancel}}" style="height: 36px; padding: 0 12px; border: 1px solid #E7E5E0; background: #FFFFFF; border-radius: 9px; font-weight: 500; color: #3F3F46">Annuler</button>
+<button onClick="{{c.v.confirm}}" style="height: 36px; padding: 0 14px; border: 0; background: #B45309; color: #FFFFFF; border-radius: 9px; font-weight: 600">Programmer</button>
+</div>
+</div>
+</sc-if>
+</div>
+</sc-if>
+</div>
+</sc-for>
+</div>
+</sc-if>
+
+<!-- Chapters -->
+<sc-for list="{{s.chapters}}" as="ch" hint-placeholder-count="2">
+<div class="{{ch.flashCls}}" draggable="{{ch.draggable}}" onDragStart="{{ch.dragStart}}" onDragEnd="{{ch.dragEnd}}" onDragOver="{{ch.dragOver}}" onDrop="{{ch.dropHere}}" style="position: relative; border: 1px solid {{ch.ringColor}}; border-radius: 14px; background: {{ch.intoBg}}; margin-top: 4px; opacity: {{ch.dragOp}}; transition: opacity .2s, border-color .2s, background-color .2s">
+<sc-if value="{{ch.dropBefore}}" hint-placeholder-val="{{ false }}"><div class="drop-line" aria-hidden="true" style="top: -6px"></div></sc-if>
+<sc-if value="{{ch.dropAfter}}" hint-placeholder-val="{{ false }}"><div class="drop-line" aria-hidden="true" style="bottom: -6px"></div></sc-if>
+
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 12px 14px">
+<sc-if value="{{ch.canDrag}}" hint-placeholder-val="{{ true }}">
+<button class="grip tip" data-tip="Glisser pour déplacer · ↑ ↓ au clavier" aria-label="Déplacer le chapitre « {{ch.title}} »" onMouseDown="{{ch.grab}}" onMouseUp="{{ch.ungrab}}" onKeyDown="{{ch.onKey}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M9 5h.01 M9 12h.01 M9 19h.01 M15 5h.01 M15 12h.01 M15 19h.01"></path></svg></button>
+</sc-if>
+
+<button class="ib tip" data-tip="{{ch.toggleTip}}" aria-label="{{ch.toggleTip}}" aria-expanded="{{ch.open}}" onClick="{{ch.toggle}}" style="width: 32px; height: 32px">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="transform: rotate({{ch.chevRot}}); transition: transform .32s cubic-bezier(.3,1.4,.5,1)"><path d="M6 9l6 6 6-6"></path></svg>
+</button>
+<span aria-hidden="true" style="width: 32px; height: 32px; border-radius: 9px; background: #F4F3F0; color: #3F3F46; display: inline-flex; align-items: center; justify-content: center; flex: none"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg></span>
+<div style="flex: 1 1 240px; min-width: 0; opacity: {{ch.op}}; transition: opacity .25s">
+<h4 style="margin: 0; font-size: 15px; font-weight: 600">{{ch.title}}</h4>
+<div style="font-size: 12.5px; color: #6B6B73; margin-top: 2px">{{ch.meta}}</div>
+</div>
+<div class="tip" data-tip="{{ch.progTip}}" style="display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: #52525B; width: 150px">
+<span style="flex: 1; height: 6px; border-radius: 999px; background: #EEEDE9; overflow: hidden"><span class="bar-fill" style="display: block; height: 100%; width: {{ch.barW}}; background: #16A34A; border-radius: 999px"></span></span>{{ch.progLabel}}</div>
+<span class="tip" data-tip="{{ch.v.pillTip}}" style="display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: {{ch.v.pillBg}}; color: {{ch.v.pillFg}}; white-space: nowrap; transition: background-color .25s, color .25s"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ch.v.pillIcon}}"></path></svg>{{ch.v.pillText}}</span>
+<sc-if value="{{ch.edit}}" hint-placeholder-val="{{ true }}">
+<div style="display: inline-flex; align-items: center; gap: 8px">
+<div style="position: relative">
+<div class="seg" role="group" aria-label="Visibilité du chapitre pour les étudiants">
+<span class="seg-ind" aria-hidden="true" style="transform: translateX({{ch.v.segX}}); background-color: {{ch.v.segBg}}"></span>
+<button class="seg-btn tip" data-tip="Visible maintenant" aria-label="Visible maintenant" aria-pressed="{{ch.v.isVis}}" onClick="{{ch.v.setVisible}}" style="color: {{ch.v.c0}}"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"></path></svg></button>
+<button class="seg-btn tip" data-tip="{{ch.v.schedTip}}" aria-label="{{ch.v.schedTip}}" aria-pressed="{{ch.v.isSch}}" aria-expanded="{{ch.v.schedOpen}}" onClick="{{ch.v.setScheduled}}" style="color: {{ch.v.c1}}"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v5l3 2"></path></svg></button>
+<button class="seg-btn tip" data-tip="Masquer aux étudiants" aria-label="Masquer aux étudiants" aria-pressed="{{ch.v.isHid}}" onClick="{{ch.v.setHidden}}" style="color: {{ch.v.c2}}"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18 M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.2 M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a10 10 0 0 0 5.4-1.6 M9.9 9.9a3 3 0 0 0 4.2 4.2"></path></svg></button>
+</div>
+<sc-if value="{{ch.v.schedOpen}}" hint-placeholder-val="{{ false }}">
+<div class="pop" role="dialog" aria-label="Programmer la publication" style="position: absolute; right: 0; top: calc(100% + 10px); width: 300px; background: #FFFFFF; border: 1px solid #E7E5E0; border-radius: 16px; box-shadow: 0 16px 40px rgba(24,24,27,.16); padding: 16px; z-index: 40; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#B45309" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v5l3 2"></path></svg>Programmer la publication</div>
+<div style="font-size: 12.5px; color: #52525B; line-height: 1.45">« {{ch.title}} » apparaîtra automatiquement pour les étudiants.</div>
+<div style="display: flex; flex-wrap: wrap; gap: 6px">
+<sc-for list="{{ch.v.quick}}" as="q" hint-placeholder-count="3"><button class="chip" onClick="{{q.pick}}" style="height: 30px; padding: 0 10px; border-radius: 999px; border: 1px solid {{q.border}}; background: {{q.bg}}; color: {{q.fg}}; font-size: 12.5px; font-weight: 500">{{q.label}}</button></sc-for>
+</div>
+<div style="display: flex; gap: 8px">
+<label style="flex: 1 1 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #52525B; font-weight: 500">Date<input type="date" value="{{ch.v.draftDate}}" onChange="{{ch.v.onDate}}" style="height: 38px; border: 1px solid #D4D4D8; border-radius: 9px; padding: 0 8px; font: inherit; font-size: 13px; color: #18181B"></label>
+<label style="width: 96px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #52525B; font-weight: 500">Heure<input type="time" value="{{ch.v.draftTime}}" onChange="{{ch.v.onTime}}" style="height: 38px; border: 1px solid #D4D4D8; border-radius: 9px; padding: 0 8px; font: inherit; font-size: 13px; color: #18181B"></label>
+</div>
+<div style="display: flex; justify-content: flex-end; gap: 8px">
+<button onClick="{{ch.v.cancel}}" style="height: 36px; padding: 0 12px; border: 1px solid #E7E5E0; background: #FFFFFF; border-radius: 9px; font-weight: 500; color: #3F3F46">Annuler</button>
+<button onClick="{{ch.v.confirm}}" style="height: 36px; padding: 0 14px; border: 0; background: #B45309; color: #FFFFFF; border-radius: 9px; font-weight: 600">Programmer</button>
+</div>
+</div>
+</sc-if>
+</div>
+<div style="position: relative">
+<button class="ib tip add-btn" data-tip="Ajouter un contenu au chapitre" aria-label="Ajouter un contenu au chapitre" aria-expanded="{{ch.menuOpen}}" onClick="{{ch.toggleMenu}}" style="border-color: #E7E5E0; background: #FFFFFF; color: #18181B"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14 M5 12h14"></path></svg></button>
+<sc-if value="{{ch.menuOpen}}" hint-placeholder-val="{{ false }}">
+<div class="pop" role="menu" style="position: absolute; right: 0; top: calc(100% + 10px); width: 300px; background: #FFFFFF; border: 1px solid #E7E5E0; border-radius: 16px; box-shadow: 0 16px 40px rgba(24,24,27,.16); padding: 6px; z-index: 40">
+<div style="font-size: 11.5px; font-weight: 600; color: #6B6B73; padding: 10px 10px 6px; text-transform: uppercase; letter-spacing: .05em">Ajouter au chapitre</div>
+<sc-for list="{{ch.addOpts}}" as="o" hint-placeholder-count="6">
+<button class="mi" role="menuitem" onClick="{{o.pick}}" style="display: flex; width: 100%; align-items: center; gap: 12px; padding: 8px 10px; border: 0; background: transparent; border-radius: 10px; text-align: left; color: #18181B">
+<span class="mi-tile" style="width: 34px; height: 34px; border-radius: 9px; background: {{o.tint}}; color: {{o.fg}}; display: inline-flex; align-items: center; justify-content: center; flex: none"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{o.icon}}"></path></svg></span>
+<span style="display: flex; flex-direction: column; gap: 1px"><span style="font-size: 14px; font-weight: 600">{{o.label}}</span><span style="font-size: 12.5px; color: #6B6B73">{{o.desc}}</span></span>
+</button>
+</sc-for>
+</div>
+</sc-if>
+</div>
+</div>
+</sc-if>
+</div>
+
+<sc-if value="{{ch.open}}" hint-placeholder-val="{{ true }}">
+<div class="reveal" style="padding: 0 10px 10px 54px">
+<sc-if value="{{ch.empty}}" hint-placeholder-val="{{ false }}">
+<button class="ghost-add" onClick="{{ch.toggleMenu}}" style="width: 100%; height: 52px; border: 1.5px dashed #D4D4D8; border-radius: 12px; background: #FFFFFF; color: #52525B; display: flex; align-items: center; justify-content: center; gap: 8px; font-weight: 500"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14 M5 12h14"></path></svg>Chapitre vide — ajouter un premier contenu</button>
+</sc-if>
+<sc-for list="{{ch.items}}" as="c" hint-placeholder-count="2">
+<div class="crow {{c.flashCls}}" draggable="{{c.draggable}}" onDragStart="{{c.dragStart}}" onDragEnd="{{c.dragEnd}}" onDragOver="{{c.dragOver}}" onDrop="{{c.dropHere}}" style="position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 10px 12px; border-top: 1px solid #F1F0EC; border-radius: 12px; opacity: {{c.dragOp}}">
+<sc-if value="{{c.dropBefore}}" hint-placeholder-val="{{ false }}"><div class="drop-line" aria-hidden="true" style="top: -2px"></div></sc-if>
+<sc-if value="{{c.dropAfter}}" hint-placeholder-val="{{ false }}"><div class="drop-line" aria-hidden="true" style="bottom: -2px"></div></sc-if>
+<sc-if value="{{c.canDrag}}" hint-placeholder-val="{{ true }}">
+<button class="grip tip" data-tip="Glisser pour déplacer · ↑ ↓ au clavier" aria-label="Déplacer le contenu « {{c.title}} »" onMouseDown="{{c.grab}}" onMouseUp="{{c.ungrab}}" onKeyDown="{{c.onKey}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M9 5h.01 M9 12h.01 M9 19h.01 M15 5h.01 M15 12h.01 M15 19h.01"></path></svg></button>
+</sc-if>
+
+<span style="width: 34px; height: 34px; border-radius: 9px; background: {{c.tint}}; color: {{c.fg}}; display: inline-flex; align-items: center; justify-content: center; flex: none"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{c.icon}}"></path></svg></span>
+<div style="flex: 1 1 240px; min-width: 0; opacity: {{c.op}}; transition: opacity .25s">
+<div style="font-size: 14px; font-weight: 500">{{c.title}}</div>
+<div style="font-size: 12.5px; color: #6B6B73; margin-top: 2px">{{c.sub}}</div>
+</div>
+<sc-if value="{{c.hasProg}}" hint-placeholder-val="{{ true }}">
+<div class="tip" data-tip="{{c.progTip}}" style="display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; color: #52525B; width: 130px">
+<span style="flex: 1; height: 6px; border-radius: 999px; background: #EEEDE9; overflow: hidden"><span class="bar-fill" style="display: block; height: 100%; width: {{c.barW}}; background: #16A34A; border-radius: 999px"></span></span>{{c.pctLabel}}</div>
+</sc-if>
+<span class="tip" data-tip="{{c.v.pillTip}}" style="display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: {{c.v.pillBg}}; color: {{c.v.pillFg}}; white-space: nowrap; transition: background-color .25s, color .25s"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{c.v.pillIcon}}"></path></svg>{{c.v.pillText}}</span>
+<sc-if value="{{c.edit}}" hint-placeholder-val="{{ true }}">
+<div style="position: relative">
+<div class="seg" role="group" aria-label="Visibilité du contenu pour les étudiants">
+<span class="seg-ind" aria-hidden="true" style="transform: translateX({{c.v.segX}}); background-color: {{c.v.segBg}}"></span>
+<button class="seg-btn tip" data-tip="Visible maintenant" aria-label="Visible maintenant" aria-pressed="{{c.v.isVis}}" onClick="{{c.v.setVisible}}" style="color: {{c.v.c0}}"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"></path></svg></button>
+<button class="seg-btn tip" data-tip="{{c.v.schedTip}}" aria-label="{{c.v.schedTip}}" aria-pressed="{{c.v.isSch}}" aria-expanded="{{c.v.schedOpen}}" onClick="{{c.v.setScheduled}}" style="color: {{c.v.c1}}"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v5l3 2"></path></svg></button>
+<button class="seg-btn tip" data-tip="Masquer aux étudiants" aria-label="Masquer aux étudiants" aria-pressed="{{c.v.isHid}}" onClick="{{c.v.setHidden}}" style="color: {{c.v.c2}}"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18 M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.2 M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a10 10 0 0 0 5.4-1.6 M9.9 9.9a3 3 0 0 0 4.2 4.2"></path></svg></button>
+</div>
+<sc-if value="{{c.v.schedOpen}}" hint-placeholder-val="{{ false }}">
+<div class="pop" role="dialog" aria-label="Programmer la publication" style="position: absolute; right: 0; top: calc(100% + 10px); width: 300px; background: #FFFFFF; border: 1px solid #E7E5E0; border-radius: 16px; box-shadow: 0 16px 40px rgba(24,24,27,.16); padding: 16px; z-index: 40; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#B45309" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v5l3 2"></path></svg>Programmer la publication</div>
+<div style="font-size: 12.5px; color: #52525B; line-height: 1.45">« {{c.title}} » apparaîtra automatiquement pour les étudiants.</div>
+<div style="display: flex; flex-wrap: wrap; gap: 6px">
+<sc-for list="{{c.v.quick}}" as="q" hint-placeholder-count="3"><button class="chip" onClick="{{q.pick}}" style="height: 30px; padding: 0 10px; border-radius: 999px; border: 1px solid {{q.border}}; background: {{q.bg}}; color: {{q.fg}}; font-size: 12.5px; font-weight: 500">{{q.label}}</button></sc-for>
+</div>
+<div style="display: flex; gap: 8px">
+<label style="flex: 1 1 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #52525B; font-weight: 500">Date<input type="date" value="{{c.v.draftDate}}" onChange="{{c.v.onDate}}" style="height: 38px; border: 1px solid #D4D4D8; border-radius: 9px; padding: 0 8px; font: inherit; font-size: 13px; color: #18181B"></label>
+<label style="width: 96px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #52525B; font-weight: 500">Heure<input type="time" value="{{c.v.draftTime}}" onChange="{{c.v.onTime}}" style="height: 38px; border: 1px solid #D4D4D8; border-radius: 9px; padding: 0 8px; font: inherit; font-size: 13px; color: #18181B"></label>
+</div>
+<div style="display: flex; justify-content: flex-end; gap: 8px">
+<button onClick="{{c.v.cancel}}" style="height: 36px; padding: 0 12px; border: 1px solid #E7E5E0; background: #FFFFFF; border-radius: 9px; font-weight: 500; color: #3F3F46">Annuler</button>
+<button onClick="{{c.v.confirm}}" style="height: 36px; padding: 0 14px; border: 0; background: #B45309; color: #FFFFFF; border-radius: 9px; font-weight: 600">Programmer</button>
+</div>
+</div>
+</sc-if>
+</div>
+</sc-if>
+</div>
+</sc-for>
+</div>
+</sc-if>
+</div>
+</sc-for>
+
+<sc-if value="{{s.empty}}" hint-placeholder-val="{{ false }}">
+<button class="ghost-add" onClick="{{s.toggleMenu}}" style="margin-top: 10px; width: 100%; height: 56px; border: 1.5px dashed #D4D4D8; border-radius: 12px; background: #FFFFFF; color: #52525B; display: flex; align-items: center; justify-content: center; gap: 8px; font-weight: 500"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14 M5 12h14"></path></svg>Section vide — ajouter un chapitre ou un contenu</button>
+</sc-if>
+</div>
+</sc-if>
+</article>
+</sc-for>
+
+<sc-if value="{{noResults}}" hint-placeholder-val="{{ false }}">
+<div class="reveal" style="background: #FFFFFF; border: 1px solid #E7E5E0; border-radius: 18px; padding: 48px 24px; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; color: #52525B">
+<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#6B6B73" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{emptyIcon}}"></path></svg>
+<div style="font-weight: 600; color: #18181B; font-size: 15px">{{emptyTitle}}</div>
+<div style="font-size: 13px">Changez de filtre pour voir le reste du cours.</div>
+</div>
+</sc-if>
+
+<sc-if value="{{editing}}" hint-placeholder-val="{{ true }}">
+<button class="ghost-add" onClick="{{addSection}}" style="width: 100%; height: 64px; border: 1.5px dashed #D4D4D8; border-radius: 18px; background: transparent; color: #52525B; display: flex; align-items: center; justify-content: center; gap: 10px; font-weight: 600; font-size: 15px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14 M5 12h14"></path></svg>Ajouter une section</button>
+</sc-if>
+</div>
+</div>
+
+<!-- Toast -->
+<sc-if value="{{hasToast}}" hint-placeholder-val="{{ false }}">
+<div style="position: fixed; left: 0; right: 0; bottom: 28px; display: flex; justify-content: center; pointer-events: none; z-index: 70; padding: 0 16px">
+<div class="toast" role="status" style="pointer-events: auto; max-width: 640px; display: flex; align-items: center; gap: 14px; background: #18181B; color: #FFFFFF; border-radius: 14px; padding: 12px 12px 12px 16px; box-shadow: 0 16px 40px rgba(0,0,0,.25); font-size: 14px">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#4ADE80" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none"><path d="M5 12l5 5 9-10"></path></svg>
+<span style="flex: 1">{{toastMsg}}</span>
+<sc-if value="{{toastUndo}}" hint-placeholder-val="{{ true }}">
+<button onClick="{{undo}}" style="height: 34px; padding: 0 12px; border: 0; border-radius: 9px; background: #3F3F46; color: #FFFFFF; font-weight: 600; display: inline-flex; align-items: center; gap: 6px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5 M4 9h11a5 5 0 0 1 0 10h-3"></path></svg>Annuler</button>
+</sc-if>
+</div>
+</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#4338CA","options":["#4338CA","#0F766E","#1D4ED8","#18181B"]},"$preview":{"width":1440,"height":2000}}'>
+const MONTHS = ['janv.','févr.','mars','avr.','mai','juin','juil.','août','sept.','oct.','nov.','déc.'];
+const RANK = { visible: 0, scheduled: 1, hidden: 2 };
+const SOLID = { visible: '#15803D', scheduled: '#B45309', hidden: '#52525B' };
+const PILL = { visible: ['#E8F5EC', '#166534'], scheduled: ['#FDF1E1', '#92400E'], hidden: ['#EFEFF1', '#3F3F46'] };
+const TOTAL = 29;
+const P = {
+  eye: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+  eyeOff: 'M3 3l18 18 M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.2 M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a10 10 0 0 0 5.4-1.6 M9.9 9.9a3 3 0 0 0 4.2 4.2',
+  clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7v5l3 2',
+  lock: 'M6 11h12v10H6z M8 11V7a4 4 0 0 1 8 0v4',
+  layers: 'M12 3l9 5-9 5-9-5z M3 13l9 5 9-5',
+  folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+  fold: 'M7 20l5-5 5 5 M7 4l5 5 5-5',
+  unfold: 'M7 15l5 5 5-5 M7 9l5-5 5 5'
+};
+const TYPES = {
+  file:   { label: 'Fichier', desc: 'PDF, diapositives, document', fresh: 'Nouveau fichier', tint: '#EEF0FF', fg: '#4338CA', icon: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z M14 3v5h5' },
+  link:   { label: 'Lien', desc: 'Site web ou ressource externe', fresh: 'Nouveau lien', tint: '#E6F6F4', fg: '#0F766E', icon: 'M10 13a5 5 0 0 0 7.07 0l3-3a5 5 0 0 0-7.07-7.07l-1.5 1.5 M14 11a5 5 0 0 0-7.07 0l-3 3a5 5 0 0 0 7.07 7.07l1.5-1.5' },
+  video:  { label: 'Vidéo', desc: 'YouTube ou fichier vidéo', fresh: 'Nouvelle vidéo', tint: '#FDECEF', fg: '#BE123C', icon: 'M3 6h12v12H3z M15 10l6-3v10l-6-3' },
+  text:   { label: 'Page', desc: 'Texte rédigé directement ici', fresh: 'Nouvelle page', tint: '#F1F1F4', fg: '#3F3F46', icon: 'M4 6h16 M4 12h16 M4 18h10' },
+  quiz:   { label: 'Quiz', desc: 'Questions corrigées automatiquement', fresh: 'Nouveau quiz', tint: '#FEF3E2', fg: '#B45309', icon: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14 M12 17.5v.01' },
+  assign: { label: 'Devoir', desc: 'Rendu avec date limite', fresh: 'Nouveau devoir', tint: '#E8F1FD', fg: '#1D4ED8', icon: 'M9 4h6v3H9z M9 5H6v16h12V5h-3 M9 14l2 2 4-4' },
+  attach: { label: 'Pièce jointe', desc: '', fresh: 'Nouvelle pièce jointe', tint: '#EEF0FF', fg: '#4338CA', icon: 'M21 11l-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 7' }
+};
+const ADDABLE = ['file', 'link', 'video', 'text', 'quiz', 'assign'];
+const QUICK = [['Demain 8h', '2026-11-28', '08:00'], ['Lundi 8h', '2026-11-30', '08:00'], ['Dans 1 semaine', '2026-12-04', '08:00']];
+
+function fmt(d, t) {
+  if (!d) return '';
+  const p = d.split('-');
+  return (+p[2]) + ' ' + MONTHS[(+p[1]) - 1] + (t ? ' à ' + t.replace(':', 'h') : '');
+}
+function eff(node, parent) {
+  const own = { vis: node.vis, date: node.date, time: node.time, inh: false };
+  if (!parent) return own;
+  if (RANK[parent.vis] > RANK[node.vis]) return { vis: parent.vis, date: parent.date, time: parent.time, inh: true };
+  if (parent.vis === 'scheduled' && node.vis === 'scheduled' && (parent.date || '') > (node.date || '')) return { vis: 'scheduled', date: parent.date, time: parent.time, inh: true };
+  return own;
+}
+function updateIn(sections, id, fn) {
+  return sections.map(s => s.id === id ? fn(s) : Object.assign({}, s, {
+    items: s.items.map(c => c.id === id ? fn(c) : c),
+    chapters: s.chapters.map(ch => ch.id === id ? fn(ch) : Object.assign({}, ch, { items: ch.items.map(c => c.id === id ? fn(c) : c) }))
+  }));
+}
+function removeIn(sections, id) {
+  return sections.filter(s => s.id !== id).map(s => Object.assign({}, s, {
+    items: s.items.filter(c => c.id !== id),
+    chapters: s.chapters.filter(ch => ch.id !== id).map(ch => Object.assign({}, ch, { items: ch.items.filter(c => c.id !== id) }))
+  }));
+}
+function cloneTree(sections) {
+  return sections.map(s => Object.assign({}, s, { items: s.items.slice(), chapters: s.chapters.map(ch => Object.assign({}, ch, { items: ch.items.slice() })) }));
+}
+function lists(S, kind) {
+  if (kind === 'section') return [S];
+  if (kind === 'chapter') return S.map(s => s.chapters);
+  const out = [];
+  S.forEach(s => { out.push(s.items); s.chapters.forEach(ch => out.push(ch.items)); });
+  return out;
+}
+function locate(S, kind, id) {
+  for (const arr of lists(S, kind)) { const i = arr.findIndex(x => x.id === id); if (i >= 0) return { arr: arr, i: i }; }
+  return null;
+}
+function moveNode(sections, kind, id, targetId, pos) {
+  const S = cloneTree(sections);
+  const from = locate(S, kind, id);
+  if (!from) return sections;
+  const node = from.arr.splice(from.i, 1)[0];
+  if (pos === 'into') {
+    let host = null;
+    S.forEach(s => { if (s.id === targetId) host = s; s.chapters.forEach(ch => { if (ch.id === targetId) host = ch; }); });
+    if (!host) return sections;
+    (kind === 'chapter' ? host.chapters : host.items).push(node);
+    return S;
+  }
+  const to = locate(S, kind, targetId);
+  if (!to) return sections;
+  to.arr.splice(pos === 'after' ? to.i + 1 : to.i, 0, node);
+  return S;
+}
+function nudge(sections, kind, id, delta) {
+  const S = cloneTree(sections);
+  const at = locate(S, kind, id);
+  if (!at) return null;
+  const j = at.i + delta;
+  if (j < 0 || j >= at.arr.length) return null;
+  const node = at.arr.splice(at.i, 1)[0];
+  at.arr.splice(j, 0, node);
+  return S;
+}
+function half(e) {
+  const r = e.currentTarget.getBoundingClientRect();
+  return e.clientY < r.top + r.height / 2 ? 'before' : 'after';
+}
+function plural(n, one, many) { return n + ' ' + (n > 1 ? many : one); }
+
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.seq = 100;
+    this.state = {
+      filter: 'all', preview: false, menu: null, sched: null, draftDate: '2026-11-30', draftTime: '08:00',
+      toast: null, flash: null, grab: null, dragId: null, over: null,
+      open: { s1: true, ch1: true, s2: true, s3: true, ch6: true },
+      sections: [
+        { id: 's1', title: 'Introduction aux réseaux et modèles en couches', vis: 'visible', done: 3,
+          items: [
+            { id: 'c1', type: 'file', title: '[Fichier de la section]', vis: 'visible', done: null },
+            { id: 'c2', type: 'link', title: '[Lien de la section]', vis: 'visible', done: null }
+          ],
+          chapters: [
+            { id: 'ch1', title: 'Modèles OSI et TCP/IP', vis: 'visible', done: 14, items: [
+              { id: 'c3', type: 'file', title: 'Les sept couches et l’encapsulation', vis: 'visible', done: 18, last: '2026-09-24' },
+              { id: 'c4', type: 'file', title: 'Schéma : encapsulation d’une requête HTTP', vis: 'visible', done: 21, last: '2026-09-23' }
+            ] },
+            { id: 'ch2', title: 'Supports, équipements et commutation', vis: 'visible', done: 16, items: [
+              { id: 'c5', type: 'file', title: '[Support du chapitre]', vis: 'visible', done: 16 }
+            ] }
+          ] },
+        { id: 's2', title: 'Adressage IPv4, sous-réseaux et IPv6', vis: 'visible', done: 2,
+          items: [ { id: 'c6', type: 'attach', title: '[Pièce jointe de la section]', vis: 'visible', done: 2 } ],
+          chapters: [
+            { id: 'ch3', title: 'Adressage IPv4 et notation CIDR', vis: 'visible', done: 23, items: [
+              { id: 'c7', type: 'file', title: '[Support du chapitre]', vis: 'visible', done: 23 }
+            ] },
+            { id: 'ch4', title: '[Chapitre 2.2]', vis: 'scheduled', date: '2026-12-01', time: '08:00', done: 0, items: [] },
+            { id: 'ch5', title: '[Chapitre 2.3]', vis: 'hidden', done: 0, items: [] }
+          ] },
+        { id: 's3', title: '[Section 3]', vis: 'hidden', done: 0, items: [],
+          chapters: [
+            { id: 'ch6', title: '[Chapitre 3.1]', vis: 'visible', done: 0, items: [
+              { id: 'c8', type: 'quiz', title: '[Quiz du chapitre]', vis: 'visible', done: 0 }
+            ] }
+          ] }
+      ]
+    };
+  }
+
+  componentWillUnmount() { clearTimeout(this.tt); clearTimeout(this.ft); }
+
+  find(id) {
+    for (const s of this.state.sections) {
+      if (s.id === id) return s;
+      for (const c of s.items) if (c.id === id) return c;
+      for (const ch of s.chapters) {
+        if (ch.id === id) return ch;
+        for (const c of ch.items) if (c.id === id) return c;
+      }
+    }
+    return null;
+  }
+
+  toast(msg, undo) {
+    clearTimeout(this.tt);
+    this.undoFn = undo || null;
+    this.setState({ toast: { msg: msg, undo: !!undo, k: Date.now() } });
+    this.tt = setTimeout(() => this.setState({ toast: null }), 5000);
+  }
+
+  flashIt(id) {
+    clearTimeout(this.ft);
+    this.setState({ flash: id });
+    this.ft = setTimeout(() => this.setState({ flash: null }), 1800);
+  }
+
+  applyVis(id, patch, quiet) {
+    const n = this.find(id);
+    if (!n) return;
+    const prev = { vis: n.vis, date: n.date || null, time: n.time || null };
+    this.setState(st => ({ sections: updateIn(st.sections, id, x => Object.assign({}, x, patch)), sched: null }));
+    if (quiet) { this.toast('Modification annulée.'); return; }
+    const kids = (n.chapters && n.chapters.length) || (n.items && n.items.length);
+    let what = patch.vis === 'visible' ? 'est visible pour les étudiants' : patch.vis === 'hidden' ? 'est masqué pour les étudiants' : 'sera publié le ' + fmt(patch.date, patch.time);
+    if (kids && patch.vis !== 'visible') what += ', avec tout son contenu';
+    this.toast('« ' + n.title + ' » ' + what + '.', () => this.applyVis(id, prev, true));
+  }
+
+  pickVis(n, v) {
+    if (v === 'scheduled') {
+      this.setState(st => ({ sched: st.sched === n.id ? null : n.id, menu: null, draftDate: n.date || '2026-11-30', draftTime: n.time || '08:00' }));
+      return;
+    }
+    if (n.vis === v) return;
+    this.applyVis(n.id, { vis: v, date: null, time: null });
+  }
+
+  add(parentId, type) {
+    const id = 'n' + (++this.seq);
+    if (type === 'chapter') {
+      const ch = { id: id, title: 'Nouveau chapitre', vis: 'hidden', done: 0, items: [], isNew: true };
+      this.setState(st => ({ sections: updateIn(st.sections, parentId, x => Object.assign({}, x, { chapters: x.chapters.concat([ch]) })), menu: null, open: Object.assign({}, st.open, { [parentId]: true, [id]: true }) }));
+      this.toast('Chapitre ajouté en brouillon : masqué jusqu’à sa publication.', () => { this.setState(st => ({ sections: removeIn(st.sections, id) })); this.toast('Ajout annulé.'); });
+    } else {
+      const T = TYPES[type];
+      const item = { id: id, type: type, title: T.fresh, vis: 'hidden', done: null, isNew: true };
+      this.setState(st => ({ sections: updateIn(st.sections, parentId, x => Object.assign({}, x, { items: x.items.concat([item]) })), menu: null, open: Object.assign({}, st.open, { [parentId]: true }) }));
+      this.toast(T.label + ' ajouté en brouillon : masqué jusqu’à sa publication.', () => { this.setState(st => ({ sections: removeIn(st.sections, id) })); this.toast('Ajout annulé.'); });
+    }
+    this.flashIt(id);
+  }
+
+  addSection() {
+    const id = 'n' + (++this.seq);
+    const s = { id: id, title: 'Nouvelle section', vis: 'hidden', done: 0, items: [], chapters: [], isNew: true };
+    this.setState(st => ({ sections: st.sections.concat([s]), filter: 'all', open: Object.assign({}, st.open, { [id]: true }) }));
+    this.toast('Section ajoutée en brouillon : masquée jusqu’à sa publication.', () => { this.setState(st => ({ sections: removeIn(st.sections, id) })); this.toast('Ajout annulé.'); });
+    this.flashIt(id);
+  }
+
+  dnd(kind, id, title, canDrag) {
+    const st = this.state;
+    const o = st.over;
+    const isOver = !!(o && o.id === id);
+    const accept = (tKind, e) => {
+      const d = this.drag;
+      if (!d) return null;
+      if (tKind === 'section' && d.kind === 'section' && d.id !== id) return half(e);
+      if (tKind === 'sectionHead' && (d.kind === 'chapter' || d.kind === 'content')) return 'into';
+      if (tKind === 'chapter' && d.kind === 'chapter' && d.id !== id) return half(e);
+      if (tKind === 'chapter' && d.kind === 'content') return 'into';
+      if (tKind === 'content' && d.kind === 'content' && d.id !== id) return half(e);
+      return null;
+    };
+    const overFor = tKind => e => {
+      const pos = accept(tKind, e);
+      if (!pos) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      const cur = this.state.over;
+      if (!cur || cur.id !== id || cur.pos !== pos) this.setState({ over: { id: id, pos: pos } });
+    };
+    return {
+      canDrag: canDrag,
+      draggable: canDrag && st.grab === id,
+      grab: () => this.setState({ grab: id, menu: null, sched: null }),
+      ungrab: () => { if (!this.drag) this.setState({ grab: null }); },
+      onKey: e => {
+        const delta = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
+        if (!delta) return;
+        e.preventDefault();
+        const next = nudge(this.state.sections, kind, id, delta);
+        if (next) { this.setState({ sections: next }); this.flashIt(id); }
+      },
+      dragStart: e => {
+        if (this.state.grab !== id) return;
+        e.stopPropagation();
+        if (e.dataTransfer) { e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', title); } catch (err) {} }
+        this.drag = { kind: kind, id: id, title: title };
+        setTimeout(() => this.setState({ dragId: id }), 0);
+      },
+      dragEnd: e => {
+        e.stopPropagation();
+        this.drag = null;
+        this.setState({ dragId: null, over: null, grab: null });
+      },
+      dragOver: overFor(kind),
+      headOver: overFor('sectionHead'),
+      dropHere: e => { e.preventDefault(); e.stopPropagation(); this.dropNow(); },
+      dragOp: st.dragId === id ? '0.35' : '1',
+      dropBefore: isOver && o.pos === 'before',
+      dropAfter: isOver && o.pos === 'after',
+      into: isOver && o.pos === 'into'
+    };
+  }
+
+  dropNow() {
+    const d = this.drag, o = this.state.over;
+    this.drag = null;
+    if (!d || !o) { this.setState({ dragId: null, over: null, grab: null }); return; }
+    const prev = this.state.sections;
+    const next = moveNode(prev, d.kind, d.id, o.id, o.pos);
+    const open = Object.assign({}, this.state.open);
+    if (o.pos === 'into') open[o.id] = true;
+    this.setState({ sections: next, open: open, dragId: null, over: null, grab: null });
+    this.flashIt(d.id);
+    if (next !== prev) this.toast('« ' + d.title + ' » déplacé.', () => { this.setState({ sections: prev }); this.toast('Déplacement annulé.'); });
+  }
+
+  toggleOpen(id) { this.setState(st => ({ open: Object.assign({}, st.open, { [id]: !st.open[id] }) })); }
+  toggleMenu(id) { this.setState(st => ({ menu: st.menu === id ? null : id, sched: null })); }
+
+  visProps(n, e) {
+    const st = this.state;
+    const idx = RANK[n.vis];
+    const col = i => (i === idx ? '#FFFFFF' : '#6B6B73');
+    const pill = PILL[e.vis];
+    const pillText = e.vis === 'visible' ? 'Visible' : e.vis === 'hidden' ? 'Masqué' : 'Le ' + fmt(e.date);
+    let pillTip;
+    if (e.inh) pillTip = e.vis === 'hidden' ? 'Hérité : l’élément parent est masqué' : 'Hérité : suit la publication du parent, le ' + fmt(e.date, e.time);
+    else pillTip = e.vis === 'visible' ? 'Les étudiants voient cet élément' : e.vis === 'hidden' ? 'Invisible pour les étudiants' : 'Publication automatique le ' + fmt(e.date, e.time);
+    return {
+      segX: (idx * 36) + 'px', segBg: SOLID[n.vis], c0: col(0), c1: col(1), c2: col(2),
+      isVis: idx === 0, isSch: idx === 1, isHid: idx === 2,
+      setVisible: () => this.pickVis(n, 'visible'),
+      setScheduled: () => this.pickVis(n, 'scheduled'),
+      setHidden: () => this.pickVis(n, 'hidden'),
+      schedTip: n.vis === 'scheduled' ? 'Programmé le ' + fmt(n.date, n.time) + ' · modifier' : 'Programmer la publication',
+      pillBg: pill[0], pillFg: pill[1], pillIcon: e.inh ? P.lock : (e.vis === 'visible' ? P.eye : e.vis === 'hidden' ? P.eyeOff : P.clock),
+      pillText: pillText, pillTip: pillTip,
+      schedOpen: st.sched === n.id, draftDate: st.draftDate, draftTime: st.draftTime,
+      onDate: ev => this.setState({ draftDate: ev.target.value }),
+      onTime: ev => this.setState({ draftTime: ev.target.value }),
+      quick: QUICK.map(q => {
+        const on = st.draftDate === q[1] && st.draftTime === q[2];
+        return { label: q[0], bg: on ? '#FDF1E1' : '#FFFFFF', border: on ? '#B45309' : '#E7E5E0', fg: on ? '#92400E' : '#3F3F46', pick: () => this.setState({ draftDate: q[1], draftTime: q[2] }) };
+      }),
+      confirm: () => this.applyVis(n.id, { vis: 'scheduled', date: st.draftDate, time: st.draftTime }),
+      cancel: () => this.setState({ sched: null })
+    };
+  }
+
+  prog(done, what) {
+    if (done === null || done === undefined) return { barW: '0%', progLabel: '—', dash: '0 94.25', progTip: 'Pas encore de suivi pour ' + what, pct: 0 };
+    const pct = Math.round(done / TOTAL * 100);
+    return { pct: pct, barW: pct + '%', progLabel: done + ' / ' + TOTAL, dash: (pct / 100 * 94.25).toFixed(1) + ' 94.25', progTip: done + ' étudiants sur ' + TOTAL + ' ont terminé (' + pct + ' %)' };
+  }
+
+  content(c, parentE, forced, edit, show) {
+    const e = eff(c, parentE);
+    if (!(forced || show(e))) return null;
+    const T = TYPES[c.type];
+    const pr = this.prog(c.done, 'ce contenu');
+    let sub = T.label;
+    if (c.isNew) sub += ' · brouillon, pas encore publié';
+    else if (c.done !== null && c.done !== undefined) sub += ' · ' + c.done + ' / ' + TOTAL + ' terminé' + (c.last ? ' · dernier : ' + fmt(c.last) : '');
+    return Object.assign({
+      id: c.id, title: c.title, sub: sub, icon: T.icon, tint: T.tint, fg: T.fg,
+      op: e.vis === 'visible' ? '1' : '0.6', edit: edit,
+      hasProg: c.done !== null && c.done !== undefined, barW: pr.barW, pctLabel: pr.pct + ' %', progTip: pr.progTip,
+      flashCls: this.state.flash === c.id ? 'flash' : '',
+      v: this.visProps(c, e)
+    }, this.dnd('content', c.id, c.title, !this.state.preview && this.state.filter === 'all'));
+  }
+
+  renderVals() {
+    const st = this.state;
+    const accent = this.props.accent ?? '#4338CA';
+    const edit = !st.preview;
+    const show = st.preview ? (e => e.vis === 'visible') : (e => st.filter === 'all' || e.vis === st.filter);
+    const forceOpen = !st.preview && st.filter !== 'all';
+    const canDrag = edit && st.filter === 'all';
+
+    // counts over every node (effective state)
+    const counts = { all: 0, visible: 0, scheduled: 0, hidden: 0 };
+    let visibleContents = 0;
+    const tally = e => { counts.all++; counts[e.vis]++; };
+    st.sections.forEach(s => {
+      const se = eff(s, null); tally(se);
+      s.items.forEach(c => { const e = eff(c, se); tally(e); if (e.vis === 'visible') visibleContents++; });
+      s.chapters.forEach(ch => {
+        const ce = eff(ch, se); tally(ce);
+        ch.items.forEach(c => { const e = eff(c, ce); tally(e); if (e.vis === 'visible') visibleContents++; });
+      });
+    });
+
+    const sections = [];
+    st.sections.forEach((s, i) => {
+      const se = eff(s, null);
+      const sSelf = show(se);
+      const sForced = !st.preview && sSelf;
+      const items = s.items.map(c => this.content(c, se, sForced, edit, show)).filter(Boolean);
+      const chapters = [];
+      s.chapters.forEach(ch => {
+        const ce = eff(ch, se);
+        const chSelf = show(ce);
+        const chForced = !st.preview && (sSelf || chSelf);
+        const chItems = ch.items.map(c => this.content(c, ce, chForced, edit, show)).filter(Boolean);
+        if (!(chForced || (st.preview ? chSelf : chItems.length))) return;
+        if (st.preview && !chSelf) return;
+        const open = forceOpen || !!st.open[ch.id];
+        const pr = this.prog(ch.done, 'ce chapitre');
+        const n = ch.items.length;
+        const dch = this.dnd('chapter', ch.id, ch.title, canDrag);
+        chapters.push(Object.assign({
+          id: ch.id, title: ch.title, edit: edit, open: open,
+          meta: n ? plural(n, 'contenu', 'contenus') : 'Aucun contenu pour l’instant',
+          toggle: () => this.toggleOpen(ch.id), toggleTip: open ? 'Replier le chapitre' : 'Déplier le chapitre',
+          chevRot: open ? '0deg' : '-90deg',
+          op: ce.vis === 'visible' ? '1' : '0.6',
+          barW: pr.barW, progLabel: pr.progLabel, progTip: pr.progTip,
+          empty: edit && chItems.length === 0,
+          items: chItems,
+          menuOpen: st.menu === ch.id, toggleMenu: () => this.toggleMenu(ch.id),
+          addOpts: ADDABLE.map(t => ({ label: TYPES[t].label, desc: TYPES[t].desc, icon: TYPES[t].icon, tint: TYPES[t].tint, fg: TYPES[t].fg, pick: () => this.add(ch.id, t) })),
+          flashCls: st.flash === ch.id ? 'flash' : '',
+          ringColor: dch.into ? '#818CF8' : '#EEEDE9', intoBg: dch.into ? '#F5F5FF' : '#FFFFFF',
+          v: this.visProps(ch, ce)
+        }, dch));
+      });
+      if (st.preview && !sSelf) return;
+      if (!sSelf && !items.length && !chapters.length) return;
+      const open = forceOpen || !!st.open[s.id];
+      const pr = this.prog(s.done, 'cette section');
+      const nContents = s.items.length + s.chapters.reduce((a, ch) => a + ch.items.length, 0);
+      const hasKids = s.items.length + s.chapters.length > 0;
+      let note = '', noteBg = '#EFEFF1', noteFg = '#3F3F46';
+      if (edit && hasKids && se.vis === 'hidden') note = 'Section masquée : ses chapitres et contenus sont aussi invisibles pour les étudiants.';
+      if (edit && hasKids && se.vis === 'scheduled') { note = 'Section programmée : tout son contenu apparaîtra le ' + fmt(se.date, se.time) + '.'; noteBg = '#FDF1E1'; noteFg = '#92400E'; }
+      const dsec = this.dnd('section', s.id, s.title, canDrag);
+      sections.push(Object.assign({
+        id: s.id, num: i + 1, title: s.title, edit: edit, open: open,
+        meta: plural(s.chapters.length, 'chapitre', 'chapitres') + ' · ' + plural(nContents, 'contenu', 'contenus'),
+        toggle: () => this.toggleOpen(s.id), toggleTip: open ? 'Replier la section' : 'Déplier la section',
+        chevRot: open ? '0deg' : '-90deg',
+        op: se.vis === 'visible' ? '1' : '0.6',
+        dash: pr.dash, progLabel: pr.progLabel, progTip: pr.progTip,
+        hasNote: !!note, note: note, noteBg: noteBg, noteFg: noteFg,
+        hasItems: items.length > 0, items: items, chapters: chapters,
+        empty: edit && s.items.length === 0 && s.chapters.length === 0,
+        menuOpen: st.menu === s.id, toggleMenu: () => this.toggleMenu(s.id),
+        addOpts: [{ label: 'Chapitre', desc: 'Regroupe plusieurs contenus', icon: P.folder, tint: '#F4F3F0', fg: '#18181B', pick: () => this.add(s.id, 'chapter') }]
+          .concat(ADDABLE.map(t => ({ label: TYPES[t].label, desc: TYPES[t].desc, icon: TYPES[t].icon, tint: TYPES[t].tint, fg: TYPES[t].fg, pick: () => this.add(s.id, t) }))),
+        flashCls: st.flash === s.id ? 'flash' : '',
+        intoBg: dsec.into ? '#F5F5FF' : 'transparent', intoRing: dsec.into ? 'inset 0 0 0 2px #818CF8' : 'none',
+        v: this.visProps(s, se)
+      }, dsec));
+    });
+
+    const keys = ['all', 'visible', 'scheduled', 'hidden'];
+    const labels = { all: 'Tout', visible: 'Visibles', scheduled: 'Programmés', hidden: 'Masqués' };
+    const icons = { all: P.layers, visible: P.eye, scheduled: P.clock, hidden: P.eyeOff };
+    const tabs = keys.map(k => ({
+      label: labels[k], icon: icons[k], count: counts[k], active: st.filter === k,
+      fg: st.filter === k ? '#18181B' : '#52525B', weight: st.filter === k ? '600' : '500',
+      countBg: st.filter === k ? '#EEF0FF' : '#DFDDD8',
+      pick: () => this.setState({ filter: k, menu: null, sched: null })
+    }));
+
+    const anyOpen = st.sections.some(s => st.open[s.id]);
+    const emptyTitles = { visible: 'Aucun élément visible', scheduled: 'Aucune publication programmée', hidden: 'Aucun élément masqué', all: 'Aucun support pour l’instant' };
+
+    return {
+      accent: accent,
+      editing: edit, preview: st.preview,
+      togglePreview: () => this.setState(s2 => ({ preview: !s2.preview, menu: null, sched: null })),
+      trackBg: st.preview ? accent : '#D4D4D8', knobX: st.preview ? '14px' : '0px',
+      previewNote: 'Les ' + counts.hidden + ' éléments masqués et ' + counts.scheduled + ' programmés ne sont pas affichés.',
+      visibleContents: visibleContents,
+      tabs: tabs, filterX: (keys.indexOf(st.filter) * 150) + 'px',
+      toggleAll: () => {
+        const ids = {};
+        if (!anyOpen) st.sections.forEach(s => { ids[s.id] = true; s.chapters.forEach(ch => { ids[ch.id] = true; }); });
+        this.setState({ open: ids });
+      },
+      foldLabel: anyOpen ? 'Tout replier' : 'Tout déplier', foldIcon: anyOpen ? P.fold : P.unfold,
+      foldTip: anyOpen ? 'Replier toutes les sections' : 'Déplier toutes les sections et chapitres',
+      anyPop: !!(st.menu || st.sched), closePops: () => this.setState({ menu: null, sched: null }),
+      addSection: () => this.addSection(),
+      clearOver: () => { if (this.state.over) this.setState({ over: null }); },
+      sections: sections,
+      noResults: sections.length === 0,
+      emptyTitle: emptyTitles[st.preview ? 'all' : st.filter], emptyIcon: icons[st.preview ? 'all' : st.filter],
+      hasToast: !!st.toast, toastMsg: st.toast ? st.toast.msg : '', toastUndo: !!(st.toast && st.toast.undo),
+      undo: () => { const f = this.undoFn; this.undoFn = null; if (f) f(); else this.setState({ toast: null }); }
+    };
+  }
+}
+</script>
+</body>
+</html>
