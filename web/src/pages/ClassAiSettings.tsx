@@ -6,6 +6,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef } from 'react'
 import { aiKeysQuery, isAiOff } from '../app/ai-api'
+import { AiPromptField } from '../app/AiPromptField'
+import { classPrompt } from '../workspace/ai-prompts-api'
 import { errorMessageKey } from '../api/messages'
 import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
@@ -77,6 +79,7 @@ export function ClassAiSettings({ cls }: { cls: SchoolClass }) {
         options={CLASS_AI_LANGUAGES.map((l) => ({ value: l, label: t(LANGUAGE[l]) }))}
         onChange={(e) => change({ ai_language: e.target.value as ClassAiLanguage })}
       />
+      {!impersonating && <AiPromptField testId="class-ai-prompt" source={classPrompt(cls.id)} label="aiPrompt.class.label" hint="aiPrompt.class.hint" readOnly={readOnly} />}
     </section>
   )
 }
