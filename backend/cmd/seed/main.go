@@ -57,6 +57,9 @@ var firstNamesAr = []string{"أمينة", "يوسف", "سلمى", "مهدي", "�
 var lastNamesAr = []string{"بنعلي", "العمراني", "الإدريسي", "العلوي", "بناني", "الشرايبي", "التازي", "برادة", "الفاسي", "الوزاني",
 	"لحلو", "الكتاني", "الصفريوي", "البوزيدي", "آيت أحمد", "الناصري", "الخطابي", "زنيبر", "بنجلون", "المنصوري"}
 
+// Nadia has an Arabic name, Omar keeps the Latin one only (both cases show).
+const seedProfNadiaAr = "نادية بنعلي"
+
 func main() {
 	reset := flag.Bool("reset", false, "drop every table first (local databases only)")
 	ux := flag.Bool("ux", false, "also add the UX demo data drawn in docs/ui-redesign/mockups (make seed-ux)")
@@ -214,17 +217,21 @@ func (s *seeder) run() (err error) {
 		semesters[org] = s1
 	}
 
-	prof := func(email, name string, orgs ...uuid.UUID) uuid.UUID {
+	prof := func(email, name, nameAr string, orgs ...uuid.UUID) uuid.UUID {
 		id := uuid.New()
-		s.exec(`INSERT INTO accounts (id, kind, email, email_verified_at, password_hash, display_name, last_seen_at) VALUES ($1, 'professor', $2, now(), $3, $4, now())`,
-			id, email, s.hash(profPassword), name)
+		var ar *string
+		if nameAr != "" {
+			ar = &nameAr
+		}
+		s.exec(`INSERT INTO accounts (id, kind, email, email_verified_at, password_hash, display_name, display_name_ar, last_seen_at) VALUES ($1, 'professor', $2, now(), $3, $4, $5, now())`,
+			id, email, s.hash(profPassword), name, ar)
 		for _, o := range orgs {
 			s.exec(`INSERT INTO org_memberships (org_id, professor_id) VALUES ($1, $2)`, o, id)
 		}
 		return id
 	}
-	nadia := prof("nadia@kourassa.local", "Nadia Benali", uh2, ensias)
-	omar := prof("omar@kourassa.local", "Omar Idrissi", uh2)
+	nadia := prof("nadia@kourassa.local", "Nadia Benali", seedProfNadiaAr, uh2, ensias)
+	omar := prof("omar@kourassa.local", "Omar Idrissi", "", uh2)
 
 	course := func(owner uuid.UUID, title, description, syllabus string, outline [][]string) uuid.UUID {
 		id := uuid.New()
