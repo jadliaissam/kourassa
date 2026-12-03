@@ -58,11 +58,12 @@ export interface ParsedNode {
 }
 
 export class ParseError extends Error {
-  constructor(
-    readonly code: string,
-    readonly line: number,
-  ) {
+  readonly code: string
+  readonly line: number
+  constructor(code: string, line: number) {
     super(code)
+    this.code = code
+    this.line = line
   }
 }
 
