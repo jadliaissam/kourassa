@@ -381,6 +381,9 @@ func (s series) occurrences(w Window) [][2]time.Time {
 	for i := 0; !d.After(last) && i < maxOccurrences; i++ {
 		start := time.Date(d.Year(), d.Month(), d.Day(), s.Start/60, s.Start%60, 0, 0, s.Zone)
 		end := time.Date(d.Year(), d.Month(), d.Day(), s.End/60, s.End%60, 0, 0, s.Zone)
+		if end.Before(start) { // a skipped start moved past a valid end
+			end = start
+		}
 		if start.Before(w.To) && end.After(w.From) {
 			out = append(out, [2]time.Time{start.UTC(), end.UTC()})
 		}

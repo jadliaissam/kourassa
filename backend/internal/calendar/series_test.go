@@ -83,6 +83,11 @@ func TestOccurrences(t *testing.T) {
 	gap := series{First: day(2026, 3, 29), Start: 150, End: 210, Zone: paris}
 	same(t, "gap", gap.occurrences(win(day(2026, 3, 28), day(2026, 3, 31))), "2026-03-29T01:30:00Z/2026-03-29T01:30:00Z")
 
+	// 02:30-03:00: the start moves to 03:30, the end stays 03:00; the end is
+	// clamped to the start, never before it.
+	back := series{First: day(2026, 3, 29), Start: 150, End: 180, Zone: paris}
+	same(t, "gap-back", back.occurrences(win(day(2026, 3, 28), day(2026, 3, 31))), "2026-03-29T01:30:00Z/2026-03-29T01:30:00Z")
+
 	// Casablanca (UTC+1, UTC+0 around Ramadan: from mid-February 2026): a
 	// Monday 09:00 moves with it.
 	mon := series{First: day(2026, 2, 9), Start: 540, End: 600, Weekly: true, Zone: casa}
