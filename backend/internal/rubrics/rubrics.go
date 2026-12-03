@@ -66,6 +66,12 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("PUT /app/rubrics/{id}", authz.Professor, s.run(authz.Update, s.update))
 	reg.Handle("DELETE /app/rubrics/{id}", authz.Professor, s.run(authz.Delete, s.remove))
 	reg.Handle("POST /app/rubrics/{id}/duplicate", authz.Professor, s.run(authz.Create, s.duplicate))
+	// UX12-T05s: built-in templates, importing from a course or a CSV.
+	reg.Handle("GET /app/rubrics/templates", authz.Professor, s.run(authz.Read, s.templates))
+	reg.Handle("POST /app/rubrics/from-template", authz.Professor, s.run(authz.Create, s.fromTemplate))
+	reg.Handle("GET /app/rubrics/import/course/{courseId}", authz.Professor, s.run(authz.Read, s.courseRubrics))
+	reg.Handle("POST /app/rubrics/import/course", authz.Professor, s.run(authz.Create, s.importCourse))
+	reg.Handle("POST /app/rubrics/import/csv", authz.Professor, s.run(authz.Create, s.importCSV))
 }
 
 // Level is one level of a criterion.
@@ -119,8 +125,20 @@ type Summary struct {
 	ID            uuid.UUID `json:"id"`
 	Title         string    `json:"title"`
 	CriteriaCount int       `json:"criteria_count"`
-	TotalPoints   float64   `json:"total_points"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	// LevelCount is the most levels a criterion has (UX12-T05s).
+	LevelCount  int       `json:"level_count"`
+	TotalPoints float64   `json:"total_points"`
+	UpdatedAt   time.Time `json:"updated_at"`
+	Uses        Uses      `json:"uses"`
+}
+
+// levelCount is the most levels one of cs has.
+func levelCount(cs []Criterion) int {
+	n := 0
+	for _, c := range cs {
+		n = max(n, len(c.Levels))
+	}
+	return n
 }
 
 func decodeCriteria(raw []byte) ([]Criterion, error) {
@@ -298,9 +316,13 @@ func respond(w http.ResponseWriter, status int, x dbq.Rubric) error {
 }
 
 // list answers GET /app/rubrics: the professor's whole library (at most
-// MaxRubrics), most recently updated first.
+// MaxRubrics), most recently updated first, each with its uses.
 func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
 	rows, err := q.ListRubrics(r.Context(), a.AccountID)
+	if err != nil {
+		return err
+	}
+	uses, err := libraryUses(r.Context(), q, a)
 	if err != nil {
 		return err
 	}
@@ -312,7 +334,12 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, q *
 		if err != nil {
 			return err
 		}
-		out.Rubrics = append(out.Rubrics, Summary{ID: x.ID, Title: x.Title, CriteriaCount: len(cs), TotalPoints: Total(cs), UpdatedAt: x.UpdatedAt})
+		u := Uses{Recent: []UseLabel{}}
+		if p := uses[x.ID]; p != nil {
+			u = *p
+		}
+		out.Rubrics = append(out.Rubrics, Summary{ID: x.ID, Title: x.Title, CriteriaCount: len(cs), LevelCount: levelCount(cs), TotalPoints: Total(cs),
+			UpdatedAt: x.UpdatedAt, Uses: u})
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, out)
@@ -366,18 +393,6 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 		return err
 	}
 	return respond(w, http.StatusCreated, x)
-}
-
-func (s *Service) get(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
-	id, err := rubricID(r)
-	if err != nil {
-		return err
-	}
-	x, err := q.GetRubric(r.Context(), dbq.GetRubricParams{ID: id, OwnerID: a.AccountID})
-	if err != nil {
-		return notFoundIfNoRows(err)
-	}
-	return respond(w, http.StatusOK, x)
 }
 
 // update answers PUT /app/rubrics/{id} {rev, title, description, criteria}:
@@ -479,12 +494,7 @@ func (s *Service) duplicate(w http.ResponseWriter, r *http.Request, a auth.Actor
 	if err != nil {
 		return err
 	}
-	for i := range cs {
-		cs[i].ID = db.NewID()
-		for j := range cs[i].Levels {
-			cs[i].Levels[j].ID = db.NewID()
-		}
-	}
+	cs = withNewIDs(cs)
 	title := []rune(copyPrefix + src.Title)
 	if len(title) > MaxTitle {
 		title = title[:MaxTitle]
