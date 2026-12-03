@@ -3,7 +3,7 @@ import type { Account } from '../auth/session'
 import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
-import { classKeys, classesQuery, type SchoolClass } from '../workspace/classes-api'
+import { classKeys, classesQuery, type ClassesSummary, type SchoolClass } from '../workspace/classes-api'
 import { overviewFixture } from '../test/overview'
 import type { ClassOverview, ClassOverviewCounts } from '../workspace/overview-api'
 import { stubDesktopViewport } from '../test/viewport'
@@ -28,9 +28,10 @@ const cls = (over: Partial<SchoolClass> & Pick<SchoolClass, 'id' | 'title'>): Sc
 /** The overview read the header, the tab counts and the dashboard use (UX2-T01s); `null`: the read fails. */
 const overviewOf = (counts: Partial<ClassOverviewCounts> = {}, over: Partial<Omit<ClassOverview, 'counts'>> = {}): ClassOverview => overviewFixture({ counts, ...over })
 
-function classesBackend(initial: SchoolClass[], { courses = COURSES, account = PROF, emailStatus = 200, overview = overviewOf() as ClassOverview | null } = {}) {
+function classesBackend(initial: SchoolClass[], { courses = COURSES, account = PROF, emailStatus = 200, overview = overviewOf() as ClassOverview | null, summary = null as ClassesSummary | null, reuseStatus = 201 } = {}) {
   const classes = structuredClone(initial)
   const bodies: unknown[] = []
+  const reuses: { id: string; body: unknown }[] = []
   let n = 0
   const id = (url: URL) => url.pathname.split('/')[3]!
   const api = fakeApi({
@@ -44,6 +45,14 @@ function classesBackend(initial: SchoolClass[], { courses = COURSES, account = P
         const b = JSON.parse(String(init!.body)) as SchoolClass
         bodies.push(b)
         const c = cls({ ...b, id: `c${++n}`, course_title: 'Algorithmique', semester_label: 'S1' })
+        classes.unshift(c)
+        return json(201, { class: c })
+      },
+      'GET /app/classes/summary': () => (summary ? json(200, summary) : apiError(500, 'internal')),
+      'POST /app/classes/*/reuse': (init, url) => {
+        reuses.push({ id: id(url), body: JSON.parse(String(init!.body)) })
+        if (reuseStatus !== 201) return apiError(reuseStatus, 'class_not_archived')
+        const c = cls({ ...JSON.parse(String(init!.body)), id: 'new1' })
         classes.unshift(c)
         return json(201, { class: c })
       },
@@ -87,7 +96,7 @@ function classesBackend(initial: SchoolClass[], { courses = COURSES, account = P
       },
     },
   })
-  return { ...api, classes, bodies }
+  return { ...api, classes, bodies, reuses }
 }
 
 test('with no course yet, the classes page points to the courses', async () => {
@@ -540,4 +549,91 @@ test('the join link: the code from the query, normalized; a bad one is explained
   renderApp('/join?code=O0O0')
   expect(await screen.findByTestId('join-subtitle')).toHaveTextContent('Saisissez le code')
   expect(screen.queryByTestId('join-code')).not.toBeInTheDocument()
+})
+
+const SUMMARY: ClassesSummary = {
+  server_time: '2026-11-19T09:00:00Z',
+  week: { starts_at: '2026-11-15T23:00:00Z', ends_at: '2026-11-22T23:00:00Z' },
+  kpis: { active_classes: 2, archived_classes: 1, students: 60, to_grade: 11, sessions_week: 5, sessions_remaining: 2 },
+  semesters: [{ id: 's1', label: 'S1', year_label: '2025-2026', starts_on: '2025-09-01', active: 2, archived: 1 }],
+  classes: [
+    {
+      id: 'a', students: 38, pending_requests: 3, to_grade: 11,
+      today_session: { id: 'x1', status: 'closed', starts_at: '2026-11-19T07:30:00Z', ends_at: '2026-11-19T09:30:00Z', room: 'RC3' },
+      next_session: { id: 'x2', status: 'planned', starts_at: '2026-11-20T07:30:00Z', ends_at: '2026-11-20T09:30:00Z', room: null },
+    },
+    { id: 'b', students: 22, pending_requests: 0, to_grade: 0, today_session: null, next_session: null },
+  ],
+  truncated: false,
+}
+
+test('the classes list shows the KPIs, each class card with its figures and the archived section', async () => {
+  classesBackend([cls({ id: 'a', title: 'GI2' }), cls({ id: 'b', title: 'GI1' }), cls({ id: 'z', title: 'Old', archived_at: '2026-11-05T10:00:00Z' })], { summary: SUMMARY })
+  const { container } = renderApp('/workspace/org-a')
+  expect(await screen.findByTestId('classes-kpi-students-value')).toHaveTextContent('60')
+  expect(screen.getByTestId('classes-kpi-to-grade-value')).toHaveTextContent('11')
+  expect(screen.getByTestId('classes-kpi-sessions-note')).toHaveTextContent('dont 2 restantes')
+  expect(screen.getByTestId('classes-students-a')).toHaveTextContent('38 étudiants')
+  expect(screen.getByTestId('classes-to-grade-a')).toHaveTextContent('11 copies à noter')
+  expect(screen.getByTestId('classes-pending-a')).toHaveTextContent('3 demandes')
+  expect(screen.getByTestId('classes-today-a')).toHaveTextContent('RC3')
+  expect(screen.getByTestId('classes-today-a')).toHaveTextContent('terminée')
+  expect(screen.getByTestId('classes-next-a')).toHaveTextContent('Prochaine')
+  expect(screen.getByTestId('classes-up-to-date-b')).toBeInTheDocument()
+  expect(screen.queryByTestId('classes-today-b')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('classes-truncated')).not.toBeInTheDocument()
+  expect(within(screen.getByTestId('classes-archived-section')).getByTestId('classes-link-z')).toHaveTextContent('Old')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(document.body)
+  fireEvent.click(screen.getByTestId('classes-filter-archived'))
+  expect(screen.queryByTestId('classes-link-a')).not.toBeInTheDocument()
+  expect(screen.getByTestId('classes-link-z')).toBeInTheDocument()
+})
+
+test('without a summary the list still shows the classes', async () => {
+  classesBackend([cls({ id: 'a', title: 'GI2' })], { summary: null })
+  renderApp('/workspace/org-a')
+  expect(await screen.findByTestId('classes-link-a')).toHaveTextContent('GI2')
+  expect(screen.queryByTestId('classes-kpis')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('classes-students-a')).not.toBeInTheDocument()
+})
+
+test('a truncated summary says so', async () => {
+  classesBackend([cls({ id: 'a', title: 'GI2' })], { summary: { ...SUMMARY, truncated: true } })
+  renderApp('/workspace/org-a')
+  expect(await screen.findByTestId('classes-truncated')).toBeInTheDocument()
+})
+
+test('the semester filter narrows the cards', async () => {
+  classesBackend([cls({ id: 'a', title: 'GI2' }), cls({ id: 'b', title: 'GI1', semester_id: 's9' })], { summary: { ...SUMMARY, semesters: [...SUMMARY.semesters, { id: 's9', label: 'S2', year_label: '2025-2026', starts_on: '2026-02-01', active: 1, archived: 0 }] } })
+  renderApp('/workspace/org-a')
+  expect(await screen.findByTestId('classes-link-b')).toBeInTheDocument()
+  fireEvent.change(screen.getByTestId('classes-filter-semester'), { target: { value: 's1' } })
+  expect(screen.queryByTestId('classes-link-b')).not.toBeInTheDocument()
+  expect(screen.getByTestId('classes-link-a')).toBeInTheDocument()
+})
+
+test('reusing an archived class sends a title and a semester, then opens the new class', async () => {
+  const { reuses } = classesBackend([cls({ id: 'z', title: 'Old', archived_at: '2026-11-05T10:00:00Z' })], { summary: SUMMARY })
+  renderApp('/workspace/org-a')
+  fireEvent.click(await screen.findByTestId('classes-reuse-z'))
+  expect(await screen.findByTestId('class-reuse-name')).toHaveValue('Old')
+  expect(screen.getByTestId('class-reuse-submit')).toBeDisabled()
+  fireEvent.change(screen.getByTestId('class-reuse-name'), { target: { value: 'Old 2027' } })
+  await waitFor(() => expect(screen.getByTestId('class-reuse-semester-option-s1')).toBeInTheDocument())
+  fireEvent.change(screen.getByTestId('class-reuse-semester'), { target: { value: 's1' } })
+  fireEvent.click(screen.getByTestId('class-reuse-submit'))
+  await waitFor(() => expect(reuses).toEqual([{ id: 'z', body: { title: 'Old 2027', semester_id: 's1' } }]))
+  expect(await screen.findByTestId('class-header-course')).toBeInTheDocument()
+})
+
+test('a refused reuse shows its error and keeps the dialog', async () => {
+  classesBackend([cls({ id: 'z', title: 'Old', archived_at: '2026-11-05T10:00:00Z' })], { summary: SUMMARY, reuseStatus: 409 })
+  renderApp('/workspace/org-a')
+  fireEvent.click(await screen.findByTestId('classes-reuse-z'))
+  await waitFor(() => expect(screen.getByTestId('class-reuse-semester-option-s1')).toBeInTheDocument())
+  fireEvent.change(screen.getByTestId('class-reuse-semester'), { target: { value: 's1' } })
+  fireEvent.click(screen.getByTestId('class-reuse-submit'))
+  expect(await screen.findByTestId('class-reuse-error')).toBeInTheDocument()
+  expect(screen.getByTestId('class-reuse-form')).toBeInTheDocument()
 })
