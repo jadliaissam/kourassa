@@ -26,10 +26,11 @@ const A: Assignment = {
   id: 'a1', title: 'Rapport de TP', state: 'open', category_id: null, max_points: 20, opens_at: null, closes_at: DUE, published_at: null, submissions: 0,
   updated_at: '', body_md: '', created_at: '', rubric: null, graded: false, show_rubric: false,
 }
+const NO_USES = { assignments: 0, questions: 0, recent: [] }
 const LIBRARY: RubricSummary[] = [
-  { id: 'r1', title: 'Rapport écrit', criteria_count: 2, total_points: 16, updated_at: '' },
-  { id: 'r2', title: 'Grande grille', criteria_count: 3, total_points: 24, updated_at: '' },
-  { id: 'r3', title: 'Juste', criteria_count: 1, total_points: 20, updated_at: '' },
+  { id: 'r1', title: 'Rapport écrit', criteria_count: 2, total_points: 16, updated_at: '', level_count: 4, uses: NO_USES },
+  { id: 'r2', title: 'Grande grille', criteria_count: 3, total_points: 24, updated_at: '', level_count: 4, uses: NO_USES },
+  { id: 'r3', title: 'Juste', criteria_count: 1, total_points: 20, updated_at: '', level_count: 4, uses: NO_USES },
 ]
 
 /** The snapshot the fake server takes of a library rubric. */
