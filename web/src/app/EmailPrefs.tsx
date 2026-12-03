@@ -57,8 +57,8 @@ export function EmailPrefs({ readOnly, student = false }: { readOnly: boolean; s
 
   if (prefs.isSuccess && prefs.data.length === 0) return null
   return (
-    <section data-testid="account-email-prefs" className="rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
-      <h2 data-testid="account-email-prefs-title" className="text-base font-semibold">
+    <section data-testid="account-email-prefs" className="scroll-mt-4 rounded-2xl border border-border bg-surface px-4 py-3.5 md:rounded-3xl md:px-6 md:py-5.5">
+      <h2 data-testid="account-email-prefs-title" className="text-heading md:text-title-3">
         {t('emailPrefs.title')}
       </h2>
       <p data-testid="account-email-prefs-hint" className="mb-4 text-sm text-fg-muted">

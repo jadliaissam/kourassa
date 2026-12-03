@@ -68,9 +68,9 @@ export function CalendarFeed({ readOnly }: { readOnly: boolean }) {
 
   const on = feed.data ?? null
   return (
-    <section id="calendar-feed" data-testid="account-calendar-feed" className="rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+    <section id="calendar-feed" data-testid="account-calendar-feed" className="scroll-mt-4 rounded-2xl border border-border bg-surface px-4 py-3.5 md:rounded-3xl md:px-6 md:py-5.5">
       <div data-testid="account-calendar-feed-heading" className="mb-2 flex flex-wrap items-center gap-2">
-        <h2 data-testid="account-calendar-feed-title" className="text-base font-semibold">
+        <h2 data-testid="account-calendar-feed-title" className="text-heading md:text-title-3">
           {t('calendarFeed.title')}
         </h2>
         {feed.isSuccess && (

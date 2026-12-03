@@ -78,9 +78,9 @@ export function ProfessorPromptCard({ testId }: { testId: string }) {
   const keys = useQuery(aiKeysQuery({ kind: 'own' }))
   if (!keys.isSuccess) return null
   return (
-    <section data-testid={testId} aria-labelledby={`${testId}-title`} className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+    <section data-testid={testId} aria-labelledby={`${testId}-title`} className="flex flex-col gap-4 scroll-mt-4 rounded-2xl border border-border bg-surface px-4 py-3.5 md:rounded-3xl md:px-6 md:py-5.5">
       <div data-testid={`${testId}-heading`}>
-        <h2 id={`${testId}-title`} data-testid={`${testId}-title`} className="text-base font-semibold">
+        <h2 id={`${testId}-title`} data-testid={`${testId}-title`} className="text-heading md:text-title-3">
           {t('aiPrompt.professor.title')}
         </h2>
       </div>

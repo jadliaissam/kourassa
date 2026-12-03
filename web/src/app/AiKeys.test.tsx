@@ -5,6 +5,9 @@ import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import { events } from '../realtime/registry'
 import type { AiClass, AiKey, AiRequest } from './ai-api'
+import { stubDesktopViewport } from '../test/viewport'
+
+stubDesktopViewport()
 
 // The AI keys (M9-T01b): a professor's own on /account, an org's and the
 // per-class org-key switch on the admin's org page. The key is typed once and
