@@ -67,8 +67,8 @@ func TestWriteICS(t *testing.T) {
 	stamp := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
 	id := uuid.MustParse("01900000-0000-7000-8000-000000000001")
 	l := feedLabels("fr")
-	window := l.event(Item{Kind: Quiz, ID: id, ClassTitle: "L3, BD; Groupe A", Title: "Quiz 1", Start: start, End: &end, Extended: true}, "https://k.test/home/classes/x")
-	point := l.event(Item{Kind: Assignment, ID: id, ClassTitle: "L3", Title: "Rendu", Start: start}, "")
+	window := l.event(Item{Kind: Quiz, ID: id, ClassTitle: "L3, BD; Groupe A", Title: "Quiz 1", Start: start, End: &end, Extended: true}, "https://k.test/home/classes/x", false)
+	point := l.event(Item{Kind: Assignment, ID: id, ClassTitle: "L3", Title: "Rendu", Start: start}, "", false)
 	var b strings.Builder
 	if err := WriteICS(&b, l.name, stamp, []Event{window, point}); err != nil {
 		t.Fatal(err)
@@ -101,11 +101,11 @@ func TestWriteICS(t *testing.T) {
 	}
 	checkICS(t, out)
 	// The UID is stable: the same item gives the same UID.
-	if again := l.event(Item{Kind: Quiz, ID: id, Title: "renamed"}, ""); again.UID != window.UID {
+	if again := l.event(Item{Kind: Quiz, ID: id, Title: "renamed"}, "", false); again.UID != window.UID {
 		t.Errorf("UID changed: %s %s", again.UID, window.UID)
 	}
 	// Arabic labels for an Arabic account; a session's group as its title.
-	ar := feedLabels("ar").event(Item{Kind: Session, ID: id, ClassTitle: "قسم", Group: &Group{Name: "TD 1"}, Start: start, End: &end}, "")
+	ar := feedLabels("ar").event(Item{Kind: Session, ID: id, ClassTitle: "قسم", Group: &Group{Name: "TD 1"}, Start: start, End: &end}, "", false)
 	if ar.Summary != "حصة · TD 1 — قسم" || !ar.Busy {
 		t.Errorf("ar session: %+v", ar)
 	}
@@ -175,9 +175,9 @@ func TestICSStructure(t *testing.T) {
 	l := feedLabels("ar")
 	var b strings.Builder
 	evs := []Event{
-		l.event(Item{Kind: Quiz, ID: uuid.New(), ClassTitle: strings.Repeat("قسم، ", 30), Title: "اختبار", Start: start, End: &end}, "https://k.test/x"),
-		l.event(Item{Kind: Assignment, ID: uuid.New(), ClassTitle: "L3", Title: "Rendu", Start: start}, ""),
-		l.event(Item{Kind: Lab, ID: uuid.New(), ClassTitle: "L3", Title: "TP", Start: start, End: &before}, ""),
+		l.event(Item{Kind: Quiz, ID: uuid.New(), ClassTitle: strings.Repeat("قسم، ", 30), Title: "اختبار", Start: start, End: &end}, "https://k.test/x", false),
+		l.event(Item{Kind: Assignment, ID: uuid.New(), ClassTitle: "L3", Title: "Rendu", Start: start}, "", false),
+		l.event(Item{Kind: Lab, ID: uuid.New(), ClassTitle: "L3", Title: "TP", Start: start, End: &before}, "", false),
 	}
 	if err := WriteICS(&b, l.name, start, evs); err != nil {
 		t.Fatal(err)

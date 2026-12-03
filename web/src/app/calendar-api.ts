@@ -31,6 +31,50 @@ export interface CalendarItem {
   timezone: string
 }
 
+/**
+ * A professor's office hour (UX12-T02s), one item per occurrence (the same
+ * `id` for every week of a series: an occurrence is told by its `start`).
+ * No class of its own: `classes` are those it is shown to (a student's own
+ * among them). Not drawn yet: the read keeps only CalendarItem until the
+ * calendar screens take it.
+ */
+export interface OfficeHourItem {
+  kind: 'office_hour'
+  id: string
+  class_id: null
+  class_title: ''
+  title: ''
+  start: string
+  end: string
+  group: null
+  status: ''
+  extended: false
+  timezone: string
+  office_hour: { room: string; weekly: boolean; classes: { id: string; title: string }[] }
+}
+
+/** An item of the read's answer. */
+export type CalendarAnswerItem = CalendarItem | OfficeHourItem
+
+export const isOfficeHour = (x: CalendarAnswerItem): x is OfficeHourItem => x.kind === 'office_hour'
+
+/** A professor's office hour as `/app/office-hours` lists it (times in the org's zone). */
+export interface OfficeHour {
+  id: string
+  room: string
+  /** YYYY-MM-DD: a one-off's day, a weekly series' first day (its weekday). */
+  date: string
+  /** HH:MM, wall-clock in the org's zone. */
+  start_time: string
+  end_time: string
+  weekly: boolean
+  /** A weekly series' last day (YYYY-MM-DD), null: no end. */
+  until: string | null
+  class_ids: string[]
+  created_at: string
+  updated_at: string
+}
+
 export type CalendarRole = 'student' | 'professor'
 
 /** The longest window the server answers (days). */
@@ -45,8 +89,8 @@ export const calendarQuery = (role: CalendarRole, from: string, to: string) =>
     queryKey: [...calendarKey(role), from, to],
     queryFn: ({ signal }) =>
       api
-        .get<{ items: CalendarItem[] }>(`${role === 'student' ? '/app/me/calendar' : '/app/calendar'}?${new URLSearchParams({ from, to })}`, { signal })
-        .then((r) => r.items),
+        .get<{ items: CalendarAnswerItem[] }>(`${role === 'student' ? '/app/me/calendar' : '/app/calendar'}?${new URLSearchParams({ from, to })}`, { signal })
+        .then((r) => r.items.filter((x): x is CalendarItem => !isOfficeHour(x))),
   })
 
 // Live: the calendar's keys sit under the student's classes and the

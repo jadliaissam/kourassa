@@ -436,6 +436,35 @@ func TestCrossTenant(t *testing.T) {
 			},
 		},
 		{
+			// Office hours (UX12-T02s): org RLS, owner-only writes
+			// (restrictive policies; TestOfficeHoursRLS in internal/calendar
+			// covers the same org). The handle is the office hour's id.
+			Name: "office_hours",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				id := db.NewID()
+				err := q.CreateOfficeHour(ctx, dbq.CreateOfficeHourParams{ID: id, OrgID: b.Org.ID, OwnerID: b.Professor.ID, Room: "B12",
+					FirstOn: date(2027, 1, 4), StartMinute: 600, EndMinute: 660})
+				return id, err
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM office_hours WHERE id = $1", h.(uuid.UUID)).Scan(&n)
+				return n > 0, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				return dbq.New(tx).CreateOfficeHour(ctx, dbq.CreateOfficeHourParams{ID: db.NewID(), OrgID: b.Org.ID, OwnerID: b.Professor.ID, Room: "B12",
+					FirstOn: date(2027, 1, 4), StartMinute: 600, EndMinute: 660})
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE office_hours SET room = 'X' WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM office_hours WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+		},
+		{
 			// Engagement settings (M11-T01a): org RLS, owner-only writes
 			// (restrictive policies; TestDatabaseRefusesOthersWrites in
 			// internal/engagement covers the same org).

@@ -455,6 +455,8 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"GET /app/me/calendar":                   authz.Student, "GET /app/calendar": authz.Professor,
 		"GET /app/me/calendar/feed": authz.Academic, "POST /app/me/calendar/feed": authz.Academic,
 		"DELETE /app/me/calendar/feed": authz.Academic, "GET /cal/{file}": authz.Public,
+		"GET /app/office-hours": authz.Professor, "POST /app/office-hours": authz.Professor, // UX12-T02s
+		"PUT /app/office-hours/{id}": authz.Professor, "DELETE /app/office-hours/{id}": authz.Professor,
 		"GET /app/classes/{id}/timetable/slots": authz.Professor, "POST /app/classes/{id}/timetable/slots": authz.Professor,
 		"PUT /app/classes/{id}/timetable/slots/{slotId}": authz.Professor, "DELETE /app/classes/{id}/timetable/slots/{slotId}": authz.Professor,
 		"PUT /app/classes/{id}/chat-settings": authz.Professor, "GET /app/classes/{id}/chat": authz.Academic,

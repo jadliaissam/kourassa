@@ -27,7 +27,7 @@ T05a is the read and the view; T05b (below) the iCal feed (`GET /cal/{token}.ics
 
 - `from`, `to`: RFC 3339 instants, `[from, to)`. Missing, malformed, or `to` not after `from`: `400 invalid_window`. Longer than 62 days: `400 window_too_long`.
 - Answer: `{from, to, items: [{kind, id, class_id, class_title, title, start, end, group, status, extended, timezone}]}` by `start`, then kind and id.
-  - `kind`: `quiz`, `assignment`, `lab`, `session`. `title`: the item's (`""` for a session; the view says "Séance").
+  - `kind`: `quiz`, `assignment`, `lab`, `session`, `office_hour` (UX12-T02s, below: `class_id` null, `class_title` and `title` `""`, plus `office_hour`). `title`: the item's (`""` for a session; the view says "Séance").
   - `start`, `end`: instants; `end` `null` for a point (an assignment's due date, a lab with one date).
   - `group`: a session's `{id, kind, name}`, `null` for the whole class and the other kinds. `status`: a session's `planned` or `open`, else `""`.
 - The admin and the other role: `403`; signed out `401`.
@@ -112,3 +112,45 @@ Plan: `docs/plans/M7.md` (decisions 8 and 11; task M7-T05, T05b). Code: `backend
 ## Open (T05b)
 - **Apple/Google refresh on their own schedule** (Google often every 12–24 h); `REFRESH-INTERVAL` is a hint.
 - **The feed is a bearer link:** anyone who has it sees the dates and titles until it is regenerated or turned off; the card says so.
+
+# Office hours (UX12-T02s)
+
+Plan: `docs/plans/UX.md` decision 12. Code: `backend/internal/calendar/office_hours.go` (routes, checks, the expansion), queries `internal/db/queries/office_hours.sql` and the two office hour reads of `calendar.sql`, migration `00164_office_hours.sql`; web types `OfficeHour`, `OfficeHourItem` in `web/src/app/calendar-api.ts` (no screen yet: the calendar's read drops `office_hour` items until the screens take them).
+
+## Decided
+- **What it is:** a professor's "Permanence de bureau" in one org: a room (1 to 120 characters, one line), a day, a start and an end (`HH:MM`, same day, end after start), one-off or **weekly**, and the classes it is shown to (none: the professor's calendar only).
+- **Weekly:** repeats every 7 days on the weekday of its first day (`date`), from that day, until `until` (included) or with no end. `until` only for a weekly series, not before `date`.
+- **Time zone:** times are wall-clock in the **org's** zone (rule 13), so a weekly 10:00 stays 10:00 across a DST change (Paris: 09:00 UTC in winter, 08:00 UTC in summer; Casablanca's Ramadan change likewise). A time skipped by a spring-forward gap is where Go's `time.Date` puts it (02:30 in Paris on the change day becomes 03:30; such an occurrence can shrink to nothing; an end that would fall before the start is set to the start). If the org's zone is changed, the series follows the new zone.
+- **Expansion:** stored once; each read (the 62-day reads, the feed's 104 days) expands the series over its window (a day's margin each side in SQL, then the `[start, end)` overlap rule in Go). One item per occurrence, all with the office hour's `id`: an occurrence is told by its `start`. At most 1,000 occurrences per series per read.
+- **Who sees it:** the professor (their own, in the active org, with every chosen class not archived); a student who is an **active** member of a chosen class (not archived, org not archived, the class still the office hour's owner's), with their own classes among the chosen ones only. A pending or removed member, a student of another class, a colleague, another org: nothing.
+- **Classes:** each `class_ids` entry must be the professor's own class in the active org, not archived, else `400 unknown_class` and nothing is written. An archived class drops out of the list, the calendars and the next replace.
+- **Bounds:** 100 office hours per professor per org (`409 too_many_office_hours`, counted under a per-professor advisory lock); 100 classes per office hour.
+- **RLS:** `office_hours` org RLS, restrictive insert/update/delete for the owner as a professor; `office_hour_classes` org RLS, restrictive insert (the office hour and the class both the actor's) and delete (the office hour the actor's), never updated. Any member of the org may read the rows at the database level; the queries filter them (a student's to their classes).
+- **Data rights:** the rows are a professor's (`owner_id` cascades with the account, listed `notStudent` in the purge and merge coverage tests); nothing in a student's export. A class's deletion takes its links (cascade).
+- **Audit:** `office_hour.created`, `.updated` (`{class_ids}`), `.deleted`, target the office hour, in the org. Never the room.
+
+## API
+`Cache-Control: no-store`. Every route `authz.Professor` in the active org; under impersonation the reads answer and the writes are `403 read_only_impersonation`; a student or the admin `403`; signed out `401`.
+
+| Route | |
+|---|---|
+| `GET /app/office-hours` | `{office_hours: [OfficeHour]}` by date, start |
+| `POST /app/office-hours` | create: `201 {office_hour}` |
+| `PUT /app/office-hours/{id}` | replace every field (classes too): `200 {office_hour}` |
+| `DELETE /app/office-hours/{id}` | `204` |
+
+- Body: `{room, date: "YYYY-MM-DD", start_time: "HH:MM", end_time: "HH:MM", weekly, until: "YYYY-MM-DD" | null, class_ids: [uuid]}` (unknown fields `400`). A bad field: `400 invalid_office_hour`. Another professor's, another org's or an unknown id: `404 not_found`.
+- `OfficeHour`: the body's fields (room trimmed, classes deduplicated and not archived) plus `id`, `created_at`, `updated_at`.
+- **Calendar item** (`GET /app/calendar`, `GET /app/me/calendar`): `{kind: "office_hour", id, class_id: null, class_title: "", title: "", start, end, group: null, status: "", extended: false, timezone, office_hour: {room, weekly, classes: [{id, title}]}}`. Other kinds have no `office_hour` key.
+- **Feed:** one `VEVENT` per occurrence: `UID:office_hour-{id}-{start UTC}@kourassa`, `SUMMARY:Permanence · {room}` (ar `ساعات المكتب`), `LOCATION:{room}`, `DESCRIPTION` the classes' titles, `URL` the calendar page (`/workspace/{org}/calendar`, `/home/calendar`), `TRANSP:OPAQUE` in the professor's feed and `TRANSPARENT` in a student's.
+
+## Tests
+- `internal/calendar/series_test.go` `TestOccurrences`: Paris spring and autumn changes, `until`, nothing before the first day, a series begun in 2000, window edges, a skipped wall time, Casablanca, 9 Thursdays in 62 days.
+- `internal/calendar/office_hours_test.go`: `TestOfficeHours` (every bad input, classes not the professor's with nothing written, create, list, replace, refused replace, archived class, colleague and org B `404`, student and admin `403`, signed out, impersonation, audit with ids only, delete), `TestOfficeHoursLimit`, `TestOfficeHoursInCalendar` (Honolulu, the professor's and each student's classes, other class, pending, colleague, org B, a narrow window, archive, owner change), `TestOfficeHoursFeed` (UIDs, `LOCATION`, `TRANSP`, links), `TestOfficeHoursRLS` (as the application role: colleague, student, org B).
+- `internal/db/rls_test.go` `TestCrossTenant` (`office_hours`); `internal/server/server_test.go` (the four routes); the purge and merge coverage lists.
+- Plans (as the application role, 3,010 office hours, 6,010 links, 48,000 members): the student's read uses `class_members_account_idx`, `office_hours_owner_idx`, `office_hour_classes_pkey` (~1 ms); the professor's read, the list and the count `office_hours_owner_idx` (< 1 ms).
+
+## Open
+- **No screen yet:** Planifier → Permanence and the drawing of `office_hour` items come with the calendar screens; until then the web drops them from the read.
+- **No exceptions:** a single week of a series cannot be cancelled or moved (edit the series, or end it and create another).
+- **No live refresh:** a change shows when a calendar is read again (no socket event).
