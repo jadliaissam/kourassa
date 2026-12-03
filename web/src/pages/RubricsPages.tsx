@@ -11,9 +11,10 @@ import { errorMessageKey } from "../api/messages";
 import { useI18n } from "../i18n/i18n-context";
 import { useFormat } from "../i18n/time-zone";
 import { PageHeader } from "../layouts/PageHeader";
+import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
-import { buttonClasses } from "../ui/button-styles";
 import { EmptyState } from "../ui/EmptyState";
+import { FilterChip } from "../ui/FilterChip";
 import { Icon, type IconName } from "../ui/Icon";
 import { Input } from "../ui/Input";
 import { SkeletonText } from "../ui/Skeleton";
@@ -21,6 +22,7 @@ import { Table } from "../ui/Table";
 import { Textarea } from "../ui/Textarea";
 import { useToast } from "../ui/toast-context";
 import { ProfessorShell } from "../workspace/ProfessorShell";
+import { NewRubricDialog, RubricUsesPanel } from "./RubricsParts";
 import {
   changedRubric,
   createRubric,
@@ -51,6 +53,19 @@ export function RubricsPage() {
   const fmt = useFormat();
   const { orgId } = listRoute.useParams();
   const rubrics = useQuery(rubricsQuery);
+  const [filter, setFilter] = useState<"all" | "used" | "unused">("all");
+  const [creating, setCreating] = useState(false);
+  const all = rubrics.data ?? [];
+  const isUsed = (r: RubricSummary) =>
+    r.uses.assignments + r.uses.questions > 0;
+  const titles = new Map<string, number>();
+  for (const r of all) {
+    const k = r.title.trim().toLowerCase();
+    titles.set(k, (titles.get(k) ?? 0) + 1);
+  }
+  const shown = all.filter(
+    (r) => filter === "all" || (filter === "used") === isUsed(r),
+  );
 
   return (
     <ProfessorShell orgId={orgId} active="rubrics">
@@ -59,17 +74,50 @@ export function RubricsPage() {
         title={t("workspace.rubrics.title")}
         description={t("workspace.rubrics.description")}
         actions={
-          <Link
-            data-testid="rubrics-new"
-            to="/workspace/$orgId/rubrics/new"
-            params={{ orgId }}
-            className={buttonClasses("primary", "md")}
-          >
+          <Button testId="rubrics-new" onClick={() => setCreating(true)}>
             <Icon testId="rubrics-new-icon" name="plus" className="size-4" />
             {t("rubric.new")}
-          </Link>
+          </Button>
         }
       />
+      <NewRubricDialog
+        orgId={orgId}
+        open={creating}
+        onClose={() => setCreating(false)}
+      />
+      {all.length > 0 && (
+        <div
+          data-testid="rubrics-filters"
+          role="group"
+          aria-label={t("rubric.filter.label")}
+          className="flex flex-wrap gap-2"
+        >
+          <FilterChip
+            testId="rubrics-filter-all"
+            pressed={filter === "all"}
+            count={all.length}
+            onClick={() => setFilter("all")}
+          >
+            {t("rubric.filter.all")}
+          </FilterChip>
+          <FilterChip
+            testId="rubrics-filter-used"
+            pressed={filter === "used"}
+            count={all.filter(isUsed).length}
+            onClick={() => setFilter("used")}
+          >
+            {t("rubric.filter.used")}
+          </FilterChip>
+          <FilterChip
+            testId="rubrics-filter-unused"
+            pressed={filter === "unused"}
+            count={all.filter((r) => !isUsed(r)).length}
+            onClick={() => setFilter("unused")}
+          >
+            {t("rubric.filter.unused")}
+          </FilterChip>
+        </div>
+      )}
       {rubrics.isPending ? (
         <SkeletonText testId="rubrics-loading" lines={4} />
       ) : rubrics.isError ? (
@@ -81,7 +129,7 @@ export function RubricsPage() {
         <Table<RubricSummary>
           testId="rubrics-table"
           caption={t("workspace.rubrics.title")}
-          rows={rubrics.data}
+          rows={shown}
           rowKey={(r) => r.id}
           empty={
             <EmptyState
@@ -96,15 +144,28 @@ export function RubricsPage() {
               key: "title",
               header: t("rubric.field.title"),
               cell: (r) => (
-                <Link
-                  data-testid={`rubrics-link-${r.id}`}
-                  to="/workspace/$orgId/rubrics/$rubricId"
-                  params={{ orgId, rubricId: r.id }}
-                  dir="auto"
-                  className="font-medium text-fg transition-colors duration-150 hover:text-accent motion-reduce:transition-none"
+                <div
+                  data-testid={`rubrics-title-cell-${r.id}`}
+                  className="flex flex-col gap-0.5"
                 >
-                  {r.title}
-                </Link>
+                  <Link
+                    data-testid={`rubrics-link-${r.id}`}
+                    to="/workspace/$orgId/rubrics/$rubricId"
+                    params={{ orgId, rubricId: r.id }}
+                    dir="auto"
+                    className="font-medium text-fg transition-colors duration-150 hover:text-accent motion-reduce:transition-none"
+                  >
+                    {r.title}
+                  </Link>
+                  {(titles.get(r.title.trim().toLowerCase()) ?? 0) > 1 && (
+                    <span
+                      data-testid={`rubrics-duplicate-title-${r.id}`}
+                      className="text-sm text-fg-muted"
+                    >
+                      {t("rubric.duplicateTitle")}
+                    </span>
+                  )}
+                </div>
               ),
             },
             {
@@ -117,6 +178,19 @@ export function RubricsPage() {
                   className="tabular-nums"
                 >
                   {fmt.number(r.criteria_count)}
+                </span>
+              ),
+            },
+            {
+              key: "levels",
+              header: t("rubric.col.levels"),
+              align: "end",
+              cell: (r) => (
+                <span
+                  data-testid={`rubrics-levels-${r.id}`}
+                  className="tabular-nums"
+                >
+                  {fmt.number(r.level_count)}
                 </span>
               ),
             },
@@ -134,6 +208,11 @@ export function RubricsPage() {
               ),
             },
             {
+              key: "uses",
+              header: t("rubric.col.uses"),
+              cell: (r) => <UsesCell rubric={r} used={isUsed(r)} />,
+            },
+            {
               key: "updated",
               header: t("rubric.col.updated"),
               cell: (r) => (
@@ -149,6 +228,39 @@ export function RubricsPage() {
         />
       )}
     </ProfessorShell>
+  );
+}
+
+function UsesCell({ rubric: r, used }: { rubric: RubricSummary; used: boolean }) {
+  const { t } = useI18n();
+  const fmt = useFormat();
+  if (!used)
+    return (
+      <Badge testId={`rubrics-uses-none-${r.id}`} tone="neutral">
+        {t("rubric.uses.none")}
+      </Badge>
+    );
+  return (
+    <div data-testid={`rubrics-uses-${r.id}`} className="flex flex-col gap-0.5 text-sm">
+      <span
+        data-testid={`rubrics-uses-counts-${r.id}`}
+        className="tabular-nums text-fg-secondary"
+      >
+        {t("rubric.uses.assignments", { n: fmt.number(r.uses.assignments) })}
+        {" · "}
+        {t("rubric.uses.questions", { n: fmt.number(r.uses.questions) })}
+      </span>
+      {r.uses.recent.map((u) => (
+        <span
+          key={`${u.kind}-${u.id}`}
+          data-testid={`rubrics-use-${r.id}-${u.kind}-${u.id}`}
+          dir="auto"
+          className="text-fg-muted"
+        >
+          {u.title} {"—"} {u.context_title}
+        </span>
+      ))}
+    </div>
   );
 }
 
@@ -571,6 +683,8 @@ function RubricEditor({ orgId, rubric }: { orgId: string; rubric?: Rubric }) {
           </div>
         )}
       </fieldset>
+
+      {rubric && <RubricUsesPanel rubricId={rubric.id} />}
 
       {stored && (
         <div

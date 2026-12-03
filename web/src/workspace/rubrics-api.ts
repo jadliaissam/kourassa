@@ -201,6 +201,8 @@ export async function createRubric(qc: QueryClient, input: RubricInput): Promise
 export async function updateRubric(qc: QueryClient, id: string, rev: number, input: RubricInput): Promise<Rubric> {
   const { rubric } = await api.put<{ rubric: Rubric }>(`/app/rubrics/${encodeURIComponent(id)}`, { rev, ...inputOf(input) })
   qc.setQueryData(rubricKeys.detail(id), rubric)
+  // The uses' source (same or changed) follows the edit.
+  void qc.invalidateQueries({ queryKey: rubricKeys.uses(id) })
   await qc.invalidateQueries({ queryKey: rubricKeys.list })
   return rubric
 }
@@ -268,6 +270,11 @@ export const RUBRIC_ERRORS: Partial<Record<string, MessageKey>> = {
   too_many_rubrics: 'rubric.error.tooMany',
   rubric_changed: 'rubric.error.changed',
   not_found: 'rubric.missing',
+  csv_too_large: 'rubric.csv.tooLarge',
+  invalid_csv: 'rubric.csv.invalid',
+  invalid_template: 'rubric.error.template',
+  rubric_not_found: 'rubric.course.gone',
+  forbidden: 'rubric.course.forbidden',
 }
 
 export const rubricErrorKey = (err: unknown): MessageKey => errorMessageKey(err, RUBRIC_ERRORS)
