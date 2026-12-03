@@ -956,12 +956,12 @@ func TestOverviewAccess(t *testing.T) {
 	}
 	f.exec(t, `UPDATE classes SET archived_at = NULL, purge_at = NULL WHERE id = $1`, class)
 
-	// The route is registered once, as the professor's, for the registry checks.
+	// The routes (the overview and the classes summary) are the professor's, for the registry checks.
 	mux := http.NewServeMux()
 	reg := authz.NewRegistry(mux, f.authn)
 	overview.New(f.api).Routes(reg)
-	if n := authztest.CheckRegistry(t, mux, w, reg.Routes()); n != 1 {
-		t.Errorf("checked %d routes, want 1", n)
+	if n := authztest.CheckRegistry(t, mux, w, reg.Routes()); n != 2 {
+		t.Errorf("checked %d routes, want 2", n)
 	}
 }
 

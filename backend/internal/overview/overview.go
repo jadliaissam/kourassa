@@ -58,6 +58,8 @@ func (s *Service) WithClock(now func() time.Time) *Service { s.now = now; return
 // Routes registers the professor's route (the class's owner, active org).
 func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET /app/classes/{id}/overview", authz.Professor, s.get)
+	// The Classes list's KPIs and card figures (UX12-T03s, summary.go).
+	reg.Handle("GET /app/classes/summary", authz.Professor, s.summary)
 }
 
 // Counts are the class tabs' figures.

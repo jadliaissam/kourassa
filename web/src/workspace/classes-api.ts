@@ -104,6 +104,7 @@ export const classKeys = {
   all: ['classes'] as const,
   list: ['classes', 'list'] as const,
   detail: (id: string) => ['classes', 'detail', id] as const,
+  summary: ['classes', 'summary'] as const,
 }
 
 export const classesQuery = infiniteQueryOptions({
@@ -119,6 +120,52 @@ export const classQuery = (id: string) =>
     queryKey: classKeys.detail(id),
     queryFn: async ({ signal }) => (await api.get<{ class: SchoolClass }>(`/app/classes/${encodeURIComponent(id)}`, { signal })).class,
   })
+
+/** A session on a Classes list card (UX12-T03s); instants are UTC, formatted in the org zone. */
+export interface ClassSummarySession {
+  id: string
+  status: 'planned' | 'open' | 'closed'
+  starts_at: string
+  ends_at: string
+  room: string | null
+}
+
+/** One active class's card figures (GET /app/classes/summary). */
+export interface ClassSummary {
+  id: string
+  students: number
+  pending_requests: number
+  to_grade: number
+  /** The latest session of the day that has started (org zone). */
+  today_session: ClassSummarySession | null
+  /** The open session, else the earliest planned one not ended (may equal today_session). */
+  next_session: ClassSummarySession | null
+}
+
+/** The Classes list's KPIs and card figures (UX12-T03s, docs/specs/classes.md "Classes summary"). */
+export interface ClassesSummary {
+  server_time: string
+  week: { starts_at: string; ends_at: string }
+  kpis: {
+    active_classes: number
+    archived_classes: number
+    /** Distinct active students of the active classes. */
+    students: number
+    to_grade: number
+    sessions_week: number
+    sessions_remaining: number
+  }
+  semesters: { id: string; label: string; year_label: string; starts_on: string; active: number; archived: number }[]
+  /** Active classes only, newest first (at most 200). */
+  classes: ClassSummary[]
+  /** More active classes than `classes` holds (over 200); the KPI sums cover the listed ones only. */
+  truncated: boolean
+}
+
+export const classesSummaryQuery = queryOptions({
+  queryKey: classKeys.summary,
+  queryFn: ({ signal }) => api.get<ClassesSummary>('/app/classes/summary', { signal }),
+})
 
 /** The active org's years and semesters, newest year first. */
 export const orgYearsQuery = queryOptions({
@@ -136,6 +183,13 @@ async function saved(qc: QueryClient, c: SchoolClass): Promise<SchoolClass> {
 
 export const createClass = async (qc: QueryClient, input: ClassSettings) =>
   saved(qc, (await api.post<{ class: SchoolClass }>('/app/classes', input)).class)
+
+/** A new class from an archived one (UX12-T03s): any setting given overrides the source's. */
+export const reuseClass = async (qc: QueryClient, id: string, input: Partial<ClassSettings>) => {
+  const c = (await api.post<{ class: SchoolClass }>(`/app/classes/${encodeURIComponent(id)}/reuse`, input)).class
+  void qc.invalidateQueries({ queryKey: classKeys.summary })
+  return saved(qc, c)
+}
 
 export const updateClass = async (qc: QueryClient, id: string, input: ClassSettings) => {
   const c = (await api.put<{ class: SchoolClass }>(`/app/classes/${encodeURIComponent(id)}`, input)).class

@@ -74,6 +74,8 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("POST /app/classes/{id}/join-code", authz.Professor, s.run(authz.Update, s.regenerate))
 	reg.Handle("POST /app/classes/{id}/archive", authz.Professor, s.run(authz.Update, s.setArchived(true)))
 	reg.Handle("POST /app/classes/{id}/unarchive", authz.Professor, s.run(authz.Update, s.setArchived(false)))
+	// A new class from an archived one (UX12-T03s, reuse.go).
+	reg.Handle("POST /app/classes/{id}/reuse", authz.Professor, s.run(authz.Create, s.reuse))
 	// Groups and members (M1-T03).
 	reg.Handle("GET /app/classes/{id}/groups", authz.Professor, s.run(authz.Read, s.listGroups))
 	reg.Handle("POST /app/classes/{id}/groups", authz.Professor, s.run(authz.Create, s.createGroup))
