@@ -6,10 +6,12 @@ import { useState } from 'react'
 import { FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
+import { Button } from '../ui/Button'
 import { IconButton } from '../ui/IconButton'
 import { useCourseAccess } from '../workspace/course-access'
 import { renameSection, sectionReleasesQuery } from '../workspace/sections-api'
 import { CourseItems } from './CourseItems'
+import { ImportSectionsDialog } from './ImportSectionsDialog'
 import { SectionAi } from './SectionAi'
 import { OUTLINE_ERRORS, type OutlineNode } from '../workspace/outline'
 
@@ -20,6 +22,7 @@ export function CourseChapter({ courseId, node, prev, next, onSelect, onDelete }
   const { section, parent, number } = node
   const chapter = parent !== null
   const [title, setTitle] = useState(section.title)
+  const [importing, setImporting] = useState(false)
   // The server's title when it changes (another tab, a save): the field follows unless it is being edited.
   const [seen, setSeen] = useState(section.title)
   if (seen !== section.title) {
@@ -74,6 +77,11 @@ export function CourseChapter({ courseId, node, prev, next, onSelect, onDelete }
             ))}
           </div>
         )}
+        {canEdit && !chapter && (
+          <Button testId={`${id}-import`} variant="secondary" size="sm" onClick={() => setImporting(true)}>
+            {t('import.openChapters')}
+          </Button>
+        )}
         <div data-testid={`${id}-nav`} className="flex shrink-0 items-center gap-1">
           <IconButton testId={`${id}-prev`} label={t('courseContent.prev')} icon="chevronLeft" mirror disabled={!prev} onClick={() => prev && onSelect(prev.section.id)} />
           <IconButton testId={`${id}-next`} label={t('courseContent.next')} icon="chevronRight" mirror disabled={!next} onClick={() => next && onSelect(next.section.id)} />
@@ -85,6 +93,7 @@ export function CourseChapter({ courseId, node, prev, next, onSelect, onDelete }
           </div>
         )}
       </div>
+      {importing && <ImportSectionsDialog courseId={courseId} parentId={section.id} onClose={() => setImporting(false)} />}
       <SectionAi key={`ai-${section.id}`} courseId={courseId} sectionId={section.id} />
       <CourseItems key={section.id} courseId={courseId} sectionId={section.id} chapter={chapter} />
     </section>
