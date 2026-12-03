@@ -5799,5 +5799,16 @@
   "gradebook.readiness.to_grade": "À noter",
   "gradebook.column.draftNote": "La colonne reste en brouillon jusqu’à sa publication.",
   "gradebook.column.shareNote": "Une fois notée, cette colonne compte dans « {name} », qui pèse {share} de la note finale.",
-  "grading.mixLabel": "Répartition de la note finale entre les catégories"
+  "grading.mixLabel": "Répartition de la note finale entre les catégories",
+  "gradebook.phone.more": "Exporter, ajouter une colonne",
+  "gradebook.phone.hint": "Choisissez une évaluation, saisissez les notes, passez à la suivante. Le tableau complet reste sur ordinateur.",
+  "gradebook.phone.count": "{done} sur {total}",
+  "gradebook.phone.final": "finale {value}",
+  "gradebook.phone.publishColumn": "Publier cette colonne",
+  "gradebook.phone.pick": "Choisir une évaluation",
+  "gradebook.phone.edit": "Modifier",
+  "gradebook.phone.draft": "Brouillon",
+  "gradebook.phone.published": "Publiée",
+  "gradebook.phone.toGrade": "{count} à noter",
+  "gradebook.phone.absent": "ABS 0"
 }

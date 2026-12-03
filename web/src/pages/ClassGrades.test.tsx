@@ -1,3 +1,4 @@
+import { stubDesktopViewport } from '../test/viewport'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import type { Account } from '../auth/session'
 import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
@@ -5,6 +6,8 @@ import { completeBook } from '../test/gradebook'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import { dropLowestOf, passMarkOf, weightOf, type GradeCategory, type GradingRules } from '../workspace/grading-api'
+
+stubDesktopViewport()
 
 // The class's Grades tab (M3-T04): grade categories with relative weights,
 // and the class's grading rules.

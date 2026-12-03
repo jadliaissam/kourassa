@@ -75,6 +75,8 @@ import {
   unpublishGrades,
 } from '../workspace/gradebook-api'
 import { SCALE } from '../workspace/grading-api'
+import { useIsPhone } from '../ui/useIsPhone'
+import { PhoneBook, PhoneTools } from './GradebookPhone'
 
 export const BOOK_ROW_HEIGHT = 44
 const OVERSCAN = 8
@@ -188,7 +190,8 @@ export function GradebookGrid({ classId, readOnly, settings }: { classId: string
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
   const [columnForm, setColumnForm] = useState<{ column: BookColumn | null } | null>(null)
-  const [publishing, setPublishing] = useState(false)
+  const [publishing, setPublishing] = useState<string | boolean>(false)
+  const phone = useIsPhone()
   const data = book.data
   const drafts = data?.summary.drafts ?? 0
   const students = useMemo(() => {
@@ -203,11 +206,33 @@ export function GradebookGrid({ classId, readOnly, settings }: { classId: string
           <h2 id="gradebook-title" data-testid="gradebook-title" className="text-title-root md:text-title-1">
             {t('gradebook.title')}
           </h2>
-          <p data-testid="gradebook-hint" className="text-body-sm text-fg-muted md:text-body">
+          <p data-testid="gradebook-hint" className="max-md:hidden text-body-sm text-fg-muted md:text-body">
             {t('gradebook.hint', { scale: data?.rules.scale ?? SCALE })}
           </p>
         </div>
-        {view === 'book' && data && (
+        {view === 'book' && data && phone && (
+          <PhoneTools
+            classId={classId}
+            readOnly={readOnly}
+            hasColumns={data.columns.length > 0}
+            drafts={drafts}
+            group={
+              groups.length > 0 ? (
+                <Select
+                  testId="gradebook-phone-group"
+                  variant="chip"
+                  label={t('gradebook.group')}
+                  value={group}
+                  options={[{ value: '', label: t('attendance.wholeClass') }, ...groups.map((g) => ({ value: g.id, label: `${t(`students.kind.${g.kind}`)} ${g.name}` }))]}
+                  onChange={(e) => setGroup(e.target.value)}
+                />
+              ) : null
+            }
+            onAdd={() => setColumnForm({ column: null })}
+            onPublish={() => setPublishing(true)}
+          />
+        )}
+        {view === 'book' && data && !phone && (
           <div data-testid="gradebook-tools" className="flex flex-wrap items-center gap-2">
             {groups.length > 0 && (
               <Select
@@ -292,6 +317,8 @@ export function GradebookGrid({ classId, readOnly, settings }: { classId: string
                 onFilter={setFilter}
                 filtered={group !== '' || search.trim() !== '' || filter !== 'all'}
                 onEditColumn={(column) => setColumnForm({ column })}
+                onPublish={(column) => setPublishing(column.id)}
+                phone={phone}
               />
             ),
           },
@@ -300,7 +327,7 @@ export function GradebookGrid({ classId, readOnly, settings }: { classId: string
       />
       {data && (
         <>
-          {publishing && <PublishDialog classId={classId} columns={data.columns} auto={data.rules.grade_release === 'auto'} onClose={() => setPublishing(false)} />}
+          {publishing && <PublishDialog classId={classId} columns={data.columns} only={typeof publishing === 'string' ? publishing : undefined} auto={data.rules.grade_release === 'auto'} onClose={() => setPublishing(false)} />}
           {columnForm && <ColumnDialog key={columnForm.column?.id ?? 'new'} classId={classId} categories={data.categories} columns={data.columns} column={columnForm.column} onDone={() => setColumnForm(null)} />}
         </>
       )}
@@ -345,6 +372,8 @@ function BookTab({
   onFilter,
   filtered,
   onEditColumn,
+  onPublish,
+  phone,
 }: {
   classId: string
   readOnly: boolean
@@ -356,6 +385,8 @@ function BookTab({
   onFilter: (f: Filter) => void
   filtered: boolean
   onEditColumn: (c: BookColumn) => void
+  onPublish: (c: BookColumn) => void
+  phone: boolean
 }) {
   const { t } = useI18n()
   const fmt = useFormat()
@@ -379,6 +410,13 @@ function BookTab({
     { id: 'toGrade', count: s.with_to_grade },
     { id: 'absences', count: s.with_missing },
   ]
+  if (phone && data.columns.length > 0) {
+    return (
+      <div data-testid="gradebook-phone-book" className="flex flex-col gap-3.5">
+        <PhoneBook classId={classId} readOnly={readOnly} data={data} students={students} onEditColumn={onEditColumn} onPublish={onPublish} />
+      </div>
+    )
+  }
   return (
     <div data-testid="gradebook-book" className="flex flex-col gap-3.5">
       <StatGrid testId="gradebook-kpis" label={t('gradebook.kpi.label')}>
@@ -1440,7 +1478,7 @@ const READINESS_TONE = {
   to_grade: 'todo',
 } as const
 
-function PublishDialog({ classId, columns, auto, onClose }: { classId: string; columns: BookColumn[]; auto: boolean; onClose: () => void }) {
+function PublishDialog({ classId, columns, auto, only, onClose }: { classId: string; columns: BookColumn[]; auto: boolean; only?: string; onClose: () => void }) {
   const { t } = useI18n()
   const qc = useQueryClient()
   const toast = useToast()
@@ -1448,7 +1486,7 @@ function PublishDialog({ classId, columns, auto, onClose }: { classId: string; c
   const readyCount = drafts.filter((c) => c.readiness === 'ready').length
   const [readyOnly, setReadyOnly] = useState(false)
   const shown = readyOnly ? drafts.filter((c) => c.readiness === 'ready') : drafts
-  const [picked, setPicked] = useState<Record<string, boolean>>(() => Object.fromEntries(drafts.map((c) => [c.id, true])))
+  const [picked, setPicked] = useState<Record<string, boolean>>(() => Object.fromEntries(drafts.map((c) => [c.id, only === undefined || c.id === only])))
   const ids = shown.filter((c) => picked[c.id]).map((c) => c.id)
   // Work handed in and not graded in the ticked columns (M5-T02d): it is left out of those students' averages, so publishing it is confirmed.
   const waiting = shown.filter((c) => picked[c.id] && (c.to_grade ?? 0) > 0)

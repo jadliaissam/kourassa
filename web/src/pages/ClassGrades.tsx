@@ -255,15 +255,15 @@ function CategoryRow({
             </span>
           )}
           {!readOnly && (
-            <div data-testid={`${id}-actions`} className="flex shrink-0 items-center gap-0.5 pointer-coarse:gap-3">
-              <Button testId={`${id}-up`} variant="ghost" size="icon" className="size-9" disabled={index === 0 || moving} aria-label={t('outline.up', { title: category.name })} onClick={() => onMove(-1)}>
+            <div data-testid={`${id}-actions`} className="flex shrink-0 items-center gap-0.5 pointer-coarse:gap-1">
+              <Button testId={`${id}-up`} variant="ghost" size="icon" className="size-9 pointer-coarse:size-11" disabled={index === 0 || moving} aria-label={t('outline.up', { title: category.name })} onClick={() => onMove(-1)}>
                 <Icon testId={`${id}-up-icon`} name="chevronUp" className="size-4" />
               </Button>
               <Button
                 testId={`${id}-down`}
                 variant="ghost"
                 size="icon"
-                className="size-9"
+                className="size-9 pointer-coarse:size-11"
                 disabled={index === count - 1 || moving}
                 aria-label={t('outline.down', { title: category.name })}
                 onClick={() => onMove(1)}
@@ -274,7 +274,7 @@ function CategoryRow({
                 testId={`${id}-edit`}
                 variant="ghost"
                 size="icon"
-                className="size-9"
+                className="size-9 pointer-coarse:size-11"
                 aria-label={t('grading.editOf', { name: category.name })}
                 onClick={() => {
                   setName(category.name)
@@ -285,7 +285,7 @@ function CategoryRow({
               >
                 <Icon testId={`${id}-edit-icon`} name="pencil" className="size-4" />
               </Button>
-              <Button testId={`${id}-delete`} variant="ghost" size="icon" className="size-9" aria-label={t('outline.deleteOf', { title: category.name })} onClick={onDelete}>
+              <Button testId={`${id}-delete`} variant="ghost" size="icon" className="size-9 pointer-coarse:size-11" aria-label={t('outline.deleteOf', { title: category.name })} onClick={onDelete}>
                 <Icon testId={`${id}-delete-icon`} name="trash" className="size-4" />
               </Button>
             </div>
@@ -442,7 +442,7 @@ function Rules({ classId, rules, readOnly }: { classId: string; rules: GradingRu
       </div>
       {save.isError && <FormError testId="grading-rules-error" message={t(errorMessageKey(save.error, GRADING_ERRORS))} />}
       {!readOnly && (
-        <div data-testid="grading-rules-actions" className="flex justify-end gap-2">
+        <div data-testid="grading-rules-actions" className="flex justify-end gap-2 max-md:sticky max-md:bottom-0 max-md:z-10 max-md:-mx-5 max-md:-mb-5 max-md:rounded-b-2xl max-md:border-t max-md:border-border max-md:bg-surface max-md:px-5 max-md:pt-3 max-md:pb-[max(1rem,env(safe-area-inset-bottom))] [&>*]:max-md:flex-1">
           <Button
             testId="grading-rules-reset"
             variant="ghost"

@@ -6488,5 +6488,16 @@
   "gradebook.readiness.to_grade": "للتصحيح",
   "gradebook.column.draftNote": "يبقى العمود مسودة إلى أن يُنشر.",
   "gradebook.column.shareNote": "بعد تنقيطه، يُحتسب هذا العمود ضمن «{name}» التي تمثل {share} من النقطة النهائية.",
-  "grading.mixLabel": "توزيع النقطة النهائية على الفئات"
+  "grading.mixLabel": "توزيع النقطة النهائية على الفئات",
+  "gradebook.phone.more": "تصدير، إضافة عمود",
+  "gradebook.phone.hint": "اختر تقييماً، أدخل النقاط، ثم انتقل إلى التالي. الجدول الكامل متاح على الحاسوب.",
+  "gradebook.phone.count": "{done} من {total}",
+  "gradebook.phone.final": "النهائية {value}",
+  "gradebook.phone.publishColumn": "نشر هذا العمود",
+  "gradebook.phone.pick": "اختيار تقييم",
+  "gradebook.phone.edit": "تعديل",
+  "gradebook.phone.draft": "مسودة",
+  "gradebook.phone.published": "منشور",
+  "gradebook.phone.toGrade": "{count} للتصحيح",
+  "gradebook.phone.absent": "غائب 0"
 }
