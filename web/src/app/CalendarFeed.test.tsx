@@ -3,6 +3,9 @@ import type { Account } from '../auth/session'
 import { ADMIN, PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
+import { stubDesktopViewport } from '../test/viewport'
+
+stubDesktopViewport()
 
 // The iCal subscription card on /account (M7-T05b): off until created; the
 // URL shown once after create or regenerate; regenerate and turn off are

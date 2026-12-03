@@ -5,6 +5,9 @@ import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import { events } from '../realtime/registry'
 import { monthsUpTo, parsePrice, type AiUsage, type OrgAiUsage } from './ai-api'
+import { stubDesktopViewport } from '../test/viewport'
+
+stubDesktopViewport()
 
 // AI usage (M9-T06b): the professor's card on /account (the month's requests
 // against the limit, tokens, a row per provider and key, the estimate), and

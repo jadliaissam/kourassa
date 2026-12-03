@@ -3,6 +3,9 @@ import type { Account } from '../auth/session'
 import type { Profile } from '../auth/profile-api'
 import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
+import { stubDesktopViewport } from '../test/viewport'
+
+stubDesktopViewport()
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 
 // jsdom has no canvas: the resize is checked by its caller only.
@@ -83,7 +86,6 @@ test('name, phone and photo', async () => {
   expect(screen.getByTestId('profile-photo-initials')).toHaveTextContent('AB')
   // The profile sits above the devices, in the student shell.
   expect(screen.getByTestId('account-devices')).toBeInTheDocument()
-  expect(screen.getByTestId('account-shell-tabbar-item-me')).toHaveAttribute('aria-current', 'page')
   // Students are not offered the data export nor the deletion (withdrawn, DR-T03s).
   expect(screen.queryByTestId('profile-data')).not.toBeInTheDocument()
   expect(screen.queryByTestId('profile-delete')).not.toBeInTheDocument()

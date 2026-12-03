@@ -13,7 +13,7 @@ import { PasswordInput } from '../ui/PasswordInput'
 import { useToast } from '../ui/toast-context'
 import { MIN_PASSWORD } from '../workspace/password'
 
-const CARD = 'rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6'
+const CARD = 'scroll-mt-4 rounded-2xl border border-border bg-surface px-4 py-3.5 md:rounded-3xl md:px-6 md:py-5.5'
 
 export function GoogleSection({ me }: { me: Account }) {
   const { t } = useI18n()
@@ -29,7 +29,7 @@ export function GoogleSection({ me }: { me: Account }) {
   const err = link.error ?? unlink.error
   return (
     <section data-testid="account-google" className={CARD}>
-      <h2 data-testid="account-google-title" className="text-base font-semibold">
+      <h2 data-testid="account-google-title" className="text-heading md:text-title-3">
         {t('google.title')}
       </h2>
       <p data-testid="account-google-state" className="mb-4 text-sm text-fg-muted">
@@ -79,7 +79,7 @@ export function SetPasswordSection({ email, onChanged }: { email: string; onChan
   }
   return (
     <section data-testid="account-password" className={CARD}>
-      <h2 data-testid="account-password-title" className="text-base font-semibold">
+      <h2 data-testid="account-password-title" className="text-heading md:text-title-3">
         {t('account.password.title')}
       </h2>
       <p data-testid="account-password-hint" className="mb-4 text-sm text-fg-muted">
