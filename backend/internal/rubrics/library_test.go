@@ -534,11 +534,13 @@ func TestRubricImportCSV(t *testing.T) {
 		"A,-x,1\n"+ // 17
 		"A,N,0x10\n"+ // 18
 		"A,N,NaN\n"+ // 19
-		"A,N\u202E,1\n")) // 20: a bidi override
+		"A,N\u202E,1\n"+ // 20: a bidi override
+		"\"\n=1+1\",N,1\n"+ // 21-22: a leading newline hides nothing
+		"A,\u00a0=2,1\n")) // 23: nor does a no-break space
 	want := []rowErr{{4, "csv_columns"}, {5, "csv_formula"}, {6, "invalid_criterion_title"}, {7, "invalid_level_title"}, {8, "invalid_points"},
 		{9, "invalid_points"}, {10, "invalid_points"}, {11, "invalid_points"}, {12, "invalid_points"}, {13, "invalid_level_description"},
 		{14, "csv_columns"}, {15, "csv_formula"}, {16, "csv_formula"}, {17, "csv_formula"}, {18, "invalid_points"}, {19, "invalid_points"},
-		{20, "invalid_level_title"}}
+		{20, "invalid_level_title"}, {21, "csv_formula"}, {23, "csv_formula"}}
 	if fmt.Sprint(errs) != fmt.Sprint(want) {
 		t.Errorf("row errors:\n got %v\nwant %v", errs, want)
 	}

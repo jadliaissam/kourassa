@@ -179,12 +179,17 @@ func parsePoints(s string) (float64, bool) {
 // (CSV injection): it starts with =, +, @, a tab or a carriage return, or
 // with - not followed by a space (a dash bullet stays allowed).
 func formula(s string) bool {
-	s = strings.TrimLeft(s, " ")
+	if s != "" && (s[0] == '\t' || s[0] == '\r') {
+		return true
+	}
+	// Judged on the text as stored: oneLine and text trim every Unicode
+	// space and line break, so a leading newline or NBSP must not hide it.
+	s = strings.TrimSpace(s)
 	if s == "" {
 		return false
 	}
 	switch s[0] {
-	case '=', '+', '@', '\t', '\r':
+	case '=', '+', '@':
 		return true
 	case '-':
 		return len(s) > 1 && s[1] != ' '
