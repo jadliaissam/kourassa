@@ -61,6 +61,14 @@ UPDATE accounts SET pinned_class_sections = @sections::text[]
 WHERE id = @id
 RETURNING pinned_class_sections;
 
+-- A professor's own names (UX12-T07s; docs/plans/NAMES.md decision 3): the
+-- Latin-script name and the optional Arabic-script one. Global accounts only.
+-- name: SetProfessorNames :one
+-- scope-exempt: by primary key; RLS (account_update) limits it to the account itself or the platform admin
+UPDATE accounts SET display_name = @display_name, display_name_ar = sqlc.narg(display_name_ar)
+WHERE id = @id AND kind = 'professor' AND org_id IS NULL
+RETURNING display_name, display_name_ar;
+
 -- The password change (M1-T07b): only if the hash is still the one the
 -- current password was checked against (a reset in between wins).
 -- name: ChangeAccountPassword :execrows

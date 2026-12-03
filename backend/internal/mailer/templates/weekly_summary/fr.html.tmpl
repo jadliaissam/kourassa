@@ -1,0 +1,17 @@
+{{define "title"}}Votre semaine du {{.Data.week}}{{end}}
+{{define "content" -}}
+<p style="margin:0 0 16px;">Bonjour,</p>
+<p style="margin:0 0 16px;">Votre semaine du <bdi>{{.Data.week}}</bdi> à <strong><bdi>{{.Data.org}}</bdi></strong>.</p>
+<p style="margin:0 0 8px;"><strong>À corriger : {{.Data.to_grade}} copie(s).</strong></p>
+{{if .Data.grading}}<ul style="margin:0 0 16px;">{{range rows (index .Data "grading")}}<li><bdi>{{.class}}</bdi> : {{.count}}</li>{{end}}{{if .Data.more_grading}}<li>et {{.Data.more_grading}} autre(s) classe(s)</li>{{end}}</ul>{{end}}
+<p style="margin:16px 0 8px;"><strong>Séances cette semaine : {{.Data.sessions_count}}.</strong></p>
+{{if .Data.sessions}}<ul style="margin:0 0 16px;">{{range rows (index .Data "sessions")}}<li>{{template "day" .day}} <bdi>{{.date}} {{.time}}</bdi> · <bdi>{{.class}}</bdi></li>{{end}}{{if .Data.more_sessions}}<li>et {{.Data.more_sessions}} autre(s)</li>{{end}}</ul>{{end}}
+<p style="margin:16px 0 8px;"><strong>Échéances cette semaine :{{if not .Data.deadlines}} aucune.{{end}}</strong></p>
+{{if .Data.deadlines}}<ul style="margin:0 0 24px;">{{range rows (index .Data "deadlines")}}<li>{{template "day" .day}} <bdi>{{.date}} {{.time}}</bdi> · {{template "kind" .kind}} « <bdi>{{.title}}</bdi> » · <bdi>{{.class}}</bdi></li>{{end}}{{if .Data.more_deadlines}}<li>et {{.Data.more_deadlines}} autre(s)</li>{{end}}</ul>{{end}}
+<p style="margin:16px 0 0;"><a href="{{.Data.url}}" style="display:inline-block;padding:12px 22px;border-radius:10px;background:#5b4ee6;color:#ffffff;font-weight:bold;text-decoration:none;">Ouvrir Kourassa</a></p>
+{{- end}}
+{{define "footer" -}}
+Vous recevez ce résumé parce que vous l’avez activé dans vos préférences de notification. <a href="{{.Data.prefs_url}}">Ne plus le recevoir</a>.
+{{- end}}
+{{define "day"}}{{if eq . "1"}}lun.{{else if eq . "2"}}mar.{{else if eq . "3"}}mer.{{else if eq . "4"}}jeu.{{else if eq . "5"}}ven.{{else if eq . "6"}}sam.{{else}}dim.{{end}}{{end}}
+{{define "kind"}}{{if eq . "assignment"}}Devoir{{else if eq . "quiz"}}Quiz (clôture){{else}}TP (clôture){{end}}{{end}}

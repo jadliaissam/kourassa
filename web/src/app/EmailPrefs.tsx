@@ -1,6 +1,6 @@
 // The email preferences (M7-T01d2): one switch per category of the account
 // (student: announcements, grades, absence, activity, join_decisions;
-// professor: join_requests, absence; the platform admin has
+// professor: join_requests, absence, weekly_summary (UX12-T07s); the platform admin has
 // none and sees nothing). Every one is off until turned on (M7-T01d3). The
 // bell always gets everything; these only choose the emails. A student's
 // email about a class also needs the class's switch (its teacher's, M7-T01d4).
@@ -23,6 +23,7 @@ const LABELS: Record<PrefCategory, { label: MessageKey; hint: MessageKey }> = {
   activity: { label: 'emailPrefs.activity', hint: 'emailPrefs.activityHint' },
   join_decisions: { label: 'emailPrefs.joinDecisions', hint: 'emailPrefs.joinDecisionsHint' },
   join_requests: { label: 'emailPrefs.joinRequests', hint: 'emailPrefs.joinRequestsHint' },
+  weekly_summary: { label: 'emailPrefs.weeklySummary', hint: 'emailPrefs.weeklySummaryHint' },
 }
 
 /**

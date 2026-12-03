@@ -1482,6 +1482,13 @@ type TopicSeq struct {
 	LastSeq int64
 }
 
+type WeeklySummarySend struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	WeekStart time.Time
+	SentAt    time.Time
+}
+
 type WsDedupe struct {
 	AccountID uuid.UUID
 	MsgID     string

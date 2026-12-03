@@ -83,7 +83,15 @@ import.meta.hot?.dispose(() => off.forEach((o) => o()))
 // Email preferences (M7-T01d2; backend: internal/notify/prefs.go). Per
 // account, not per org: the key is outside notificationsKey's org-bound list
 // on purpose, but the bell's invalidations cannot reach it either way.
-export type PrefCategory = 'announcements' | 'grades' | 'absence' | 'activity' | 'join_decisions' | 'join_requests'
+export type PrefCategory =
+  | 'announcements'
+  | 'grades'
+  | 'absence'
+  | 'activity'
+  | 'join_decisions'
+  | 'join_requests'
+  /** A professor's weekly summary email (UX12-T07s). */
+  | 'weekly_summary'
 
 export interface EmailPref {
   category: PrefCategory

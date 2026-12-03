@@ -70,8 +70,8 @@ func prefsOf(r *http.Request, a auth.Actor, tx pgx.Tx) ([]Pref, error) {
 }
 
 // getPrefs answers GET /app/notifications/prefs: {prefs: [{category, email,
-// default}]}, the account's categories (a student's four, a professor's
-// two; none for the platform admin).
+// default}]}, the account's categories (a student's five, a professor's
+// three; none for the platform admin).
 func (s *Service) getPrefs(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
 	out, err := prefsOf(r, a, tx)
 	if err != nil {

@@ -32,7 +32,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/mailer"
 )
 
-// Email categories (the table's check, migrations 00084, 00085).
+// Email categories (the table's check, migrations 00084, 00085, 00166).
 const (
 	CatAnnouncements = "announcements"
 	CatGrades        = "grades"
@@ -43,10 +43,12 @@ const (
 	CatJoinRequests = "join_requests"
 	// CatJoinDecisions: a student's join request accepted or refused.
 	CatJoinDecisions = "join_decisions"
+	// CatWeeklySummary: a professor's weekly summary (UX12-T07s, weekly.go).
+	CatWeeklySummary = "weekly_summary"
 )
 
 // Categories lists the categories an account of kind sets, in display
-// order: a student's five, a professor's two; none for the platform
+// order: a student's five, a professor's three; none for the platform
 // admin. The notice before an archived class is purged always sends (owner,
 // 2026-11-15): no category (00085's check still allows 'purge_notices',
 // unused; dropped by a later contract step).
@@ -55,7 +57,7 @@ func Categories(kind string) []string {
 	case db.RoleStudent:
 		return []string{CatAnnouncements, CatGrades, CatAbsence, CatActivity, CatJoinDecisions}
 	case db.RoleProfessor:
-		return []string{CatJoinRequests, CatAbsence}
+		return []string{CatJoinRequests, CatAbsence, CatWeeklySummary}
 	}
 	return nil
 }
