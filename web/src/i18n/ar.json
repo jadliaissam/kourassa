@@ -6475,5 +6475,18 @@
   "materials.kind.page": "صفحة",
   "materials.kind.file": "ملف",
   "materials.kind.video": "فيديو",
-  "materials.kind.link": "رابط"
+  "materials.kind.link": "رابط",
+  "gradebook.publish.lead": "يتوصل كل طالب معني برسالة إلكترونية واحدة لا تتضمن أي نقطة. يمكن سحب النشر في أي وقت.",
+  "gradebook.publish.filter": "الأعمدة المعروضة",
+  "gradebook.publish.filterReady": "الجاهزة فقط",
+  "gradebook.publish.filterAll": "الكل",
+  "gradebook.publish.noneReady": "لا يوجد أي عمود جاهز.",
+  "gradebook.readiness.ready": "جاهز",
+  "gradebook.readiness.check": "للتحقق",
+  "gradebook.readiness.pending": "جارٍ",
+  "gradebook.readiness.empty": "فارغ",
+  "gradebook.readiness.to_grade": "للتصحيح",
+  "gradebook.column.draftNote": "يبقى العمود مسودة إلى أن يُنشر.",
+  "gradebook.column.shareNote": "بعد تنقيطه، يُحتسب هذا العمود ضمن «{name}» التي تمثل {share} من النقطة النهائية.",
+  "grading.mixLabel": "توزيع النقطة النهائية على الفئات"
 }

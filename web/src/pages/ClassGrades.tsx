@@ -11,6 +11,7 @@ import { useFormat } from '../i18n/time-zone'
 import { Button } from '../ui/Button'
 import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
+import { RadioCardGroup } from '../ui/RadioCard'
 import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
@@ -37,6 +38,8 @@ import {
   type GradingRules,
   type RattrapageRule,
 } from '../workspace/grading-api'
+
+const MIX_TONES = ['bg-accent', 'bg-orange', 'bg-success', 'bg-cyan-fg']
 
 export function GradesTab({ classId, readOnly }: { classId: string; readOnly: boolean }) {
   const { t } = useI18n()
@@ -69,6 +72,7 @@ function Categories({ classId, grading, readOnly }: { classId: string; grading: 
   const fmt = useFormat()
   const qc = useQueryClient()
   const list = grading.categories
+  const total = list.reduce((n, c) => n + c.weight, 0)
   const [deleting, setDeleting] = useState<GradeCategory | null>(null)
   const refetch = () => void qc.invalidateQueries({ queryKey: gradingKey(classId) })
   const remove = useMutation({
@@ -97,6 +101,13 @@ function Categories({ classId, grading, readOnly }: { classId: string; grading: 
           {t('grading.categoriesHint')}
         </p>
       </div>
+      {total > 0 && (
+        <div data-testid="grading-mix" role="img" aria-label={t('grading.mixLabel')} className="flex h-2 gap-0.5 overflow-hidden rounded-pill bg-neutral-subtle">
+          {list.map((c, i) => (
+            <span key={c.id} data-testid={`grading-mix-${c.id}`} style={{ width: `${(c.weight / total) * 100}%` }} className={MIX_TONES[i % MIX_TONES.length]} />
+          ))}
+        </div>
+      )}
       {list.length === 0 ? (
         <p data-testid="grading-categories-empty" className="text-sm text-fg-muted">
           {t('grading.categoriesEmpty')}
@@ -121,7 +132,7 @@ function Categories({ classId, grading, readOnly }: { classId: string; grading: 
       )}
       {list.length > 0 && (
         <p data-testid="grading-categories-total" className="text-sm tabular-nums text-fg-muted">
-          {t('grading.total', { total: fmt.number(Math.round(list.reduce((s, c) => s + c.weight, 0) * 100) / 100) })}
+          {t('grading.total', { total: fmt.number(Math.round(total * 100) / 100) })}
         </p>
       )}
       {!readOnly && (list.length < CATEGORIES_MAX ? <AddCategory classId={classId} /> : <p data-testid="grading-categories-full" className="text-sm text-fg-muted">{t('grading.error.tooMany')}</p>)}
@@ -418,17 +429,15 @@ function Rules({ classId, rules, readOnly }: { classId: string; rules: GradingRu
           options={RATTRAPAGE_RULES.map((r) => ({ value: r, label: t(`grading.rattrapage.${r}`) }))}
           onChange={(e) => setRule(e.target.value as RattrapageRule)}
         />
-        <Select
+        <RadioCardGroup
           testId="grading-release"
-          label={t('class.field.grade_release')}
-          hint={t(`grading.releaseHint.${release}`)}
+          name="grading-release"
+          legend={t('class.field.grade_release')}
+          className="sm:col-span-2"
+          layout="wrap"
           value={release}
-          disabled={readOnly}
-          options={[
-            { value: 'manual', label: t('class.gradeRelease.manual') },
-            { value: 'auto', label: t('class.gradeRelease.auto') },
-          ]}
-          onChange={(e) => setRelease(e.target.value as GradeRelease)}
+          onChange={(v) => !readOnly && setRelease(v as GradeRelease)}
+          options={(['manual', 'auto'] as const).map((r) => ({ value: r, title: t(`class.gradeRelease.${r}`), description: t(`grading.releaseHint.${r}`), disabled: readOnly }))}
         />
       </div>
       {save.isError && <FormError testId="grading-rules-error" message={t(errorMessageKey(save.error, GRADING_ERRORS))} />}
