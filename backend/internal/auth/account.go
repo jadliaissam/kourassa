@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -12,6 +13,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/names"
 )
 
 // Account and security on the Me page (M1-T07b): a password change and the
@@ -228,3 +230,77 @@ func (s *Service) HandlePinnedSections(w http.ResponseWriter, r *http.Request) e
 	w.Header().Set("Cache-Control", "no-store")
 	return s.writeAccount(w, r.Context(), http.StatusOK, a)
 }
+
+// HandleProfessorNames answers PUT /app/me/name {display_name,
+// display_name_ar?} (Professor; UX12-T07s, the Account page's "Nom
+// affiché"): the professor's own names, by the rules of PUT /app/me/profile
+// (package names; docs/plans/NAMES.md decision 3). display_name is checked
+// only when it differs from the stored one; display_name_ar absent keeps the
+// stored one, "" or null clears it. 200 {account} as /app/me. A change is
+// audited auth.name_changed with the changed fields' names, never their
+// values; an unchanged save writes nothing. Refused under impersonation
+// (the registry's guard).
+func (s *Service) HandleProfessorNames(w http.ResponseWriter, r *http.Request) error {
+	a, _ := ActorFrom(r.Context())
+	var in struct {
+		DisplayName string `json:"display_name"`
+		// Raw, to tell an absent field (kept) from "" or null (cleared).
+		DisplayNameAr json.RawMessage `json:"display_name_ar"`
+	}
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		return err
+	}
+	ctx := r.Context()
+	err := db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
+		q := dbq.New(tx)
+		before, err := q.GetAccount(ctx, a.AccountID)
+		if err != nil {
+			return err
+		}
+		name := before.DisplayName
+		if in.DisplayName != before.DisplayName {
+			var nerr *httpx.Error
+			if name, nerr = names.Latin(in.DisplayName); nerr != nil {
+				return nerr
+			}
+		}
+		nameAr := before.DisplayNameAr
+		if len(in.DisplayNameAr) > 0 {
+			var raw *string
+			if err := json.Unmarshal(in.DisplayNameAr, &raw); err != nil {
+				return httpx.BadRequest(names.CodeInvalidAr, "display_name_ar is a string or null")
+			}
+			nameAr = nil
+			if raw != nil {
+				var nerr *httpx.Error
+				if nameAr, nerr = names.Arabic(*raw); nerr != nil {
+					return nerr
+				}
+			}
+		}
+		changed := []string{}
+		if name != before.DisplayName {
+			changed = append(changed, "display_name")
+		}
+		if !sameName(nameAr, before.DisplayNameAr) {
+			changed = append(changed, "display_name_ar")
+		}
+		a.DisplayName, a.DisplayNameAr = before.DisplayName, before.DisplayNameAr
+		if len(changed) == 0 {
+			return nil
+		}
+		row, err := q.SetProfessorNames(ctx, dbq.SetProfessorNamesParams{DisplayName: name, DisplayNameAr: nameAr, ID: a.AccountID})
+		if err != nil {
+			return err
+		}
+		a.DisplayName, a.DisplayNameAr = row.DisplayName, row.DisplayNameAr
+		return insertAudit(ctx, q, &a.AccountID, "auth.name_changed", &a.AccountID, map[string]any{"fields": changed})
+	})
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return s.writeAccount(w, ctx, http.StatusOK, a)
+}
+
+func sameName(a, b *string) bool { return (a == nil && b == nil) || (a != nil && b != nil && *a == *b) }

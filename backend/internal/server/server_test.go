@@ -450,7 +450,7 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"POST /app/me/institutional-email/verify": authz.Student, "DELETE /app/me/institutional-email": authz.Student, "DELETE /app/me/institutional-email/pending": authz.Student,
 		"POST /app/classes/{id}/members/approve": authz.Professor, "POST /app/classes/{id}/members/reject": authz.Professor,
 		"POST /app/feedback": authz.Professor, "GET /app/admin/feedback": authz.Platform, "PUT /app/admin/feedback/{id}/handled": authz.Platform,
-		"POST /app/auth/reauth": authz.Self, "POST /app/me/password": authz.Self, "PUT /app/me/preferences": authz.Self, "PUT /app/me/pinned-sections": authz.Professor, "POST /app/admin/impersonations": authz.Platform,
+		"POST /app/auth/reauth": authz.Self, "POST /app/me/password": authz.Self, "PUT /app/me/preferences": authz.Self, "PUT /app/me/pinned-sections": authz.Professor, "PUT /app/me/name": authz.Professor, "POST /app/admin/impersonations": authz.Platform,
 		"POST /app/auth/impersonation/stop": authz.Self,
 		"GET /app/ws":                       authz.Self,
 		"GET /app/notifications":            authz.Self, "GET /app/notifications/unread-count": authz.Self,

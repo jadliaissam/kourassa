@@ -1,0 +1,17 @@
+{{define "title"}}أسبوعك ابتداءً من {{.Data.week}}{{end}}
+{{define "content" -}}
+<p style="margin:0 0 16px;">مرحباً،</p>
+<p style="margin:0 0 16px;">أسبوعك ابتداءً من <bdi>{{.Data.week}}</bdi> في <strong><bdi>{{.Data.org}}</bdi></strong>.</p>
+<p style="margin:0 0 8px;"><strong>للتصحيح: {{.Data.to_grade}}.</strong></p>
+{{if .Data.grading}}<ul style="margin:0 0 16px;">{{range rows (index .Data "grading")}}<li><bdi>{{.class}}</bdi>: {{.count}}</li>{{end}}{{if .Data.more_grading}}<li>و{{.Data.more_grading}} أقسام أخرى</li>{{end}}</ul>{{end}}
+<p style="margin:16px 0 8px;"><strong>حصص هذا الأسبوع: {{.Data.sessions_count}}.</strong></p>
+{{if .Data.sessions}}<ul style="margin:0 0 16px;">{{range rows (index .Data "sessions")}}<li>{{template "day" .day}} <bdi>{{.date}} {{.time}}</bdi> · <bdi>{{.class}}</bdi></li>{{end}}{{if .Data.more_sessions}}<li>و{{.Data.more_sessions}} أخرى</li>{{end}}</ul>{{end}}
+<p style="margin:16px 0 8px;"><strong>آجال هذا الأسبوع:{{if not .Data.deadlines}} لا شيء.{{end}}</strong></p>
+{{if .Data.deadlines}}<ul style="margin:0 0 24px;">{{range rows (index .Data "deadlines")}}<li>{{template "day" .day}} <bdi>{{.date}} {{.time}}</bdi> · {{template "kind" .kind}} «<bdi>{{.title}}</bdi>» · <bdi>{{.class}}</bdi></li>{{end}}{{if .Data.more_deadlines}}<li>و{{.Data.more_deadlines}} أخرى</li>{{end}}</ul>{{end}}
+<p style="margin:16px 0 0;"><a href="{{.Data.url}}" style="display:inline-block;padding:12px 22px;border-radius:10px;background:#5b4ee6;color:#ffffff;font-weight:bold;text-decoration:none;">افتح Kourassa</a></p>
+{{- end}}
+{{define "footer" -}}
+يصلك هذا الملخص لأنك فعّلته في تفضيلات الإشعارات. <a href="{{.Data.prefs_url}}">إيقافه</a>.
+{{- end}}
+{{define "day"}}{{if eq . "1"}}الإثنين{{else if eq . "2"}}الثلاثاء{{else if eq . "3"}}الأربعاء{{else if eq . "4"}}الخميس{{else if eq . "5"}}الجمعة{{else if eq . "6"}}السبت{{else}}الأحد{{end}}{{end}}
+{{define "kind"}}{{if eq . "assignment"}}واجب{{else if eq . "quiz"}}اختبار (إغلاق){{else}}عمل تطبيقي (إغلاق){{end}}{{end}}

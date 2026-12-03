@@ -393,6 +393,33 @@ func (q *Queries) SetFirstAccountPassword(ctx context.Context, arg SetFirstAccou
 	return result.RowsAffected(), nil
 }
 
+const setProfessorNames = `-- name: SetProfessorNames :one
+UPDATE accounts SET display_name = $1, display_name_ar = $2
+WHERE id = $3 AND kind = 'professor' AND org_id IS NULL
+RETURNING display_name, display_name_ar
+`
+
+type SetProfessorNamesParams struct {
+	DisplayName   string
+	DisplayNameAr *string
+	ID            uuid.UUID
+}
+
+type SetProfessorNamesRow struct {
+	DisplayName   string
+	DisplayNameAr *string
+}
+
+// A professor's own names (UX12-T07s; docs/plans/NAMES.md decision 3): the
+// Latin-script name and the optional Arabic-script one. Global accounts only.
+// scope-exempt: by primary key; RLS (account_update) limits it to the account itself or the platform admin
+func (q *Queries) SetProfessorNames(ctx context.Context, arg SetProfessorNamesParams) (SetProfessorNamesRow, error) {
+	row := q.db.QueryRow(ctx, setProfessorNames, arg.DisplayName, arg.DisplayNameAr, arg.ID)
+	var i SetProfessorNamesRow
+	err := row.Scan(&i.DisplayName, &i.DisplayNameAr)
+	return i, err
+}
+
 const touchAccountLastSeen = `-- name: TouchAccountLastSeen :exec
 UPDATE accounts SET last_seen_at = $1 WHERE id = $2
 `

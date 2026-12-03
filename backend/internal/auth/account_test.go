@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
@@ -244,5 +245,91 @@ func TestPinnedSections(t *testing.T) {
 	}
 	if rec := f.req(f.world.ImpersonatingA, "PUT", "/app/me/pinned-sections", ok); rec.Code != http.StatusForbidden {
 		t.Errorf("impersonation: %d", rec.Code)
+	}
+}
+
+// TestProfessorNames (UX12-T07s): a professor sets their own Latin and
+// Arabic names (the Account page's "Nom affiché"), by the names rules; an
+// unchanged save writes nothing; a change is audited with the fields' names
+// only; another professor is untouched; students and an impersonation are
+// refused.
+func TestProfessorNames(t *testing.T) {
+	f := newResetFixture(t)
+	type acct struct {
+		Account struct {
+			DisplayName   string  `json:"display_name"`
+			DisplayNameAr *string `json:"display_name_ar"`
+		} `json:"account"`
+	}
+	audits := func() (n int, meta string) {
+		t.Helper()
+		if err := f.owner.QueryRow(context.Background(), `SELECT count(*), coalesce(max(meta::text), '') FROM audit_log WHERE action = 'auth.name_changed' AND actor_id = $1 AND target_id = $1`, f.world.A.Professor.ID).Scan(&n, &meta); err != nil {
+			t.Fatal(err)
+		}
+		return n, meta
+	}
+	var a acct
+	rec := f.req(f.world.ProfA, "PUT", "/app/me/name", `{"display_name":"  Nadia   Bennani ","display_name_ar":"نادية بناني"}`)
+	_ = json.Unmarshal(rec.Body.Bytes(), &a)
+	if rec.Code != http.StatusOK || a.Account.DisplayName != "Nadia Bennani" || a.Account.DisplayNameAr == nil || *a.Account.DisplayNameAr != "نادية بناني" {
+		t.Fatalf("set: %d %s", rec.Code, rec.Body)
+	}
+	if n, meta := audits(); n != 1 || meta != `{"fields": ["display_name", "display_name_ar"]}` {
+		t.Errorf("audit: %d %s", n, meta)
+	}
+	a = acct{}
+	_ = json.Unmarshal(f.req(f.world.ProfA, "GET", "/app/me", "").Body.Bytes(), &a)
+	if a.Account.DisplayName != "Nadia Bennani" || a.Account.DisplayNameAr == nil {
+		t.Errorf("read back: %+v", a.Account)
+	}
+	// Unchanged (the Arabic name absent keeps it): nothing written.
+	if rec := f.req(f.world.ProfA, "PUT", "/app/me/name", `{"display_name":"Nadia Bennani"}`); rec.Code != http.StatusOK {
+		t.Fatalf("unchanged: %d %s", rec.Code, rec.Body)
+	}
+	if n, _ := audits(); n != 1 {
+		t.Errorf("an unchanged save is audited: %d", n)
+	}
+	// null clears the Arabic name.
+	a = acct{}
+	rec = f.req(f.world.ProfA, "PUT", "/app/me/name", `{"display_name":"Nadia Bennani","display_name_ar":null}`)
+	_ = json.Unmarshal(rec.Body.Bytes(), &a)
+	if rec.Code != http.StatusOK || a.Account.DisplayNameAr != nil {
+		t.Errorf("clear: %d %s", rec.Code, rec.Body)
+	}
+	if n, meta := audits(); n != 2 || !strings.Contains(meta, "display_name_ar") || strings.Contains(meta, "Nadia") {
+		t.Errorf("clear's audit: %d %s", n, meta)
+	}
+	for name, c := range map[string]struct{ body, code string }{
+		"empty":     {`{"display_name":""}`, "invalid_name"},
+		"not latin": {`{"display_name":"نادية"}`, "name_not_latin"},
+		"digit":     {`{"display_name":"Nadia 2"}`, "name_not_latin"},
+		"ar latin":  {`{"display_name":"Nadia Bennani","display_name_ar":"Nadia"}`, "name_ar_not_arabic"},
+		"ar number": {`{"display_name":"Nadia Bennani","display_name_ar":3}`, "invalid_name_ar"},
+		"bidi mark": {`{"display_name":"Nadia\u202eBennani"}`, "invalid_name"},
+		"unknown":   {`{"display_name":"Nadia Bennani","phone":"0600000000"}`, ""},
+	} {
+		rec := f.req(f.world.ProfA, "PUT", "/app/me/name", c.body)
+		if rec.Code != http.StatusBadRequest || (c.code != "" && !strings.Contains(rec.Body.String(), c.code)) {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	// Another professor is untouched.
+	a = acct{}
+	_ = json.Unmarshal(f.req(f.world.ProfB, "GET", "/app/me", "").Body.Bytes(), &a)
+	if a.Account.DisplayName == "Nadia Bennani" {
+		t.Errorf("another professor changed: %+v", a.Account)
+	}
+	ok := `{"display_name":"Someone Else"}`
+	st := f.world.StudentA
+	f.setPassword(t, st.ID, "name-password-1")
+	student := f.signIn(t, st.Email, "name-password-1", 1)[0]
+	if rec := f.req(student, "PUT", "/app/me/name", ok); rec.Code != http.StatusForbidden {
+		t.Errorf("student: %d", rec.Code)
+	}
+	if rec := f.req(f.world.ImpersonatingA, "PUT", "/app/me/name", ok); rec.Code != http.StatusForbidden {
+		t.Errorf("impersonation: %d", rec.Code)
+	}
+	if n, _ := audits(); n != 2 {
+		t.Errorf("a refused save is audited: %d", n)
 	}
 }

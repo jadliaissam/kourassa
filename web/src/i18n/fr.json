@@ -1370,6 +1370,8 @@
   "emailPrefs.joinRequestsHint": "Quand un étudiant demande à rejoindre une de vos classes.",
   "emailPrefs.readOnly": "Lecture seule : les préférences ne peuvent pas être modifiées.",
   "emailPrefs.title": "Notifications par e-mail",
+  "emailPrefs.weeklySummary": "Résumé hebdomadaire",
+  "emailPrefs.weeklySummaryHint": "Le lundi matin : copies à noter, séances, échéances.",
   "engagement.title": "Points d’engagement",
   "engagement.intro": "Récompensez la régularité : chaque présence, quiz rendu ou travail rendu à temps rapporte des points aux étudiants. Désactivé par défaut.",
   "engagement.neverGrades": "Les points ne comptent jamais dans les notes : ni dans le carnet de notes, ni dans l’export, ni dans la note de passage.",

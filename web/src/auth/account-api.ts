@@ -21,3 +21,12 @@ export async function savePreferences(prefs: Partial<Pick<Account, 'locale' | 't
 export async function savePinnedSections(sections: readonly string[]): Promise<Account> {
   return (await api.put<{ account: Account }>('/app/me/pinned-sections', { sections })).account
 }
+
+/**
+ * Saves a professor's own names (UX12-T07s; PUT /app/me/name): the Latin
+ * name, and the Arabic one (omitted: kept; null or "": cleared). The answer
+ * is the account.
+ */
+export async function saveProfessorNames(names: { display_name: string; display_name_ar?: string | null }): Promise<Account> {
+  return (await api.put<{ account: Account }>('/app/me/name', names)).account
+}

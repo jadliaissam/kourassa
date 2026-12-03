@@ -146,6 +146,8 @@ func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Se
 		{Name: "ai.fail_stale", Interval: ai.SweepEvery, Run: aiSvc.FailStale},
 		{Name: "ai.purge_drafts", Interval: ai.PurgeEvery, Run: aiSvc.PurgeDrafts},
 		{Name: "notifications.prune", Interval: notify.PruneEvery, Run: ntf.Prune},
+		// Professors who turned it on: the weekly summary, Monday from 07:00 org time, once a week (UX12-T07s).
+		{Name: "notifications.weekly_summary", Interval: notify.WeeklyEvery, Run: ntf.SendWeeklySummaries},
 		{Name: "jobs.prune_dead", Interval: time.Hour, Run: func(ctx context.Context) error {
 			n, err := jobs.PruneDead(ctx, pool, time.Now().Add(-deadJobRetention))
 			if n > 0 {
