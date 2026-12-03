@@ -18,9 +18,11 @@ type Event struct {
 	UID         string
 	Summary     string
 	Description string
-	URL         string
-	Start       time.Time
-	End         *time.Time
+	// Location is written as LOCATION when set (an office hour's room).
+	Location string
+	URL      string
+	Start    time.Time
+	End      *time.Time
 	// Busy marks the time as taken (a session); other items are
 	// transparent (a quiz open for a week does not fill the week).
 	Busy bool
@@ -102,6 +104,9 @@ func WriteICS(out io.Writer, name string, stamp time.Time, events []Event) error
 		line("SUMMARY:" + icsText(e.Summary))
 		if e.Description != "" {
 			line("DESCRIPTION:" + icsText(e.Description))
+		}
+		if e.Location != "" {
+			line("LOCATION:" + icsText(e.Location))
 		}
 		if e.URL != "" {
 			// URL is a URI value, not TEXT: written as is (ours are plain).

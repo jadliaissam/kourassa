@@ -134,3 +134,43 @@ WHERE c.org_id = @org_id AND c.owner_id = @account_id AND c.archived_at IS NULL
   AND coalesce(s.opened_at, s.planned_for) < @to_at::timestamptz AND s.ends_at > @from_at::timestamptz
 ORDER BY 6, s.id
 LIMIT 1000;
+
+-- Office hours (UX12-T02s): the rows whose dates may fall in the window
+-- (a day's margin on each side for the zone); calendar.occurrences expands
+-- a weekly series and keeps the occurrences overlapping the window. A
+-- student sees those shown to a class they are an active member of (the
+-- class still the office hour's owner's), with those classes only.
+-- name: StudentCalendarOfficeHours :many
+SELECT h.id, h.room, h.first_on, h.start_minute, h.end_minute, h.weekly, h.until_on, o.timezone,
+       array_agg(c.id ORDER BY c.title, c.id)::uuid[] AS class_ids,
+       array_agg(c.title ORDER BY c.title, c.id)::text[] AS class_titles
+FROM class_members m
+JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id AND c.archived_at IS NULL
+JOIN orgs o ON o.id = m.org_id AND o.archived_at IS NULL
+JOIN office_hour_classes hc ON hc.class_id = c.id AND hc.org_id = c.org_id
+JOIN office_hours h ON h.id = hc.office_hour_id AND h.org_id = hc.org_id AND h.owner_id = c.owner_id
+WHERE m.org_id = @org_id AND m.account_id = @account_id AND m.status = 'active'
+  AND h.first_on <= (sqlc.arg(to_at)::timestamptz AT TIME ZONE o.timezone)::date + 1
+  AND coalesce(CASE WHEN h.weekly THEN h.until_on ELSE h.first_on END, 'infinity'::date) >= (sqlc.arg(from_at)::timestamptz AT TIME ZONE o.timezone)::date - 1
+GROUP BY h.id, o.id
+ORDER BY h.first_on, h.id
+LIMIT 1000;
+
+-- A professor sees their own, with the classes they are shown to (theirs,
+-- not archived).
+-- name: ProfessorCalendarOfficeHours :many
+SELECT h.id, h.room, h.first_on, h.start_minute, h.end_minute, h.weekly, h.until_on, o.timezone, x.class_ids, x.class_titles
+FROM office_hours h
+JOIN orgs o ON o.id = h.org_id AND o.archived_at IS NULL
+CROSS JOIN LATERAL (
+  SELECT coalesce(array_agg(c.id ORDER BY c.title, c.id), '{}')::uuid[] AS class_ids,
+         coalesce(array_agg(c.title ORDER BY c.title, c.id), '{}')::text[] AS class_titles
+  FROM office_hour_classes hc
+  JOIN classes c ON c.id = hc.class_id AND c.org_id = hc.org_id AND c.owner_id = h.owner_id AND c.archived_at IS NULL
+  WHERE hc.office_hour_id = h.id AND hc.org_id = h.org_id
+) x
+WHERE h.org_id = @org_id AND h.owner_id = @account_id
+  AND h.first_on <= (sqlc.arg(to_at)::timestamptz AT TIME ZONE o.timezone)::date + 1
+  AND coalesce(CASE WHEN h.weekly THEN h.until_on ELSE h.first_on END, 'infinity'::date) >= (sqlc.arg(from_at)::timestamptz AT TIME ZONE o.timezone)::date - 1
+ORDER BY h.first_on, h.id
+LIMIT 1000;

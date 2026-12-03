@@ -247,6 +247,7 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		"absence_justifications.decided_by": notStudent, "ai_generations.owner_id": notStudent,
 		"ai_question_drafts.owner_id": notStudent, "ai_requests.owner_id": notStudent, "ai_suggestions.owner_id": notStudent,
 		"professor_ai_settings.owner_id": notStudent, "class_ai_prompts.owner_id": notStudent, "course_section_ai_prompts.owner_id": notStudent, "ai_section_drafts.owner_id": notStudent, // M9-T09s: a professor's prompts and section drafts
+		"office_hours.owner_id":   notStudent, // UX12-T02s: a professor's office hours
 		"announcements.author_id": notStudent, "answer_grades.graded_by": notStudent,
 		"assessment_extensions.updated_by": notStudent, "assignment_extensions.granted_by": notStudent,
 		"assignment_feedback.updated_by": notStudent, "attendance_records.corrected_by": notStudent, "assignment_annotations.author_id": notStudent, "lab_help_requests.taken_by": notStudent,
@@ -282,6 +283,7 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		"class_ai_prompts.owner_id":          "c", // a professor's prompt for a class
 		"course_section_ai_prompts.owner_id": "c", // a professor's prompt for a section of their course
 		"ai_section_drafts.owner_id":         "c", // a professor's generated section drafts
+		"office_hours.owner_id":              "c", // UX12-T02s: a professor's office hours
 		"ai_suggestions.owner_id":            "c", // the professor who asked for a grading suggestion
 		"professor_ai_keys.owner_id":         "c", // a professor's own provider keys
 		"sessions.impersonator_id":           "c", // the admin impersonating: a platform admin, never a student

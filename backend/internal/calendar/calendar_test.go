@@ -28,6 +28,7 @@ func TestMain(m *testing.M) { testdb.Main(m) }
 type fixture struct {
 	h     http.Handler
 	owner *pgxpool.Pool
+	api   *pgxpool.Pool
 	w     *authztest.World
 	now   time.Time
 }
@@ -39,7 +40,7 @@ func newFixture(t *testing.T) fixture {
 	mux := http.NewServeMux()
 	now := time.Now().UTC().Truncate(time.Minute)
 	calendar.New(api).WithClock(func() time.Time { return now }).Routes(authz.NewRegistry(mux, authn))
-	f := fixture{h: mux, owner: owner, w: authztest.NewWorld(t, authn, owner), now: now}
+	f := fixture{h: mux, owner: owner, api: api, w: authztest.NewWorld(t, authn, owner), now: now}
 	f.exec(t, `UPDATE orgs SET timezone = 'Pacific/Honolulu' WHERE id = $1`, f.w.A.Org.ID)
 	return f
 }
@@ -239,7 +240,7 @@ func TestCalendar(t *testing.T) {
 		t.Errorf("amal: %d items %+v", len(got.Items), got.Items)
 	}
 	if x := m[q1]; x.Kind != calendar.Quiz || !x.Start.Equal(now.Add(day)) || x.End == nil || !x.End.Equal(now.Add(day+150*time.Minute)) || !x.Extended ||
-		x.ClassID != k || x.ClassTitle != "L3 CALENDAR" || x.Title != "Quiz 1" || x.TimeZone != "Pacific/Honolulu" {
+		x.ClassID == nil || *x.ClassID != k || x.ClassTitle != "L3 CALENDAR" || x.Title != "Quiz 1" || x.TimeZone != "Pacific/Honolulu" {
 		t.Errorf("amal's quiz: %+v", x)
 	}
 	if x := m[a1]; x.Kind != calendar.Assignment || !x.Start.Equal(now.Add(4*day)) || x.End != nil || !x.Extended {
