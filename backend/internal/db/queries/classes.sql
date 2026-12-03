@@ -163,3 +163,10 @@ INSERT INTO class_ai_prompts (class_id, owner_id, prompt)
 SELECT @class_id, p.owner_id, p.prompt
 FROM class_ai_prompts p
 WHERE p.class_id = @source_id AND p.owner_id = @owner_id;
+
+-- The source's at-risk settings (switch and rules), when it has a row.
+-- name: CloneClassRisk :execrows
+INSERT INTO class_risk (class_id, org_id, enabled, rules, updated_by)
+SELECT @class_id, r.org_id, r.enabled, r.rules, @owner_id
+FROM class_risk r
+WHERE r.class_id = @source_id AND r.org_id = @org_id;

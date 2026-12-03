@@ -332,6 +332,16 @@ func TestClassesSummaryStatements(t *testing.T) {
 		times = append(times, time.Since(start))
 	}
 	slices.Sort(times)
+	if s.Truncated {
+		t.Errorf("41 classes reported truncated")
+	}
+	// Over the cap: 200 classes listed, truncated.
+	f.exec(t, `INSERT INTO classes (id, org_id, course_id, semester_id, owner_id, title, join_code)
+		SELECT gen_random_uuid(), $1, c.course_id, c.semester_id, c.owner_id, 'Encore ' || g, 'CPCP' || translate(lpad(g::text, 4, '0'), '01', 'XY')
+		FROM classes c, generate_series(1, 170) g WHERE c.id = $2`, a, class)
+	if big := f.summary(t, f.world.ProfA); !big.Truncated || len(big.Classes) != overview.SummaryMaxClasses || big.KPIs.ActiveClasses != 211 {
+		t.Errorf("over the cap: truncated %v, %d classes, %d active", big.Truncated, len(big.Classes), big.KPIs.ActiveClasses)
+	}
 	if len(s.Classes) != 41 || s.KPIs.Students != 301 || s.KPIs.ToGrade != 40*300*10+1 {
 		t.Fatalf("figures: classes %d students %d to grade %d", len(s.Classes), s.KPIs.Students, s.KPIs.ToGrade)
 	}

@@ -282,6 +282,34 @@ func (q *Queries) CloneClassGroups(ctx context.Context, arg CloneClassGroupsPara
 	return result.RowsAffected(), nil
 }
 
+const cloneClassRisk = `-- name: CloneClassRisk :execrows
+INSERT INTO class_risk (class_id, org_id, enabled, rules, updated_by)
+SELECT $1, r.org_id, r.enabled, r.rules, $2
+FROM class_risk r
+WHERE r.class_id = $3 AND r.org_id = $4
+`
+
+type CloneClassRiskParams struct {
+	ClassID  uuid.UUID
+	OwnerID  uuid.UUID
+	SourceID uuid.UUID
+	OrgID    uuid.UUID
+}
+
+// The source's at-risk settings (switch and rules), when it has a row.
+func (q *Queries) CloneClassRisk(ctx context.Context, arg CloneClassRiskParams) (int64, error) {
+	result, err := q.db.Exec(ctx, cloneClassRisk,
+		arg.ClassID,
+		arg.OwnerID,
+		arg.SourceID,
+		arg.OrgID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const createClass = `-- name: CreateClass :one
 
 INSERT INTO classes (id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve,

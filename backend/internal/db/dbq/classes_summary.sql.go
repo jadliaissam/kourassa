@@ -266,7 +266,7 @@ type ClassesSummaryTotalsRow struct {
 	Students        int32
 }
 
-// The professor's classes summary (UX12-T03s, docs/specs/class-overview.md
+// The professor's classes summary (UX12-T03s, docs/specs/classes.md
 // "Classes summary"): the Classes list's figures for all of the owner's
 // classes in the active org at once, a fixed number of statements whatever
 // the number of classes. Each per-class figure reads the class's own rows by

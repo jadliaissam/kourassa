@@ -158,6 +158,8 @@ export interface ClassesSummary {
   semesters: { id: string; label: string; year_label: string; starts_on: string; active: number; archived: number }[]
   /** Active classes only, newest first (at most 200). */
   classes: ClassSummary[]
+  /** More active classes than `classes` holds (over 200); the KPI sums cover the listed ones only. */
+  truncated: boolean
 }
 
 export const classesSummaryQuery = queryOptions({

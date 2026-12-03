@@ -58,6 +58,7 @@ func (f fixture) archivedSource(t *testing.T) (classes.View, uuid.UUID) {
 	f.exec(t, `INSERT INTO grade_categories (id, org_id, class_id, name, weight, position, drop_lowest) VALUES ($1, $2, $3, 'Examens', 60, 0, 0), ($4, $2, $3, 'Quiz', 40, 1, 1)`,
 		db.NewID(), org, id, db.NewID())
 	f.exec(t, `INSERT INTO class_engagement (class_id, org_id, enabled, leaderboard, rules, updated_by) VALUES ($1, $2, true, true, '{"attendance.present": 3}', $3)`, id, org, prof)
+	f.exec(t, `INSERT INTO class_risk (class_id, org_id, enabled, rules, updated_by) VALUES ($1, $2, false, '{"absences": {"on": true, "count": 4}}', $3)`, id, org, prof)
 	f.exec(t, `INSERT INTO class_ai_prompts (class_id, owner_id, prompt) VALUES ($1, $2, 'Corrige en arabe classique.')`, id, prof)
 	// Student data: a member in a group, a session, an assessment with a grade, a chat channel, a timetable slot.
 	acct := db.NewID()
@@ -164,8 +165,18 @@ func TestReuse(t *testing.T) {
 	if got := f.count(t, `SELECT count(*) FROM class_ai_prompts WHERE class_id = $1 AND prompt = 'Corrige en arabe classique.'`, n.ID); got != 1 {
 		t.Errorf("AI instructions copied: %d", got)
 	}
+	if got := f.count(t, `SELECT count(*) FROM class_risk WHERE class_id = $1 AND NOT enabled AND rules = '{"absences": {"on": true, "count": 4}}' AND updated_by = $2`, n.ID, w.A.Professor.ID); got != 1 {
+		t.Errorf("at-risk settings copied: %d", got)
+	}
+	// The class chat is on: the new class has its own (empty) class channel, none of the source's messages.
+	if got := f.count(t, `SELECT count(*) FROM chat_channels WHERE class_id = $1 AND kind = 'class'`, n.ID); got != 1 {
+		t.Errorf("class channel of the new class: %d", got)
+	}
+	if got := f.count(t, `SELECT count(*) FROM chat_messages WHERE class_id = $1`, n.ID); got != 0 {
+		t.Errorf("messages copied: %d", got)
+	}
 	// Never the students' data, the sessions, the work or the chat.
-	for _, table := range []string{"class_members", "member_groups", "attendance_sessions", "assessments", "grades", "chat_channels", "timetable_slots", "attempts", "assignment_submissions", "class_section_release"} {
+	for _, table := range []string{"class_members", "member_groups", "attendance_sessions", "assessments", "grades", "timetable_slots", "attempts", "assignment_submissions", "class_section_release"} {
 		if got := f.count(t, fmt.Sprintf(`SELECT count(*) FROM %s WHERE class_id = $1`, table), n.ID); got != 0 {
 			t.Errorf("%s copied: %d rows", table, got)
 		}
@@ -192,6 +203,15 @@ func TestReuse(t *testing.T) {
 	}
 	if again.JoinCode == n.JoinCode || again.JoinCode == src.JoinCode || again.ID == n.ID {
 		t.Errorf("codes: %s %s %s", src.JoinCode, n.JoinCode, again.JoinCode)
+	}
+	// With the class chat off in the source, no channel is made.
+	f.exec(t, `UPDATE classes SET chat_class_enabled = false WHERE id = $1`, src.ID)
+	code, ec, off := f.reuse(src.ID, `{}`, w.ProfA)
+	if code != http.StatusCreated || off.ChatClassEnabled {
+		t.Fatalf("reuse with the chat off: %d %s %+v", code, ec, off)
+	}
+	if got := f.count(t, `SELECT count(*) FROM chat_channels WHERE class_id = $1`, off.ID); got != 0 {
+		t.Errorf("a channel without the switch: %d", got)
 	}
 	// The new class is a class like any other: listed, active, writable.
 	if rec := f.do("PUT", "/app/classes/"+n.ID.String(), `{"title":"L3 Info 2026 bis"}`, w.ProfA); rec.Code != http.StatusOK {

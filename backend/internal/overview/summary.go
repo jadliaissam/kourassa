@@ -34,6 +34,9 @@ type Summary struct {
 	// Classes: the active classes' figures, newest first (archived classes
 	// have none: the list shows them read-only).
 	Classes []ClassSummary `json:"classes"`
+	// Truncated: more active classes than Classes holds (over
+	// SummaryMaxClasses); the KPIs' sums cover the listed ones only.
+	Truncated bool `json:"truncated"`
 }
 
 // SummaryWeek bounds "cette semaine".
@@ -152,6 +155,8 @@ func (s *Service) loadSummary(r *http.Request, q *dbq.Queries, a auth.Actor) (Su
 		out.KPIs.SessionsWeek += int(c.WeekSessions)
 		out.KPIs.SessionsRemaining += int(c.WeekRemaining)
 	}
+
+	out.Truncated = out.KPIs.ActiveClasses > len(out.Classes)
 
 	sessions, err := q.ClassesSummarySessions(ctx, dbq.ClassesSummarySessionsParams{OrgID: a.ActiveOrgID, OwnerID: a.AccountID, DayStart: day.UTC(), Now: now})
 	if err != nil {

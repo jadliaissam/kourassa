@@ -2,7 +2,8 @@ package classes
 
 // Reusing an archived class for a new one (UX12-T03s, docs/specs/classes.md
 // "Reuse"): the new class gets the archived class's settings, groups, grade
-// categories, engagement settings and AI instructions, a fresh join code, and
+// categories, engagement and at-risk settings and AI instructions (and its
+// class channel when the copied switch is on), a fresh join code, and
 // nothing of its students, sessions, work, grades or chat.
 
 import (
@@ -69,6 +70,15 @@ func (s *Service) reuse(w http.ResponseWriter, r *http.Request, a auth.Actor, tx
 	}
 	if _, err := q.CloneClassEngagement(ctx, dbq.CloneClassEngagementParams{ClassID: c.ID, SourceID: src.ID, OrgID: c.OrgID, OwnerID: a.AccountID}); err != nil {
 		return err
+	}
+	if _, err := q.CloneClassRisk(ctx, dbq.CloneClassRiskParams{ClassID: c.ID, SourceID: src.ID, OrgID: c.OrgID, OwnerID: a.AccountID}); err != nil {
+		return err
+	}
+	// The class channel exists once its switch is on (chat's own rule).
+	if c.ChatClassEnabled {
+		if err := q.EnsureClassChannel(ctx, dbq.EnsureClassChannelParams{ID: db.NewID(), OrgID: c.OrgID, ClassID: &c.ID}); err != nil {
+			return err
+		}
 	}
 	if _, err := q.CloneClassAIPrompt(ctx, dbq.CloneClassAIPromptParams{ClassID: c.ID, SourceID: src.ID, OwnerID: a.AccountID}); err != nil {
 		return err
