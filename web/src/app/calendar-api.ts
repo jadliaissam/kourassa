@@ -177,3 +177,44 @@ export async function createCalendarFeed(): Promise<{ feed: CalendarFeedState; u
 export async function deleteCalendarFeed(): Promise<void> {
   await api.delete('/app/me/calendar/feed')
 }
+
+/** The day n days after day (YYYY-MM-DD). */
+export function addDays(day: string, n: number): string {
+  const [y, m, d] = day.split('-').map(Number) as [number, number, number]
+  return ymd(Date.UTC(y, m - 1, d + n))
+}
+
+/** The seven days (Monday to Sunday) of the week holding day. */
+export function weekDays(day: string): string[] {
+  const [y, m, d] = day.split('-').map(Number) as [number, number, number]
+  const monday = addDays(day, -((new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7))
+  return Array.from({ length: 7 }, (_, i) => addDays(monday, i))
+}
+
+/** An item standing for the same assessment given to several classes. */
+export type MergedItem = CalendarItem & { merged?: CalendarItem[] }
+
+/**
+ * The same quiz, assignment or lab (same kind, title and dates) of several
+ * classes as one item carrying them all in `merged`; sessions never merge.
+ */
+export function mergeSameAssessments(items: CalendarItem[]): MergedItem[] {
+  const out: MergedItem[] = []
+  const seen = new Map<string, MergedItem>()
+  for (const item of items) {
+    if (item.kind === 'session') {
+      out.push(item)
+      continue
+    }
+    const key = `${item.kind}\u0000${item.title}\u0000${item.start}\u0000${item.end ?? ''}`
+    const first = seen.get(key)
+    if (!first) {
+      const one: MergedItem = { ...item }
+      seen.set(key, one)
+      out.push(one)
+    } else {
+      first.merged = [...(first.merged ?? [{ ...first } as CalendarItem]), item]
+    }
+  }
+  return out
+}

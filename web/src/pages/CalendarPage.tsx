@@ -1,19 +1,25 @@
 import { useQuery } from '@tanstack/react-query'
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
+import { useState } from 'react'
 import { FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
 import {
+  addDays,
   addMonths,
   calendarQuery,
   entriesByDay,
   entryTime,
   gridDays,
+  mergeSameAssessments,
   monthDays,
+  weekDays,
   windowOf,
   zonedDay,
   type CalendarItem,
+  type CalendarKind,
   type CalendarRole,
   type Entry,
+  type MergedItem,
 } from '../app/calendar-api'
 import { StudentShell } from '../app/StudentShell'
 // The live handlers that refetch the calendar (one per event type, kept
@@ -32,8 +38,11 @@ import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { cn } from '../ui/cn'
 import { EmptyState } from '../ui/EmptyState'
+import { ChipRow, FilterChip } from '../ui/FilterChip'
 import { Icon } from '../ui/Icon'
+import { SegmentedControl } from '../ui/SegmentedControl'
 import { SkeletonText } from '../ui/Skeleton'
+import { Switch } from '../ui/Switch'
 import { useNow } from '../ui/useNow'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 
@@ -93,120 +102,278 @@ function Calendar(props: CalendarProps) {
   )
 }
 
+type View = 'month' | 'week' | 'agenda'
+const KINDS: CalendarKind[] = ['session', 'quiz', 'assignment', 'lab']
+/** How many upcoming items the aside lists. */
+const NEXT_COUNT = 5
+
 function CalendarIn({ role, orgId, month: chosen, go, zone }: CalendarProps & { zone: string }) {
   const { t, locale } = useI18n()
+  // The professor's own controls (views, filters, grouping, aside); the student's calendar stays the month.
+  const pro = role === 'professor'
   // Today in the org's zone, as of the page's mount.
-  const today = zonedDay(useNow([]), zone)
+  const now = useNow([])
+  const today = zonedDay(now, zone)
+  const [view, setView] = useState<View>('month')
+  // The week shown (any day in it); undefined: this week.
+  const [weekAnchor, setWeekAnchor] = useState<string>()
+  const [classFilter, setClassFilter] = useState<string>()
+  const [hiddenKinds, setHiddenKinds] = useState<CalendarKind[]>([])
+  const [grouped, setGrouped] = useState(false)
   const month = chosen ?? today.slice(0, 7)
+  const week = pro && view === 'week'
+  const anchor = weekAnchor ?? today
+  const weekRange = weekDays(anchor)
   const grid = gridDays(month)
   const days = monthDays(month)
-  const win = windowOf(grid, zone)
+  const range = week ? weekRange : grid
+  const win = windowOf(range, zone)
   const items = useQuery(calendarQuery(role, win.from, win.to))
   // A student's items each in their class's org zone; a professor's in the active org's.
   const zoneOf = (item: CalendarItem) => (role === 'student' ? item.timezone : zone)
-  const byGridDay = entriesByDay(items.data ?? [], grid, zoneOf)
-  const byMonthDay = entriesByDay(items.data ?? [], days, zoneOf)
+  const loaded = items.data ?? []
+  // The classes the window has something for (real data only).
+  const classes = pro ? [...new Map(loaded.map((i) => [i.class_id, i.class_title])).entries()] : []
+  const activeClass = classes.some(([id]) => id === classFilter) ? classFilter : undefined
+  const kept = loaded.filter((i) => !hiddenKinds.includes(i.kind) && (!activeClass || i.class_id === activeClass))
+  const shown: MergedItem[] = grouped ? mergeSameAssessments(kept) : kept
+  const byRangeDay = entriesByDay(shown, range, zoneOf)
+  const agendaSpan = week ? weekRange : days
+  const byAgendaDay = week ? byRangeDay : entriesByDay(shown, days, zoneOf)
   const tag = INTL_TAG[locale] + INTL_EXTENSION
   const [y, m] = month.split('-').map(Number) as [number, number]
+  const utcDay = (d: string) => {
+    const [dy, dm, dd] = d.split('-').map(Number) as [number, number, number]
+    return Date.UTC(dy, dm - 1, dd)
+  }
   const monthLabel = new Intl.DateTimeFormat(tag, { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(Date.UTC(y, m - 1, 1))
+  const weekLabel = new Intl.DateTimeFormat(tag, { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).formatRange(utcDay(weekRange[0]!), utcDay(weekRange[6]!))
+  const title = week ? weekLabel : monthLabel
   // Monday 2024-01-01 onwards: the week's day names.
   const weekdays = Array.from({ length: 7 }, (_, i) => new Intl.DateTimeFormat(tag, { weekday: 'short', timeZone: 'UTC' }).format(Date.UTC(2024, 0, 1 + i)))
-  const dayLabel = (d: string) => {
-    const [dy, dm, dd] = d.split('-').map(Number) as [number, number, number]
-    return new Intl.DateTimeFormat(tag, { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }).format(Date.UTC(dy, dm - 1, dd))
+  const dayLabel = (d: string) => new Intl.DateTimeFormat(tag, { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }).format(utcDay(d))
+  const agendaDays = agendaSpan.filter((d) => (byAgendaDay.get(d) ?? []).length > 0)
+  const thisPeriod = week ? weekRange.includes(today) : month === today.slice(0, 7)
+
+  const step = (n: number) => (week ? setWeekAnchor(addDays(anchor, 7 * n)) : go(addMonths(month, n)))
+  const pickView = (next: View) => {
+    if (next === view) return
+    if (next === 'week') setWeekAnchor(month === today.slice(0, 7) ? today : `${month}-01`)
+    else if (view === 'week') go(anchor.slice(0, 7) === today.slice(0, 7) ? undefined : anchor.slice(0, 7))
+    setView(next)
   }
-  const agendaDays = days.filter((d) => (byMonthDay.get(d) ?? []).length > 0)
+  const toggleKind = (k: CalendarKind) => setHiddenKinds((h) => (h.includes(k) ? h.filter((x) => x !== k) : [...h, k]))
+
+  // The aside: the period's count per kind, then what comes next.
+  const upcoming = kept
+    .filter((i) => new Date(i.end ?? i.start).getTime() >= now)
+    .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime())
+    .slice(0, NEXT_COUNT)
+  const partOf = (i: CalendarItem): Entry['part'] =>
+    !i.end ? 'single' : new Date(i.start).getTime() < now ? 'ongoing' : zonedDay(i.start, zoneOf(i)) === zonedDay(i.end, zoneOf(i)) ? 'single' : 'start'
+
+  const entryItem = (prefix: string, x: Entry, compact?: boolean) => (
+    <li key={`${x.item.kind}-${x.item.id}-${x.part}`} data-testid={`${prefix}-${x.item.kind}-${x.item.id}-${x.part}`} className={compact ? undefined : 'px-4 py-2'}>
+      <EntryLink testId={`${prefix}-${x.item.kind}-${x.item.id}-${x.part}-link`} entry={x} role={role} orgId={orgId} zone={zoneOf(x.item)} compact={compact} />
+    </li>
+  )
 
   return (
     <div data-testid="calendar" className="flex flex-col gap-4">
       <div data-testid="calendar-toolbar" className="flex flex-wrap items-center gap-2">
-        <Button testId="calendar-prev" variant="secondary" size="icon" aria-label={t('calendar.prev')} onClick={() => go(addMonths(month, -1))}>
+        <Button testId="calendar-prev" variant="secondary" size="icon" aria-label={t(week ? 'calendar.prevWeek' : 'calendar.prev')} onClick={() => step(-1)}>
           <Icon testId="calendar-prev-icon" name="arrowBack" className="size-4 rtl:-scale-x-100" />
         </Button>
-        <Button testId="calendar-next" variant="secondary" size="icon" aria-label={t('calendar.next')} onClick={() => go(addMonths(month, 1))}>
+        <Button testId="calendar-next" variant="secondary" size="icon" aria-label={t(week ? 'calendar.nextWeek' : 'calendar.next')} onClick={() => step(1)}>
           <Icon testId="calendar-next-icon" name="arrowBack" className="size-4 -scale-x-100 rtl:scale-x-100" />
         </Button>
-        <Button testId="calendar-today" variant="secondary" size="sm" onClick={() => go(undefined)} disabled={month === today.slice(0, 7)}>
+        <Button testId="calendar-today" variant="secondary" size="sm" onClick={() => (week ? setWeekAnchor(undefined) : go(undefined))} disabled={thisPeriod}>
           {t('calendar.today')}
         </Button>
         <h2 data-testid="calendar-month" aria-live="polite" className="ms-2 text-lg font-semibold first-letter:uppercase">
-          {monthLabel}
+          {title}
         </h2>
+        {pro && (
+          <SegmentedControl
+            testId="calendar-view"
+            label={t('calendar.view.label')}
+            semantics="tabs"
+            size="sm"
+            className="ms-auto"
+            value={view}
+            onChange={(v) => pickView(v as View)}
+            options={[
+              { value: 'month', label: t('calendar.view.month') },
+              { value: 'week', label: t('calendar.view.week') },
+              { value: 'agenda', label: t('calendar.view.agenda') },
+            ]}
+          />
+        )}
       </div>
-      {items.isPending ? (
-        <SkeletonText testId="calendar-loading" lines={6} />
-      ) : items.isError ? (
-        <FormError testId="calendar-error" message={t(errorMessageKey(items.error))} />
-      ) : (
-        <>
-          {/* The month grid (laptops). */}
-          <div data-testid="calendar-grid" role="group" aria-label={monthLabel} className="hidden overflow-hidden rounded-2xl border border-border bg-surface shadow-sm lg:block">
-            <div data-testid="calendar-grid-head" aria-hidden="true" className="grid grid-cols-7 border-b border-border bg-surface-muted">
-              {weekdays.map((w, i) => (
-                <div key={i} data-testid={`calendar-weekday-${i}`} className="px-2 py-1.5 text-xs font-medium text-fg-muted">
-                  {w}
-                </div>
-              ))}
-            </div>
-            <div data-testid="calendar-grid-body" className="grid grid-cols-7">
-              {grid.map((d) => {
-                const entries = byGridDay.get(d) ?? []
-                const outside = !d.startsWith(month)
-                return (
-                  <div
-                    key={d}
-                    data-testid={`calendar-day-${d}`}
-                    role="group"
-                    aria-label={dayLabel(d)}
-                    aria-current={d === today ? 'date' : undefined}
-                    className={cn('min-h-28 border-e border-b border-border p-1.5 [&:nth-child(7n)]:border-e-0', outside && 'bg-surface-muted/50')}
-                  >
-                    <div
-                      data-testid={`calendar-day-${d}-number`}
-                      className={cn(
-                        'mb-1 inline-flex size-6 items-center justify-center rounded-full text-xs',
-                        d === today ? 'bg-brand font-semibold text-brand-fg' : outside ? 'text-fg-muted' : 'text-fg',
-                      )}
-                    >
-                      {Number(d.slice(8))}
-                    </div>
-                    <ul data-testid={`calendar-day-${d}-items`} className="flex flex-col gap-1">
-                      {entries.map((x) => (
-                        <li key={`${x.item.kind}-${x.item.id}-${x.part}`} data-testid={`calendar-grid-${x.item.kind}-${x.item.id}-${x.part}`}>
-                          <EntryLink testId={`calendar-grid-${x.item.kind}-${x.item.id}-${x.part}-link`} entry={x} role={role} orgId={orgId} zone={zoneOf(x.item)} compact />
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-          {/* The agenda (phones): the month's days that have something. */}
-          <div data-testid="calendar-agenda" className="flex flex-col gap-3 lg:hidden">
-            {agendaDays.length === 0 ? (
-              <div data-testid="calendar-agenda-card" className="rounded-lg border border-border bg-surface">
-                <EmptyState testId="calendar-empty" icon="calendar" title={t('calendar.empty')} />
-              </div>
-            ) : (
-              agendaDays.map((d) => (
-                <section key={d} data-testid={`calendar-agenda-${d}`} aria-current={d === today ? 'date' : undefined} className="rounded-2xl border border-border bg-surface shadow-sm">
-                  <h3 data-testid={`calendar-agenda-${d}-title`} className={cn('border-b border-border px-4 py-2 text-sm font-semibold first-letter:uppercase', d === today && 'text-accent')}>
-                    {dayLabel(d)}
-                  </h3>
-                  <ul data-testid={`calendar-agenda-${d}-items`} className="flex flex-col divide-y divide-border">
-                    {(byMonthDay.get(d) ?? []).map((x) => (
-                      <li key={`${x.item.kind}-${x.item.id}-${x.part}`} data-testid={`calendar-agenda-${x.item.kind}-${x.item.id}-${x.part}`} className="px-4 py-2">
-                        <EntryLink testId={`calendar-agenda-${x.item.kind}-${x.item.id}-${x.part}-link`} entry={x} role={role} orgId={orgId} zone={zoneOf(x.item)} />
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              ))
-            )}
-          </div>
-        </>
+      {pro && !items.isPending && !items.isError && (
+        <div data-testid="calendar-filters" className="flex flex-col gap-2">
+          <ChipRow testId="calendar-class-filters" label={t('calendar.filter.classes')}>
+            <FilterChip testId="calendar-class-all" pressed={activeClass === undefined} onClick={() => setClassFilter(undefined)}>
+              {t('calendar.filter.allClasses')}
+            </FilterChip>
+            {classes.map(([id, name]) => (
+              <FilterChip key={id} testId={`calendar-class-${id}`} pressed={activeClass === id} onClick={() => setClassFilter(id)}>
+                <span data-testid={`calendar-class-${id}-name`} dir="auto">
+                  {name}
+                </span>
+              </FilterChip>
+            ))}
+          </ChipRow>
+          <ChipRow testId="calendar-kind-filters" label={t('calendar.filter.kinds')}>
+            {KINDS.map((k) => (
+              <FilterChip key={k} testId={`calendar-kind-${k}`} pressed={!hiddenKinds.includes(k)} onClick={() => toggleKind(k)}>
+                {t(`calendar.kind.${k}`)}
+              </FilterChip>
+            ))}
+          </ChipRow>
+          <Switch testId="calendar-group" label={t('calendar.group')} checked={grouped} onChange={(e) => setGrouped(e.target.checked)} />
+        </div>
       )}
+      <div data-testid="calendar-layout" className={cn('grid gap-4', pro && 'lg:grid-cols-[minmax(0,1fr)_18rem]')}>
+        <div className="flex min-w-0 flex-col gap-4" data-testid="calendar-main">
+          {items.isPending ? (
+            <SkeletonText testId="calendar-loading" lines={6} />
+          ) : items.isError ? (
+            <FormError testId="calendar-error" message={t(errorMessageKey(items.error))} />
+          ) : (
+            <>
+              {/* The month grid (laptops). */}
+              {!week && view !== 'agenda' && (
+                <div data-testid="calendar-grid" role="group" aria-label={monthLabel} className="hidden overflow-hidden rounded-2xl border border-border bg-surface shadow-sm lg:block">
+                  <div data-testid="calendar-grid-head" aria-hidden="true" className="grid grid-cols-7 border-b border-border bg-surface-muted">
+                    {weekdays.map((w, i) => (
+                      <div key={i} data-testid={`calendar-weekday-${i}`} className="px-2 py-1.5 text-xs font-medium text-fg-muted">
+                        {w}
+                      </div>
+                    ))}
+                  </div>
+                  <div data-testid="calendar-grid-body" className="grid grid-cols-7">
+                    {grid.map((d) => {
+                      const entries = byRangeDay.get(d) ?? []
+                      const outside = !d.startsWith(month)
+                      return (
+                        <div
+                          key={d}
+                          data-testid={`calendar-day-${d}`}
+                          role="group"
+                          aria-label={dayLabel(d)}
+                          aria-current={d === today ? 'date' : undefined}
+                          className={cn('min-h-28 border-e border-b border-border p-1.5 [&:nth-child(7n)]:border-e-0', outside && 'bg-surface-muted/50')}
+                        >
+                          <div
+                            data-testid={`calendar-day-${d}-number`}
+                            className={cn(
+                              'mb-1 inline-flex size-6 items-center justify-center rounded-full text-xs',
+                              d === today ? 'bg-brand font-semibold text-brand-fg' : outside ? 'text-fg-muted' : 'text-fg',
+                            )}
+                          >
+                            {Number(d.slice(8))}
+                          </div>
+                          <ul data-testid={`calendar-day-${d}-items`} className="flex flex-col gap-1">
+                            {entries.map((x) => entryItem('calendar-grid', x, true))}
+                          </ul>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+              {/* The week (laptops): seven day columns. */}
+              {week && (
+                <div data-testid="calendar-week" role="group" aria-label={weekLabel} className="hidden overflow-hidden rounded-2xl border border-border bg-surface shadow-sm lg:grid lg:grid-cols-7">
+                  {weekRange.map((d, i) => (
+                    <div
+                      key={d}
+                      data-testid={`calendar-week-day-${d}`}
+                      role="group"
+                      aria-label={dayLabel(d)}
+                      aria-current={d === today ? 'date' : undefined}
+                      className="min-h-64 border-e border-border p-2 last:border-e-0"
+                    >
+                      <div data-testid={`calendar-week-day-${d}-head`} aria-hidden="true" className="mb-2 flex items-center gap-1.5 text-xs font-medium text-fg-muted">
+                        <span data-testid={`calendar-week-day-${d}-name`}>{weekdays[i]}</span>
+                        <span
+                          data-testid={`calendar-week-day-${d}-number`}
+                          className={cn('inline-flex size-6 items-center justify-center rounded-full', d === today ? 'bg-brand font-semibold text-brand-fg' : 'text-fg')}
+                        >
+                          {Number(d.slice(8))}
+                        </span>
+                      </div>
+                      <ul data-testid={`calendar-week-day-${d}-items`} className="flex flex-col gap-1">
+                        {(byRangeDay.get(d) ?? []).map((x) => entryItem('calendar-week', x, true))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {/* The agenda (phones; every size in the agenda view): the days that have something. */}
+              <div data-testid="calendar-agenda" className={cn('flex flex-col gap-3', view !== 'agenda' && 'lg:hidden')}>
+                {agendaDays.length === 0 ? (
+                  <div data-testid="calendar-agenda-card" className="rounded-lg border border-border bg-surface">
+                    <EmptyState testId="calendar-empty" icon="calendar" title={t(week ? 'calendar.emptyWeek' : 'calendar.empty')} />
+                  </div>
+                ) : (
+                  agendaDays.map((d) => (
+                    <section key={d} data-testid={`calendar-agenda-${d}`} aria-current={d === today ? 'date' : undefined} className="rounded-2xl border border-border bg-surface shadow-sm">
+                      <h3 data-testid={`calendar-agenda-${d}-title`} className={cn('border-b border-border px-4 py-2 text-sm font-semibold first-letter:uppercase', d === today && 'text-accent')}>
+                        {dayLabel(d)}
+                      </h3>
+                      <ul data-testid={`calendar-agenda-${d}-items`} className="flex flex-col divide-y divide-border">
+                        {(byAgendaDay.get(d) ?? []).map((x) => entryItem('calendar-agenda', x))}
+                      </ul>
+                    </section>
+                  ))
+                )}
+              </div>
+            </>
+          )}
+        </div>
+        {pro && items.data && (
+          <aside data-testid="calendar-aside" aria-label={t('calendar.aside.label')} className="hidden flex-col gap-4 lg:flex">
+            <section data-testid="calendar-aside-period" className="rounded-2xl border border-border bg-surface p-4 shadow-sm">
+              <h3 data-testid="calendar-aside-period-title" className="mb-2 text-sm font-semibold">
+                {t('calendar.aside.period')}
+              </h3>
+              <ul data-testid="calendar-aside-counts" className="flex flex-col gap-1 text-sm">
+                {KINDS.map((k) => (
+                  <li key={k} data-testid={`calendar-aside-count-${k}`} className="flex items-center justify-between gap-2">
+                    <span data-testid={`calendar-aside-count-${k}-label`}>{t(`calendar.kind.${k}`)}</span>
+                    <span data-testid={`calendar-aside-count-${k}-value`} className="tabular-nums text-fg-muted">
+                      {kept.filter((i) => i.kind === k).length}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+            <section data-testid="calendar-aside-next" className="rounded-2xl border border-border bg-surface p-4 shadow-sm">
+              <h3 data-testid="calendar-aside-next-title" className="mb-2 text-sm font-semibold">
+                {t('calendar.aside.next')}
+              </h3>
+              {upcoming.length === 0 ? (
+                <p data-testid="calendar-aside-next-empty" className="text-sm text-fg-muted">
+                  {t('calendar.aside.none')}
+                </p>
+              ) : (
+                <ul data-testid="calendar-aside-next-items" className="flex flex-col gap-2">
+                  {upcoming.map((i) => (
+                    <li key={`${i.kind}-${i.id}`} data-testid={`calendar-aside-next-${i.kind}-${i.id}`} className="flex flex-col">
+                      <span data-testid={`calendar-aside-next-${i.kind}-${i.id}-day`} className="text-xs text-fg-muted first-letter:uppercase">
+                        {dayLabel(zonedDay(i.start, zoneOf(i)))}
+                      </span>
+                      <EntryLink testId={`calendar-aside-next-${i.kind}-${i.id}-link`} entry={{ item: i, part: partOf(i) }} role={role} orgId={orgId} zone={zoneOf(i)} />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </aside>
+        )}
+      </div>
     </div>
   )
 }
@@ -220,6 +387,9 @@ function EntryLink({ testId, entry, role, orgId, zone, compact = false }: { test
   const { t, locale } = useI18n()
   const fmt = createFormatters(locale, zone)
   const { item, part } = entry
+  // The same assessment given to several classes (grouping): one entry, every class named.
+  const merged = (item as MergedItem).merged
+  const classNames = merged ? merged.map((m) => m.class_title).join(', ') : item.class_title
   const time = fmt.time(entryTime(entry))
   const when =
     part === 'ongoing'
@@ -247,13 +417,18 @@ function EntryLink({ testId, entry, role, orgId, zone, compact = false }: { test
       <span data-testid={`${testId}-title`} dir="auto" className={cn('font-medium', compact && 'truncate')}>
         {title}
       </span>
+      {merged && (
+        <span data-testid={`${testId}-count`} aria-label={t('calendar.merged', { n: merged.length })} className="text-xs font-semibold text-fg-muted">
+          ×{merged.length}
+        </span>
+      )}
       {item.extended && (
         <span data-testid={`${testId}-extended`} className="text-xs text-success-fg">
           {t('calendar.extended')}
         </span>
       )}
       <span data-testid={`${testId}-class`} dir="auto" className={cn('text-fg-muted', compact ? 'sr-only' : 'text-sm')}>
-        {item.class_title}
+        {classNames}
       </span>
     </>
   )
@@ -261,7 +436,7 @@ function EntryLink({ testId, entry, role, orgId, zone, compact = false }: { test
     'flex min-w-0 rounded-md hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-ring',
     compact ? 'flex-col px-1 py-0.5 text-xs' : 'flex-wrap items-center gap-x-2 gap-y-0.5 text-sm',
   )
-  const label = `${title} · ${item.class_title}`
+  const label = `${title} · ${classNames}`
   const classId = item.class_id
   if (role === 'student') {
     return item.kind === 'lab' ? (
