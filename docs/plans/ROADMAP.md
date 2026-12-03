@@ -135,7 +135,7 @@ Performance targets are goals that are reported each milestone. They are not CI 
   - The custom ESLint rule in `web/eslint-rules/` flags missing and duplicate literal IDs, and a Vitest helper asserts no duplicates in a rendered screen.
   - The attributes stay in production builds.
   - Playwright selects only with `getByTestId`.
-- **Bundle budget:** 350 KB gzip JS / 60 KB CSS for the app shell, enforced in CI (raised from 200/40 by the owner, Round 74); the Latin web fonts within 128 KB together and 56 KB per file (UX0-T01). Heavy features are separate lazy chunks with their own reported sizes: Markdown editor, QR renderer, QR scanner, charts (hand-rolled SVG preferred). Routes are code-split and prefetched on intent.
+- **Bundle budget:** 360 KB gzip JS / 60 KB CSS for the app shell, enforced in CI (raised from 200/40 by the owner, Round 74; JS to 360 KB by the owner 2026-12-03 for UX6-T05); the Latin web fonts within 128 KB together and 56 KB per file (UX0-T01). Heavy features are separate lazy chunks with their own reported sizes: Markdown editor, QR renderer, QR scanner, charts (hand-rolled SVG preferred). Routes are code-split and prefetched on intent.
 - **Layouts:** `AuthLayout`, `AppShell` (sidebar on laptop; for students a **bottom tab bar Classes · Grades · Me**, mirrored in RTL), `PageHeader`. Skeletons match the final layout. Long lists are virtualized.
 - The UI is optimistic and reconciled by the server ack or event, with no polling.
 - **Navigation after management actions (owner rule, Round 75; applies to every management CRUD screen unless a task says otherwise):** after **editing** an item, show that item's detail page; after **creating** an item, go to its list **without filters**; after **deleting** an item, go to its list **without filters**. A child item listed on its parent's page (semesters on their year's page) treats that page as its list.
@@ -219,7 +219,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - [ ] Admin home shows backup freshness, R2 usage, DB size, sha, WS connections and pending onboarding, and updates live.
 - [ ] Cross-tenant, RLS parity, IDOR and read-only-admin suites are green. WS reconnect and resume work.
 - [ ] A nightly backup is in R2 and a restore to a scratch DB is recorded in `docs/`.
-- [ ] `go test -race`, Vitest, WS protocol tests and the Playwright smoke pass. Bundle is within 350 KB JS / 60 KB CSS.
+- [ ] `go test -race`, Vitest, WS protocol tests and the Playwright smoke pass. Bundle is within 360 KB JS / 60 KB CSS.
 
 ✅ **M0-T01 Repo scaffold + PR checks** · Depends: — · Needs: G1, G10, H1 — done 2026-10-29 (PR #1)
 - Scope:

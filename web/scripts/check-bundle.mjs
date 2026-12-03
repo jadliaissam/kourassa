@@ -1,6 +1,6 @@
 // Bundle budget gate (`npm run budget`, after `npm run build`). Roadmap 2.7:
-// the app shell must stay within 350 KB gzip JS and 60 KB gzip CSS (raised from
-// 200/40 by the owner, Round 74), and the Latin web fonts within 128 KB
+// the app shell must stay within 360 KB gzip JS and 60 KB gzip CSS (raised from
+// 200/40 by the owner, Round 74; JS to 360 by the owner 2026-12-03, UX6-T05), and the Latin web fonts within 128 KB
 // (56 KB per file; UX0-T01, see the fonts section below).
 // "App shell" = every script dist/index.html loads up front (the entry module
 // plus its modulepreload chunks). Lazy chunks are reported, not budgeted:
@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const KB = 1024
-const LIMIT_JS = 350 * KB
+const LIMIT_JS = 360 * KB
 const LIMIT_CSS = 60 * KB
 const dist = fileURLToPath(new URL('../dist/', import.meta.url))
 const assets = join(dist, 'assets')

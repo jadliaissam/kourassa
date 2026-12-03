@@ -7,6 +7,9 @@ import { ToastContext, type ToastApi, type ToastInput, type ToastKind } from './
 /** At most this many toasts are shown; a new one pushes the oldest out. */
 export const MAX_TOASTS = 3
 
+/** Every toast (info, error, or with an action) disappears after 3 s, paused while hovered or focused (owner, 2026-12-03). */
+export const TOAST_MS = 3000
+
 interface ToastItem {
   id: string
   kind: ToastKind
@@ -137,7 +140,7 @@ export function ToastProvider({ testId, dismissLabel, regionLabel, children }: T
       // A pushed-out toast that holds the focus hands it on like a dismiss.
       replaceItems(next.slice(-MAX_TOASTS))
       // An action (an undo) stays longer, so a keyboard user can reach it.
-      const ms = durationMs ?? (action ? 15000 : kind === 'error' ? 8000 : 5000)
+      const ms = durationMs ?? TOAST_MS
       if (ms > 0) {
         timers.current.set(id, { handle: null, remaining: ms, startedAt: 0 })
         start(id)

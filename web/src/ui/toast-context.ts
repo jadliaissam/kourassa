@@ -5,9 +5,9 @@ export type ToastKind = 'info' | 'success' | 'error'
 export interface ToastInput {
   message: string
   kind?: ToastKind
-  /** Milliseconds before it disappears; 0 keeps it until dismissed. Default 5000 (errors 8000). */
+  /** Milliseconds before it disappears; 0 keeps it until dismissed. Default 3000 for every kind (TOAST_MS). */
   durationMs?: number
-  /** A button in the toast ("Annuler"): runs, then dismisses the toast. Such a toast lasts 15 s by default. */
+  /** A button in the toast ("Annuler"): runs, then dismisses the toast. It lasts 3 s like any toast (paused while hovered or focused). */
   action?: { label: string; onClick: () => void }
 }
 
