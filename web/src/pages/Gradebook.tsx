@@ -24,9 +24,10 @@ import { ConfirmModal, FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
 import { zonedDayStart } from '../i18n/format'
 import { useI18n } from '../i18n/i18n-context'
-import { useFormat } from '../i18n/time-zone'
+import { useFormat, useTimeZone } from '../i18n/time-zone'
 import { WithTimeZone } from '../i18n/WithTimeZone'
 import { Avatar } from '../ui/Avatar'
+import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { buttonClasses } from '../ui/button-styles'
 import { Checkbox } from '../ui/Checkbox'
@@ -299,27 +300,8 @@ export function GradebookGrid({ classId, readOnly, settings }: { classId: string
       />
       {data && (
         <>
-          <Modal testId="gradebook-publish-dialog" open={publishing} onClose={() => setPublishing(false)} title={t('gradebook.publish.title')} closeLabel={t('common.close')}>
-            {publishing && <PublishForm classId={classId} columns={data.columns} auto={data.rules.grade_release === 'auto'} onDone={() => setPublishing(false)} />}
-          </Modal>
-          <Modal
-            testId="gradebook-column-dialog"
-            open={columnForm !== null}
-            onClose={() => setColumnForm(null)}
-            title={columnForm?.column ? t('gradebook.column.editTitle') : t('gradebook.column.addTitle')}
-            closeLabel={t('common.close')}
-          >
-            {columnForm && (
-              <ColumnForm
-                key={columnForm.column?.id ?? 'new'}
-                classId={classId}
-                categories={data.categories}
-                columns={data.columns}
-                column={columnForm.column}
-                onDone={() => setColumnForm(null)}
-              />
-            )}
-          </Modal>
+          {publishing && <PublishDialog classId={classId} columns={data.columns} auto={data.rules.grade_release === 'auto'} onClose={() => setPublishing(false)} />}
+          {columnForm && <ColumnDialog key={columnForm.column?.id ?? 'new'} classId={classId} categories={data.categories} columns={data.columns} column={columnForm.column} onDone={() => setColumnForm(null)} />}
         </>
       )}
     </section>
@@ -1450,23 +1432,41 @@ function OverrideForm({
 }
 
 /** The columns whose grades are still a draft, all ticked: publishing them is one action, one message per student. */
-function PublishForm({ classId, columns, auto, onDone }: { classId: string; columns: BookColumn[]; auto: boolean; onDone: () => void }) {
+const READINESS_TONE = {
+  ready: 'success',
+  check: 'warning',
+  pending: 'neutral',
+  empty: 'neutral',
+  to_grade: 'todo',
+} as const
+
+function PublishDialog({ classId, columns, auto, onClose }: { classId: string; columns: BookColumn[]; auto: boolean; onClose: () => void }) {
   const { t } = useI18n()
   const qc = useQueryClient()
   const toast = useToast()
   const drafts = columns.filter((c) => c.published_at === null)
+  const readyCount = drafts.filter((c) => c.readiness === 'ready').length
+  const [readyOnly, setReadyOnly] = useState(false)
+  const shown = readyOnly ? drafts.filter((c) => c.readiness === 'ready') : drafts
   const [picked, setPicked] = useState<Record<string, boolean>>(() => Object.fromEntries(drafts.map((c) => [c.id, true])))
-  const ids = drafts.filter((c) => picked[c.id]).map((c) => c.id)
+  const ids = shown.filter((c) => picked[c.id]).map((c) => c.id)
   // Work handed in and not graded in the ticked columns (M5-T02d): it is left out of those students' averages, so publishing it is confirmed.
-  const waiting = drafts.filter((c) => picked[c.id] && (c.to_grade ?? 0) > 0)
+  const waiting = shown.filter((c) => picked[c.id] && (c.to_grade ?? 0) > 0)
+  const waitingCount = waiting.reduce((n, c) => n + (c.to_grade ?? 0), 0)
   const [confirmed, setConfirmed] = useState(false)
   const blocked = waiting.length > 0 && !confirmed
   const publish = useMutation({
     // The listed columns only: "all" would be the server's list, which may hold a column this dialog never showed.
     mutationFn: () => publishGrades(qc, classId, ids, waiting.length > 0 && confirmed),
     onSuccess: (done) => {
-      toast.push({ kind: 'success', message: t('gradebook.publish.done', { count: done.published, students: done.notified }) })
-      onDone()
+      toast.push({
+        kind: 'success',
+        message: t('gradebook.publish.done', {
+          count: done.published,
+          students: done.notified,
+        }),
+      })
+      onClose()
     },
   })
   const submit = (e: FormEvent) => {
@@ -1474,46 +1474,77 @@ function PublishForm({ classId, columns, auto, onDone }: { classId: string; colu
     if (ids.length > 0 && !blocked && !publish.isPending) publish.mutate()
   }
   return (
-    <form data-testid="gradebook-publish-form" noValidate onSubmit={submit} className="flex flex-col gap-4">
-      <p data-testid="gradebook-publish-hint" className="text-sm text-fg-muted">
-        {t('gradebook.publish.hint')}
-        {auto && ` ${t('gradebook.publish.autoHint')}`}
-      </p>
-      <div data-testid="gradebook-publish-columns" className="flex max-h-[40dvh] flex-col gap-2 overflow-auto">
-        {drafts.map((c) => (
-          <Checkbox
-            key={c.id}
-            testId={`gradebook-publish-column-${c.id}`}
-            label={c.title}
-            hint={t('gradebook.publish.graded', { count: c.graded }) + ((c.to_grade ?? 0) > 0 ? ` · ${t('gradebook.publish.toGrade', { count: c.to_grade ?? 0 })}` : '')}
-            checked={picked[c.id] ?? false}
-            onChange={(e) => setPicked((p) => ({ ...p, [c.id]: e.target.checked }))}
-          />
-        ))}
-      </div>
-      {waiting.length > 0 && (
-        <div data-testid="gradebook-publish-ungraded" role="alert" className="flex flex-col gap-2 rounded-lg bg-warning-subtle p-3 text-sm text-warning-fg">
-          <p data-testid="gradebook-publish-ungraded-note">{t('gradebook.publish.ungraded')}</p>
-          <ul data-testid="gradebook-publish-ungraded-list" className="list-disc ps-5">
-            {waiting.map((c) => (
-              <li key={c.id} data-testid={`gradebook-publish-ungraded-${c.id}`} dir="auto">
-                {c.title} : {t('gradebook.publish.toGrade', { count: c.to_grade ?? 0 })}
-              </li>
-            ))}
-          </ul>
-          <Checkbox testId="gradebook-publish-confirm" label={t('gradebook.publish.confirmUngraded')} checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+    <Modal
+      testId="gradebook-publish-dialog"
+      open
+      onClose={onClose}
+      busy={publish.isPending}
+      size="lg"
+      icon="send"
+      title={t('gradebook.publish.title')}
+      description={t('gradebook.publish.lead')}
+      closeLabel={t('common.close')}
+      footer={
+        <>
+          <Button testId="gradebook-publish-cancel" variant="ghost" disabled={publish.isPending} onClick={onClose}>
+            {t('common.cancel')}
+          </Button>
+          <Button testId="gradebook-publish-submit" type="submit" form="gradebook-publish-form" disabled={ids.length === 0 || blocked} loading={publish.isPending}>
+            {t('gradebook.publish.submit', { count: ids.length })}
+          </Button>
+        </>
+      }
+    >
+      <form id="gradebook-publish-form" data-testid="gradebook-publish-form" noValidate onSubmit={submit} className="flex flex-col gap-3.5">
+        <p data-testid="gradebook-publish-hint" className="text-body-sm text-fg-muted">
+          {t('gradebook.publish.hint')}
+          {auto && ` ${t('gradebook.publish.autoHint')}`}
+        </p>
+        <ChipRow testId="gradebook-publish-filter" label={t('gradebook.publish.filter')}>
+          <FilterChip testId="gradebook-publish-filter-ready" pressed={readyOnly} count={readyCount} onClick={() => setReadyOnly(true)}>
+            {t('gradebook.publish.filterReady')}
+          </FilterChip>
+          <FilterChip testId="gradebook-publish-filter-all" pressed={!readyOnly} count={drafts.length} onClick={() => setReadyOnly(false)}>
+            {t('gradebook.publish.filterAll')}
+          </FilterChip>
+        </ChipRow>
+        <div data-testid="gradebook-publish-columns" className="flex flex-col divide-y divide-divider rounded-xl border border-border">
+          {shown.length === 0 && (
+            <p data-testid="gradebook-publish-none" className="px-3.5 py-3 text-body-sm text-fg-muted">
+              {t('gradebook.publish.noneReady')}
+            </p>
+          )}
+          {shown.map((c) => (
+            <div key={c.id} data-testid={`gradebook-publish-row-${c.id}`} className="flex items-center gap-3 px-3.5 py-2.5">
+              <Checkbox
+                testId={`gradebook-publish-column-${c.id}`}
+                label={c.title}
+                hint={t('gradebook.publish.graded', { count: c.graded }) + ((c.to_grade ?? 0) > 0 ? ` · ${t('gradebook.publish.toGrade', { count: c.to_grade ?? 0 })}` : '')}
+                checked={picked[c.id] ?? false}
+                onChange={(e) => setPicked((p) => ({ ...p, [c.id]: e.target.checked }))}
+              />
+              <Badge testId={`gradebook-publish-readiness-${c.id}`} tone={READINESS_TONE[c.readiness]} className="ms-auto shrink-0">
+                {t(`gradebook.readiness.${c.readiness}`)}
+              </Badge>
+            </div>
+          ))}
         </div>
-      )}
-      {publish.isError && <FormError testId="gradebook-publish-error" message={t(errorMessageKey(publish.error, GRADEBOOK_ERRORS))} />}
-      <div data-testid="gradebook-publish-actions" className="flex justify-end gap-2">
-        <Button testId="gradebook-publish-cancel" variant="ghost" disabled={publish.isPending} onClick={onDone}>
-          {t('common.cancel')}
-        </Button>
-        <Button testId="gradebook-publish-submit" type="submit" disabled={ids.length === 0 || blocked} loading={publish.isPending}>
-          {t('gradebook.publish.submit', { count: ids.length })}
-        </Button>
-      </div>
-    </form>
+        {waiting.length > 0 && (
+          <InfoBanner testId="gradebook-publish-ungraded" tone="warning" title={t('gradebook.publish.toGrade', { count: waitingCount })}>
+            <span data-testid="gradebook-publish-ungraded-note">{t('gradebook.publish.ungraded')}</span>
+            <ul data-testid="gradebook-publish-ungraded-list" className="mt-1 list-disc ps-5">
+              {waiting.map((c) => (
+                <li key={c.id} data-testid={`gradebook-publish-ungraded-${c.id}`} dir="auto">
+                  {c.title} : {t('gradebook.publish.toGrade', { count: c.to_grade ?? 0 })}
+                </li>
+              ))}
+            </ul>
+            <Checkbox testId="gradebook-publish-confirm" label={t('gradebook.publish.confirmUngraded')} checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+          </InfoBanner>
+        )}
+        {publish.isError && <FormError testId="gradebook-publish-error" message={t(errorMessageKey(publish.error, GRADEBOOK_ERRORS))} />}
+      </form>
+    </Modal>
   )
 }
 
@@ -1526,16 +1557,24 @@ interface ColumnFormProps {
   onDone: () => void
 }
 
-function ColumnForm(props: ColumnFormProps) {
-  // The date is a day of the org's calendar: the form waits for its zone (M7-T09).
-  return <WithTimeZone testId="gradebook-column-form">{(tz) => <ColumnFormIn {...props} tz={tz} />}</WithTimeZone>
+function ColumnDialog(props: ColumnFormProps) {
+  // The date is a day of the org's calendar: the dialog waits for its zone (M7-T09).
+  const { t } = useI18n()
+  const tz = useTimeZone()
+  if (tz) return <ColumnDialogIn {...props} tz={tz} />
+  return (
+    <Modal testId="gradebook-column-dialog" open onClose={props.onDone} title={props.column ? t('gradebook.column.editTitle') : t('gradebook.column.addTitle')} closeLabel={t('common.close')}>
+      <WithTimeZone testId="gradebook-column-form">{() => null}</WithTimeZone>
+    </Modal>
+  )
 }
 
-function ColumnFormIn({ classId, categories, columns, column, onDone, tz }: ColumnFormProps & { tz: string }) {
+function ColumnDialogIn({ classId, categories, columns, column, onDone, tz }: ColumnFormProps & { tz: string }) {
   const { t } = useI18n()
+  const fmt = useFormat()
   const qc = useQueryClient()
   const [title, setTitle] = useState(column?.title ?? '')
-  const [category, setCategory] = useState(column?.category_id ?? '')
+  const [categoryId, setCategory] = useState(column?.category_id ?? '')
   const [points, setPoints] = useState(String(column?.max_points ?? SCALE))
   // The day from which empty cells count as 0, on the institution's calendar.
   const [day, setDay] = useState(column?.closes_at ? wallClock(column.closes_at, tz).slice(0, 10) : '')
@@ -1551,96 +1590,115 @@ function ColumnFormIn({ classId, categories, columns, column, onDone, tz }: Colu
   const save = useMutation({
     mutationFn: () => {
       // A rattrapage column counts through the column it replaces: no category, no date.
-      const input = { title, category_id: rattrapage ? null : category || null, max_points: max!, closes_at: closes ? closes.toISOString() : null }
+      const input = {
+        title,
+        category_id: rattrapage ? null : categoryId || null,
+        max_points: max!,
+        closes_at: closes ? closes.toISOString() : null,
+      }
       return column ? updateColumn(qc, classId, column.id, input) : createColumn(qc, classId, rattrapage ? { ...input, replaces_id: replaces } : input)
     },
     onSuccess: onDone,
   })
-  const remove = useMutation({ mutationFn: () => deleteColumn(qc, classId, column!.id), onSuccess: onDone })
+  const remove = useMutation({
+    mutationFn: () => deleteColumn(qc, classId, column!.id),
+    onSuccess: onDone,
+  })
   const submit = (e: FormEvent) => {
     e.preventDefault()
     setTried(true)
     if (title.trim() && max !== null && closes !== undefined && !save.isPending) save.mutate()
   }
+  const category = categories.find((c) => c.id === categoryId)
+  const total = categories.reduce((n, c) => n + c.weight, 0)
+  const share = category && total > 0 ? category.weight / total : null
   return (
-    <form data-testid="gradebook-column-form" noValidate onSubmit={submit} className="flex flex-col gap-4">
-      <Input
-        testId="gradebook-column-title"
-        label={t('gradebook.column.title')}
-        placeholder={t('gradebook.column.titlePlaceholder')}
-        dir="auto"
-        value={title}
-        maxLength={COLUMN_TITLE_MAX}
-        error={tried && !title.trim() ? t('gradebook.error.title') : undefined}
-        onChange={(e) => setTitle(e.target.value)}
-      />
-      {column === null && candidates.length > 0 && (
-        <Select
-          testId="gradebook-column-replaces"
-          label={t('gradebook.column.replaces')}
-          hint={t(rattrapage ? 'gradebook.column.replacesHint' : 'gradebook.column.replacesNoneHint')}
-          value={replaces}
-          options={[{ value: '', label: t('gradebook.column.replacesNone') }, ...candidates.map((c) => ({ value: c.id, label: c.title }))]}
-          onChange={(e) => setReplaces(e.target.value)}
-        />
-      )}
-      {column !== null && rattrapage && (
-        <p data-testid="gradebook-column-replaced" dir="auto" className="text-sm text-fg-muted">
-          {t('gradebook.column.replacedIs', { title: replaced?.title ?? '' })}
-        </p>
-      )}
-      <div data-testid="gradebook-column-fields" className="grid gap-4 sm:grid-cols-2">
-        {!rattrapage && (
-          <Select
-            testId="gradebook-column-category"
-            label={t('quizzes.field.category')}
-            hint={category === '' ? t('gradebook.column.noCategoryHint') : undefined}
-            value={category}
-            options={[{ value: '', label: t('quizzes.field.categoryUnset') }, ...categories.map((c) => ({ value: c.id, label: c.name }))]}
-            onChange={(e) => setCategory(e.target.value)}
+    <>
+      <Modal
+        testId="gradebook-column-dialog"
+        open
+        onClose={onDone}
+        busy={save.isPending}
+        icon="plus"
+        title={column ? t('gradebook.column.editTitle') : t('gradebook.column.addTitle')}
+        closeLabel={t('common.close')}
+        footerNote={column ? undefined : t('gradebook.column.draftNote')}
+        footer={
+          <>
+            {column && (
+              <Button testId="gradebook-column-delete" variant="ghost" className="me-auto text-danger-fg" disabled={save.isPending} onClick={() => setDeleting(true)}>
+                <Icon testId="gradebook-column-delete-icon" name="trash" className="size-4" />
+                {t('common.delete')}
+              </Button>
+            )}
+            <Button testId="gradebook-column-cancel" variant="ghost" disabled={save.isPending} onClick={onDone}>
+              {t('common.cancel')}
+            </Button>
+            <Button testId="gradebook-column-save" type="submit" form="gradebook-column-form" loading={save.isPending}>
+              {column ? t('common.save') : t('gradebook.addColumn')}
+            </Button>
+          </>
+        }
+      >
+        <form id="gradebook-column-form" data-testid="gradebook-column-form" noValidate onSubmit={submit} className="flex flex-col gap-4">
+          <Input
+            testId="gradebook-column-title"
+            label={t('gradebook.column.title')}
+            placeholder={t('gradebook.column.titlePlaceholder')}
+            dir="auto"
+            value={title}
+            maxLength={COLUMN_TITLE_MAX}
+            error={tried && !title.trim() ? t('gradebook.error.title') : undefined}
+            onChange={(e) => setTitle(e.target.value)}
           />
-        )}
-        <Input
-          testId="gradebook-column-points"
-          label={t('gradebook.column.points')}
-          inputMode="decimal"
-          dir="ltr"
-          value={points}
-          maxLength={8}
-          error={tried && max === null ? t('gradebook.error.points') : undefined}
-          onChange={(e) => setPoints(e.target.value)}
-        />
-      </div>
-      {!rattrapage && (
-        <Input
-          testId="gradebook-column-date"
-          type="date"
-          label={t('gradebook.column.date', { zone: tz })}
-          hint={t('gradebook.column.dateHint')}
-          value={day}
-          error={tried && closes === undefined ? t('gradebook.error.date') : undefined}
-          onChange={(e) => setDay(e.target.value)}
-        />
-      )}
-      {save.isError && <FormError testId="gradebook-column-error" message={t(errorMessageKey(save.error, GRADEBOOK_ERRORS))} />}
-      <div data-testid="gradebook-column-actions" className="flex flex-wrap justify-end gap-2">
-        {column && (
-          <Button testId="gradebook-column-delete" variant="ghost" className="me-auto text-danger-fg" disabled={save.isPending} onClick={() => setDeleting(true)}>
-            <Icon testId="gradebook-column-delete-icon" name="trash" className="size-4" />
-            {t('common.delete')}
-          </Button>
-        )}
-        <Button testId="gradebook-column-cancel" variant="ghost" disabled={save.isPending} onClick={onDone}>
-          {t('common.cancel')}
-        </Button>
-        <Button testId="gradebook-column-save" type="submit" loading={save.isPending}>
-          {column ? t('common.save') : t('gradebook.addColumn')}
-        </Button>
-      </div>
+          {column === null && candidates.length > 0 && (
+            <Select
+              testId="gradebook-column-replaces"
+              label={t('gradebook.column.replaces')}
+              hint={t(rattrapage ? 'gradebook.column.replacesHint' : 'gradebook.column.replacesNoneHint')}
+              value={replaces}
+              options={[{ value: '', label: t('gradebook.column.replacesNone') }, ...candidates.map((c) => ({ value: c.id, label: c.title }))]}
+              onChange={(e) => setReplaces(e.target.value)}
+            />
+          )}
+          {column !== null && rattrapage && (
+            <p data-testid="gradebook-column-replaced" dir="auto" className="text-sm text-fg-muted">
+              {t('gradebook.column.replacedIs', {
+                title: replaced?.title ?? '',
+              })}
+            </p>
+          )}
+          <div data-testid="gradebook-column-fields" className="grid gap-4 sm:grid-cols-2">
+            {!rattrapage && (
+              <Select
+                testId="gradebook-column-category"
+                label={t('quizzes.field.category')}
+                hint={categoryId === '' ? t('gradebook.column.noCategoryHint') : undefined}
+                value={categoryId}
+                options={[{ value: '', label: t('quizzes.field.categoryUnset') }, ...categories.map((c) => ({ value: c.id, label: c.name }))]}
+                onChange={(e) => setCategory(e.target.value)}
+              />
+            )}
+            <Input testId="gradebook-column-points" label={t('gradebook.column.points')} inputMode="decimal" dir="ltr" value={points} maxLength={8} error={tried && max === null ? t('gradebook.error.points') : undefined} onChange={(e) => setPoints(e.target.value)} />
+          </div>
+          {!rattrapage && <Input testId="gradebook-column-date" type="date" label={t('gradebook.column.date', { zone: tz })} hint={t('gradebook.column.dateHint')} value={day} error={tried && closes === undefined ? t('gradebook.error.date') : undefined} onChange={(e) => setDay(e.target.value)} />}
+          {!rattrapage && share !== null && (
+            <InfoBanner testId="gradebook-column-share" tone="warning" live="none" icon="info">
+              {t('gradebook.column.shareNote', {
+                name: category!.name,
+                share: fmt.percent(share, Number.isInteger(Math.round(share * 1000) / 10) ? 0 : 1),
+              })}
+            </InfoBanner>
+          )}
+          {save.isError && <FormError testId="gradebook-column-error" message={t(errorMessageKey(save.error, GRADEBOOK_ERRORS))} />}
+        </form>
+      </Modal>
       <ConfirmModal
         testId="gradebook-column-delete-confirm"
         open={deleting}
-        title={t('gradebook.column.deleteTitle', { title: column?.title ?? '' })}
+        title={t('gradebook.column.deleteTitle', {
+          title: column?.title ?? '',
+        })}
         body={t('gradebook.column.deleteBody')}
         confirmLabel={t('common.delete')}
         pending={remove.isPending}
@@ -1651,6 +1709,6 @@ function ColumnFormIn({ classId, categories, columns, column, onDone, tz }: Colu
           remove.reset()
         }}
       />
-    </form>
+    </>
   )
 }
