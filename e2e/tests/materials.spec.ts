@@ -221,14 +221,14 @@ test('a course released differently in two classes is read on a phone and its pr
   expect((await student.request.get(`/app/me/classes/${clsB.id}/items/${fileItem}`)).status()).toBe(404)
 
   // Deleting a released section warns and names both classes (cancelled here).
-  await prof.goto(`/workspace/${orgId}/courses/${course}`)
-  await prof.getByTestId(`outline-item-${tris}-select`).click()
+  // The delete is on the section's own page (UX6-T08).
+  await prof.goto(`/workspace/${orgId}/courses/${course}/sections/${tris}`)
   await prof.getByTestId(`outline-item-${tris}-delete`).click()
   const body = prof.getByTestId('outline-delete-body')
   await expect(body).toContainText('L3 Groupe A')
   await expect(body).toContainText('L3 Groupe B')
   await prof.getByTestId('outline-delete-close').click()
-  await expect(prof.getByTestId(`outline-section-${tris}`)).toBeVisible()
+  await expect(prof.getByTestId('chapter-title')).toBeVisible()
 
   // The professor sees class A's progress (M2-T08): each item's count on the
   // Supports tab, and the student's progress on their page.

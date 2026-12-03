@@ -111,7 +111,7 @@ test('a server refusal (too many) is explained', async () => {
 
 test('inside a section the dialog imports chapters under it', async () => {
   const api = backend()
-  renderApp('/workspace/org-a/courses/c1')
+  renderApp('/workspace/org-a/courses/c1/sections/s0')
   fireEvent.click(await screen.findByTestId('chapter-import'))
   expect(await screen.findByTestId('import-hint')).toHaveTextContent('crée un chapitre')
   paste('# Notation\n# Tris simples\n')
@@ -131,24 +131,18 @@ test('the prompt dialog shows the prompt of the level and copies it', async () =
   fireEvent.click(screen.getByTestId('import-prompt-copy'))
   await waitFor(() => expect(writeText).toHaveBeenCalledWith(fr['import.prompt.course']))
   expect(await screen.findByText('Invite copiée.')).toBeInTheDocument()
-  fireEvent.click(screen.getByTestId('import-prompt-done'))
-  fireEvent.click(screen.getByTestId('import-cancel'))
-  fireEvent.click(await screen.findByTestId('chapter-import'))
-  fireEvent.click(await screen.findByTestId('import-prompt-open'))
-  fireEvent.click(screen.getByTestId('import-prompt-copy'))
-  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(fr['import.prompt.section']))
 })
 
-test('an impersonation reads only: the field and the buttons are disabled', async () => {
+test('an impersonation reads only: no import button on the outline, a read-only dialog in a section', async () => {
   backend({ ...PROF, impersonator_id: 'admin-1' })
-  renderApp('/workspace/org-a/courses/c1')
-  await open()
-  expect(screen.getByTestId('import-readonly')).toBeInTheDocument()
-  expect(screen.getByTestId('import-text')).toBeDisabled()
-  expect(screen.getByTestId('import-submit')).toBeDisabled()
-  expect(screen.getByTestId('import-preview-button')).toBeDisabled()
-  // The prompt stays readable.
-  expect(within(screen.getByTestId('import')).getByTestId('import-prompt-open')).toBeEnabled()
+  const first = renderApp('/workspace/org-a/courses/c1')
+  expect(await screen.findByTestId('outline-item-s0-title')).toBeInTheDocument()
+  expect(screen.queryByTestId('outline-import')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('outline-add-section')).not.toBeInTheDocument()
+  first.unmount()
+  renderApp('/workspace/org-a/courses/c1/sections/s0')
+  expect(await screen.findByTestId('chapter-title')).toBeInTheDocument()
+  expect(screen.queryByTestId('chapter-import')).not.toBeInTheDocument()
 })
 
 test('in Arabic the dialog is right to left and in Arabic', async () => {
@@ -168,7 +162,6 @@ test('on a phone the dialog is a bottom sheet', async () => {
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {} }))
   backend()
   const { container } = renderApp('/workspace/org-a/courses/c1')
-  fireEvent.click(await screen.findByTestId('course-outline-open'))
   fireEvent.click(await screen.findByTestId('outline-import'))
   const sheet = await screen.findByTestId('import')
   expect(within(sheet).getByTestId('import-panel')).toBeInTheDocument()

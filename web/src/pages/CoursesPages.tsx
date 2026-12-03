@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
-import { lazy, Suspense, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { BackLink, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
@@ -27,25 +27,18 @@ import { CourseContent } from './CourseContent'
 import { QuestionBank } from './QuestionBank'
 import { ShareCourseDialog } from './ShareCourseDialog'
 import { CourseMedia } from '../workspace/CourseMedia'
-import { ITEM_ERRORS, uploadCourseFile } from '../workspace/items-api'
 import {
   COURSE_LANGUAGES,
   courseError,
   courseQuery,
   createCourse,
   isOwner,
-  canEditContent,
-  saveSyllabus,
   coursesListQuery,
-  SYLLABUS_MAX,
   updateCourse,
   type Course,
   type CourseInput,
 } from '../workspace/courses-api'
 
-// The Markdown editor is a lazy chunk (never in the app shell).
-const MarkdownEditor = lazy(() => import('../markdown/MarkdownEditor'))
-const Markdown = lazy(() => import('../markdown/Markdown'))
 
 const listRoute = getRouteApi('/workspace/$orgId/courses/')
 const detailRoute = getRouteApi('/workspace/$orgId/courses/$courseId')
@@ -352,7 +345,6 @@ function CourseDetail({ course }: { course: Course }) {
     <>
       <MediaImage testId="course-cover" url={course.banner_url} queryKey={courseQuery(course.id).queryKey} banner className="mt-4" />
       <CourseContent courseId={course.id} />
-      <SyllabusCard course={course} />
       <CourseMedia course={course} />
     </>
   )
@@ -471,80 +463,5 @@ function CourseDetail({ course }: { course: Course }) {
         ]}
       />
     </>
-  )
-}
-
-/** The syllabus (M2-T01): edited in Markdown; every linked class's students read it. */
-function SyllabusCard({ course }: { course: Course }) {
-  const { t } = useI18n()
-  const owner = isOwner(course)
-  const canEdit = canEditContent(course)
-  const queryClient = useQueryClient()
-  const toast = useToast()
-  const saved = course.syllabus_md ?? ''
-  const [draft, setDraft] = useState(saved)
-  const dirty = draft !== saved
-  const save = useMutation({
-    mutationFn: () => saveSyllabus(queryClient, course.id, draft),
-    onSuccess: (c) => {
-      setDraft(c.syllabus_md ?? '')
-      toast.push({ kind: 'success', message: t('syllabus.saved') })
-    },
-  })
-  const submit = (e: FormEvent) => {
-    e.preventDefault()
-    if (canEdit && dirty && !save.isPending) save.mutate()
-  }
-  if (!canEdit) {
-    // `read` and `copy` collaborators: the rendered text, no editor.
-    return (
-      <section data-testid="syllabus-readonly" aria-labelledby="syllabus-title" className="mt-6 flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
-        <div data-testid="syllabus-ro-heading">
-          <h2 data-testid="syllabus-ro-title" id="syllabus-title" className="text-base font-semibold">
-            {t('syllabus.title')}
-          </h2>
-          <p data-testid="syllabus-ro-hint" className="text-sm text-fg-muted">
-            {t('course.syllabus.readOnly')}
-          </p>
-        </div>
-        <Suspense fallback={<SkeletonText testId="syllabus-ro-loading" lines={6} />}>
-          <Markdown testId="syllabus-rendered" source={saved} />
-        </Suspense>
-      </section>
-    )
-  }
-  return (
-    <form data-testid="syllabus-form" onSubmit={submit} className="mt-6 flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
-      <div data-testid="syllabus-heading">
-        <h2 data-testid="syllabus-title" className="text-base font-semibold">
-          {t('syllabus.title')}
-        </h2>
-        <p data-testid="syllabus-hint" className="text-sm text-fg-muted">
-          {t('syllabus.hint')}
-        </p>
-      </div>
-      <Suspense fallback={<SkeletonText testId="syllabus-loading" lines={6} />}>
-        <MarkdownEditor
-          testId="syllabus"
-          layout="stacked"
-          label={t('syllabus.label')}
-          value={draft}
-          maxLength={SYLLABUS_MAX}
-          error={save.isError ? t(errorMessageKey(save.error, { invalid_syllabus: 'syllabus.error' })) : undefined}
-          onChange={setDraft}
-          // Uploads to a course are its owner's: an editor writes text only.
-          onImage={owner ? async (file) => (await uploadCourseFile(course.id, file, true)).url : undefined}
-          imageError={(err) => t(errorMessageKey(err, ITEM_ERRORS))}
-        />
-      </Suspense>
-      <div data-testid="syllabus-actions" className="flex justify-end gap-2">
-        <Button testId="syllabus-reset" variant="ghost" disabled={!dirty || save.isPending} onClick={() => setDraft(saved)}>
-          {t('common.cancel')}
-        </Button>
-        <Button testId="syllabus-save" type="submit" disabled={!dirty} loading={save.isPending}>
-          {t('common.save')}
-        </Button>
-      </div>
-    </form>
   )
 }

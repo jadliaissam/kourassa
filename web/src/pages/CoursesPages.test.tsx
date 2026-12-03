@@ -117,17 +117,14 @@ test('a server error on the course page is not a not-found message', async () =>
 
 test('the syllabus: written in Markdown with the toolbar and a live preview, then saved (M2-T01)', async () => {
   const { calls } = coursesBackend([course({ id: 'c1', title: 'Algo', syllabus_md: '' })])
-  const { container } = renderApp('/workspace/org-a/courses/c1')
+  const { container } = renderApp('/workspace/org-a/courses/c1/syllabus')
   const area = await screen.findByTestId('syllabus')
   expect(screen.getByTestId('syllabus-preview-empty')).toBeInTheDocument()
-  // Stacked: no Write/Preview switch, two fixed heights, a preview the keyboard can scroll.
-  expect(screen.queryByTestId('syllabus-toggle')).not.toBeInTheDocument()
-  expect(area).toHaveClass('resize-none', 'h-[50dvh]', 'min-h-64')
-  const pane = screen.getByTestId('syllabus-preview-pane')
-  expect(pane).toHaveAccessibleName(/^Aperçu · /)
-  expect(pane).toHaveAttribute('tabindex', '0')
-  expect(pane).toHaveClass('overflow-auto', 'h-[50dvh]', 'min-h-64')
-  expect(pane).not.toHaveClass('hidden')
+  // The page: a back link to the outline, the student preview beside the editor.
+  expect(screen.getByTestId('syllabus-back')).toHaveAttribute('href', '/workspace/org-a/courses/c1')
+  expect(screen.getByTestId('syllabus-visible-text')).toBeInTheDocument()
+  expect(screen.getByTestId('syllabus-preview-pane')).toBeInTheDocument()
+  expect(screen.getByTestId('syllabus-state')).toHaveTextContent('Tout est enregistré')
   expect(screen.getByTestId('syllabus-save')).toBeDisabled()
   fireEvent.change(area, { target: { value: '# Programme\n\nالأسبوع 1 : tri\n\n```python\ndef f(): pass\n```' } })
   const preview = screen.getByTestId('syllabus-preview')
@@ -139,6 +136,7 @@ test('the syllabus: written in Markdown with the toolbar and a live preview, the
   fireEvent.click(screen.getByTestId('syllabus-bold'))
   expect(area).toHaveValue('# **Programme**\n\nالأسبوع 1 : tri\n\n```python\ndef f(): pass\n```')
   expectEveryElementHasTestId(container)
+  expect(screen.getByTestId('syllabus-state')).toHaveTextContent('Modifications non enregistrées')
   fireEvent.click(screen.getByTestId('syllabus-save'))
   expect(await screen.findByText('Programme enregistré.')).toBeInTheDocument()
   expect(JSON.parse(String(calls('PUT /app/courses/c1/syllabus')[0]![1]!.body))).toEqual({

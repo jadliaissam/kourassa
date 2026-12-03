@@ -21,3 +21,6 @@ export function flattenOutline(tree: Section[]): OutlineNode[] {
   return tree.flatMap((s, i) => [{ section: s, parent: null, number: i + 1 }, ...(s.chapters ?? []).map((c) => ({ section: c, parent: s, number: i + 1 }))])
 }
 
+
+/** What a section holds: its own items and its chapters'. */
+export const contentCount = (s: Section) => s.items + (s.chapters ?? []).reduce((n, c) => n + c.items, 0)

@@ -81,7 +81,7 @@ function backend() {
 
 test("a section's content: a page and a link added, the link opens a new tab without opener, moved and deleted", async () => {
   const { calls } = backend()
-  const { container } = renderApp('/workspace/org-a/courses/c1')
+  const { container } = renderApp('/workspace/org-a/courses/c1/sections/s1')
   expect(await screen.findByTestId('items-s1-empty')).toBeInTheDocument()
 
   fireEvent.click(screen.getByTestId('items-s1-add-page'))
@@ -102,7 +102,7 @@ test("a section's content: a page and a link added, the link opens a new tab wit
   expect(link).toHaveAttribute('href', 'https://visualgo.net')
   expect(link).toHaveAttribute('target', '_blank')
   expect(link).toHaveAttribute('rel', 'noopener noreferrer')
-  await waitFor(() => expect(screen.getByTestId('outline-item-s1-count')).toHaveTextContent('2'))
+  await waitFor(() => expect(screen.getByTestId('chapter-count')).toHaveTextContent('2 éléments'))
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
 
@@ -117,7 +117,7 @@ test("a section's content: a page and a link added, the link opens a new tab wit
 
 test("a page's editor: the title and the Markdown with its preview, saved in place", async () => {
   const { calls } = backend()
-  renderApp('/workspace/org-a/courses/c1')
+  renderApp('/workspace/org-a/courses/c1/sections/s1')
   fireEvent.click(await screen.findByTestId('items-s1-add-page'))
   fireEvent.change(screen.getByTestId('items-s1-add-title-input'), { target: { value: 'Tri fusion' } })
   fireEvent.click(screen.getByTestId('items-s1-add-submit'))
@@ -137,7 +137,7 @@ test("a page's editor: the title and the Markdown with its preview, saved in pla
 
 test('a file item: the file uploaded (signed, sent, confirmed) then the item; it downloads in a new tab', async () => {
   const { calls } = backend()
-  renderApp('/workspace/org-a/courses/c1')
+  renderApp('/workspace/org-a/courses/c1/sections/s1')
   fireEvent.click(await screen.findByTestId('items-s1-add-file'))
   const file = new File(['%PDF'], 'Chapitre 1.pdf', { type: 'application/pdf' })
   fireEvent.change(screen.getByTestId('items-s1-add-file-input'), { target: { files: [file] } })
@@ -153,7 +153,7 @@ test('a file item: the file uploaded (signed, sent, confirmed) then the item; it
 
 test("the editor's image button uploads an image and inserts it as Markdown", async () => {
   backend()
-  renderApp('/workspace/org-a/courses/c1')
+  renderApp('/workspace/org-a/courses/c1/sections/s1')
   fireEvent.click(await screen.findByTestId('items-s1-add-page'))
   fireEvent.change(screen.getByTestId('items-s1-add-title-input'), { target: { value: 'Tri' } })
   fireEvent.click(screen.getByTestId('items-s1-add-submit'))
@@ -177,7 +177,7 @@ test("the editor inserts the image's size when the browser can read it (M8-T08)"
   backend()
   const close = vi.fn()
   vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 1200, height: 800, close })))
-  renderApp('/workspace/org-a/courses/c1')
+  renderApp('/workspace/org-a/courses/c1/sections/s1')
   fireEvent.click(await screen.findByTestId('items-s1-add-page'))
   fireEvent.change(screen.getByTestId('items-s1-add-title-input'), { target: { value: 'Tri' } })
   fireEvent.click(screen.getByTestId('items-s1-add-submit'))
@@ -190,7 +190,7 @@ test("the editor inserts the image's size when the browser can read it (M8-T08)"
 
 test('a video item: the address checked, then its page shows the sandboxed 16:9 player', async () => {
   backend()
-  const { container } = renderApp('/workspace/org-a/courses/c1')
+  const { container } = renderApp('/workspace/org-a/courses/c1/sections/s1')
   fireEvent.click(await screen.findByTestId('items-s1-add-video'))
   fireEvent.change(screen.getByTestId('items-s1-add-title-input'), { target: { value: 'Le tri rapide' } })
   fireEvent.change(screen.getByTestId('items-s1-add-url'), { target: { value: 'https://evil.test/v' } })

@@ -176,7 +176,7 @@ test('class prompt next to the class AI language: own text saved', async () => {
 
 test('section: prompt saved by the owner; class required; draft shown and not saved; usage shown', async () => {
   const { api, list } = sectionBackend()
-  const { container, app } = renderApp('/workspace/org-a/courses/c1')
+  const { container, app } = renderApp('/workspace/org-a/courses/c1/sections/s1')
   const prompt = await screen.findByTestId('section-ai-prompt', {}, { timeout: 15000 })
   fireEvent.change(prompt, { target: { value: 'Des exemples en Python.' } })
   fireEvent.click(screen.getByTestId('section-ai-prompt-save'))
@@ -211,7 +211,7 @@ test('section: prompt saved by the owner; class required; draft shown and not sa
 
 test('section prompt and generation are hidden for a collaborator and when AI is off', async () => {
   const collab = sectionBackend({ access: 'edit' })
-  const first = renderApp('/workspace/org-a/courses/c1')
+  const first = renderApp('/workspace/org-a/courses/c1/sections/s1')
   expect(await screen.findByTestId('chapter')).toBeInTheDocument()
   expect(screen.queryByTestId('section-ai')).toBeNull()
   expect(collab.api.calls('GET /app/courses/c1/sections/s1/ai/prompt')).toHaveLength(0)
@@ -219,7 +219,7 @@ test('section prompt and generation are hidden for a collaborator and when AI is
   first.unmount()
 
   sectionBackend({ aiOff: true })
-  renderApp('/workspace/org-a/courses/c1')
+  renderApp('/workspace/org-a/courses/c1/sections/s1')
   expect(await screen.findByTestId('chapter')).toBeInTheDocument()
   await waitFor(() => expect(screen.queryByTestId('section-ai')).toBeNull())
 })
