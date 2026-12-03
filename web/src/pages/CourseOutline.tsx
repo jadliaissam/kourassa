@@ -20,6 +20,8 @@ import { useCourseAccess } from '../workspace/course-access'
 import { useDragReorder } from '../workspace/use-drag-reorder'
 import { createSection, orderedSections, reorderSections, sectionsKey, sectionsQuery, type Section } from '../workspace/sections-api'
 import { CopySectionsDialog } from './CopySectionsDialog'
+import { ImportSectionsDialog } from './ImportSectionsDialog'
+import { useIsFresh } from '../workspace/import-outline'
 import { Grip } from './CourseGrip'
 
 /** `bare`: inside the phone's outline sheet, which draws the frame. */
@@ -29,6 +31,7 @@ export function CourseOutline({ courseId, selectedId, onSelect, bare = false }: 
   const outline = useQuery(sectionsQuery(courseId))
   const { owner, canEdit } = useCourseAccess(courseId)
   const [copying, setCopying] = useState(false)
+  const [importing, setImporting] = useState(false)
   const [adding, setAdding] = useState<'section' | 'chapter' | null>(null)
   const sections = outline.data ?? []
   const chapters = sections.reduce((n, s) => n + (s.chapters?.length ?? 0), 0)
@@ -114,6 +117,9 @@ export function CourseOutline({ courseId, selectedId, onSelect, bare = false }: 
               <Icon testId="outline-add-chapter-icon" name="plus" size={15} />
               {t('courseContent.addChapter')}
             </Button>
+            <Button testId="outline-import" variant="secondary" size="sm" onClick={() => setImporting(true)}>
+              {t('import.open')}
+            </Button>
           </div>
           {adding && (
             <AddForm
@@ -139,6 +145,7 @@ export function CourseOutline({ courseId, selectedId, onSelect, bare = false }: 
           {t('copy.open')}
         </button>
       )}
+      {importing && <ImportSectionsDialog courseId={courseId} parentId={null} onClose={() => setImporting(false)} />}
       <CopySectionsDialog courseId={courseId} open={copying} onClose={() => setCopying(false)} />
     </aside>
   )
@@ -211,6 +218,7 @@ function Row({
   onMove: (by: -1 | 1) => void
 }) {
   const id = `outline-item-${node.id}`
+  const fresh = useIsFresh(node.id)
   return (
     <div
       data-testid={id}
@@ -218,7 +226,7 @@ function Row({
       className={cn(
         'flex min-h-9.5 items-center gap-1 rounded-lg ps-1 pe-1.5 data-[drop=after]:shadow-[0_2px_0_0_var(--color-accent)] data-[drop=before]:shadow-[0_-2px_0_0_var(--color-accent)]',
         node.parent_id && 'ms-3.5',
-        selected ? 'bg-row-selected text-accent' : 'hover:bg-surface-muted',
+        selected ? 'bg-row-selected text-accent' : fresh ? 'bg-accent-subtle' : 'hover:bg-surface-muted',
       )}
     >
       {canEdit ? <Grip testId={`${id}-grip`} title={node.title} index={index} count={count} drag={drag.gripProps(node.id)} onMove={onMove} /> : <span data-testid={`${id}-no-grip`} className="w-1" />}
