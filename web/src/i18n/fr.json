@@ -869,6 +869,54 @@
   "class.tabs": "Sections de la classe",
   "class.unarchive": "Désarchiver",
   "class.unarchived": "Classe désarchivée.",
+  "classesList.archived.count": {
+    "one": "Archivées · {count}",
+    "other": "Archivées · {count}"
+  },
+  "classesList.archived.readOnly": "lecture seule",
+  "classesList.card.pending": {
+    "one": "{count} demande",
+    "other": "{count} demandes"
+  },
+  "classesList.card.students": {
+    "one": "{count} étudiant",
+    "other": "{count} étudiants"
+  },
+  "classesList.card.toGrade": {
+    "one": "{count} copie à noter",
+    "other": "{count} copies à noter"
+  },
+  "classesList.card.upToDate": "Tout est à jour",
+  "classesList.emptyFilter": "Aucune classe pour ce filtre.",
+  "classesList.filter.active": "Actives",
+  "classesList.filter.all": "Toutes",
+  "classesList.filter.archived": "Archivées",
+  "classesList.filter.label": "Filtrer les classes",
+  "classesList.kpi.active": "Classes actives",
+  "classesList.kpi.activeNote": {
+    "one": "{count} archivée",
+    "other": "{count} archivées"
+  },
+  "classesList.kpi.sessions": "Séances cette semaine",
+  "classesList.kpi.sessionsNote": {
+    "one": "dont {count} restante",
+    "other": "dont {count} restantes"
+  },
+  "classesList.kpi.students": "Étudiants",
+  "classesList.kpi.studentsNote": "dans vos classes actives",
+  "classesList.kpi.toGrade": "À noter",
+  "classesList.kpi.toGradeNote": "copies et réponses",
+  "classesList.reuse": "Réutiliser",
+  "classesList.reuse.hint": "Les réglages, les groupes et les catégories de notes sont copiés. Les étudiants, les séances, les devoirs et les notes ne le sont pas.",
+  "classesList.reuse.submit": "Créer la classe",
+  "classesList.reuse.title": "Réutiliser pour une nouvelle classe",
+  "classesList.semester.all": "Semestre : tous",
+  "classesList.semester.label": "Semestre",
+  "classesList.session.closed": "terminée",
+  "classesList.session.next": "Prochaine : {when}",
+  "classesList.session.open": "en cours",
+  "classesList.session.today": "Aujourd'hui {time}",
+  "classesList.truncated": "Seules vos 200 classes actives les plus récentes sont détaillées ; les totaux de copies et de séances ne couvrent qu'elles.",
   "classAi.hint": "La langue des commentaires que l’assistant IA propose pour cette classe.",
   "classAi.language.ar": "العربية",
   "classAi.language.en": "English",

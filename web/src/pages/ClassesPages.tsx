@@ -6,33 +6,41 @@ import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
+import type { Formatters } from '../i18n/format'
 import { PageHeader } from '../layouts/PageHeader'
 import { Breadcrumb } from '../ui/Breadcrumb'
 import { buttonClasses } from '../ui/button-styles'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
+import { Card } from '../ui/Card'
 import { Checkbox } from '../ui/Checkbox'
 import { EmptyState } from '../ui/EmptyState'
+import { FilterChip } from '../ui/FilterChip'
 import { Icon } from '../ui/Icon'
+import { InfoBanner } from '../ui/InfoBanner'
 import { Input } from '../ui/Input'
 import { MediaImage } from '../ui/MediaImage'
 import { Modal } from '../ui/Modal'
 import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
-import { Table } from '../ui/Table'
+import { StatCard } from '../ui/StatCard'
 import { Tabs } from '../ui/Tabs'
 import { useToast } from '../ui/toast-context'
 import {
   CLASS_DEFAULTS,
   classError,
   classesQuery,
+  classesSummaryQuery,
   classQuery,
   createClass,
   orgYearsQuery,
+  reuseClass,
   setClassArchived,
   settingsOf,
   updateClass,
   type ClassSettings,
+  type ClassSummary,
+  type ClassSummarySession,
   type SchoolClass,
 } from '../workspace/classes-api'
 import { coursesQuery } from '../workspace/courses-api'
@@ -140,16 +148,152 @@ function LinkFields({ testId, value, onChange, error }: { testId: string; value:
   )
 }
 
+type StatusFilter = 'all' | 'active' | 'archived'
+
+/** One line of a card's sessions: "Aujourd'hui 08:30 · RC3 · terminée" or "Prochaine : ven. 20/11 08:30 · RC3". */
+function sessionLine(t: TranslateFn, fmt: Formatters, s: ClassSummarySession, today: boolean): string {
+  const parts: string[] = []
+  const time = fmt.time(s.starts_at)
+  parts.push(today ? t('classesList.session.today', { time }) : t('classesList.session.next', { when: `${fmt.shortDate(s.starts_at, 'weekday')} ${time}` }))
+  if (s.room) parts.push(s.room)
+  if (today && s.status === 'open') parts.push(t('classesList.session.open'))
+  if (today && s.status === 'closed') parts.push(t('classesList.session.closed'))
+  return parts.join(' · ')
+}
+
+function ClassCard({ cls, orgId, figures }: { cls: SchoolClass; orgId: string; figures: ClassSummary | undefined }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const today = figures?.today_session ?? null
+  const next = figures?.next_session && figures.next_session.id !== today?.id ? figures.next_session : null
+  return (
+    <Card testId={`classes-card-${cls.id}`} as="article" className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+      <div data-testid={`classes-card-body-${cls.id}`} className="min-w-0 flex-1">
+        <span data-testid={`classes-title-${cls.id}`} className="inline-flex items-center gap-2">
+          <MediaImage testId={`classes-logo-${cls.id}`} url={cls.media?.logo_url} queryKey={classesQuery.queryKey} lazy className="size-7" />
+          <Link
+            data-testid={`classes-link-${cls.id}`}
+            to="/workspace/$orgId/classes/$classId"
+            params={{ orgId, classId: cls.id }}
+            className="font-semibold text-fg transition-colors duration-150 hover:text-accent motion-reduce:transition-none"
+          >
+            {cls.title}
+          </Link>
+        </span>
+        <p data-testid={`classes-course-${cls.id}`} className="mt-1 text-body-sm text-fg-muted">
+          {cls.course_title}
+        </p>
+        <p data-testid={`classes-meta-${cls.id}`} className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-body-sm text-fg">
+          <Badge testId={`classes-semester-${cls.id}`} tone="accent">
+            {cls.semester_label}
+          </Badge>
+          {figures && (
+            <>
+              <span data-testid={`classes-students-${cls.id}`}>{t('classesList.card.students', { count: figures.students })}</span>
+              {figures.to_grade > 0 ? (
+                <Badge testId={`classes-to-grade-${cls.id}`} tone="todo">
+                  {t('classesList.card.toGrade', { count: figures.to_grade })}
+                </Badge>
+              ) : (
+                <span data-testid={`classes-up-to-date-${cls.id}`} className="text-success-fg">
+                  {t('classesList.card.upToDate')}
+                </span>
+              )}
+              {figures.pending_requests > 0 && (
+                <Badge testId={`classes-pending-${cls.id}`} tone="warning">
+                  {t('classesList.card.pending', { count: figures.pending_requests })}
+                </Badge>
+              )}
+            </>
+          )}
+        </p>
+        {today && (
+          <p data-testid={`classes-today-${cls.id}`} className="mt-2 text-body-sm text-fg-muted">
+            {sessionLine(t, fmt, today, true)}
+          </p>
+        )}
+        {next && (
+          <p data-testid={`classes-next-${cls.id}`} className="mt-1 text-body-sm text-fg-muted">
+            {sessionLine(t, fmt, next, false)}
+          </p>
+        )}
+      </div>
+      <code data-testid={`classes-code-${cls.id}`} dir="ltr" className="font-mono text-sm tracking-widest">
+        {cls.join_code}
+      </code>
+    </Card>
+  )
+}
+
+function ArchivedRow({ cls, orgId, onReuse }: { cls: SchoolClass; orgId: string; onReuse: () => void }) {
+  const { t } = useI18n()
+  return (
+    <Card testId={`classes-card-${cls.id}`} as="article" className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+      <div data-testid={`classes-card-body-${cls.id}`} className="min-w-0 flex-1">
+        <span data-testid={`classes-title-${cls.id}`} className="inline-flex flex-wrap items-center gap-2">
+          <MediaImage testId={`classes-logo-${cls.id}`} url={cls.media?.logo_url} queryKey={classesQuery.queryKey} lazy className="size-7" />
+          <Link
+            data-testid={`classes-link-${cls.id}`}
+            to="/workspace/$orgId/classes/$classId"
+            params={{ orgId, classId: cls.id }}
+            className="font-semibold text-fg transition-colors duration-150 hover:text-accent motion-reduce:transition-none"
+          >
+            {cls.title}
+          </Link>
+          <Badge testId={`classes-archived-${cls.id}`}>{t('class.archived')}</Badge>
+        </span>
+        <p data-testid={`classes-course-${cls.id}`} className="mt-1 text-body-sm text-fg-muted">
+          {cls.course_title}
+        </p>
+        <p data-testid={`classes-meta-${cls.id}`} className="mt-1 text-body-sm text-fg-muted">
+          <span data-testid={`classes-semester-${cls.id}`}>{cls.semester_label}</span>
+          {' · '}
+          <code data-testid={`classes-code-${cls.id}`} dir="ltr" className="font-mono tracking-widest">
+            {cls.join_code}
+          </code>
+          {' · '}
+          {t('classesList.archived.readOnly')}
+        </p>
+      </div>
+      <Button testId={`classes-reuse-${cls.id}`} variant="secondary" size="sm" onClick={onReuse}>
+        <Icon testId={`classes-reuse-icon-${cls.id}`} name="repeat" className="size-4" />
+        {t('classesList.reuse')}
+      </Button>
+    </Card>
+  )
+}
+
 export function ClassesPage() {
   const { t } = useI18n()
+  const fmt = useFormat()
   const { orgId } = listRoute.useParams()
   const classes = useInfiniteQuery(classesQuery)
   const courses = useInfiniteQuery(coursesQuery)
+  // The figures are a bonus: without them (a failed read) the list still works.
+  const summary = useQuery(classesSummaryQuery).data
   const orgName = useQuery(myOrgsQuery).data?.find((o) => o.id === orgId)?.name
   const [creating, setCreating] = useState(false)
-  const rows = classes.data?.pages.flatMap((p) => p.classes) ?? []
+  const [reusing, setReusing] = useState<SchoolClass | null>(null)
+  const [status, setStatus] = useState<StatusFilter>('all')
+  const [semester, setSemester] = useState('')
+  const rows = (classes.data?.pages.flatMap((p) => p.classes) ?? []).filter((c) => !semester || c.semester_id === semester)
+  const active = rows.filter((c) => !c.archived_at)
+  const archived = rows.filter((c) => c.archived_at)
+  const figures = new Map((summary?.classes ?? []).map((c) => [c.id, c]))
+  const picked = summary?.semesters.find((s) => s.id === semester)
+  const activeCount = summary ? (picked ? picked.active : summary.kpis.active_classes) : undefined
+  const archivedCount = summary ? (picked ? picked.archived : summary.kpis.archived_classes) : undefined
   // A class needs a course: until one exists, the page points to the courses.
   const noCourse = courses.isSuccess && courses.data.pages[0]?.courses.length === 0
+  const showActive = status !== 'archived'
+  const showArchived = status !== 'active'
+  const kpis = summary?.kpis
+  const n = (v: number) => fmt.number(v)
+  const chips: { id: StatusFilter; label: string; count?: number }[] = [
+    { id: 'all', label: t('classesList.filter.all'), count: activeCount !== undefined && archivedCount !== undefined ? activeCount + archivedCount : undefined },
+    { id: 'active', label: t('classesList.filter.active'), count: activeCount },
+    { id: 'archived', label: t('classesList.filter.archived'), count: archivedCount },
+  ]
 
   return (
     <ProfessorShell orgId={orgId} active="classes">
@@ -168,61 +312,97 @@ export function ClassesPage() {
         <SkeletonText testId="classes-loading" lines={4} />
       ) : classes.isError ? (
         <FormError testId="classes-error" message={t(errorMessageKey(classes.error))} />
-      ) : (
-        <Table<SchoolClass>
-          testId="classes-table"
-          caption={t('workspace.classes.title')}
-          rows={rows}
-          rowKey={(c) => c.id}
-          empty={
-            <EmptyState
-              testId="classes-empty"
-              icon="classes"
-              title={t('workspace.classes.empty')}
-              description={noCourse ? t('class.needCourse') : t('workspace.classes.emptyHint')}
-              action={
-                noCourse ? (
-                  <Link data-testid="classes-to-courses" to="/workspace/$orgId/courses" params={{ orgId }} className={buttonClasses('secondary', 'sm')}>
-                    {t('course.new')}
-                  </Link>
-                ) : undefined
-              }
-            />
+      ) : classes.data.pages[0]?.classes.length === 0 ? (
+        <EmptyState
+          testId="classes-empty"
+          icon="classes"
+          title={t('workspace.classes.empty')}
+          description={noCourse ? t('class.needCourse') : t('workspace.classes.emptyHint')}
+          action={
+            noCourse ? (
+              <Link data-testid="classes-to-courses" to="/workspace/$orgId/courses" params={{ orgId }} className={buttonClasses('secondary', 'sm')}>
+                {t('course.new')}
+              </Link>
+            ) : undefined
           }
-          columns={[
-            {
-              key: 'title',
-              header: t('class.field.title'),
-              cell: (c) => (
-                <span data-testid={`classes-title-${c.id}`} className="inline-flex items-center gap-2">
-                <MediaImage testId={`classes-logo-${c.id}`} url={c.media?.logo_url} queryKey={classesQuery.queryKey} lazy className="size-7" />
-                <Link
-                  data-testid={`classes-link-${c.id}`}
-                  to="/workspace/$orgId/classes/$classId"
-                  params={{ orgId, classId: c.id }}
-                  className="font-medium text-fg transition-colors duration-150 hover:text-accent motion-reduce:transition-none"
-                >
-                  {c.title}
-                </Link>
-                {c.archived_at && (
-                  <Badge testId={`classes-archived-${c.id}`}>{t('class.archived')}</Badge>
-                )}
-                </span>
-              ),
-            },
-            { key: 'course', header: t('class.field.course'), cell: (c) => <span data-testid={`classes-course-${c.id}`}>{c.course_title}</span> },
-            { key: 'semester', header: t('class.field.semester'), cell: (c) => <span data-testid={`classes-semester-${c.id}`}>{c.semester_label}</span> },
-            {
-              key: 'code',
-              header: t('class.joinCode'),
-              cell: (c) => (
-                <code data-testid={`classes-code-${c.id}`} dir="ltr" className="font-mono text-sm tracking-widest">
-                  {c.join_code}
-                </code>
-              ),
-            },
-          ]}
         />
+      ) : (
+        <>
+          {kpis && (
+            <div data-testid="classes-kpis" className="mb-4 grid grid-cols-2 gap-3 max-md:hidden md:grid-cols-4">
+              <StatCard
+                testId="classes-kpi-active"
+                label={t('classesList.kpi.active')}
+                value={n(kpis.active_classes)}
+                note={kpis.archived_classes > 0 ? t('classesList.kpi.activeNote', { count: kpis.archived_classes }) : undefined}
+              />
+              <StatCard testId="classes-kpi-students" label={t('classesList.kpi.students')} value={n(kpis.students)} note={t('classesList.kpi.studentsNote')} />
+              <StatCard
+                testId="classes-kpi-to-grade"
+                label={t('classesList.kpi.toGrade')}
+                value={n(kpis.to_grade)}
+                tone={kpis.to_grade > 0 ? 'todo' : 'default'}
+                note={t('classesList.kpi.toGradeNote')}
+              />
+              <StatCard
+                testId="classes-kpi-sessions"
+                label={t('classesList.kpi.sessions')}
+                value={n(kpis.sessions_week)}
+                note={t('classesList.kpi.sessionsNote', { count: kpis.sessions_remaining })}
+              />
+            </div>
+          )}
+          {summary?.truncated && (
+            <InfoBanner testId="classes-truncated" tone="info" className="mb-4">
+              {t('classesList.truncated')}
+            </InfoBanner>
+          )}
+          <div data-testid="classes-filters" role="group" aria-label={t('classesList.filter.label')} className="mb-4 flex flex-wrap items-center gap-2">
+            {chips.map((c) => (
+              <FilterChip key={c.id} testId={`classes-filter-${c.id}`} pressed={status === c.id} count={c.count !== undefined ? n(c.count) : undefined} onClick={() => setStatus(c.id)}>
+                {c.label}
+              </FilterChip>
+            ))}
+            {summary && summary.semesters.length > 0 && (
+              <Select
+                testId="classes-filter-semester"
+                variant="chip"
+                label={t('classesList.semester.label')}
+                value={semester}
+                onChange={(e) => setSemester(e.target.value)}
+                options={[{ value: '', label: t('classesList.semester.all') }, ...summary.semesters.map((s) => ({ value: s.id, label: `${s.label} ${s.year_label}` }))]}
+              />
+            )}
+          </div>
+          {showActive && active.length > 0 && (
+            <ul data-testid="classes-active-list" className="flex flex-col gap-3">
+              {active.map((c) => (
+                <li key={c.id} data-testid={`classes-item-${c.id}`}>
+                  <ClassCard cls={c} orgId={orgId} figures={figures.get(c.id)} />
+                </li>
+              ))}
+            </ul>
+          )}
+          {showArchived && archived.length > 0 && (
+            <section data-testid="classes-archived-section" aria-labelledby="classes-archived-title" className="mt-6">
+              <h2 id="classes-archived-title" data-testid="classes-archived-title" className="mb-3 text-title-3 font-semibold text-fg">
+                {t('classesList.archived.count', { count: archived.length })}
+              </h2>
+              <ul data-testid="classes-archived-list" className="flex flex-col gap-3">
+                {archived.map((c) => (
+                  <li key={c.id} data-testid={`classes-item-${c.id}`}>
+                    <ArchivedRow cls={c} orgId={orgId} onReuse={() => setReusing(c)} />
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {((showActive && showArchived && rows.length === 0) || (!showArchived && active.length === 0) || (!showActive && archived.length === 0)) && (
+            <p data-testid="classes-filter-empty" className="py-8 text-center text-fg-muted">
+              {t('classesList.emptyFilter')}
+            </p>
+          )}
+        </>
       )}
       {classes.hasNextPage && (
         <div data-testid="classes-more" className="mt-4 flex justify-center">
@@ -232,7 +412,82 @@ export function ClassesPage() {
         </div>
       )}
       <CreateClassModal orgId={orgId} open={creating} onClose={() => setCreating(false)} />
+      {reusing && <ReuseClassModal key={reusing.id} cls={reusing} orgId={orgId} onClose={() => setReusing(null)} />}
     </ProfessorShell>
+  )
+}
+
+/** "Réutiliser pour une nouvelle classe" (UX12-T04): a title and a semester; the server copies the archived class's settings. */
+function ReuseClassModal({ cls, orgId, onClose }: { cls: SchoolClass; orgId: string; onClose: () => void }) {
+  const { t } = useI18n()
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  const toast = useToast()
+  const years = useQuery(orgYearsQuery)
+  const [title, setTitle] = useState(cls.title)
+  const [semesterId, setSemesterId] = useState('')
+  const reuse = useMutation({
+    // An empty body would keep the archived class's semester: always sent.
+    mutationFn: () => reuseClass(queryClient, cls.id, { title: title.trim(), semester_id: semesterId }),
+    onSuccess: (c) => {
+      toast.push({ kind: 'success', message: t('class.created') })
+      onClose()
+      void navigate({ to: '/workspace/$orgId/classes/$classId', params: { orgId, classId: c.id } })
+    },
+  })
+  const err = classError(reuse.error)
+  const fieldError = (f: keyof ClassSettings) => (err?.field === f ? t(err.key) : undefined)
+  const semesterOptions = (years.data ?? []).flatMap((y) => y.semesters.map((s) => ({ value: s.id, label: `${y.label} · ${s.label}` })))
+  const ready = title.trim() !== '' && semesterId !== ''
+  const submit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    if (ready && !reuse.isPending) reuse.mutate()
+  }
+  return (
+    <Modal
+      testId="class-reuse"
+      open
+      onClose={onClose}
+      title={t('classesList.reuse.title')}
+      closeLabel={t('common.close')}
+      footer={
+        <>
+          <Button testId="class-reuse-cancel" variant="ghost" onClick={onClose}>
+            {t('common.cancel')}
+          </Button>
+          <Button testId="class-reuse-submit" type="submit" form="class-reuse-form" disabled={!ready} loading={reuse.isPending}>
+            {t('classesList.reuse.submit')}
+          </Button>
+        </>
+      }
+    >
+      <form id="class-reuse-form" data-testid="class-reuse-form" onSubmit={submit} className="flex flex-col gap-4">
+        <Input
+          testId="class-reuse-name"
+          label={t('class.field.title')}
+          required
+          maxLength={200}
+          value={title}
+          error={fieldError('title')}
+          onChange={(e) => setTitle(e.target.value)}
+        />
+        <Select
+          testId="class-reuse-semester"
+          label={t('class.field.semester')}
+          hint={semesterOptions.length === 0 && years.isSuccess ? t('class.field.noSemester') : undefined}
+          required
+          placeholder={t('class.field.semesterPick')}
+          value={semesterId}
+          error={fieldError('semester_id')}
+          onChange={(e) => setSemesterId(e.target.value)}
+          options={semesterOptions}
+        />
+        <p data-testid="class-reuse-hint" className="text-sm text-fg-muted">
+          {t('classesList.reuse.hint')}
+        </p>
+        {err && err.field === null && <FormError testId="class-reuse-error" message={t(err.key)} />}
+      </form>
+    </Modal>
   )
 }
 
