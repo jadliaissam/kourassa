@@ -162,6 +162,14 @@ Reference: Design canvas https://claude.ai/artifact/ACzJ3BvbpJFcnBMkNqzC6U, snap
 | UX12-T04 | Classes list (Classes, MClasses) | done 2026-12-03 (local, merged; implementer Sonnet, controller review: lint, tsc, 147 tests in 10 classes/workspace/i18n files green; shell 354.4 of 360 KB; e2e not run, not seen in a browser). KPI row (desktop), filter chips with counts and semester select from the summary, cards with real figures, truncated banner, archived section with `ReuseClassModal` (title + required semester). Deferred: phone header and sheet for the reuse dialog; chip counts hidden if the summary fails; the archived list only as complete as the loaded pages; `classes-table` test id removed (unused) |
 | UX11–UX13 | Gradebook, calendar/classes/rubrics/account, screens without artboards + release | todo (13 tasks in `UX.md`; UX0–UX10 done, redesign resumed by the owner 2026-12-02) |
 
+## Presentations — student presentations tab (plan `docs/plans/PRESENTATIONS.md`, owner request 2026-12-03)
+| ID | Task | Status |
+|---|---|---|
+| PR-T01s | Server: presentations, assignees, mark categories, marks, resources, statuses with motif | todo (after UX12/UX13 unless the owner moves it) |
+| PR-T02 | Screens: professor tab | todo |
+| PR-T03 | Screens: student tab | todo |
+| PR-T04 | E2E journey, release note | todo |
+
 ## M4–M13 (post-pilot)
 M10 planned (`docs/plans/M10.md`, above); M11 done (v1.8, local); M12–M13 not started (M4, M5, M7, M8, M9, M10 above). Coarse task lists in ROADMAP.md section 4b; each milestone gets `M<n>.md` before it starts.
 
