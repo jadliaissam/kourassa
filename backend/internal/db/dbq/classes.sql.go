@@ -74,6 +74,214 @@ func (q *Queries) ClassesDuePurgeNotice(ctx context.Context, lim int32) ([]Class
 	return items, nil
 }
 
+const cloneClass = `-- name: CloneClass :one
+INSERT INTO classes (id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve,
+                     projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release,
+                     allocated_cours_minutes, allocated_td_minutes, allocated_tp_minutes,
+                     grading_config, email_announcements, email_grades, email_absence, email_activity, email_join_decisions,
+                     absence_limit, chat_class_enabled, chat_dm_enabled, ai_language, attendance_auto_open, notify_on_release,
+                     late_penalty_unit, late_penalty_amount, late_penalty_period, late_penalty_cap)
+SELECT $1, s.org_id, $2, $3, s.owner_id, $4, $5, $6, $7,
+       $8, $9, $10, $11, $12,
+       $13::integer, $14::integer, $15::integer,
+       s.grading_config, s.email_announcements, s.email_grades, s.email_absence, s.email_activity, s.email_join_decisions,
+       s.absence_limit, s.chat_class_enabled, s.chat_dm_enabled, s.ai_language, s.attendance_auto_open, s.notify_on_release,
+       s.late_penalty_unit, s.late_penalty_amount, s.late_penalty_period, s.late_penalty_cap
+FROM classes s
+WHERE s.id = $16 AND s.org_id = $17 AND s.owner_id = $18
+RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release, late_penalty_unit, late_penalty_amount, late_penalty_period, late_penalty_cap, allocated_cours_minutes, allocated_td_minutes, allocated_tp_minutes, logo_file_id, banner_file_id
+`
+
+type CloneClassParams struct {
+	ID                      uuid.UUID
+	CourseID                uuid.UUID
+	SemesterID              uuid.UUID
+	Title                   string
+	JoinCode                string
+	JoinEnabled             bool
+	JoinAutoApprove         bool
+	ProjectorShowNames      bool
+	DefaultSessionMinutes   int32
+	DefaultLateAfterMinutes int32
+	QrStepSeconds           int32
+	GradeRelease            string
+	AllocatedCoursMinutes   *int32
+	AllocatedTdMinutes      *int32
+	AllocatedTpMinutes      *int32
+	SourceID                uuid.UUID
+	OrgID                   uuid.UUID
+	OwnerID                 uuid.UUID
+}
+
+// Reusing an archived class (UX12-T03s, docs/specs/classes.md "Reuse"): the
+// new class takes the body's settings (over the source's) and copies the
+// source's other class settings; never its members, sessions, work, grades
+// or chat. The source is the actor's own (owner filter), checked and locked
+// before (GetClassForUpdate).
+func (q *Queries) CloneClass(ctx context.Context, arg CloneClassParams) (Class, error) {
+	row := q.db.QueryRow(ctx, cloneClass,
+		arg.ID,
+		arg.CourseID,
+		arg.SemesterID,
+		arg.Title,
+		arg.JoinCode,
+		arg.JoinEnabled,
+		arg.JoinAutoApprove,
+		arg.ProjectorShowNames,
+		arg.DefaultSessionMinutes,
+		arg.DefaultLateAfterMinutes,
+		arg.QrStepSeconds,
+		arg.GradeRelease,
+		arg.AllocatedCoursMinutes,
+		arg.AllocatedTdMinutes,
+		arg.AllocatedTpMinutes,
+		arg.SourceID,
+		arg.OrgID,
+		arg.OwnerID,
+	)
+	var i Class
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.CourseID,
+		&i.SemesterID,
+		&i.OwnerID,
+		&i.Title,
+		&i.JoinCode,
+		&i.JoinEnabled,
+		&i.JoinAutoApprove,
+		&i.ProjectorShowNames,
+		&i.DefaultSessionMinutes,
+		&i.DefaultLateAfterMinutes,
+		&i.QrStepSeconds,
+		&i.GradeRelease,
+		&i.GradingConfig,
+		&i.ArchivedAt,
+		&i.PurgeAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.PurgeNoticeAt,
+		&i.EmailAnnouncements,
+		&i.EmailGrades,
+		&i.EmailAbsence,
+		&i.EmailActivity,
+		&i.EmailJoinDecisions,
+		&i.AbsenceLimit,
+		&i.ChatClassEnabled,
+		&i.ChatDmEnabled,
+		&i.AiOrgKeyEnabled,
+		&i.AiLanguage,
+		&i.JoinCodeCreatedAt,
+		&i.JoinCodeUses,
+		&i.AttendanceAutoOpen,
+		&i.NotifyOnRelease,
+		&i.LatePenaltyUnit,
+		&i.LatePenaltyAmount,
+		&i.LatePenaltyPeriod,
+		&i.LatePenaltyCap,
+		&i.AllocatedCoursMinutes,
+		&i.AllocatedTdMinutes,
+		&i.AllocatedTpMinutes,
+		&i.LogoFileID,
+		&i.BannerFileID,
+	)
+	return i, err
+}
+
+const cloneClassAIPrompt = `-- name: CloneClassAIPrompt :execrows
+INSERT INTO class_ai_prompts (class_id, owner_id, prompt)
+SELECT $1, p.owner_id, p.prompt
+FROM class_ai_prompts p
+WHERE p.class_id = $2 AND p.owner_id = $3
+`
+
+type CloneClassAIPromptParams struct {
+	ClassID  uuid.UUID
+	SourceID uuid.UUID
+	OwnerID  uuid.UUID
+}
+
+// The owner's AI instructions for the source class, when set.
+func (q *Queries) CloneClassAIPrompt(ctx context.Context, arg CloneClassAIPromptParams) (int64, error) {
+	result, err := q.db.Exec(ctx, cloneClassAIPrompt, arg.ClassID, arg.SourceID, arg.OwnerID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const cloneClassEngagement = `-- name: CloneClassEngagement :execrows
+INSERT INTO class_engagement (class_id, org_id, enabled, leaderboard, rules, updated_by)
+SELECT $1, e.org_id, e.enabled, e.leaderboard, e.rules, $2
+FROM class_engagement e
+WHERE e.class_id = $3 AND e.org_id = $4
+`
+
+type CloneClassEngagementParams struct {
+	ClassID  uuid.UUID
+	OwnerID  uuid.UUID
+	SourceID uuid.UUID
+	OrgID    uuid.UUID
+}
+
+// The source's engagement settings (switches and rules), when it has a row.
+func (q *Queries) CloneClassEngagement(ctx context.Context, arg CloneClassEngagementParams) (int64, error) {
+	result, err := q.db.Exec(ctx, cloneClassEngagement,
+		arg.ClassID,
+		arg.OwnerID,
+		arg.SourceID,
+		arg.OrgID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const cloneClassGradeCategories = `-- name: CloneClassGradeCategories :execrows
+INSERT INTO grade_categories (id, org_id, class_id, name, weight, position, drop_lowest)
+SELECT gen_random_uuid(), c.org_id, $1, c.name, c.weight, c.position, c.drop_lowest
+FROM grade_categories c
+WHERE c.class_id = $2 AND c.org_id = $3
+`
+
+type CloneClassGradeCategoriesParams struct {
+	ClassID  uuid.UUID
+	SourceID uuid.UUID
+	OrgID    uuid.UUID
+}
+
+// The source's grade categories (name, weight, order, dropped lowest).
+func (q *Queries) CloneClassGradeCategories(ctx context.Context, arg CloneClassGradeCategoriesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, cloneClassGradeCategories, arg.ClassID, arg.SourceID, arg.OrgID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const cloneClassGroups = `-- name: CloneClassGroups :execrows
+INSERT INTO class_groups (id, org_id, class_id, kind, name)
+SELECT gen_random_uuid(), g.org_id, $1, g.kind, g.name
+FROM class_groups g
+WHERE g.class_id = $2 AND g.org_id = $3
+`
+
+type CloneClassGroupsParams struct {
+	ClassID  uuid.UUID
+	SourceID uuid.UUID
+	OrgID    uuid.UUID
+}
+
+// The source's groups (names and kinds, no member).
+func (q *Queries) CloneClassGroups(ctx context.Context, arg CloneClassGroupsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, cloneClassGroups, arg.ClassID, arg.SourceID, arg.OrgID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const createClass = `-- name: CreateClass :one
 
 INSERT INTO classes (id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve,
