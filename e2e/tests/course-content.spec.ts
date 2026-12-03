@@ -10,9 +10,10 @@ async function post<T>(req: APIRequestContext, url: string, data: unknown): Prom
   return (await res.json()) as T
 }
 
-// The course content editor (UX6-T03): outline, chapter editor with autosave
-// and live preview, add tiles, and reordering by drag and drop and by keyboard,
-// at a desktop width and at 390 px.
+// The course content (UX6-T03, UX6-T08): the outline page (structure only),
+// a section's own page with the page editor (autosave, live preview), add
+// tiles and reordering by keyboard, and the outline's drag and drop, at a
+// desktop width and at 390 px.
 for (const [name, viewport] of [['desktop', { width: 1280, height: 900 }], ['phone 390', { width: 390, height: 844 }]] as const) {
   test(`course content: write a page with autosave, add a link, reorder (${name})`, async ({ page, browser }) => {
     test.skip(!mailDir, 'needs E2E_MAIL_DIR (API with MAILER=dir) to create the professor')
@@ -33,18 +34,14 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 900 }], ['pho
     const tris = await section('Tris')
     const fusion = await section('Tri fusion', tris)
 
-    // On a phone the outline is a sheet opened from the bar of the current chapter (UX6-T04).
     const phone = viewport.width < 768
-    const pick = async (id: string) => {
-      if (phone) await prof.getByTestId('course-outline-open').click()
-      await prof.getByTestId(`outline-item-${id}-select`).click()
-    }
     await prof.goto(`/workspace/${orgId}/courses/${course}`)
-    if (phone) await prof.getByTestId('course-outline-open').click()
     await expect(prof.getByTestId('outline-counts')).toContainText('2 sections · 1 chapitre')
-    if (phone) await prof.getByTestId('course-outline-sheet-close').click()
-    // Select the chapter and add a page: its editor opens in the card.
-    await pick(fusion)
+    // The outline shows the structure only: no editor, no item card.
+    await expect(prof.getByTestId('chapter')).toHaveCount(0)
+    // Open the chapter's page and add a page: its editor opens in the card.
+    await prof.getByTestId(`outline-item-${fusion}-title`).click()
+    await expect(prof).toHaveURL(new RegExp(`/sections/${fusion}$`))
     await expect(prof.getByTestId('chapter-where')).toHaveText('Section 2 · Tris')
     await expect(prof.getByTestId('chapter-title')).toHaveValue('Tri fusion')
     await prof.getByTestId(`items-${fusion}-add-page`).click()
@@ -60,7 +57,6 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 900 }], ['pho
     await expect(status).toHaveAttribute('data-status', 'saved', { timeout: 10_000 })
     await expect(status).toContainText('Enregistré automatiquement')
     await prof.reload()
-    await pick(fusion)
     await expect(prof.locator('textarea[data-testid$="-body"]')).toHaveValue(/diviser pour régner/)
 
     // A link added from its tile.
@@ -85,7 +81,8 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 900 }], ['pho
     await expect.poll(itemIds).toEqual(['link', 'page'])
 
     if (viewport.width >= 1024) {
-      // Sections reordered by drag and drop in the outline.
+      // Back on the outline, sections reordered by drag and drop.
+      await prof.getByTestId('section-back').click()
       await prof.getByTestId(`outline-item-${tris}-grip`).dragTo(prof.getByTestId(`outline-item-${intro}`), { targetPosition: { x: 60, y: 2 } })
       await expect.poll(async () => ((await (await api.get(`/app/courses/${course}/sections`)).json()) as { sections: Id[] }).sections.map((s) => s.id)).toEqual([tris, intro])
     }

@@ -52,8 +52,8 @@ test('a professor creates a course and edits it', async ({ page, browser }) => {
   await prof.getByTestId('outline-add-section-submit').click()
   const tris = prof.locator('[data-testid^="outline-section-"]', { hasText: 'Tris' })
   await expect(tris).toBeVisible()
-  // The new section is selected: the chapter goes into it.
-  await prof.getByTestId('outline-add-chapter').click()
+  // The chapter is added from the section's own card.
+  await tris.locator('[data-testid$="-add-chapter"]').first().click()
   await prof.getByTestId('outline-add-chapter-title').fill('Tri rapide')
   await prof.getByTestId('outline-add-chapter-submit').click()
   await expect(tris).toContainText('Tri rapide')

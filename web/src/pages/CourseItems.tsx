@@ -19,7 +19,7 @@ import { CourseItemCard } from './CourseItemCard'
 
 const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer.types).includes('Files')
 
-export function CourseItems({ courseId, sectionId, chapter }: { courseId: string; sectionId: string; chapter: boolean }) {
+export function CourseItems({ courseId, sectionId, chapter, onCopy }: { courseId: string; sectionId: string; chapter: boolean; onCopy?: () => void }) {
   const { t } = useI18n()
   const qc = useQueryClient()
   const { owner, canEdit } = useCourseAccess(courseId)
@@ -62,7 +62,7 @@ export function CourseItems({ courseId, sectionId, chapter }: { courseId: string
     setUploading(null)
   }
   const id = `items-${sectionId}`
-  const canDrop = owner
+  const canDrop = owner && canEdit
   return (
     <div
       data-testid={`${id}-area`}
@@ -121,7 +121,7 @@ export function CourseItems({ courseId, sectionId, chapter }: { courseId: string
         </p>
       )}
       {dropError !== null && <FormError testId={`${id}-drop-error`} message={t(errorMessageKey(dropError, ITEM_ERRORS))} />}
-      {canEdit && <AddItems courseId={courseId} sectionId={sectionId} owner={owner} chapter={chapter} onCreated={(item) => item.kind === 'page' && setOpened(item.id)} />}
+      {canEdit && <AddItems courseId={courseId} sectionId={sectionId} owner={owner} chapter={chapter} onCopy={onCopy} onCreated={(item) => item.kind === 'page' && setOpened(item.id)} />}
       <ConfirmModal
         testId={`${id}-delete`}
         open={deleting !== null}
@@ -148,7 +148,7 @@ const TILES: { kind: ItemKind; icon: IconName; owner?: boolean }[] = [
 ]
 
 /** The tiles, then the form of the one picked: a title (and an address, or a file), added last. */
-function AddItems({ courseId, sectionId, owner, chapter, onCreated }: { courseId: string; sectionId: string; owner: boolean; chapter: boolean; onCreated: (item: Item) => void }) {
+function AddItems({ courseId, sectionId, owner, chapter, onCopy, onCreated }: { courseId: string; sectionId: string; owner: boolean; chapter: boolean; onCopy?: () => void; onCreated: (item: Item) => void }) {
   const { t } = useI18n()
   const qc = useQueryClient()
   const [kind, setKind] = useState<ItemKind | null>(null)
@@ -178,7 +178,7 @@ function AddItems({ courseId, sectionId, owner, chapter, onCreated }: { courseId
       <h3 data-testid={`${id}-title`} id={`${id}-title`} className="text-overline uppercase text-fg-muted">
         {t(chapter ? 'courseContent.addToChapter' : 'courseContent.addToSection')}
       </h3>
-      <div data-testid={`${id}-tiles`} className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
+      <div data-testid={`${id}-tiles`} className="grid grid-cols-2 gap-2.5 md:grid-cols-3 xl:grid-cols-5">
         {TILES.filter((tile) => !tile.owner || owner).map((tile) => (
           <button
             key={tile.kind}
@@ -197,6 +197,22 @@ function AddItems({ courseId, sectionId, owner, chapter, onCreated }: { courseId
             </span>
           </button>
         ))}
+        {onCopy && (
+          <button
+            type="button"
+            data-testid={`${id}-copy`}
+            onClick={onCopy}
+            className="flex min-h-15 flex-col items-start gap-0.5 rounded-xl border border-dashed border-border-strong px-3.5 py-2.5 text-start hover:border-accent hover:bg-row-selected focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <span data-testid={`${id}-copy-label`} className="flex items-center gap-2 text-body font-semibold">
+              <Icon testId={`${id}-copy-icon`} name="copy" size={17} />
+              {t('copy.open')}
+            </span>
+            <span data-testid={`${id}-copy-hint`} className="text-caption text-fg-muted">
+              {t('section.copyHint')}
+            </span>
+          </button>
+        )}
       </div>
       {kind && (
         <form data-testid={`${id}-form`} onSubmit={submit} className="grid gap-2 sm:grid-cols-[1fr_2fr_auto] sm:items-end">

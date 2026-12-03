@@ -67,16 +67,23 @@ const bankTab = async () => fireEvent.click(await screen.findByTestId('course-ta
 
 test('a read collaborator sees the outline, the items and the bank without write controls', async () => {
   const { calls } = backend('read')
-  const { container } = renderApp('/workspace/org-a/courses/c1')
+  const first = renderApp('/workspace/org-a/courses/c1')
   expect(await screen.findByTestId('outline-item-s1-title')).toHaveTextContent('Intro')
-  // The outline: no add forms, no copy, no move/rename/delete.
-  for (const id of ['outline-add-section', 'outline-copy', 'outline-add-chapter', 'outline-item-s1-grip', 'outline-item-s1-delete']) {
+  // The outline: no add forms, no copy, no move/rename.
+  for (const id of ['outline-add-section', 'outline-add-section-ghost', 'outline-import', 'outline-copy', 'outline-item-s1-add-chapter', 'outline-item-s1-grip', 'outline-item-s1-rename']) {
     expect(screen.queryByTestId(id)).not.toBeInTheDocument()
   }
+  expectEveryElementHasTestId(first.container)
+  first.unmount()
+  // The section's page: the items are read, not edited.
+  const second = renderApp('/workspace/org-a/courses/c1/sections/s1')
+  const { container } = second
   expect(await screen.findByTestId('item-i1-open')).toHaveTextContent('Page 1')
-  for (const id of ['item-i1-grip', 'item-i1-edit', 'item-i1-delete', 'items-s1-add-page', 'items-s1-add-file', 'chapter-title-input']) expect(screen.queryByTestId(id)).not.toBeInTheDocument()
+  for (const id of ['item-i1-grip', 'item-i1-edit', 'item-i1-delete', 'items-s1-add-page', 'items-s1-add-file', 'chapter-title-input', 'outline-item-s1-delete', 'chapter-add', 'chapter-import']) expect(screen.queryByTestId(id)).not.toBeInTheDocument()
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
+  second.unmount()
+  renderApp('/workspace/org-a/courses/c1')
 
   await bankTab()
   expect(await screen.findByTestId('bank-q-q1')).toHaveTextContent('Un tas est complet.')
@@ -99,10 +106,13 @@ test('a copy collaborator has the same limits (copying goes into their own cours
 
 test('an edit collaborator edits the outline, the items and the bank, but not the owner-only parts', async () => {
   const { calls } = backend('edit')
-  renderApp('/workspace/org-a/courses/c1')
+  const outline = renderApp('/workspace/org-a/courses/c1')
   expect(await screen.findByTestId('outline-add-section')).toBeInTheDocument()
-  expect(await screen.findByTestId('chapter-title')).toBeInTheDocument()
   expect(screen.queryByTestId('outline-copy')).not.toBeInTheDocument()
+  outline.unmount()
+  const section = renderApp('/workspace/org-a/courses/c1/sections/s1')
+  expect(await screen.findByTestId('chapter-title')).toBeInTheDocument()
+  expect(screen.queryByTestId('items-s1-add-copy')).not.toBeInTheDocument()
   expect(await screen.findByTestId('items-s1-add-page')).toBeInTheDocument()
   expect(screen.getByTestId('items-s1-add-link')).toBeInTheDocument()
   // Uploads are the owner's.
@@ -112,7 +122,8 @@ test('an edit collaborator edits the outline, the items and the bank, but not th
   await screen.findByTestId('outline-delete')
   expect(calls('GET /app/courses/c1/sections/s1/releases')).toHaveLength(0)
   fireEvent.click(screen.getByTestId('outline-delete-cancel'))
-
+  section.unmount()
+  renderApp('/workspace/org-a/courses/c1')
   await bankTab()
   expect(await screen.findByTestId('bank-new')).toBeInTheDocument()
   expect(await screen.findByTestId('bank-q-q1-retire')).toBeInTheDocument()

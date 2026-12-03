@@ -2,13 +2,14 @@
 // with the live preview). Owner rule: after an edit, the item's page (this
 // one). A link is edited in the outline; here it is shown as a link.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { getRouteApi } from '@tanstack/react-router'
+import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { lazy, Suspense, useState, type FormEvent } from 'react'
 import { BackLink, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
 import { PageHeader } from '../layouts/PageHeader'
+import { Breadcrumb } from '../ui/Breadcrumb'
 import { Button } from '../ui/Button'
 import { EmptyState } from '../ui/EmptyState'
 import { Input } from '../ui/Input'
@@ -17,7 +18,10 @@ import { VideoEmbed } from '../ui/VideoEmbed'
 import { useToast } from '../ui/toast-context'
 import { useCourseAccess } from '../workspace/course-access'
 import { ITEM_ERRORS, itemQuery, PAGE_MAX, updateItem, uploadCourseFile, type Item } from '../workspace/items-api'
+import { courseQuery } from '../workspace/courses-api'
+import { flattenOutline } from '../workspace/outline'
 import { ProfessorShell } from '../workspace/ProfessorShell'
+import { sectionsQuery } from '../workspace/sections-api'
 
 const MarkdownEditor = lazy(() => import('../markdown/MarkdownEditor'))
 const Markdown = lazy(() => import('../markdown/Markdown'))
@@ -26,9 +30,35 @@ const route = getRouteApi('/workspace/$orgId/courses/$courseId/items/$itemId')
 export function CourseItemPage() {
   const { t } = useI18n()
   const { orgId, courseId, itemId } = route.useParams()
+  const navigate = useNavigate()
   const item = useQuery(itemQuery(courseId, itemId))
+  const course = useQuery(courseQuery(courseId)).data
+  const outline = useQuery(sectionsQuery(courseId)).data
+  // Where the item sits (UX6-T08): Course > Section (> Chapter) > Item.
+  const node = flattenOutline(outline ?? []).find((n) => n.section.id === item.data?.section_id)
+  const base = `/workspace/${encodeURIComponent(orgId)}/courses`
+  const sectionHref = (id: string) => `${base}/${encodeURIComponent(courseId)}/sections/${encodeURIComponent(id)}`
+  const crumbs = [
+    { id: 'courses', label: t('workspace.courses.title'), href: base },
+    ...(course ? [{ id: 'course', label: course.title, href: `${base}/${encodeURIComponent(courseId)}` }] : []),
+    ...(node?.parent ? [{ id: 'section', label: node.parent.title, href: sectionHref(node.parent.id) }] : []),
+    ...(node ? [{ id: 'chapter', label: node.section.title, href: sectionHref(node.section.id) }] : []),
+    ...(item.data ? [{ id: 'item', label: item.data.title }] : []),
+  ]
   return (
     <ProfessorShell orgId={orgId} active="courses">
+      <Breadcrumb
+        testId="item-crumbs"
+        label={t('course.breadcrumb')}
+        items={crumbs}
+        className="mb-3"
+        onNavigate={(c) => {
+          if (c.id === 'courses') void navigate({ to: '/workspace/$orgId/courses', params: { orgId } })
+          else if (c.id === 'course') void navigate({ to: '/workspace/$orgId/courses/$courseId', params: { orgId, courseId } })
+          else if (c.id === 'section' && node?.parent) void navigate({ to: '/workspace/$orgId/courses/$courseId/sections/$sectionId', params: { orgId, courseId, sectionId: node.parent.id } })
+          else if (node) void navigate({ to: '/workspace/$orgId/courses/$courseId/sections/$sectionId', params: { orgId, courseId, sectionId: node.section.id } })
+        }}
+      />
       <BackLink testId="item-back" to="/workspace/$orgId/courses/$courseId" params={{ orgId, courseId }}>
         {t('items.backToCourse')}
       </BackLink>
