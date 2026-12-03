@@ -56,6 +56,7 @@ export const meQuery = queryOptions({
 })
 
 export async function login(queryClient: QueryClient, email: string, password: string): Promise<Account> {
+  await afterSignOut()
   const { account } = await api.post<AccountResponse>('/app/auth/login', { email, password })
   switchIdentity(queryClient, account)
   return account
@@ -69,6 +70,39 @@ export async function logout(queryClient: QueryClient): Promise<void> {
     // Signed out locally even if the request failed (offline): the server session then lasts until its TTL.
     forgetSession(queryClient)
   }
+}
+
+let pendingSignOut: Promise<void> | undefined
+
+/**
+ * The account menu's sign-out: the visitor is signed out locally at once and
+ * the caller moves on (to the login page) without waiting for the server.
+ * The answer's Clear-Site-Data can take Chrome seconds to honour (it empties
+ * the HTTP cache first), and the old page stayed on screen meanwhile. The
+ * request still ends the session and clears the site; a login waits for it.
+ */
+export function signOutNow(queryClient: QueryClient): Promise<void> {
+  forgetSession(queryClient)
+  const done = keepingDeviceStorage(() => api.post<undefined>('/app/auth/logout')).then(
+    () => undefined,
+    () => undefined, // offline: the server session lasts until its TTL, as with logout()
+  )
+  pendingSignOut = done
+  void done.then(() => {
+    if (pendingSignOut === done) pendingSignOut = undefined
+  })
+  return done
+}
+
+/**
+ * Waits for a sign-out still in flight (at most 5 s): its answer clears the
+ * session cookie, which would take the new session's cookie with it if it
+ * came after a login or a signup. A browser that holds the answer longer
+ * (Arc) has applied the cookie part by then.
+ */
+export function afterSignOut(): Promise<void> {
+  if (!pendingSignOut) return Promise.resolve()
+  return Promise.race([pendingSignOut, new Promise<void>((r) => setTimeout(r, 5000))])
 }
 
 /** Drops every cached query and marks the visitor anonymous. */

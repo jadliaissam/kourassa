@@ -10,7 +10,7 @@ Code: `web/src/{api,auth,app,pages}`, routes in `web/src/router.tsx`.
 
 ## Session (`auth/session.ts`)
 - `meQuery` (`['me']`, `staleTime: Infinity`) is the single source for the signed-in account; a 401 resolves to `null` (anonymous), other errors throw.
-- `login` clears the whole query cache, then seeds `['me']` with the returned account, so nothing cached under another identity survives. `logout` posts `/app/auth/logout` and forgets the session locally even if the request fails. Its answer clears the site's cache and storage (`Clear-Site-Data`, M8-T09); `device-storage.ts` puts the device's own keys back afterwards (below).
+- `login` clears the whole query cache, then seeds `['me']` with the returned account, so nothing cached under another identity survives. `logout` posts `/app/auth/logout` and forgets the session locally even if the request fails. The account menu's sign-out (`signOutNow`) forgets the session and opens the login page **at once**, without waiting for the answer: Arc on macOS held the answer for seconds while it applied `Clear-Site-Data`, and the old page stayed on screen. A login or a signup first waits for a sign-out still in flight (5 s at most, `afterSignOut`), whose answer would otherwise clear the new session's cookie. Its answer clears the site's cache and storage (`Clear-Site-Data`, M8-T09); `device-storage.ts` puts the device's own keys back afterwards (below).
 - A 401 from **any other** query or mutation (QueryCache/MutationCache `onError`, `router.tsx`) means the session ended: the cache is cleared, `['me']` set to `null`, and the visitor sent to `/login?returnTo=<current href>&expired=true`, where a notice explains it.
 
 ## Routes and guards

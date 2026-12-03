@@ -2,7 +2,7 @@
 // signup from a class's join code, email verification by code or link.
 import type { QueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
-import { meQuery, switchIdentity, type Account } from './session'
+import { afterSignOut, meQuery, switchIdentity, type Account } from './session'
 
 /** What a join code opens, as the signup page shows it. */
 export interface JoinClass {
@@ -34,6 +34,7 @@ export interface SignupInput {
 
 /** Creates the account (signed in, not verified yet). */
 export async function signup(qc: QueryClient, input: SignupInput): Promise<Account> {
+  await afterSignOut()
   const { account } = await api.post<{ account: Account }>('/public/students/signup', input)
   switchIdentity(qc, account)
   return account
