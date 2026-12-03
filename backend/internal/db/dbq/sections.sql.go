@@ -174,6 +174,73 @@ func (q *Queries) GetSectionForUpdate(ctx context.Context, arg GetSectionForUpda
 	return i, err
 }
 
+const importPages = `-- name: ImportPages :execrows
+INSERT INTO course_items (id, course_id, owner_id, section_id, kind, title, body_md, position)
+SELECT m.id, $1, $2, ($3::uuid[])[m.k], 'page', ($4::text[])[m.k], ($5::text[])[m.k], 0
+FROM unnest($6::uuid[]) WITH ORDINALITY AS m (id, k)
+`
+
+type ImportPagesParams struct {
+	CourseID   uuid.UUID
+	OwnerID    uuid.UUID
+	SectionIds []uuid.UUID
+	Titles     []string
+	Bodies     []string
+	Ids        []uuid.UUID
+}
+
+// The imported pages: ids[k] is the only item (position 0) of the new
+// section_ids[k].
+func (q *Queries) ImportPages(ctx context.Context, arg ImportPagesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, importPages,
+		arg.CourseID,
+		arg.OwnerID,
+		arg.SectionIds,
+		arg.Titles,
+		arg.Bodies,
+		arg.Ids,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const importSections = `-- name: ImportSections :execrows
+INSERT INTO course_sections (id, course_id, owner_id, parent_id, title, position)
+SELECT m.id, $1, $2, NULLIF(($3::uuid[])[m.k], '00000000-0000-0000-0000-000000000000'::uuid),
+       ($4::text[])[m.k], ($5::integer[])[m.k]
+FROM unnest($6::uuid[]) WITH ORDINALITY AS m (id, k)
+`
+
+type ImportSectionsParams struct {
+	CourseID  uuid.UUID
+	OwnerID   uuid.UUID
+	ParentIds []uuid.UUID
+	Titles    []string
+	Positions []int32
+	Ids       []uuid.UUID
+}
+
+// Import from pasted text (UX6-T06s): creates the sections and chapters
+// ids[k] under parent_ids[k] (the nil uuid: a section) at positions[k]. A
+// chapter's section may be created by the same statement (the foreign keys
+// are checked at its end).
+func (q *Queries) ImportSections(ctx context.Context, arg ImportSectionsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, importSections,
+		arg.CourseID,
+		arg.OwnerID,
+		arg.ParentIds,
+		arg.Titles,
+		arg.Positions,
+		arg.Ids,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const listSections = `-- name: ListSections :many
 
 SELECT id, course_id, owner_id, parent_id, depth, parent_depth, title, position, created_at, updated_at FROM course_sections

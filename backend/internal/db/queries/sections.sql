@@ -51,3 +51,20 @@ WHERE course_id = @course_id AND owner_id = @owner_id AND parent_id IS NOT DISTI
 
 -- name: GetSection :one
 SELECT * FROM course_sections WHERE id = @id AND course_id = @course_id AND owner_id = @owner_id;
+
+-- Import from pasted text (UX6-T06s): creates the sections and chapters
+-- ids[k] under parent_ids[k] (the nil uuid: a section) at positions[k]. A
+-- chapter's section may be created by the same statement (the foreign keys
+-- are checked at its end).
+-- name: ImportSections :execrows
+INSERT INTO course_sections (id, course_id, owner_id, parent_id, title, position)
+SELECT m.id, @course_id, @owner_id, NULLIF((@parent_ids::uuid[])[m.k], '00000000-0000-0000-0000-000000000000'::uuid),
+       (@titles::text[])[m.k], (@positions::integer[])[m.k]
+FROM unnest(@ids::uuid[]) WITH ORDINALITY AS m (id, k);
+
+-- The imported pages: ids[k] is the only item (position 0) of the new
+-- section_ids[k].
+-- name: ImportPages :execrows
+INSERT INTO course_items (id, course_id, owner_id, section_id, kind, title, body_md, position)
+SELECT m.id, @course_id, @owner_id, (@section_ids::uuid[])[m.k], 'page', (@titles::text[])[m.k], (@bodies::text[])[m.k], 0
+FROM unnest(@ids::uuid[]) WITH ORDINALITY AS m (id, k);
