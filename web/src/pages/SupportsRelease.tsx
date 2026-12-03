@@ -144,7 +144,7 @@ export function VisibilityControl({ classId, node, isSection, timeZone, readOnly
       { onSuccess: () => setOpen(false) },
     )
   }
-  const cell = 'flex h-8 w-9 items-center justify-center rounded-lg text-fg-muted transition-colors enabled:hover:text-fg disabled:opacity-50 max-md:h-10 max-md:w-11'
+  const cell = 'flex h-8 w-9 items-center justify-center rounded-lg text-fg-muted transition-colors enabled:hover:text-fg disabled:opacity-50 motion-reduce:transition-none max-md:h-10 max-md:w-11'
   const panel = (
     <SchedulePanel
       key={`${node.id}:${mode}:${node.release.opens_at ?? ''}:${node.release.prerequisite_item_id ?? ''}`}
@@ -287,7 +287,7 @@ export function SchedulePanel({ node, timeZone, prerequisites, pending, error, o
                     setTime(q.time)
                   }}
                   className={cn(
-                    'min-h-8 rounded-full border px-3 text-caption font-medium transition-colors max-md:min-h-10',
+                    'min-h-8 rounded-full border px-3 text-caption font-medium transition-colors motion-reduce:transition-none max-md:min-h-10',
                     picked ? 'border-warning bg-warning-subtle text-warning-fg' : 'border-border bg-surface text-fg-secondary hover:border-border-strong',
                   )}
                 >
