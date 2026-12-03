@@ -199,3 +199,47 @@ describe('the days', () => {
     expect([...by.values()].flat()).toHaveLength(2)
   })
 })
+
+describe('the professor: views, filters, grouping, aside', () => {
+  const twin: CalendarItem = { ...QUIZ, id: 'q2', class_id: 'k2', class_title: 'L3 Réseaux' }
+
+  test('week view: seven days, its own window; agenda view; the aside counts', async () => {
+    const api = backend(PROF, '/app/calendar', [QUIZ, SESSION])
+    const { container } = renderApp('/workspace/org-a/calendar?month=2026-12')
+    await screen.findByTestId('calendar-grid-quiz-q1-single')
+    expect(screen.getByTestId('calendar-aside-count-quiz-value')).toHaveTextContent('1')
+    fireEvent.click(screen.getByTestId('calendar-view-week'))
+    // The week of Dec 1 (Mon Nov 30 to Sun Dec 6), from midnight in Honolulu.
+    await waitFor(() => expect(api.calls('GET /app/calendar').some((c) => params(c).get('from') === '2026-11-30T10:00:00.000Z' && params(c).get('to') === '2026-12-07T10:00:00.000Z')).toBe(true))
+    expect(await screen.findByTestId('calendar-week')).toBeInTheDocument()
+    expect(screen.queryByTestId('calendar-grid')).not.toBeInTheDocument()
+    expect(within(screen.getByTestId('calendar-week-day-2026-12-01')).getByTestId('calendar-week-quiz-q1-single-link')).toHaveAttribute('href', '/workspace/org-a/classes/k/quizzes/q1')
+    fireEvent.click(screen.getByTestId('calendar-next'))
+    await waitFor(() => expect(screen.getByTestId('calendar-week-day-2026-12-08')).toBeInTheDocument())
+    expect(await screen.findByTestId('calendar-week-session-s1-single')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('calendar-view-agenda'))
+    expect(await screen.findByTestId('calendar-agenda-2026-12-08')).toBeInTheDocument()
+    expect(screen.queryByTestId('calendar-week')).not.toBeInTheDocument()
+    expectEveryElementHasTestId(container)
+    expectNoDuplicateTestIds(container)
+  })
+
+  test('filters by class and kind; grouping the same assessment of several classes', async () => {
+    backend(PROF, '/app/calendar', [QUIZ, twin, SESSION])
+    renderApp('/workspace/org-a/calendar?month=2026-12')
+    await screen.findByTestId('calendar-grid-quiz-q1-single')
+    expect(screen.getByTestId('calendar-grid-quiz-q2-single')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('calendar-group'))
+    expect(screen.queryByTestId('calendar-grid-quiz-q2-single')).not.toBeInTheDocument()
+    expect(screen.getByTestId('calendar-grid-quiz-q1-single-link-count')).toHaveTextContent('×2')
+    expect(screen.getByTestId('calendar-grid-quiz-q1-single-link-class')).toHaveTextContent('L3 Info, L3 Réseaux')
+    fireEvent.click(screen.getByTestId('calendar-group'))
+    fireEvent.click(screen.getByTestId('calendar-class-k2'))
+    expect(screen.queryByTestId('calendar-grid-quiz-q1-single')).not.toBeInTheDocument()
+    expect(screen.getByTestId('calendar-grid-quiz-q2-single')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('calendar-class-all'))
+    fireEvent.click(screen.getByTestId('calendar-kind-quiz'))
+    expect(screen.queryByTestId('calendar-grid-quiz-q1-single')).not.toBeInTheDocument()
+    expect(screen.getByTestId('calendar-grid-session-s1-single')).toBeInTheDocument()
+  })
+})
