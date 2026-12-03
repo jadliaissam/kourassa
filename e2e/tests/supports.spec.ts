@@ -57,6 +57,8 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 800 }], ['pho
     await expect(sw).toBeChecked()
     await sw.click()
     await expect(sw).not.toBeChecked()
+    // Saved (the switch is disabled while the PUT runs) before the reload.
+    await expect(sw).toBeEnabled()
     await prof.reload()
     await expect(prof.getByTestId('materials-notify')).not.toBeChecked()
     expect(await prof.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)

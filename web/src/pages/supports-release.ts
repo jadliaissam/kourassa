@@ -1,9 +1,11 @@
-// Pure helpers of the Supports screen (UX6-T02): the release errors, what the
-// students see now, the saved after-item rule and the prerequisite candidates.
+// Pure helpers of the Supports screen (UX6-T02, redesigned in UX6-T05): the
+// release errors, the state the students see for a node (its own setting, or
+// the one it inherits from its parent), the saved after-item rule, the quick
+// dates of the schedule popover and the prerequisite candidates.
 import type { Formatters } from '../i18n/format'
 import type { MessageKey } from '../i18n/messages'
 import type { TranslateFn } from '../i18n/translate'
-import { prerequisitesFor, type ItemCount, type ItemKind, type MaterialNode, type Prerequisite, type SupportsNode } from '../workspace/materials-api'
+import { prerequisitesFor, type ItemCount, type ItemKind, type MaterialNode, type Prerequisite, type SupportsItem, type SupportsNode, type SupportsState } from '../workspace/materials-api'
 
 export const RELEASE_ERRORS: Partial<Record<string, MessageKey>> = {
   invalid_opens_at: 'materials.error.date',
@@ -14,22 +16,56 @@ export const RELEASE_ERRORS: Partial<Record<string, MessageKey>> = {
   prerequisite_in_use: 'materials.error.prerequisiteInUse',
 }
 
-/** What the students see now, as a badge: its tone and sentence. */
-export function nodeStatus(
-  node: SupportsNode,
-  parent: SupportsNode | null,
-  t: TranslateFn,
-  fmt: Formatters,
-): { tone: 'success' | 'warning' | 'neutral' | 'accent'; text: string } {
-  const parentVisible = parent ? parent.visible : true
-  const parentHidden = parent ? parent.release.mode === 'hidden' : false
-  const mode = node.release.mode
-  if (node.visible) return { tone: 'success', text: t('materials.status.visible') }
-  if (mode !== 'hidden' && parentHidden) return { tone: 'neutral', text: t('materials.status.parentHidden') }
-  if (mode === 'after_item') return { tone: 'warning', text: t('materials.status.afterItem') }
-  if (mode === 'scheduled' && node.release.opens_at && parentVisible) return { tone: 'accent', text: t('materials.status.opens', { date: fmt.dateTime(node.release.opens_at) }) }
-  if (mode !== 'hidden' && !parentVisible) return { tone: 'neutral', text: t('materials.status.parentHidden') }
-  return { tone: 'neutral', text: t('materials.status.hidden') }
+/** What the students see for a node: its state, the date it carries, and whether a parent imposes it. */
+export interface Eff {
+  state: SupportsState
+  /** `scheduled`: the opening date; `after_item`: the optional "not before" date. */
+  opensAt: string | null
+  inherited: boolean
+}
+
+// How restrictive a state is: a parent that is more restrictive than its child wins.
+const RANK: Record<SupportsState, number> = { visible: 0, scheduled: 1, after_item: 2, hidden: 3 }
+
+/** The design's `eff()`: a node follows its parent when the parent is more restrictive, or opens later. */
+export function effective(node: SupportsNode, parent: Eff | null): Eff {
+  const own: Eff = { state: node.state, opensAt: node.release.opens_at, inherited: false }
+  if (!parent) return own
+  if (RANK[parent.state] > RANK[own.state]) return { ...parent, inherited: true }
+  if (parent.state === 'scheduled' && own.state === 'scheduled' && (parent.opensAt ?? '') > (own.opensAt ?? '')) return { ...parent, inherited: true }
+  return own
+}
+
+/** An item has no setting of its own (owner decision, 2026-12-02): it shows what its section or chapter shows. */
+export function itemEff(parent: Eff): Eff {
+  return { ...parent, inherited: parent.state !== 'visible' }
+}
+
+export type PillTone = 'success' | 'warning' | 'neutral' | 'accent'
+
+export interface Pill {
+  tone: PillTone
+  icon: 'eye' | 'eyeOff' | 'clock' | 'lock' | 'unlock'
+  text: string
+  tip: string
+}
+
+/** The status pill of a node or an item: text, tone, icon (a lock when inherited) and its tooltip. */
+export function pillOf(e: Eff, t: TranslateFn, fmt: Formatters): Pill {
+  const date = e.opensAt ? fmt.dateTime(e.opensAt) : ''
+  if (e.state === 'visible') return { tone: 'success', icon: e.inherited ? 'lock' : 'eye', text: t('materials.status.visible'), tip: t('materials.tip.visible') }
+  if (e.state === 'hidden') {
+    return { tone: 'neutral', icon: e.inherited ? 'lock' : 'eyeOff', text: t('materials.status.hidden'), tip: t(e.inherited ? 'materials.tip.inheritedHidden' : 'materials.tip.hidden') }
+  }
+  if (e.state === 'after_item') {
+    return { tone: 'warning', icon: e.inherited ? 'lock' : 'unlock', text: t('materials.status.afterItem'), tip: t(e.inherited ? 'materials.tip.inheritedAfterItem' : 'materials.tip.afterItem') }
+  }
+  return {
+    tone: 'accent',
+    icon: e.inherited ? 'lock' : 'clock',
+    text: date ? t('materials.status.opens', { date }) : t('materials.status.scheduled'),
+    tip: t(e.inherited ? 'materials.tip.inheritedScheduled' : 'materials.tip.scheduled', { date }),
+  }
 }
 
 /** The saved after-item rule, as a sentence ("S'ouvre après « title »"), or null. */
@@ -55,6 +91,45 @@ export function prerequisitesOf(sections: SupportsNode[]): (nodeId: string) => P
   return (nodeId) => prerequisitesFor(nodes, items, nodeId)
 }
 
-// A control group starts over from the server's state whenever it changes (a
-// save, a refetch, another tab): the select never shows a setting the server lacks.
-export const releaseKey = (n: SupportsNode) => `${n.id}:${n.release.mode}:${n.release.opens_at ?? ''}:${n.release.prerequisite_item_id ?? ''}`
+export interface QuickPick {
+  key: 'tomorrow' | 'monday' | 'week'
+  /** `YYYY-MM-DD`. */
+  date: string
+  /** `HH:MM`. */
+  time: string
+}
+
+/**
+ * The schedule popover's quick dates, from today's date in the org's zone
+ * (`YYYY-MM-DD`): tomorrow, the next Monday and in a week, each at 8:00. The
+ * Monday is left out when it is tomorrow or the same day as "in a week".
+ */
+export function quickPicks(today: string): QuickPick[] {
+  const base = Date.parse(`${today}T00:00:00Z`)
+  const at = (days: number) => new Date(base + days * 86_400_000).toISOString().slice(0, 10)
+  const toMonday = (8 - new Date(base).getUTCDay()) % 7 || 7
+  const picks: QuickPick[] = [{ key: 'tomorrow', date: at(1), time: '08:00' }]
+  if (toMonday !== 1 && toMonday !== 7) picks.push({ key: 'monday', date: at(toMonday), time: '08:00' })
+  picks.push({ key: 'week', date: at(7), time: '08:00' })
+  return picks
+}
+
+/** The counts the filter tabs show: sections and chapters by the state their students see. */
+export function tally(sections: SupportsNode[]): Record<SupportsState | 'all', number> {
+  const counts = { all: 0, visible: 0, scheduled: 0, after_item: 0, hidden: 0 }
+  for (const s of sections) {
+    const se = effective(s, null)
+    counts.all++
+    counts[se.state]++
+    for (const c of s.chapters ?? []) {
+      counts.all++
+      counts[effective(c, se).state]++
+    }
+  }
+  return counts
+}
+
+/** Every item under a section: its own and its chapters'. */
+export function sectionItems(s: SupportsNode): SupportsItem[] {
+  return [...s.items, ...(s.chapters ?? []).flatMap((c) => c.items)]
+}

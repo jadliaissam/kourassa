@@ -34,14 +34,16 @@ async function post<T>(req: APIRequestContext, url: string, data: unknown, statu
   return (await res.json()) as T
 }
 
-/** Sets a section's or chapter's release on the class's Supports tab and waits for its badge. */
+/** Sets a section's or chapter's release on the class's Supports tab (the one-click switch and its schedule popover, UX6-T05) and waits for its pill. */
 async function release(prof: Page, node: string, mode: 'visible' | 'hidden' | 'scheduled', badge: string | RegExp, date?: string) {
-  // The release controls sit behind the row's "Publication" button (UX6-T02).
-  if ((await prof.getByTestId(`materials-node-${node}-mode`).count()) === 0) await prof.getByTestId(`materials-node-${node}-edit`).click()
-  await prof.getByTestId(`materials-node-${node}-mode`).selectOption(mode)
-  if (date) {
-    await prof.getByTestId(`materials-node-${node}-date`).fill(date)
-    await prof.getByTestId(`materials-node-${node}-save`).click()
+  if (mode === 'scheduled') {
+    await prof.getByTestId(`materials-node-${node}-vis-scheduled`).click()
+    const [day, time] = date!.split('T')
+    await prof.getByTestId(`materials-node-${node}-sched-date`).fill(day!)
+    await prof.getByTestId(`materials-node-${node}-sched-time`).fill(time!)
+    await prof.getByTestId(`materials-node-${node}-sched-confirm`).click()
+  } else {
+    await prof.getByTestId(`materials-node-${node}-vis-${mode}`).click()
   }
   await expect(prof.getByTestId(`materials-node-${node}-status`)).toHaveText(badge)
 }
@@ -203,12 +205,12 @@ test('a course released differently in two classes is read on a phone and its pr
   await prof.goto(`/workspace/${orgId}/classes/${clsB.id}?tab=materials`)
   await release(prof, intro, 'visible', 'Visible')
   // A released chapter stays hidden while its section is.
-  await release(prof, rapide, 'visible', 'Masqué (section masquée)')
+  await release(prof, rapide, 'visible', 'Masqué')
   await student.goto(`/home/classes/${clsB.id}?tab=course`)
   await expect(student.getByTestId(`student-materials-section-${intro}-title`)).toHaveText('Introduction')
   await expect(student.getByTestId(`student-materials-section-${tris}`)).toHaveCount(0)
   // Chapter 2 opens next year here; the section opens now, live for the student.
-  await release(prof, fusion, 'scheduled', 'Masqué (section masquée)', `${new Date().getFullYear() + 1}-01-15T08:00`)
+  await release(prof, fusion, 'scheduled', 'Masqué', `${new Date().getFullYear() + 1}-01-15T08:00`)
   await release(prof, tris, 'visible', 'Visible')
   await expect(prof.getByTestId(`materials-node-${rapide}-status`)).toHaveText('Visible')
   await expect(prof.getByTestId(`materials-node-${fusion}-status`)).toContainText('Ouvre le')
@@ -231,8 +233,7 @@ test('a course released differently in two classes is read on a phone and its pr
   // The professor sees class A's progress (M2-T08): each item's count on the
   // Supports tab, and the student's progress on their page.
   await prof.goto(`/workspace/${orgId}/classes/${clsA.id}?tab=materials`)
-  // Each node's items open on their own button.
-  for (const node of [intro, rapide]) await prof.getByTestId(`materials-node-${node}-items-toggle`).click()
+  // The items are listed under their section and chapter.
   await expect(prof.getByTestId(`materials-item-${pageItem}-done`)).toHaveText('1 / 1 terminé')
   await expect(prof.getByTestId(`materials-item-${videoItem}-done`)).toHaveText('1 / 1 terminé')
   await expect(prof.getByTestId(`materials-item-${linkItem}-done`)).toHaveText('0 / 1 terminé')

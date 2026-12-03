@@ -54,7 +54,7 @@ test('disappears by itself after its duration', () => {
   setup()
   fireEvent.click(screen.getByTestId('harness-push'))
   act(() => {
-    vi.advanceTimersByTime(4999)
+    vi.advanceTimersByTime(2999)
   })
   expect(screen.getByTestId('demo-toasts-item-1')).toBeInTheDocument()
   act(() => {
@@ -79,7 +79,7 @@ test('hovering or focusing a toast pauses its countdown until it is left', () =>
   fireEvent.click(screen.getByTestId('harness-push'))
   const item = screen.getByTestId('demo-toasts-item-1')
   act(() => {
-    vi.advanceTimersByTime(3000)
+    vi.advanceTimersByTime(1000)
   })
   fireEvent.mouseEnter(item)
   act(() => {
