@@ -15,6 +15,7 @@ import { PinnedBanner } from '../app/ChatPinned'
 import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import { Button } from '../ui/Button'
+import { Card } from '../ui/Card'
 import { IconButton } from '../ui/IconButton'
 import { SkeletonText } from '../ui/Skeleton'
 import { ChatConversation } from './ChatConversation'
@@ -35,14 +36,9 @@ export function ChatCard({ classId, data: chat, onOpenDm }: { classId: string; d
   if (!chat.data || !channel) return null
   const notice = chatNotice(chat.data, channel, impersonating)
   return (
-    <section
-      id="discussion"
-      data-testid="student-chat"
-      aria-labelledby="student-chat-title"
-      className="mb-4 scroll-mt-20 rounded-2xl border border-border bg-surface shadow-sm"
-    >
-      <div data-testid="student-chat-head" className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border px-4 py-3">
-        <h2 id="student-chat-title" data-testid="student-chat-title" className="flex items-center gap-2 font-semibold">
+    <Card id="discussion" testId="student-chat" as="section" aria-labelledby="student-chat-title" padding="none" className="mb-4 scroll-mt-20">
+      <div data-testid="student-chat-head" className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-divider px-4 py-3 md:px-4.5">
+        <h2 id="student-chat-title" data-testid="student-chat-title" className="flex items-center gap-2 text-heading text-fg">
           {t('chat.title')}
           <UnreadBadge testId="student-chat-unread" count={channel.unread ?? 0} />
         </h2>
@@ -83,7 +79,7 @@ export function ChatCard({ classId, data: chat, onOpenDm }: { classId: string; d
           </Suspense>
         </div>
       )}
-      <div data-testid="student-chat-body" hidden={searching} className="p-4">
+      <div data-testid="student-chat-body" hidden={searching} className="p-4 md:p-4.5">
         <ChatConversation
           key={channel.id}
           testId="student-chat-conversation"
@@ -101,7 +97,7 @@ export function ChatCard({ classId, data: chat, onOpenDm }: { classId: string; d
           onChannelChanged={() => void qc.invalidateQueries({ queryKey: myClassChatKey(classId) })}
         />
       </div>
-    </section>
+    </Card>
   )
 }
 
@@ -139,15 +135,10 @@ export function DmCard({ classId, data: chat, openSignal = 0 }: { classId: strin
   const notice = channel ? chatNotice(chat.data, channel, impersonating) : null
   const classShown = chat.data.channels.some((c) => c.kind === 'class' && c.enabled)
   return (
-    <section
-      id="private"
-      data-testid="student-dm"
-      aria-labelledby="student-dm-title"
-      className="mb-4 scroll-mt-20 rounded-2xl border border-border bg-surface shadow-sm"
-    >
-      <div data-testid="student-dm-head" className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+    <Card id="private" testId="student-dm" as="section" aria-labelledby="student-dm-title" padding="none" className="mb-4 scroll-mt-20">
+      <div data-testid="student-dm-head" className="flex flex-wrap items-center justify-between gap-2 border-b border-divider px-4 py-3 md:px-4.5">
         <div data-testid="student-dm-heading" className="min-w-0">
-          <h2 id="student-dm-title" data-testid="student-dm-title" className="flex items-center gap-2 font-semibold">
+          <h2 id="student-dm-title" data-testid="student-dm-title" className="flex items-center gap-2 text-heading text-fg">
             {t('chat.dm.studentTitle')}
             <UnreadBadge testId="student-dm-unread" count={channel?.unread ?? 0} />
           </h2>
@@ -173,12 +164,12 @@ export function DmCard({ classId, data: chat, openSignal = 0 }: { classId: strin
         )}
       </div>
       {opening.isError && (
-        <div data-testid="student-dm-error-row" className="px-4 pt-3">
+        <div data-testid="student-dm-error-row" className="px-4 pt-3 md:px-4.5">
           <FormError testId="student-dm-error" message={chatErrorText(t, opening.error)} />
         </div>
       )}
       {open && channel && (
-        <div data-testid="student-dm-body" className="p-4">
+        <div data-testid="student-dm-body" className="p-4 md:p-4.5">
           <ChatConversation
             key={channel.id}
             testId="student-dm-conversation"
@@ -193,6 +184,6 @@ export function DmCard({ classId, data: chat, openSignal = 0 }: { classId: strin
           />
         </div>
       )}
-    </section>
+    </Card>
   )
 }
