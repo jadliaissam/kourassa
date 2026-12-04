@@ -325,3 +325,21 @@ test('the help button is for a present student of a running live lab only; the p
   expect(await screen.findByTestId('student-lab-room-message-content')).toHaveTextContent('Pause de 5 minutes')
   expect(screen.getByTestId('student-lab-help-ask')).toBeInTheDocument()
 })
+
+test('a lab page is flat cards under one h1, and reads right to left in Arabic', async () => {
+  backend()
+  document.cookie = 'kourassa-locale=ar; path=/'
+  const r = renderApp('/home/classes/k1/labs/l1')
+  const card = await screen.findByTestId('student-lab-exercise-e1-card')
+  expect(document.documentElement).toHaveAttribute('dir', 'rtl')
+  for (const id of ['student-lab-files', 'student-lab-exercise-e1-card']) {
+    expect(screen.getByTestId(id)).toHaveClass('border')
+    expect(screen.getByTestId(id)).not.toHaveClass('shadow-sm')
+  }
+  expect(card).toHaveClass('border-border')
+  // The page header owns the page's h1 (the shell's phone bar has its own); the card titles are h2 (the instructions' own Markdown may add its own).
+  expect(screen.getByTestId('student-lab-header').querySelectorAll('h1')).toHaveLength(1)
+  expect(screen.getByTestId('student-lab-exercise-e1-title').tagName).toBe('H2')
+  expect(screen.getByTestId('student-lab-files-title').tagName).toBe('H2')
+  expectEveryElementHasTestId(r.container)
+})
