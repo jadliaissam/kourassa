@@ -95,14 +95,17 @@ export function signOutNow(queryClient: QueryClient): Promise<void> {
 }
 
 /**
- * Waits for a sign-out still in flight (at most 5 s): its answer clears the
+ * Waits for a sign-out still in flight (at most 30 s): its answer clears the
  * session cookie, which would take the new session's cookie with it if it
- * came after a login or a signup. A browser that holds the answer longer
- * (Arc) has applied the cookie part by then.
+ * came after a login or a signup (seen in production, 2026-12-04: a professor
+ * signed out and an admin signed in, then the admin was signed out about ten
+ * seconds later, because Chrome applied the held answer after the 5 s this
+ * wait used to allow). A sign-out that fails (offline) ends at once, so the
+ * cap only matters for a browser that holds the answer.
  */
 export function afterSignOut(): Promise<void> {
   if (!pendingSignOut) return Promise.resolve()
-  return Promise.race([pendingSignOut, new Promise<void>((r) => setTimeout(r, 5000))])
+  return Promise.race([pendingSignOut, new Promise<void>((r) => setTimeout(r, 30_000))])
 }
 
 /** Drops every cached query and marks the visitor anonymous. */
