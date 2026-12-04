@@ -4,8 +4,8 @@ import { afterEach } from 'vitest'
 
 // A screen's first find waits for a lazy route chunk and a few requests; on a
 // loaded CI runner or machine the 1 s default is too tight (flaky
-// `findByTestId` timeouts on the students and chat screens, 2026-12-04).
-configure({ asyncUtilTimeout: 5000 })
+// `findByTestId` timeouts on the students and chat screens, 2026-12-04); 10 s because the first find of a file that lazy-loads a big screen is slow on CI.
+configure({ asyncUtilTimeout: 10_000 })
 
 afterEach(() => {
   cleanup()
@@ -17,6 +17,10 @@ afterEach(() => {
 
 // jsdom has no scrollTo; the router calls it on navigation.
 window.scrollTo = () => {}
+
+// jsdom has no scrollIntoView either; a message link or an anchor scrolls to its target.
+// Without a stub the call throws and, depending on timing, takes the screen down.
+if (typeof Element.prototype.scrollIntoView !== 'function') Element.prototype.scrollIntoView = () => {}
 
 // jsdom has no <dialog> modal support: emulate open/close. Like browsers, the
 // `close` event fires in a later task (not synchronously inside close()).

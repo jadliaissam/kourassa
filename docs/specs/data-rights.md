@@ -169,6 +169,7 @@ Tests: `internal/attendance/m9_data_test.go` (`TestStudentExportM9`: her assignm
 **Prompts (M9-T09s, migration `00161_ai_prompts.sql`).** The professor's AI layers are the professor's own text, never a student's data: **not in any student export**.
 - **The professor's prompts leave with the professor:** `professor_ai_settings`, `class_ai_prompts`, `course_section_ai_prompts` and `ai_section_drafts` reference the account `ON DELETE CASCADE` (classified `not_student`, cascade, in `TestStudentPurgeCoversEveryAccountReference` and `TestMergeCoversEveryAccountReference`). A section prompt also goes with its section and its course (cascade).
 - **The class's prompts leave with the class:** `app_purge_class` (unchanged) deletes the class row; its `class_ai_prompts` and `ai_section_drafts` cascade, and `ai_generations.class_id` is set null. The `ai_requests` stay with ids and tokens (`class_id` null), as for suggestions. Section drafts also expire after 7 days (`app_purge_ai_section_drafts`, hourly).
+- **Page generations (AI-T02s):** `ai_page_generations` (owner RLS) references the account, the course and the page `ON DELETE CASCADE` (classified `not_student`, cascade, in both coverage tests); its prompt is cleared when the run settles and the row (with the generated text) is purged one hour after the start (`app_purge_ai_page_generations`, hourly). No student data.
 - Tests: `internal/ai/prompts_test.go` `TestPromptsDataRights`.
 
 ## Merge (M10-T07a)

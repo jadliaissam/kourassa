@@ -324,9 +324,10 @@ func (s *Service) generate(w http.ResponseWriter, r *http.Request, a auth.Actor,
 }
 
 // cancelGeneration answers POST /app/courses/{id}/ai/generations/{gid}/cancel:
-// 204 when the professor's generation of this course is still queued or
-// running; it ends canceled, and a run that finishes after stores no drafts
-// (the tokens it used are kept). Another professor's, another course's or an
+// 204 when the professor's generation (questions, or a page's content,
+// AI-T02s) of this course is still queued or running; it ends canceled, and
+// a run that finishes after stores nothing (the tokens it used are kept); a
+// page request's instructions are cleared. Another professor's, another course's or an
 // unknown id 404; one already finished (or canceled) 409 not_cancelable.
 // Not audited, as the rest of the generation.
 func (s *Service) cancelGeneration(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
@@ -349,10 +350,13 @@ func (s *Service) cancelGeneration(w http.ResponseWriter, r *http.Request, a aut
 		if err != nil {
 			return err
 		}
-		if req.Kind != KindGenerate || req.CourseID == nil || *req.CourseID != courseID {
+		if (req.Kind != KindGenerate && req.Kind != KindPage) || req.CourseID == nil || *req.CourseID != courseID {
 			return httpx.NotFound("not_found")
 		}
 		return httpx.Conflict("not_cancelable", "this generation is already finished")
+	}
+	if err := q.ClearAIPagePrompt(ctx, dbq.ClearAIPagePromptParams{RequestID: gid, OwnerID: a.AccountID}); err != nil {
+		return err
 	}
 	if _, err := realtime.Emit(ctx, tx, "user:"+a.AccountID.String(), EventRequestDone, map[string]uuid.UUID{"id": gid}); err != nil {
 		return err
@@ -1114,13 +1118,17 @@ func storeDrafts(ctx context.Context, q *dbq.Queries, req dbq.AiRequest, g *dbq.
 
 // PurgeDrafts is the sweeper task: drafts past their 7 days, and
 // generations older than 7 days, are deleted; so are section drafts
-// (M9-T09s) and grading suggestions (M9-T05a) past their 7 days.
+// (M9-T09s) and grading suggestions (M9-T05a) past their 7 days, and page
+// generations (AI-T02s) past their hour.
 func (s *Service) PurgeDrafts(ctx context.Context) error {
 	return db.InTx(ctx, s.pool, db.Scope{}, func(tx pgx.Tx) error {
 		if _, err := dbq.New(tx).PurgeAIDrafts(ctx, time.Now()); err != nil {
 			return err
 		}
 		if _, err := dbq.New(tx).PurgeAISectionDrafts(ctx, time.Now()); err != nil {
+			return err
+		}
+		if _, err := dbq.New(tx).PurgeAIPageGenerations(ctx, time.Now()); err != nil {
 			return err
 		}
 		return purgeSuggestions(ctx, tx)

@@ -1,4 +1,5 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { events } from '../realtime/registry'
 import type { Account } from '../auth/session'
 import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
@@ -12,6 +13,7 @@ stubDesktopViewport()
 
 const PROF: Account = { ...PROFESSOR, active_org_id: 'org-a' }
 const COURSE = { id: 'c1', title: 'Algo', description: '', language: 'fr', created_at: '', updated_at: '', syllabus_md: '' }
+const KEY = { provider: 'anthropic', label: '', model: 'm', base_url: null, last4: 'abcd', updated_at: '', price_in_per_mtok: null, price_out_per_mtok: null }
 const CHAPTER = { id: 'c', parent_id: 'b', title: 'Rapide', position: 0, updated_at: '', items: 0 }
 const TREE = [
   { id: 'a', parent_id: null, title: 'Introduction', position: 0, updated_at: '', items: 1, chapters: [] },
@@ -24,6 +26,7 @@ function backend(account: Account = PROF, extra: Record<string, (init: RequestIn
     account,
     routes: {
       'GET /app/me/orgs': () => json(200, { orgs: [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }] }),
+      'GET /app/ai/keys': () => json(200, { keys: [KEY] }),
       'GET /app/courses/c1': () => json(200, { course: COURSE }),
       'GET /app/courses/c1/sections': () => json(200, { sections }),
       'GET /app/courses/c1/sections/a/items': () => json(200, { items: [{ id: 'i1', section_id: 'a', kind: 'page', title: 'Page 1', url: null, position: 0, updated_at: '' }] }),
@@ -109,13 +112,139 @@ test('deleting what is already gone says so', async () => {
   expect(await screen.findByTestId('outline-delete-error')).toHaveTextContent('Déjà supprimé')
 })
 
-test('an empty page shows the dashed AI prompt, its button disabled until AI-T02', async () => {
+test('an empty page shows the dashed AI prompt with its button enabled', async () => {
   backend()
   renderApp('/workspace/org-a/courses/c1/sections/a')
-  expect(await screen.findByTestId('item-i1-ai-prompt')).toHaveTextContent("Page vide")
-  const button = screen.getByTestId('item-i1-ai-generate')
-  expect(button).toBeDisabled()
-  expect(button).toHaveAttribute('title', 'Bientôt disponible')
+  expect(await screen.findByTestId('item-i1-ai-prompt')).toHaveTextContent('Page vide')
+  expect(await screen.findByTestId('item-i1-ai-generate')).toBeEnabled()
+})
+
+// The generation harness: the start, the request view and the cancel.
+function aiBackend(view: () => Record<string, unknown>, extra: Parameters<typeof backend>[1] = {}, account: Account = PROF) {
+  return backend(account, {
+    'POST /app/courses/c1/items/i1/ai/generate': () => json(202, { id: 'r1', status: 'queued' }),
+    'GET /app/ai/requests/r1': () => json(200, { id: 'r1', kind: 'page', provider: 'anthropic', model: 'm', tokens_in: 0, tokens_out: 0, created_at: '', finished_at: null, provider_code: null, error_code: null, ...view() }),
+    'PUT /app/courses/c1/items/i1': () => json(200, { item: { id: 'i1', section_id: 'a', kind: 'page', title: 'Page 1', url: null, position: 0, updated_at: '', body_md: '' } }),
+    ...extra,
+  })
+}
+const settle = (app: ReturnType<typeof renderApp>) => act(() => events.apply({ type: 'ai.request_done', topic: 'user:p1', seq: 1, ts: '', data: { id: 'r1' } }, app.app.queryClient))
+
+test('the dialog opens with an empty prompt and starts the generation with provider and prompt', async () => {
+  const api = aiBackend(() => ({ status: 'running' }))
+  const { container } = renderApp('/workspace/org-a/courses/c1/sections/a')
+  fireEvent.click(await screen.findByTestId('item-i1-ai-generate'))
+  const prompt = await screen.findByTestId('page-ai-prompt')
+  expect(prompt).toHaveValue('')
+  expect(prompt).toHaveAttribute('maxlength', '4000')
+  expect(screen.getByTestId('page-ai-prompt-hint')).toHaveTextContent('Non enregistrées')
+  expect(screen.getByTestId('page-ai-provider')).toHaveValue('anthropic')
+  expect(screen.queryByTestId('page-ai-class')).not.toBeInTheDocument()
+  expectEveryElementHasTestId(container)
+  fireEvent.change(prompt, { target: { value: 'if / else' } })
+  fireEvent.click(screen.getByTestId('page-ai-submit'))
+  expect(await screen.findByTestId('page-ai-running')).toHaveTextContent('Rédaction en cours')
+  expect(screen.getByTestId('page-ai-progress')).toBeInTheDocument()
+  expect(JSON.parse(String(api.calls('POST /app/courses/c1/items/i1/ai/generate')[0]?.[1]?.body))).toEqual({ provider: 'anthropic', prompt: 'if / else' })
+  expectNoDuplicateTestIds(container)
+})
+
+test('done pastes the text, closes the dialog, and the toast undoes it', async () => {
+  let done = false
+  aiBackend(() => (done ? { status: 'done', markdown: '## Les boucles\n\nTexte.' } : { status: 'running' }))
+  const app = renderApp('/workspace/org-a/courses/c1/sections/a')
+  fireEvent.click(await screen.findByTestId('item-i1-ai-generate'))
+  fireEvent.click(await screen.findByTestId('page-ai-submit'))
+  await screen.findByTestId('page-ai-running')
+  done = true
+  settle(app)
+  await waitFor(() => expect(screen.queryByTestId('page-ai')).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.queryByTestId('item-i1-ai-prompt')).not.toBeInTheDocument())
+  expect(screen.getByTestId('item-i1-reading')).not.toHaveTextContent('0 min')
+  expect(await screen.findByText('Le texte est dans la page. Relisez-le avant de le publier.')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Annuler' }))
+  expect(await screen.findByTestId('item-i1-ai-prompt')).toBeInTheDocument()
+})
+
+test('stop cancels, returns to the form with the notice and pastes nothing', async () => {
+  const api = aiBackend(() => ({ status: 'running' }), { 'POST /app/courses/c1/ai/generations/r1/cancel': () => new Response(null, { status: 204 }) })
+  renderApp('/workspace/org-a/courses/c1/sections/a')
+  fireEvent.click(await screen.findByTestId('item-i1-ai-generate'))
+  fireEvent.click(await screen.findByTestId('page-ai-submit'))
+  fireEvent.click(await screen.findByTestId('page-ai-stop'))
+  expect(await screen.findByTestId('page-ai-notice')).toHaveTextContent('Génération arrêtée. Rien n’a été collé dans la page.')
+  expect(api.calls('POST /app/courses/c1/ai/generations/r1/cancel')).toHaveLength(1)
+  expect(screen.getByTestId('item-i1-ai-prompt')).toBeInTheDocument()
+})
+
+test('closing the dialog while it runs is a stop', async () => {
+  const api = aiBackend(() => ({ status: 'running' }), { 'POST /app/courses/c1/ai/generations/r1/cancel': () => new Response(null, { status: 204 }) })
+  renderApp('/workspace/org-a/courses/c1/sections/a')
+  fireEvent.click(await screen.findByTestId('item-i1-ai-generate'))
+  fireEvent.click(await screen.findByTestId('page-ai-submit'))
+  await screen.findByTestId('page-ai-running')
+  fireEvent.click(screen.getByTestId('page-ai-close'))
+  await waitFor(() => expect(screen.queryByTestId('page-ai')).not.toBeInTheDocument())
+  expect(api.calls('POST /app/courses/c1/ai/generations/r1/cancel')).toHaveLength(1)
+})
+
+test('a failed run returns to the form with the reason', async () => {
+  aiBackend(() => ({ status: 'failed', error_code: 'ai_key_rejected' }))
+  const app = renderApp('/workspace/org-a/courses/c1/sections/a')
+  fireEvent.click(await screen.findByTestId('item-i1-ai-generate'))
+  fireEvent.click(await screen.findByTestId('page-ai-submit'))
+  await screen.findByTestId('page-ai-running')
+  settle(app)
+  expect(await screen.findByTestId('page-ai-failure')).toHaveTextContent('La génération a échoué : le fournisseur refuse la clé')
+  expect(screen.getByTestId('page-ai-prompt')).toBeInTheDocument()
+})
+
+test('a refused start shows its message in the form', async () => {
+  aiBackend(() => ({ status: 'running' }), { 'POST /app/courses/c1/items/i1/ai/generate': () => apiError(429, 'ai_busy') })
+  renderApp('/workspace/org-a/courses/c1/sections/a')
+  fireEvent.click(await screen.findByTestId('item-i1-ai-generate'))
+  fireEvent.click(await screen.findByTestId('page-ai-submit'))
+  expect(await screen.findByTestId('page-ai-error')).toBeInTheDocument()
+})
+
+test('without a key the dialog says so and links to the account', async () => {
+  aiBackend(() => ({}), { 'GET /app/ai/keys': () => json(200, { keys: [] }) })
+  renderApp('/workspace/org-a/courses/c1/sections/a')
+  fireEvent.click(await screen.findByTestId('item-i1-ai-generate'))
+  expect(await screen.findByTestId('page-ai-nokey')).toBeInTheDocument()
+  expect(screen.getByTestId('page-ai-nokey-link')).toHaveAttribute('href', '/account')
+  expect(screen.getByTestId('page-ai-submit')).toBeDisabled()
+})
+
+test('AI off hides the button', async () => {
+  aiBackend(() => ({}), { 'GET /app/ai/keys': () => apiError(503, 'ai_unavailable') })
+  renderApp('/workspace/org-a/courses/c1/sections/a')
+  expect(await screen.findByTestId('item-i1-page-title')).toBeInTheDocument()
+  await waitFor(() => expect(screen.queryByTestId('item-i1-ai-generate')).not.toBeInTheDocument())
+})
+
+test('an edit collaborator has no AI button', async () => {
+  aiBackend(() => ({}), { 'GET /app/courses/c1': () => json(200, { course: { ...COURSE, access: 'edit' } }) })
+  renderApp('/workspace/org-a/courses/c1/sections/a')
+  expect(await screen.findByTestId('item-i1-page-title')).toBeInTheDocument()
+  expect(screen.queryByTestId('item-i1-ai-generate')).not.toBeInTheDocument()
+})
+
+test('an impersonation has no AI button', async () => {
+  aiBackend(() => ({}), {}, { ...PROF, impersonator_id: 'admin-1' })
+  renderApp('/workspace/org-a/courses/c1/sections/a')
+  await screen.findByTestId('item-i1-readonly')
+  expect(screen.queryByTestId('item-i1-ai-generate')).not.toBeInTheDocument()
+})
+
+test('in Arabic the dialog is right to left and in Arabic', async () => {
+  aiBackend(() => ({ status: 'running' }), {}, { ...PROF, locale: 'ar', prefs_saved: true })
+  const { container } = renderApp('/workspace/org-a/courses/c1/sections/a')
+  fireEvent.click(await screen.findByTestId('item-i1-ai-generate'))
+  expect(await screen.findByTestId('page-ai-title')).toHaveTextContent(ar['pageAi.title'])
+  expect(document.documentElement).toHaveAttribute('dir', 'rtl')
+  expect(screen.getByTestId('page-ai-submit')).toHaveTextContent(ar['pageAi.submit'])
+  expectEveryElementHasTestId(container)
 })
 
 test('an impersonation reads only: no add, no delete, no rename', async () => {

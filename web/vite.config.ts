@@ -46,6 +46,9 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
     css: false,
+    // The first test of a file that lazy-loads a big screen (the class page) can take
+    // more than the 5 s default on a 2-core CI runner (ChatModeration, 2026-12-04).
+    testTimeout: 30_000,
     restoreMocks: true,
     unstubGlobals: true,
     unstubEnvs: true,

@@ -247,6 +247,7 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		"absence_justifications.decided_by": notStudent, "ai_generations.owner_id": notStudent,
 		"ai_question_drafts.owner_id": notStudent, "ai_requests.owner_id": notStudent, "ai_suggestions.owner_id": notStudent,
 		"professor_ai_settings.owner_id": notStudent, "class_ai_prompts.owner_id": notStudent, "course_section_ai_prompts.owner_id": notStudent, "ai_section_drafts.owner_id": notStudent, // M9-T09s: a professor's prompts and section drafts
+		"ai_page_generations.owner_id":    notStudent, // AI-T02s: a professor's page generations
 		"office_hours.owner_id":           notStudent, // UX12-T02s: a professor's office hours
 		"weekly_summary_sends.account_id": notStudent, // UX12-T07s: the professor's weekly summary marker
 		"announcements.author_id":         notStudent, "answer_grades.graded_by": notStudent,
@@ -284,6 +285,7 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		"class_ai_prompts.owner_id":          "c", // a professor's prompt for a class
 		"course_section_ai_prompts.owner_id": "c", // a professor's prompt for a section of their course
 		"ai_section_drafts.owner_id":         "c", // a professor's generated section drafts
+		"ai_page_generations.owner_id":       "c", // AI-T02s: a professor's page generations (1 hour)
 		"office_hours.owner_id":              "c", // UX12-T02s: a professor's office hours
 		"weekly_summary_sends.account_id":    "c", // UX12-T07s: the professor's weekly summary marker
 		"ai_suggestions.owner_id":            "c", // the professor who asked for a grading suggestion
