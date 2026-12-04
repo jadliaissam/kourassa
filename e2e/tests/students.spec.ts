@@ -75,6 +75,7 @@ test('a student signs up from a join link, verifies the address and logs in agai
 
   // The Me tab's institutional identity (M1-T07a): the ID, then an
   // institutional address confirmed with the emailed code.
+  await student.getByTestId('account-phone-row-profil').click()
   await student.getByTestId('profile-id').fill('r130 045')
   await student.getByTestId('profile-id-save').click()
   await expect(student.getByTestId('profile-id')).toHaveValue('R130045')
