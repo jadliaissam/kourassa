@@ -1,6 +1,11 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup } from '@testing-library/react'
+import { cleanup, configure } from '@testing-library/react'
 import { afterEach } from 'vitest'
+
+// A screen's first find waits for a lazy route chunk and a few requests; on a
+// loaded CI runner or machine the 1 s default is too tight (flaky
+// `findByTestId` timeouts on the students and chat screens, 2026-12-04).
+configure({ asyncUtilTimeout: 5000 })
 
 afterEach(() => {
   cleanup()

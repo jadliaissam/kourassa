@@ -8,7 +8,9 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  # Static checks and the build run beside the tests: a lint or type error
+  # fails in about two minutes instead of after the whole test run.
+  static:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -35,13 +37,37 @@ jobs:
       - name: typecheck
         run: npm run typecheck
 
-      - name: test
-        run: npm test
-
       - name: build
         run: npm run build
 
       - name: bundle budget
         run: npm run budget
+
+  # The unit tests, in three shards (vitest --shard) run in parallel.
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - run: npm ci
+
+      - name: test (shard ${{ matrix.shard }} of 3)
+        run: npx vitest run --shard=${{ matrix.shard }}/3
 
       # The image itself is built and run by the ops job in ci.yml.
