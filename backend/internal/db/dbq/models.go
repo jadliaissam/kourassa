@@ -95,6 +95,17 @@ type AiGeneration struct {
 	ClassID          *uuid.UUID
 }
 
+type AiPageGeneration struct {
+	RequestID uuid.UUID
+	OwnerID   uuid.UUID
+	CourseID  uuid.UUID
+	ItemID    uuid.UUID
+	Prompt    *string
+	Markdown  *string
+	CreatedAt time.Time
+	ExpiresAt time.Time
+}
+
 type AiQuestionDraft struct {
 	ID            uuid.UUID
 	OwnerID       uuid.UUID

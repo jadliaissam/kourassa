@@ -58,7 +58,7 @@ func (q *Queries) ActiveQuestionPrompts(ctx context.Context, arg ActiveQuestionP
 
 const cancelAIGeneration = `-- name: CancelAIGeneration :execrows
 UPDATE ai_requests SET status = 'canceled', finished_at = now()
-WHERE id = $1 AND owner_id = $2 AND course_id = $3 AND kind = 'generate' AND status IN ('queued', 'running')
+WHERE id = $1 AND owner_id = $2 AND course_id = $3 AND kind IN ('generate', 'page') AND status IN ('queued', 'running')
 `
 
 type CancelAIGenerationParams struct {

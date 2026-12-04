@@ -199,9 +199,11 @@ func (s *Service) putSectionPrompt(w http.ResponseWriter, r *http.Request, a aut
 // layers are the professor's instructions sent with one request.
 type layers struct {
 	professor, class, section string
+	// page is a page generation's own instructions (AI-T02s, page.go).
+	page string
 }
 
-func (l layers) texts() []string { return []string{l.professor, l.class, l.section} }
+func (l layers) texts() []string { return []string{l.professor, l.class, l.section, l.page} }
 
 // readLayers reads the professor prompt and, for a class, the professor's
 // prompt for that class (q in the professor's scope; owner RLS). The section
@@ -227,6 +229,7 @@ func layeredSystem(l layers, fixed, fence string) string {
 		{"The professor's general instructions", l.professor},
 		{"The professor's instructions for this class", l.class},
 		{"The professor's instructions for this section", l.section},
+		{"The professor's instructions for this page", l.page},
 	}
 	var b strings.Builder
 	for _, x := range blocks {

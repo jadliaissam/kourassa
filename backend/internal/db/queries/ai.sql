@@ -360,7 +360,7 @@ LIMIT @lim::integer;
 -- Cancel: a generation of this course still queued or running ends canceled.
 -- name: CancelAIGeneration :execrows
 UPDATE ai_requests SET status = 'canceled', finished_at = now()
-WHERE id = @id AND owner_id = @owner_id AND course_id = @course_id AND kind = 'generate' AND status IN ('queued', 'running');
+WHERE id = @id AND owner_id = @owner_id AND course_id = @course_id AND kind IN ('generate', 'page') AND status IN ('queued', 'running');
 
 -- A run that finished after its cancel keeps its tokens (once).
 -- name: RecordCanceledAIUsage :execrows

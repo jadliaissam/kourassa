@@ -131,6 +131,8 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("PUT /app/courses/{id}/sections/{sid}/ai/prompt", authz.Professor, s.own(authz.Update, s.putSectionPrompt))
 	reg.Handle("POST /app/courses/{id}/sections/{sid}/ai/generate", authz.Professor, s.ownTx(authz.Create, s.generateSection))
 	reg.Handle("GET /app/courses/{id}/sections/{sid}/ai/drafts", authz.Professor, s.own(authz.Read, s.sectionDrafts))
+	// Page content generation (AI-T02s, page.go); its result is the request's GET, its cancel the generations' cancel.
+	reg.Handle("POST /app/courses/{id}/items/{iid}/ai/generate", authz.Professor, s.ownTx(authz.Create, s.generatePage))
 
 	const org = "/app/admin/orgs/{orgId}/ai"
 	reg.Handle("GET "+org+"/keys", authz.Platform, s.admin(authz.Read, s.listOrg))

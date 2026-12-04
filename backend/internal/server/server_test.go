@@ -297,6 +297,7 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"PUT /app/courses/{id}/sections/{sid}/ai/prompt":                                     authz.Professor,
 		"POST /app/courses/{id}/sections/{sid}/ai/generate":                                  authz.Professor,
 		"GET /app/courses/{id}/sections/{sid}/ai/drafts":                                     authz.Professor,
+		"POST /app/courses/{id}/items/{iid}/ai/generate":                                     authz.Professor,
 		"POST /app/courses/{id}/ai/generations/{gid}/cancel":                                 authz.Professor,
 		"POST /app/classes/{id}/assignments/{aid}/grades/{memberId}/ai/suggest":              authz.Professor,
 		"GET /app/classes/{id}/assignments/{aid}/ai/suggestions":                             authz.Professor,

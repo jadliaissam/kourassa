@@ -211,10 +211,14 @@ type RequestView struct {
 	TokensOut    int32      `json:"tokens_out"`
 	CreatedAt    time.Time  `json:"created_at"`
 	FinishedAt   *time.Time `json:"finished_at"`
+	// Markdown is a done page generation's text while it is kept (1 hour;
+	// AI-T02s); left out for every other request.
+	Markdown *string `json:"markdown,omitempty"`
 }
 
 // getRequest answers GET /app/ai/requests/{id}: the professor's own request
-// (another's, or an unknown id: 404).
+// (another's, or an unknown id: 404); a done page generation carries its
+// text (markdown) for an hour.
 func (s *Service) getRequest(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
@@ -227,12 +231,20 @@ func (s *Service) getRequest(w http.ResponseWriter, r *http.Request, a auth.Acto
 	if err != nil {
 		return err
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	return httpx.JSON(w, http.StatusOK, RequestView{
+	v := RequestView{
 		ID: x.ID, Kind: x.Kind, Provider: x.Provider, Model: x.Model, Status: x.Status,
 		ErrorCode: x.ErrorCode, ProviderCode: x.ProviderCode, TokensIn: x.TokensIn, TokensOut: x.TokensOut,
 		CreatedAt: x.CreatedAt, FinishedAt: x.FinishedAt,
-	})
+	}
+	if x.Kind == KindPage && x.Status == "done" {
+		md, err := q.GetAIPageResult(r.Context(), dbq.GetAIPageResultParams{RequestID: x.ID, OwnerID: a.AccountID})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		v.Markdown = md
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return httpx.JSON(w, http.StatusOK, v)
 }
 
 // ---- the worker ------------------------------------------------------------
@@ -273,6 +285,8 @@ func callFor(ctx context.Context, q *dbq.Queries, req dbq.AiRequest, org *uuid.U
 		return c, "", err
 	case KindSection:
 		return sectionCall(ctx, q, req)
+	case KindPage:
+		return pageCall(ctx, q, req)
 	case KindKeyTest:
 		return call{
 			// MaxTokens is left to the provider: a reasoning model may spend a
@@ -491,6 +505,13 @@ func settle(ctx context.Context, tx pgx.Tx, req dbq.AiRequest, out outcome, stor
 	if err != nil {
 		return err
 	}
+	if req.Kind == KindPage {
+		// The page's instructions live only until the run settles (a done
+		// request's store clears them too, in its savepoint).
+		if err := q.ClearAIPagePrompt(ctx, dbq.ClearAIPagePromptParams{RequestID: req.ID, OwnerID: req.OwnerID}); err != nil {
+			return err
+		}
+	}
 	if n == 0 {
 		// The sweeper failed it meanwhile, or the professor canceled it: a
 		// canceled request keeps the tokens its run used, and stores nothing.
@@ -562,8 +583,13 @@ func (s *Service) FailStale(ctx context.Context) error {
 	var first error
 	for _, d := range due {
 		err := db.InTx(ctx, s.pool, db.Scope{AccountID: d.OwnerID, Role: db.RoleProfessor}, func(tx pgx.Tx) error {
-			n, err := dbq.New(tx).FailStaleAIRequest(ctx, dbq.FailStaleAIRequestParams{ID: d.ID, OwnerID: d.OwnerID, Now: now})
+			q := dbq.New(tx)
+			n, err := q.FailStaleAIRequest(ctx, dbq.FailStaleAIRequestParams{ID: d.ID, OwnerID: d.OwnerID, Now: now})
 			if err != nil || n == 0 {
+				return err
+			}
+			// A page request's instructions go with its run (none for other kinds).
+			if err := q.ClearAIPagePrompt(ctx, dbq.ClearAIPagePromptParams{RequestID: d.ID, OwnerID: d.OwnerID}); err != nil {
 				return err
 			}
 			_, err = realtime.Emit(ctx, tx, "user:"+d.OwnerID.String(), EventRequestDone, map[string]uuid.UUID{"id": d.ID})
