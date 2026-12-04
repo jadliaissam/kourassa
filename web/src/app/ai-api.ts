@@ -136,6 +136,8 @@ export interface AiRequest {
   tokens_out: number
   created_at: string
   finished_at: string | null
+  /** A done `page` request's text (AI-T02s), kept one hour. */
+  markdown?: string
 }
 
 export const isSettled = (r: AiRequest | undefined) => r?.status === 'done' || r?.status === 'failed' || r?.status === 'canceled'
