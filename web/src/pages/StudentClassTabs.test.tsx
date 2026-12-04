@@ -146,6 +146,25 @@ describe('desktop', () => {
     }
   })
 
+  test('materials and assignments are flat cards with no shadow, in French then in Arabic (RTL)', async () => {
+    backend()
+    renderApp('/home/classes/k1?tab=assignments')
+    fireEvent.click(await screen.findByTestId('student-assignment-a1-toggle'))
+    const flat = (card: HTMLElement) => {
+      expect(card).toHaveClass('border', 'bg-surface')
+      expect(card.className).not.toMatch(/shadow/)
+    }
+    flat(await screen.findByTestId('student-assignments'))
+    expectEveryElementHasTestId(screen.getByTestId('student-assignments'))
+    fireEvent.click(screen.getByTestId('student-class-tabs-tab-course'))
+    flat(await screen.findByTestId('student-materials'))
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+    fireEvent.click(screen.getByTestId('student-class-shell-topbar-language'))
+    await waitFor(() => expect(document.documentElement).toHaveAttribute('dir', 'rtl'))
+    expect(await screen.findByTestId('student-materials-title')).toBeInTheDocument()
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+  })
+
   test('nothing to do, no discussion, no quiz, assignment or lab: only the four tabs that always apply', async () => {
     backend(NOTHING)
     renderApp('/home/classes/k1?tab=quizzes')

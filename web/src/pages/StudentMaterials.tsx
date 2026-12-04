@@ -18,6 +18,8 @@ import { useI18n } from '../i18n/i18n-context'
 import type { MessageKey } from '../i18n/messages'
 import { PageHeader } from '../layouts/PageHeader'
 import { Button } from '../ui/Button'
+import { Card } from '../ui/Card'
+import { EmptyState } from '../ui/EmptyState'
 import { cn } from '../ui/cn'
 import { Icon, type IconName } from '../ui/Icon'
 import { SkeletonText } from '../ui/Skeleton'
@@ -37,19 +39,17 @@ const count = (s: StudentSection): [number, number] =>
 export function MaterialsCard({ classId, data, readOnly }: { classId: string; data: UseQueryResult<StudentSection[]>; readOnly: boolean }) {
   const { t } = useI18n()
   return (
-    <section data-testid="student-materials" aria-labelledby="student-materials-title" className="mb-4 rounded-2xl border border-border bg-surface shadow-sm">
-      <h2 data-testid="student-materials-title" id="student-materials-title" className="border-b border-border px-4 py-3 font-semibold">
+    <Card testId="student-materials" as="section" aria-labelledby="student-materials-title" padding="none" className="mb-4">
+      <h2 data-testid="student-materials-title" id="student-materials-title" className="px-4 py-3 text-heading text-fg md:px-4.5">
         {t('studentClass.section.materials')}
       </h2>
-      <div data-testid="student-materials-body" className="p-4">
+      <div data-testid="student-materials-body" className="border-t border-divider p-4 md:p-4.5">
         {data.isPending ? (
           <SkeletonText testId="student-materials-loading" lines={3} />
         ) : data.isError ? (
           <FormError testId="student-materials-error" message={t(errorMessageKey(data.error))} />
         ) : data.data.length === 0 ? (
-          <p data-testid="student-materials-empty" className="py-6 text-center text-sm text-fg-muted">
-            {t('reader.empty')}
-          </p>
+          <EmptyState testId="student-materials-empty" icon="fileText" title={t('reader.empty')} />
         ) : (
           <ol data-testid="student-materials-sections" className="flex flex-col gap-3">
             {data.data.map((s, i) => {
@@ -58,7 +58,7 @@ export function MaterialsCard({ classId, data, readOnly }: { classId: string; da
                 <li key={s.id} data-testid={`student-materials-section-${s.id}`}>
                   <details
                     data-testid={`student-materials-section-${s.id}-details`}
-                    className="group rounded-xl border border-border bg-canvas"
+                    className="group rounded-xl border border-border bg-surface-subtle"
                     open={i === data.data.length - 1}
                   >
                     <summary
@@ -79,7 +79,7 @@ export function MaterialsCard({ classId, data, readOnly }: { classId: string; da
                         </span>
                       )}
                     </summary>
-                    <div data-testid={`student-materials-section-${s.id}-content`} className="flex flex-col gap-3 border-t border-border px-3 py-3">
+                    <div data-testid={`student-materials-section-${s.id}-content`} className="flex flex-col gap-3 border-t border-divider px-3 py-3">
                       <ItemList testId={`student-materials-items-${s.id}`} classId={classId} items={s.items} readOnly={readOnly} />
                       {(s.chapters ?? []).map((c) => (
                         <div key={c.id} data-testid={`student-materials-chapter-${c.id}`} className="flex flex-col gap-2 border-s-2 border-border ps-3">
@@ -102,7 +102,7 @@ export function MaterialsCard({ classId, data, readOnly }: { classId: string; da
           </ol>
         )}
       </div>
-    </section>
+    </Card>
   )
 }
 
@@ -129,7 +129,7 @@ function ItemRow({ classId, item, readOnly }: { classId: string; item: StudentIt
     </>
   )
   const linkClass =
-    'flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-accent'
+    'flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 transition-colors hover:bg-surface-subtle focus-visible:outline-2 focus-visible:outline-accent motion-reduce:transition-none'
   return (
     <li data-testid={id} className="flex flex-wrap items-center gap-1">
       {item.kind === 'page' || item.kind === 'video' ? (
@@ -273,11 +273,11 @@ function StudentItemPageIn() {
           {item.data.kind === 'video' && item.data.url ? (
             <VideoEmbed testId="student-item-video" src={item.data.url} title={item.data.title} className="max-w-3xl" />
           ) : item.data.kind === 'page' ? (
-            <div data-testid="student-item-body" className="rounded-2xl border border-border bg-surface p-4 shadow-sm sm:p-6">
+            <Card testId="student-item-body" className="sm:p-6">
               <Suspense fallback={<SkeletonText testId="student-item-body-loading" lines={6} />}>
                 <Markdown testId="student-item-content" source={item.data.body_md ?? ''} />
               </Suspense>
-            </div>
+            </Card>
           ) : null}
           <div data-testid="student-item-actions" className="flex flex-col items-start gap-2">
             <DoneToggle classId={classId} item={item.data} readOnly={cls.data?.read_only ?? false} testId="student-item-done" />

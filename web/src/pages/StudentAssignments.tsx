@@ -24,6 +24,7 @@ import { formatBytes } from '../i18n/format'
 import { useFormat } from '../i18n/time-zone'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
+import { Card } from '../ui/Card'
 import { SkeletonText } from '../ui/Skeleton'
 import { Textarea } from '../ui/Textarea'
 import { useToast } from '../ui/toast-context'
@@ -37,16 +38,16 @@ export function AssignmentsCard({ classId, data: list, readOnly }: { classId: st
   const [open, setOpen] = useState<string | null>(null)
   if (list.isPending || list.isError || list.data.length === 0) return null
   return (
-    <section data-testid="student-assignments" aria-labelledby="student-assignments-title" className="rounded-2xl border border-border bg-surface shadow-sm">
-      <h2 id="student-assignments-title" data-testid="student-assignments-title" className="border-b border-border px-4 py-3 font-semibold">
+    <Card testId="student-assignments" as="section" aria-labelledby="student-assignments-title" padding="none">
+      <h2 id="student-assignments-title" data-testid="student-assignments-title" className="px-4 py-3 text-heading text-fg md:px-4.5">
         {t('assignments.studentTitle')}
       </h2>
-      <ul data-testid="student-assignments-list" className="divide-y divide-border">
+      <ul data-testid="student-assignments-list">
         {list.data.map((a) => (
           <Item key={a.id} classId={classId} a={a} open={open === a.id} onToggle={() => setOpen(open === a.id ? null : a.id)} readOnly={readOnly} />
         ))}
       </ul>
-    </section>
+    </Card>
   )
 }
 
@@ -60,9 +61,9 @@ function Item({ classId, a, open, onToggle, readOnly }: { classId: string; a: My
   const closed = end !== null && Date.parse(end) <= now
   const extended = !closed && end !== null && end !== a.closes_at
   return (
-    <li data-testid={id} className="flex flex-col gap-3 px-4 py-3">
-      <button data-testid={`${id}-toggle`} type="button" aria-expanded={open} onClick={onToggle} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-start">
-        <span data-testid={`${id}-title`} dir="auto" className="min-w-0 flex-1 font-medium">
+    <li data-testid={id} className="flex flex-col gap-3 border-t border-divider px-4 py-3 md:px-4.5">
+      <button data-testid={`${id}-toggle`} type="button" aria-expanded={open} onClick={onToggle} className="flex w-full flex-wrap rounded-lg focus-visible:outline-2 focus-visible:outline-accent items-center gap-x-3 gap-y-1 text-start">
+        <span data-testid={`${id}-title`} dir="auto" className="min-w-0 flex-1 text-heading text-fg">
           {a.title}
         </span>
         {a.submission ? (
