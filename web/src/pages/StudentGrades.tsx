@@ -13,6 +13,9 @@ import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
 import { Icon } from '../ui/Icon'
 import { Badge } from '../ui/Badge'
+import { Card } from '../ui/Card'
+import { EmptyState } from '../ui/EmptyState'
+import { StatCard } from '../ui/StatCard'
 import { cn } from '../ui/cn'
 import { SkeletonText } from '../ui/Skeleton'
 
@@ -30,11 +33,7 @@ export function ClassGradesList({ classId, testId = 'my-grades' }: { classId: st
   if (grades.isPending) return <SkeletonText testId={`${testId}-loading`} lines={3} />
   if (grades.isError) return <FormError testId={`${testId}-error`} message={t(errorMessageKey(grades.error))} />
   if (grades.data.columns.length === 0)
-    return (
-      <p data-testid={`${testId}-none`} className="text-sm text-fg-muted">
-        {t('myGrades.none')}
-      </p>
-    )
+    return <EmptyState testId={`${testId}-none`} icon="award" title={t('myGrades.none')} />
   return <Grades testId={testId} g={grades.data} />
 }
 
@@ -46,29 +45,33 @@ function Grades({ testId, g }: { testId: string; g: MyGrades }) {
   const loose = g.columns.filter((c) => c.category_id === null || !g.categories.some((k) => k.id === c.category_id))
   return (
     <div data-testid={testId} className="flex flex-col gap-4">
-      <div data-testid={`${testId}-final`} className="flex flex-wrap items-center gap-2 rounded-xl bg-surface-muted px-3 py-2 text-sm">
-        {g.final_ready && g.final !== null ? (
-          <>
-            <span data-testid={`${testId}-final-label`} className="text-fg-muted">
-              {t('myGrades.final')}
-            </span>
-            <bdi data-testid={`${testId}-final-value`} dir="ltr" className={cn('text-lg font-semibold tabular-nums', g.passed === false && 'text-danger-fg')}>
+      {g.final_ready && g.final !== null ? (
+        <StatCard
+          testId={`${testId}-final`}
+          label={t('myGrades.final')}
+          tone={g.passed === false ? 'danger' : 'default'}
+          value={
+            <bdi data-testid={`${testId}-final-number`} dir="ltr">
               {t('myGrades.grade', { grade: num(g.final), max: num(g.rules.scale) })}
             </bdi>
+          }
+          note={
             <Badge testId={`${testId}-final-passed`} tone={g.passed ? 'success' : 'danger'}>
               {t(g.passed ? 'myGrades.passed' : 'myGrades.failed')}
             </Badge>
-          </>
-        ) : (
+          }
+        />
+      ) : (
+        <Card testId={`${testId}-final`} variant="kpi" className="text-sm">
           <span data-testid={`${testId}-final-pending`} className="text-fg-muted">
             {t(g.final_ready ? 'myGrades.finalNone' : 'myGrades.finalPending')}
           </span>
-        )}
-      </div>
+        </Card>
+      )}
       {g.categories.map((k) => (
-        <section key={k.id} data-testid={`${testId}-category-${k.id}`} className="flex flex-col gap-1">
+        <Card key={k.id} testId={`${testId}-category-${k.id}`} as="section" className="flex flex-col gap-1">
           <div data-testid={`${testId}-category-${k.id}-head`} className="flex flex-wrap items-baseline justify-between gap-2">
-            <h3 data-testid={`${testId}-category-${k.id}-name`} dir="auto" className="text-sm font-semibold">
+            <h3 data-testid={`${testId}-category-${k.id}-name`} dir="auto" className="text-heading text-fg">
               {k.name}
             </h3>
             <span data-testid={`${testId}-category-${k.id}-average`} className="text-xs text-fg-muted">
@@ -84,11 +87,11 @@ function Grades({ testId, g }: { testId: string; g: MyGrades }) {
                 <GradeRow key={c.id} testId={`${testId}-col-${c.id}`} c={c} g={g} replaces={c.replaces_id ? titles.get(c.replaces_id) : undefined} />
               ))}
           </ul>
-        </section>
+        </Card>
       ))}
       {loose.length > 0 && (
-        <section data-testid={`${testId}-loose`} className="flex flex-col gap-1">
-          <h3 data-testid={`${testId}-loose-name`} className="text-sm font-semibold">
+        <Card testId={`${testId}-loose`} as="section" className="flex flex-col gap-1">
+          <h3 data-testid={`${testId}-loose-name`} className="text-heading text-fg">
             {t('myGrades.uncategorized')}
           </h3>
           <ul data-testid={`${testId}-loose-list`} className="flex flex-col divide-y divide-border">
@@ -96,7 +99,7 @@ function Grades({ testId, g }: { testId: string; g: MyGrades }) {
               <GradeRow key={c.id} testId={`${testId}-col-${c.id}`} c={c} g={g} replaces={c.replaces_id ? titles.get(c.replaces_id) : undefined} />
             ))}
           </ul>
-        </section>
+        </Card>
       )}
     </div>
   )
@@ -183,7 +186,7 @@ export function Feedback({ testId, f, maxPoints }: { testId: string; f: GradeFee
   const fmt = useFormat()
   const num = (v: number) => fmt.number(v, { maximumFractionDigits: 2 })
   return (
-    <div data-testid={testId} className="flex flex-col gap-2 rounded-xl bg-surface-muted px-3 py-2 text-sm motion-safe:animate-fade-in">
+    <div data-testid={testId} className="flex flex-col gap-2 rounded-xl border border-border bg-surface-subtle px-3 py-2 text-sm motion-safe:animate-fade-in">
       {f.comment !== '' && (
         <div data-testid={`${testId}-comment`} className="flex flex-col gap-0.5">
           <span data-testid={`${testId}-comment-label`} className="text-xs font-medium text-fg-muted">
