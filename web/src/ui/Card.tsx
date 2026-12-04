@@ -33,6 +33,8 @@ interface CardProps {
   padding?: 'default' | 'none'
   /** The element: a `section` with a heading, an `article` for a list item, a `div` otherwise. */
   as?: 'div' | 'section' | 'article' | 'aside'
+  /** The anchor id (links that scroll to a card). */
+  id?: string
   /** For a section: the id of its heading. */
   'aria-labelledby'?: string
   className?: string

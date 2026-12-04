@@ -10,6 +10,7 @@ import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
 import { TimeZoneProvider } from '../i18n/TimeZoneProvider'
 import { PageHeader } from '../layouts/PageHeader'
+import { Card } from '../ui/Card'
 import { Badge } from '../ui/Badge'
 import { buttonClasses } from '../ui/button-styles'
 import { EmptyState } from '../ui/EmptyState'
@@ -44,7 +45,7 @@ export function HomePage() {
       ) : classes.isError ? (
         <FormError testId="home-error" message={t(errorMessageKey(classes.error))} />
       ) : classes.data.length === 0 ? (
-        <div data-testid="home-classes-card" className="rounded-lg border border-border bg-surface">
+        <Card testId="home-classes-card" padding="none">
           <EmptyState
             testId="home-classes-empty"
             icon="classes"
@@ -52,7 +53,7 @@ export function HomePage() {
             description={t('home.noClassesHint')}
             action={<JoinLink testId="home-join" />}
           />
-        </div>
+        </Card>
       ) : (
         <ul data-testid="home-class-list" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {byOpenQuiz(classes.data).map((c) => (
@@ -114,7 +115,7 @@ function ClassCard({ c }: { c: MyClass }) {
         data-testid={`home-class-link-${id}`}
         to="/home/classes/$classId"
         params={{ classId: id }}
-        className="flex h-full flex-col gap-2 rounded-2xl border border-border bg-surface p-4 shadow-sm transition-[box-shadow,translate] duration-150 ease-out hover:shadow-md focus-visible:shadow-md motion-safe:hover:-translate-y-0.5 motion-reduce:transition-none"
+        className="flex h-full flex-col gap-2 rounded-2xl border border-border bg-surface p-4 transition-colors duration-150 ease-out hover:border-border-strong motion-reduce:transition-none"
       >
         <MediaImage testId={`home-class-banner-${id}`} url={c.media?.banner_url} queryKey={myClassesKey} banner lazy className="aspect-[4/1] rounded-lg" />
         <span data-testid={`home-class-head-${id}`} className="flex items-start justify-between gap-2">

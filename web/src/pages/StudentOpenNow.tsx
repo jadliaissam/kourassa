@@ -6,11 +6,13 @@ import { endsAt } from '../auth/student-assignments-api'
 import type { ClassTodo } from '../auth/student-class-todo'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
+import { Card } from '../ui/Card'
 import { Icon } from '../ui/Icon'
+import { listRowClasses } from '../ui/list-row-styles'
 import { STUDENT_TAB_ICONS, studentTabLabel } from './student-class-labels'
 import type { StudentClassTab } from './student-class-tabs'
 
-const ROW = 'flex min-h-12 items-center gap-3 px-4 py-2 hover:bg-surface-muted focus-visible:shadow-glow focus-visible:outline-hidden'
+const ROW = listRowClasses('entity', true)
 
 function Line({ testId, tab, title, detail }: { testId: string; tab: StudentClassTab; title: string; detail: string | null }) {
   const { t } = useI18n()
@@ -44,11 +46,11 @@ export function StudentOpenNow({ classId, todo }: { classId: string; todo: Class
     </li>
   )
   return (
-    <section data-testid="student-open-now" aria-labelledby="student-open-now-title" className="mb-4 rounded-2xl border border-border bg-surface shadow-sm">
-      <h2 id="student-open-now-title" data-testid="student-open-now-title" className="border-b border-border px-4 py-3 font-semibold">
+    <Card testId="student-open-now" as="section" aria-labelledby="student-open-now-title" padding="none" className="mb-4">
+      <h2 id="student-open-now-title" data-testid="student-open-now-title" className="px-4 py-3 text-heading text-fg md:px-4.5">
         {t('studentClass.openNow.title')}
       </h2>
-      <ul data-testid="student-open-now-list" className="divide-y divide-border">
+      <ul data-testid="student-open-now-list">
         {todo.attendance.map((s) =>
           toTab(`student-open-session-${s.id}`, 'attendance', s.group_name || t('attendance.wholeClass'), t('checkIn.openUntil', { time: fmt.time(s.ends_at) })),
         )}
@@ -75,6 +77,6 @@ export function StudentOpenNow({ classId, todo }: { classId: string; todo: Class
           )
         })}
       </ul>
-    </section>
+    </Card>
   )
 }

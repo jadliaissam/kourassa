@@ -133,6 +133,19 @@ describe('desktop', () => {
     await waitFor(() => expect(r.app.router.state.location.href).toBe('/home/classes/k1'))
   })
 
+  test('the overview is flat cards under one page header with one h1', async () => {
+    backend()
+    renderApp('/home/classes/k1')
+    await loaded()
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+    expect(screen.getByTestId('student-class-header')).toBeInTheDocument()
+    for (const id of ['student-announcements', 'student-open-now']) {
+      const card = screen.getByTestId(id)
+      expect(card).toHaveClass('border', 'bg-surface')
+      expect(card.className).not.toMatch(/shadow/)
+    }
+  })
+
   test('nothing to do, no discussion, no quiz, assignment or lab: only the four tabs that always apply', async () => {
     backend(NOTHING)
     renderApp('/home/classes/k1?tab=quizzes')
