@@ -138,6 +138,10 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET "+org+"/keys", authz.Platform, s.admin(authz.Read, s.listOrg))
 	reg.Handle("PUT "+org+"/keys/{provider}", authz.Platform, s.admin(authz.Update, s.putOrg))
 	reg.Handle("DELETE "+org+"/keys/{provider}", authz.Platform, s.admin(authz.Delete, s.deleteOrg))
+	// The admin's org-key test (AI-T01): the request is the admin's own,
+	// read on the admin's request route (not org-scoped).
+	reg.Handle("POST "+org+"/keys/{provider}/test", authz.Platform, s.admin(authz.Create, s.testOrgKey))
+	reg.Handle("GET /app/admin/ai/requests/{id}", authz.Platform, s.adminOwn(s.getRequest))
 	reg.Handle("GET "+org+"/classes", authz.Platform, s.admin(authz.Read, s.listClasses))
 	reg.Handle("PUT "+org+"/classes/{classId}", authz.Platform, s.admin(authz.Update, s.setClass))
 	reg.Handle("GET "+org+"/usage", authz.Platform, s.admin(authz.Read, s.orgUsage))
@@ -433,6 +437,7 @@ type adminReq struct {
 	actor auth.Actor
 	org   uuid.UUID
 	q     *dbq.Queries
+	tx    pgx.Tx // the transaction q runs in (a handler that enqueues a job)
 }
 
 type adminHandler func(w http.ResponseWriter, x adminReq) error
@@ -461,8 +466,24 @@ func (s *Service) admin(act authz.Action, h adminHandler) httpx.HandlerFunc {
 				}
 				return err
 			}
-			return h(w, adminReq{r: r, actor: a, org: org, q: q})
+			return h(w, adminReq{r: r, actor: a, org: org, q: q, tx: tx})
 		})
+	}
+}
+
+// adminOwn runs h for the platform admin on their own rows (owner RLS, no
+// org): the requests the admin made (an org-key test). Read only.
+func (s *Service) adminOwn(h ownHandler) httpx.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		a, _ := auth.ActorFrom(r.Context())
+		if err := authz.Authorize(a, authz.Resource{Category: authz.PlatformData}, authz.Read); err != nil {
+			return err
+		}
+		if s.ring == nil {
+			return errUnavailable
+		}
+		scope := db.Scope{AccountID: a.AccountID, Role: db.RolePlatformAdmin, ReadOnly: true}
+		return db.InTx(r.Context(), s.pool, scope, func(tx pgx.Tx) error { return h(w, r, a, dbq.New(tx)) })
 	}
 }
 

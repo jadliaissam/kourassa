@@ -106,7 +106,7 @@ export function AiKeys({ scope, testId, title, hint, whenOff }: AiKeysProps) {
               testId={`${testId}-${p}`}
               provider={p}
               saved={byProvider.get(p)}
-              canTest={scope.kind === 'own'}
+              scope={scope}
               onEdit={() => setEditing(p)}
               onRemove={() => setRemoving(p)}
             />
@@ -141,21 +141,21 @@ function KeyRow({
   testId,
   provider,
   saved,
-  canTest,
+  scope,
   onEdit,
   onRemove,
 }: {
   testId: string
   provider: Provider
   saved?: AiKey
-  /** The key test (M9-T02c): the professor's own keys only. */
-  canTest: boolean
+  /** The key test (M9-T02c; AI-T01 for the org's keys): the same row for both scopes. */
+  scope: KeyScope
   onEdit: () => void
   onRemove: () => void
 }) {
   const { t } = useI18n()
   const fmt = useFormat()
-  const test = useKeyTest(provider, saved)
+  const test = useKeyTest(scope, provider, saved)
   return (
     <li data-testid={testId} className="flex flex-wrap items-center justify-between gap-3 py-3">
       <div data-testid={`${testId}-text`} className="min-w-0">
@@ -199,11 +199,9 @@ function KeyRow({
       <div data-testid={`${testId}-actions`} className="flex flex-wrap gap-2">
         {saved ? (
           <>
-            {canTest && (
-              <Button testId={`${testId}-test`} variant="secondary" size="sm" loading={test.running} onClick={test.start}>
-                {t('ai.test.button')}
-              </Button>
-            )}
+            <Button testId={`${testId}-test`} variant="secondary" size="sm" loading={test.running} onClick={test.start}>
+              {t('ai.test.button')}
+            </Button>
             <Button testId={`${testId}-edit`} variant="secondary" size="sm" onClick={onEdit}>
               {t('ai.keys.edit')}
             </Button>
@@ -217,14 +215,14 @@ function KeyRow({
           </Button>
         )}
       </div>
-      {canTest && saved && test.shown && <KeyTestResult testId={`${testId}-test-result`} test={test} />}
+      {saved && test.shown && <KeyTestResult testId={`${testId}-test-result`} test={test} />}
     </li>
   )
 }
 
 // The key test (M9-T02c; docs/specs/ai.md "Key test screen"). The POST
 // answers 202 with a request id; the result is read from GET
-// /app/ai/requests/{id}, refetched when `ai.request_done` arrives (ai-api).
+// /app/ai/requests/{id} (the admin's: /app/admin/ai/requests/{id}), refetched when `ai.request_done` arrives (ai-api).
 // A result belongs to the key it tested: once the key is replaced or deleted
 // (another `updated_at`), it is no longer shown.
 
@@ -249,27 +247,27 @@ const START_ERROR: Partial<Record<string, MessageKey>> = {
 
 type KeyTest = ReturnType<typeof useKeyTest>
 
-function useKeyTest(provider: Provider, saved: AiKey | undefined) {
+function useKeyTest(scope: KeyScope, provider: Provider, saved: AiKey | undefined) {
   const qc = useQueryClient()
   const [run, setRun] = useState<{ id: string; keyAt: string } | null>(null)
   const keyAt = saved?.updated_at ?? ''
   // The mutation's variables name the key version it tested.
   const start = useMutation({
-    mutationFn: (at: string) => testAiKey(provider).then((r) => ({ ...r, at })),
+    mutationFn: (at: string) => testAiKey(scope, provider).then((r) => ({ ...r, at })),
     onSuccess: (r) => {
       setRun({ id: r.id, keyAt: r.at })
       // The new request counts against the month at once.
-      void qc.invalidateQueries({ queryKey: ['ai', 'usage'] })
+      void qc.invalidateQueries({ queryKey: usageScopeKey(scope) })
     },
     onError: (err) => {
       // The key went meanwhile (another tab): the list is read again and the row
       // turns back to "Ajouter une clé" (its result goes with the key).
-      if (isApiError(err) && err.status === 404) void qc.invalidateQueries({ queryKey: ['ai', 'keys', 'own'] })
+      if (isApiError(err) && err.status === 404) void qc.invalidateQueries({ queryKey: aiKeys(scope) })
     },
   })
   const current = run !== null && run.keyAt === keyAt ? run.id : null
   const startError = start.isError && start.variables === keyAt ? start.error : null
-  const request = useQuery({ ...aiRequestQuery(current ?? ''), enabled: current !== null })
+  const request = useQuery({ ...aiRequestQuery(current ?? '', scope), enabled: current !== null })
   const settled = isSettled(request.data)
   return {
     start: () => {

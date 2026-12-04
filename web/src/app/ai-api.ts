@@ -143,16 +143,23 @@ export interface AiRequest {
 export const isSettled = (r: AiRequest | undefined) => r?.status === 'done' || r?.status === 'failed' || r?.status === 'canceled'
 
 export const aiRequestKey = (id: string) => ['ai', 'requests', id] as const
+/** The admin's read of a request of its own (the org key test, AI-T01). */
+export const adminAiRequestKey = (id: string) => ['admin', 'ai', 'requests', id] as const
 
-export const aiRequestQuery = (id: string) =>
+/** `scope` picks the professor's read or the admin's (same view); default: the professor's. */
+export const aiRequestQuery = (id: string, scope: KeyScope = { kind: 'own' }) =>
   queryOptions({
-    queryKey: aiRequestKey(id),
-    queryFn: ({ signal }) => api.get<AiRequest>(`/app/ai/requests/${encodeURIComponent(id)}`, { signal }),
+    queryKey: scope.kind === 'own' ? aiRequestKey(id) : adminAiRequestKey(id),
+    queryFn: ({ signal }) =>
+      api.get<AiRequest>(`${scope.kind === 'own' ? '/app/ai/requests' : '/app/admin/ai/requests'}/${encodeURIComponent(id)}`, { signal }),
     // A settled request never changes again.
     staleTime: (q) => (isSettled(q.state.data) ? Infinity : 0),
   })
 
-export const testAiKey = (p: Provider) => api.post<{ id: string; status: AiRequestStatus }>(`/app/ai/keys/${p}/test`)
+export const testAiKey = (s: KeyScope, p: Provider) =>
+  api.post<{ id: string; status: AiRequestStatus }>(
+    s.kind === 'own' ? `/app/ai/keys/${p}/test` : `/app/admin/orgs/${encodeURIComponent(s.orgId)}/ai/keys/${p}/test`,
+  )
 
 // Caps and usage (M9-T06; server: docs/specs/ai.md "Caps and usage"). The
 // professor's month is Casablanca's; an org's budget and usage use the org's
@@ -252,8 +259,11 @@ export function monthsUpTo(current: string): string[] {
 const off = events.on('ai.request_done', (event, queryClient) => {
   const id = (event.data as { id?: unknown } | undefined)?.id
   if (typeof id === 'string') void queryClient.invalidateQueries({ queryKey: aiRequestKey(id) })
+  // The admin's own request (the org key test, AI-T01), on the admin's user: topic.
+  if (typeof id === 'string') void queryClient.invalidateQueries({ queryKey: adminAiRequestKey(id) })
   // A settled request changes the professor's tokens (the usage card, if shown).
   void queryClient.invalidateQueries({ queryKey: ['ai', 'usage'] })
+  void queryClient.invalidateQueries({ queryKey: ['admin', 'ai'], predicate: (q) => q.queryKey[3] === 'usage' })
   // A generation settled (M9-T04b): its course's list and drafts (workspace/ai-drafts-api).
   void queryClient.invalidateQueries({ queryKey: ['ai', 'generations'] })
   void queryClient.invalidateQueries({ queryKey: ['ai', 'drafts'] })

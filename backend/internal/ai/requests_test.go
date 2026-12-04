@@ -18,6 +18,7 @@ import (
 
 	"github.com/jadliaissam/kourassa/backend/internal/ai/aifake"
 	"github.com/jadliaissam/kourassa/backend/internal/ai/netguard"
+	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
@@ -597,5 +598,331 @@ func TestOpenBoundUnderConcurrency(t *testing.T) {
 	var n int
 	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM ai_requests WHERE owner_id = $1`, w.A.Professor.ID).Scan(&n); err != nil || n != maxOpenRequests {
 		t.Fatalf("rows %d (codes %v) %v", n, codes, err)
+	}
+}
+
+// ---- the admin's org-key test (AI-T01) ----
+
+// startOrgTest asks for an org-key test as c and returns the request id.
+func startOrgTest(t *testing.T, f fixture, c *http.Cookie, org uuid.UUID, prov string) uuid.UUID {
+	t.Helper()
+	rec := f.do("POST", "/app/admin/orgs/"+org.String()+"/ai/keys/"+prov+"/test", "", c)
+	if rec.Code != http.StatusAccepted || strings.Contains(rec.Body.String(), testSecret) {
+		t.Fatalf("org test %s: %d %s", prov, rec.Code, rec.Body)
+	}
+	var b struct {
+		ID     uuid.UUID
+		Status string
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &b); err != nil || b.Status != "queued" {
+		t.Fatalf("org test answer: %s", rec.Body)
+	}
+	return b.ID
+}
+
+func saveOrgKey(t *testing.T, f fixture, org uuid.UUID, prov, baseURL string) {
+	t.Helper()
+	body := `{"key":"` + testSecret + `","model":"gpt-org"`
+	if baseURL != "" {
+		body += `,"base_url":"` + baseURL + `"`
+	}
+	if rec := f.do("PUT", "/app/admin/orgs/"+org.String()+"/ai/keys/"+prov, body+"}", f.w.AdminC); rec.Code != 200 {
+		t.Fatalf("save org %s: %d %s", prov, rec.Code, rec.Body)
+	}
+}
+
+func getAdminReq(t *testing.T, f fixture, c *http.Cookie, id uuid.UUID) RequestView {
+	t.Helper()
+	rec := f.do("GET", "/app/admin/ai/requests/"+id.String(), "", c)
+	if rec.Code != 200 || strings.Contains(rec.Body.String(), testSecret) || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("admin get: %d %s", rec.Code, rec.Body)
+	}
+	var v RequestView
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// otherAdmin is a second platform admin with a session.
+func otherAdmin(t *testing.T, f fixture) *http.Cookie {
+	t.Helper()
+	acc, err := dbq.New(f.owner).CreateAccount(ctx, dbq.CreateAccountParams{ID: db.NewID(), Kind: db.RolePlatformAdmin, Email: "admin2@world.test", DisplayName: "Admin 2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := f.as.StartSession(ctx, acc, auth.Client{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &http.Cookie{Name: auth.CookieName, Value: sess.Token}
+}
+
+func TestOrgKeyTest(t *testing.T) {
+	f := newFixture(t, mustRing(t, ring1))
+	w := f.w
+	fake := aifake.New(aifake.Reply{Content: `{"ok":true}`, TokensIn: 12, TokensOut: 3})
+	base := fakeProvider(t, f, fake)
+	orgA := w.A.Org.ID
+
+	// No org key for the provider, an unknown provider, an unknown org: 404.
+	for _, path := range []string{
+		"/app/admin/orgs/" + orgA.String() + "/ai/keys/openai/test",
+		"/app/admin/orgs/" + orgA.String() + "/ai/keys/mistral/test",
+		"/app/admin/orgs/" + uuid.NewString() + "/ai/keys/openai/test",
+		"/app/admin/orgs/nope/ai/keys/openai/test",
+	} {
+		if rec := f.do("POST", path, "", w.AdminC); rec.Code != 404 {
+			t.Fatalf("POST %s: %d %s", path, rec.Code, rec.Body)
+		}
+	}
+	saveOrgKey(t, f, orgA, "openai", base)
+
+	// No budget set (0): the test still runs; it is the admin's request.
+	id := startOrgTest(t, f, w.AdminC, orgA, "openai")
+	if v := getAdminReq(t, f, w.AdminC, id); v.Status != "queued" || v.Kind != KindKeyTest || v.Model != "gpt-org" || v.Provider != "openai" {
+		t.Fatalf("queued: %+v", v)
+	}
+	var payload, source string
+	var owner uuid.UUID
+	var keyOrg *uuid.UUID
+	var class *uuid.UUID
+	if err := f.owner.QueryRow(ctx, `SELECT payload::text FROM jobs WHERE kind = $1`, KindRequest).Scan(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(payload, testSecret) || !strings.Contains(payload, id.String()) || !strings.Contains(payload, orgA.String()) {
+		t.Fatalf("payload: %s", payload)
+	}
+	if err := f.owner.QueryRow(ctx, `SELECT owner_id, key_source, key_org_id, class_id FROM ai_requests WHERE id = $1`, id).Scan(&owner, &source, &keyOrg, &class); err != nil {
+		t.Fatal(err)
+	}
+	if owner != w.Admin.ID || source != "org" || keyOrg == nil || *keyOrg != orgA || class != nil {
+		t.Fatalf("row: %v %s %v %v", owner, source, keyOrg, class)
+	}
+	runJobs(t, f)
+	v := getAdminReq(t, f, w.AdminC, id)
+	if v.Status != "done" || v.ErrorCode != nil || v.TokensIn != 12 || v.TokensOut != 3 || v.FinishedAt == nil {
+		t.Fatalf("done: %+v", v)
+	}
+	last, _ := fake.Last()
+	if last.Authorization != "Bearer "+testSecret || !strings.Contains(string(last.Body), `"gpt-org"`) {
+		t.Fatalf("sent: %q %s", last.Authorization, last.Body)
+	}
+	if ev := doneEvents(t, f, w.Admin.ID); len(ev) != 1 || ev[0] != id.String() {
+		t.Fatalf("events: %v", ev)
+	}
+	var row string
+	if err := f.owner.QueryRow(ctx, `SELECT row_to_json(r)::text FROM ai_requests r WHERE id = $1`, id).Scan(&row); err != nil || strings.Contains(row, testSecret) {
+		t.Fatalf("row: %s %v", row, err)
+	}
+	if strings.Contains(auditText(t, f), testSecret) {
+		t.Fatal("key in the audit")
+	}
+
+	// A rejected key: failed with the provider's code.
+	fake.Push(aifake.Reply{Status: 401, ErrorCode: "invalid_api_key"})
+	rid := startOrgTest(t, f, w.AdminC, orgA, "openai")
+	runJobs(t, f)
+	if v := getAdminReq(t, f, w.AdminC, rid); v.Status != "failed" || v.ErrorCode == nil || *v.ErrorCode != "ai_key_rejected" ||
+		v.ProviderCode == nil || *v.ProviderCode != "invalid_api_key" {
+		t.Fatalf("rejected: %+v", v)
+	}
+
+	// Ownership: another admin, a professor (their route), an unknown or
+	// malformed id: 404. The admin reads no professor's request.
+	admin2 := otherAdmin(t, f)
+	for _, c := range []struct {
+		path string
+		who  *http.Cookie
+	}{
+		{"/app/admin/ai/requests/" + id.String(), admin2},
+		{"/app/ai/requests/" + id.String(), w.ProfA},
+		{"/app/admin/ai/requests/" + uuid.NewString(), w.AdminC},
+		{"/app/admin/ai/requests/nope", w.AdminC},
+	} {
+		if rec := f.do("GET", c.path, "", c.who); rec.Code != 404 || strings.Contains(rec.Body.String(), "gpt-org") {
+			t.Fatalf("GET %s: %d %s", c.path, rec.Code, rec.Body)
+		}
+	}
+	saveKey(t, f, w.ProfA, "openai", base)
+	pid := startTest(t, f, w.ProfA, "openai")
+	if rec := f.do("GET", "/app/admin/ai/requests/"+pid.String(), "", w.AdminC); rec.Code != 404 {
+		t.Fatalf("admin reads a professor's request: %d", rec.Code)
+	}
+	// Org A's key is not org B's: B has none, 404.
+	if rec := f.do("POST", "/app/admin/orgs/"+w.B.Org.ID.String()+"/ai/keys/openai/test", "", w.AdminC); rec.Code != 404 {
+		t.Fatalf("B without a key: %d", rec.Code)
+	}
+
+	// Students, professors and an impersonating admin: 403 on both routes.
+	for _, c := range []*http.Cookie{w.StudentAC, w.ProfA, w.ImpersonatingA} {
+		if rec := f.do("POST", "/app/admin/orgs/"+orgA.String()+"/ai/keys/openai/test", "", c); rec.Code != 403 {
+			t.Fatalf("POST as non-admin: %d %s", rec.Code, rec.Body)
+		}
+		if rec := f.do("GET", "/app/admin/ai/requests/"+id.String(), "", c); rec.Code != 403 {
+			t.Fatalf("GET as non-admin: %d %s", rec.Code, rec.Body)
+		}
+	}
+
+	// The admin's own bounds: three open at most; a professor's count is
+	// not touched by the admin's tests.
+	startOrgTest(t, f, w.AdminC, orgA, "openai")
+	startOrgTest(t, f, w.AdminC, orgA, "openai")
+	startOrgTest(t, f, w.AdminC, orgA, "openai")
+	if rec := f.do("POST", "/app/admin/orgs/"+orgA.String()+"/ai/keys/openai/test", "", w.AdminC); rec.Code != 429 || errCode(rec) != "ai_busy" {
+		t.Fatalf("fourth: %d %s", rec.Code, rec.Body)
+	}
+	startTest(t, f, w.ProfA, "openai")
+
+	// AI off: 503 after authorization.
+	off := newFixture(t, nil)
+	if rec := off.do("POST", "/app/admin/orgs/"+off.w.A.Org.ID.String()+"/ai/keys/openai/test", "", off.w.AdminC); rec.Code != 503 || errCode(rec) != "ai_unavailable" {
+		t.Fatalf("off POST: %d %s", rec.Code, rec.Body)
+	}
+	if rec := off.do("GET", "/app/admin/ai/requests/"+id.String(), "", off.w.AdminC); rec.Code != 503 {
+		t.Fatalf("off GET: %d", rec.Code)
+	}
+	if rec := off.do("POST", "/app/admin/orgs/"+off.w.A.Org.ID.String()+"/ai/keys/openai/test", "", off.w.StudentAC); rec.Code != 403 {
+		t.Fatalf("off student: %d", rec.Code)
+	}
+}
+
+// The worker opens an org key with no class only for a key test whose
+// owner is still an active platform admin, and only in the key's org.
+func TestOrgKeyTestRecheckedAtRun(t *testing.T) {
+	f := newFixture(t, mustRing(t, ring1))
+	w := f.w
+	fake := aifake.New()
+	fake.SetDefault(aifake.Reply{Content: `{"ok":true}`})
+	base := fakeProvider(t, f, fake)
+	orgA := w.A.Org.ID
+	saveOrgKey(t, f, orgA, "openai", base)
+
+	failedWith := func(id uuid.UUID, code string) {
+		t.Helper()
+		if v := getAdminReq(t, f, w.AdminC, id); v.Status != "failed" || v.ErrorCode == nil || *v.ErrorCode != code {
+			t.Fatalf("want %s: %+v", code, v)
+		}
+	}
+	// The key deleted meanwhile: ai_no_key.
+	id := startOrgTest(t, f, w.AdminC, orgA, "openai")
+	if rec := f.do("DELETE", "/app/admin/orgs/"+orgA.String()+"/ai/keys/openai", "", w.AdminC); rec.Code != 204 {
+		t.Fatalf("delete: %d", rec.Code)
+	}
+	runJobs(t, f)
+	failedWith(id, CodeNoKey)
+
+	// The admin disabled meanwhile: ai_no_key, no call.
+	saveOrgKey(t, f, orgA, "openai", base)
+	id = startOrgTest(t, f, w.AdminC, orgA, "openai")
+	if _, err := f.owner.Exec(ctx, `UPDATE accounts SET status = 'disabled' WHERE id = $1`, w.Admin.ID); err != nil {
+		t.Fatal(err)
+	}
+	runJobs(t, f)
+	if _, err := f.owner.Exec(ctx, `UPDATE accounts SET status = 'active' WHERE id = $1`, w.Admin.ID); err != nil {
+		t.Fatal(err)
+	}
+	failedWith(id, CodeNoKey)
+
+	// A payload naming another org: ai_no_key.
+	id = startOrgTest(t, f, w.AdminC, orgA, "openai")
+	if _, err := f.owner.Exec(ctx, `UPDATE jobs SET payload = jsonb_set(payload, '{org_id}', to_jsonb($1::text)) WHERE kind = $2`, w.B.Org.ID.String(), KindRequest); err != nil {
+		t.Fatal(err)
+	}
+	runJobs(t, f)
+	failedWith(id, CodeNoKey)
+
+	// A classless org-key row of another kind, or owned by a professor,
+	// never opens the key.
+	k, err := dbq.New(f.owner).GetOrgAIKey(ctx, dbq.GetOrgAIKeyParams{OrgID: orgA, Provider: "openai"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		owner uuid.UUID
+		kind  string
+	}{{w.Admin.ID, KindGenerate}, {w.A.Professor.ID, KindKeyTest}} {
+		rid := db.NewID()
+		if _, err := f.owner.Exec(ctx, `INSERT INTO ai_requests (id, owner_id, key_org_id, kind, key_source, key_id, provider, model)
+			VALUES ($1, $2, $3, $4, 'org', $5, 'openai', 'gpt-org')`, rid, c.owner, orgA, c.kind, k.ID); err != nil {
+			t.Fatal(err)
+		}
+		pl, _ := json.Marshal(requestPayload{RequestID: rid, OwnerID: c.owner, OrgID: &orgA})
+		if err := f.svc.RequestHandler()(ctx, jobs.Job{Kind: KindRequest, Payload: pl}); err != nil {
+			t.Fatal(err)
+		}
+		var code *string
+		if err := f.owner.QueryRow(ctx, `SELECT error_code FROM ai_requests WHERE id = $1`, rid).Scan(&code); err != nil || code == nil || *code != CodeNoKey {
+			t.Fatalf("%v %s: %v %v", c.owner, c.kind, code, err)
+		}
+	}
+	if n := len(fake.Requests()); n != 0 {
+		t.Fatalf("provider called %d times", n)
+	}
+}
+
+// The org's budget used up refuses a professor's org-key request but not
+// the admin's test, whose tokens count in the org's usage under the
+// admin's name.
+func TestOrgKeyTestBudgetAndUsage(t *testing.T) {
+	f := newFixture(t, mustRing(t, ring1))
+	w := f.w
+	fake := aifake.New()
+	fake.SetDefault(aifake.Reply{Content: `{"ok":true}`, TokensIn: 7, TokensOut: 2})
+	base := fakeProvider(t, f, fake)
+	org, prof := w.A.Org.ID, w.A.Professor.ID
+	admin := "/app/admin/orgs/" + org.String() + "/ai"
+	saveOrgKey(t, f, org, "openai", base)
+	class := seedClass(t, f.owner, w.A, "Budget")
+	if rec := f.do("PUT", admin+"/classes/"+class.ID.String(), `{"org_key_enabled":true}`, w.AdminC); rec.Code != 200 {
+		t.Fatalf("switch: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do("PUT", admin+"/budget", `{"monthly_tokens":100}`, w.AdminC); rec.Code != 200 {
+		t.Fatalf("budget: %d %s", rec.Code, rec.Body)
+	}
+	insertReq(t, f, prof, &org, &class.ID, "openai", thisMonth(), 60, 40)
+
+	// A professor's org-key request: refused.
+	err := db.InTx(ctx, f.svc.pool, db.Scope{OrgID: org, AccountID: prof, Role: db.RoleProfessor}, func(tx pgx.Tx) error {
+		k, err := resolveKey(ctx, dbq.New(tx), prof, org, &class.ID, "openai")
+		if err != nil {
+			return err
+		}
+		_, err = f.svc.createRequest(ctx, tx, prof, newRequest{kind: KindKeyTest, provider: "openai", key: k})
+		return err
+	})
+	if errCodeOf(err) != CodeBudgetReached {
+		t.Fatalf("professor past the budget: %v", err)
+	}
+	// The admin's test: accepted and run.
+	id := startOrgTest(t, f, w.AdminC, org, "openai")
+	runJobs(t, f)
+	if v := getAdminReq(t, f, w.AdminC, id); v.Status != "done" || v.TokensIn != 7 || v.TokensOut != 2 {
+		t.Fatalf("admin test: %+v", v)
+	}
+
+	rec := f.do("GET", admin+"/usage", "", w.AdminC)
+	if rec.Code != 200 {
+		t.Fatalf("usage: %d %s", rec.Code, rec.Body)
+	}
+	var u struct {
+		Rows      []OrgUsageRow
+		TokensIn  int64 `json:"tokens_in"`
+		TokensOut int64 `json:"tokens_out"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &u); err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for _, r := range u.Rows {
+		if r.ProfessorID == w.Admin.ID {
+			found = true
+			if r.ProfessorName != w.Admin.DisplayName || r.Requests != 1 || r.TokensIn != 7 || r.TokensOut != 2 {
+				t.Fatalf("admin row: %+v", r)
+			}
+		}
+	}
+	if !found || u.TokensIn != 67 || u.TokensOut != 42 {
+		t.Fatalf("usage: %s", rec.Body)
 	}
 }

@@ -271,18 +271,69 @@ test('a test refused at the start says why; a replaced key drops the old result'
   await waitFor(() => expect(screen.queryByTestId('account-ai-keys-openai-test-result')).toBeNull())
 })
 
-test('the admin has no key test on the org keys', async () => {
-  keysBackend('/app/admin/orgs/org-a/ai/keys', [OPENAI], {
+// The admin's org key test (AI-T01): the same row, the admin's own routes.
+function orgTestBackend(state: { req: AiRequest }, start: () => Response = () => json(202, { id: 'r1', status: 'queued' })) {
+  return keysBackend('/app/admin/orgs/org-a/ai/keys', [OPENAI], {
     account: ADMIN,
     extra: {
       'GET /app/admin/orgs/org-a': () => json(200, { org: ORG }),
       'GET /app/admin/files/usage': () => json(200, { orgs: [], professors: [] }),
       'GET /app/admin/orgs/org-a/ai/classes': () => json(200, { classes: [], next: null }),
+      'POST /app/admin/orgs/org-a/ai/keys/*/test': () => start(),
+      'GET /app/admin/ai/requests/r1': () => json(200, state.req),
     },
   })
+}
+
+test('the admin tests an org key: running, then ok when ai.request_done arrives on the admin topic', async () => {
+  const state = { req: request() }
+  const api = orgTestBackend(state)
+  const { app, container } = renderApp('/admin/orgs/org-a')
+  fireEvent.click(await screen.findByTestId('org-ai-keys-openai-test'))
+  const result = await screen.findByTestId('org-ai-keys-openai-test-result')
+  await waitFor(() => expect(api.calls('GET /app/admin/ai/requests/r1')).toHaveLength(1))
+  expect(result).toHaveAttribute('data-state', 'running')
+  expect(result).toHaveAttribute('role', 'status')
+  expect(api.calls('POST /app/admin/orgs/org-a/ai/keys/openai/test')).toHaveLength(1)
+  expect(api.calls('GET /app/ai/requests/r1')).toHaveLength(0)
+  expect(screen.queryByTestId('org-ai-keys-anthropic-test')).toBeNull()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  state.req = request({ status: 'done', tokens_in: 20, tokens_out: 5, finished_at: SAVED })
+  act(() => events.apply({ type: 'ai.request_done', topic: 'user:admin', seq: 1, ts: '', data: { id: 'other' } }, app.queryClient))
+  act(() => events.apply({ type: 'ai.request_done', topic: 'user:admin', seq: 2, ts: '', data: { id: 'r1' } }, app.queryClient))
+  await waitFor(() => expect(screen.getByTestId('org-ai-keys-openai-test-result')).toHaveAttribute('data-state', 'ok'))
+  expect(screen.getByTestId('org-ai-keys-openai-test-result')).toHaveTextContent('La clé fonctionne')
+  expect(api.calls('GET /app/admin/ai/requests/r1')).toHaveLength(2)
+})
+
+test("an org key test that failed names the reason and the provider's code", async () => {
+  orgTestBackend({ req: request({ status: 'failed', error_code: 'ai_key_rejected', provider_code: 'invalid_api_key', finished_at: SAVED }) })
   renderApp('/admin/orgs/org-a')
-  expect(await screen.findByTestId('org-ai-keys-openai-edit')).toBeInTheDocument()
-  expect(screen.queryByTestId('org-ai-keys-openai-test')).toBeNull()
+  fireEvent.click(await screen.findByTestId('org-ai-keys-openai-test'))
+  const result = await screen.findByTestId('org-ai-keys-openai-test-result')
+  await waitFor(() => expect(result).toHaveAttribute('data-state', 'failed'))
+  expect(result).toHaveTextContent('Échec du test : le fournisseur refuse la clé')
+  expect(screen.getByTestId('org-ai-keys-openai-test-result-code-value')).toHaveTextContent('invalid_api_key')
+})
+
+test('an org key test refused at the start says why; a replaced org key drops the result', async () => {
+  let answer = apiError(429, 'ai_rate_limited')
+  const state = { req: request({ status: 'done', finished_at: SAVED }) }
+  orgTestBackend(state, () => answer)
+  const { app } = renderApp('/admin/orgs/org-a')
+  fireEvent.click(await screen.findByTestId('org-ai-keys-openai-test'))
+  expect(await screen.findByTestId('org-ai-keys-openai-test-result')).toHaveTextContent('Trop de demandes à l’assistant IA en une minute')
+  answer = apiError(429, 'ai_cap_reached')
+  fireEvent.click(screen.getByTestId('org-ai-keys-openai-test'))
+  await waitFor(() => expect(screen.getByTestId('org-ai-keys-openai-test-result')).toHaveTextContent('La limite mensuelle de demandes'))
+
+  answer = json(202, { id: 'r1', status: 'queued' })
+  fireEvent.click(screen.getByTestId('org-ai-keys-openai-test'))
+  await waitFor(() => expect(screen.getByTestId('org-ai-keys-openai-test-result')).toHaveAttribute('data-state', 'ok'))
+  act(() => app.queryClient.setQueryData<AiKey[]>(['admin', 'ai', 'org-a', 'keys'], [{ ...OPENAI, last4: 'abcd', updated_at: '2026-11-19T10:00:00Z' }]))
+  await waitFor(() => expect(screen.queryByTestId('org-ai-keys-openai-test-result')).toBeNull())
 })
 
 test('AI off on the server, or an impersonating admin, or a student: no card', async () => {

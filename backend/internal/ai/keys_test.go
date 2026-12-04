@@ -52,6 +52,7 @@ type fixture struct {
 	owner *pgxpool.Pool
 	svc   *Service
 	w     *authztest.World
+	as    *auth.Service
 }
 
 func newFixture(t *testing.T, ring *keyring.Keyring) fixture {
@@ -62,7 +63,7 @@ func newFixture(t *testing.T, ring *keyring.Keyring) fixture {
 	reg := authz.NewRegistry(mux, as)
 	svc := New(api, ring)
 	svc.Routes(reg)
-	return fixture{h: mux, reg: reg, owner: owner, svc: svc, w: authztest.NewWorld(t, as, owner)}
+	return fixture{h: mux, reg: reg, owner: owner, svc: svc, w: authztest.NewWorld(t, as, owner), as: as}
 }
 
 func (f fixture) do(method, path, body string, c *http.Cookie) *httptest.ResponseRecorder {
@@ -118,6 +119,8 @@ func TestUnavailableWithoutKeyring(t *testing.T) {
 		{"GET", "/app/ai/keys", "", w.ProfA},
 		{"PUT", "/app/ai/keys/openai", `{"key":"sk-12345678","model":"gpt-x"}`, w.ProfA},
 		{"GET", "/app/admin/orgs/" + w.A.Org.ID.String() + "/ai/keys", "", w.AdminC},
+		{"POST", "/app/admin/orgs/" + w.A.Org.ID.String() + "/ai/keys/openai/test", "", w.AdminC},
+		{"GET", "/app/admin/ai/requests/" + uuid.NewString(), "", w.AdminC},
 		{"PUT", "/app/admin/orgs/" + w.A.Org.ID.String() + "/ai/classes/" + uuid.NewString(), `{"org_key_enabled":true}`, w.AdminC},
 	} {
 		rec := f.do(c.method, c.path, c.body, c.who)
@@ -470,7 +473,7 @@ func TestRekey(t *testing.T) {
 
 func TestRegistry(t *testing.T) {
 	f := newFixture(t, mustRing(t, ring1))
-	if n := authztest.CheckRegistry(t, f.h, f.w, f.reg.Routes()); n != 30 {
+	if n := authztest.CheckRegistry(t, f.h, f.w, f.reg.Routes()); n != 32 {
 		t.Fatalf("checked %d routes", n)
 	}
 }
