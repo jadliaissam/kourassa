@@ -5,7 +5,7 @@ package ai
 // transaction and answers 202 {id}. The worker takes the row, opens the key
 // in memory, calls the provider outside any transaction, settles the row
 // (done or failed with a stable code, token counts) and emits
-// ai.request_done {id} on user:{professor}; the web refetches. The sweeper
+// ai.request_done {id} on user:{owner}; the web refetches. The sweeper
 // fails a request left running for 5 minutes, or queued for 10.
 //
 // The first kind is the key test; question generation and grading
@@ -35,7 +35,7 @@ import (
 const (
 	// KindRequest is the job running one AI request.
 	KindRequest = "ai.request"
-	// EventRequestDone tells the professor a request is settled (ids only).
+	// EventRequestDone tells the owner a request is settled (ids only).
 	EventRequestDone = "ai.request_done"
 	// SweepEvery is the stale-request sweeper's interval.
 	SweepEvery = time.Minute
@@ -53,7 +53,8 @@ const (
 	CodeTimeout       = "ai_timeout"        // the sweeper: running 5 min, or queued 10
 	CodeUnsupported   = "ai_unsupported"    // a provider or kind this server cannot run yet
 
-	// maxOpenRequests bounds a professor's queued and running requests
+	// maxOpenRequests bounds an owner's (a professor's, or the platform
+	// admin's for an org-key test) queued and running requests
 	// (the monthly cap and per-minute limit: usage.go).
 	maxOpenRequests = 3
 	// requestAttempts: a request that keeps failing its job is not worth an
@@ -128,15 +129,20 @@ type newRequest struct {
 	// orgID is the org the worker runs in (a suggestion reads the class's
 	// org data); left nil, the org key's org, if any.
 	orgID *uuid.UUID
+	// noBudget skips the org's token budget (the admin's org-key test: the
+	// admin sets the budget and may test a key before setting one). The
+	// per-owner bounds still hold.
+	noBudget bool
 }
 
 // createRequest writes the request and its job in tx (the caller's request
-// transaction, in the professor's scope). A professor with maxOpenRequests
-// requests still open gets 429 ai_busy; past a cap (usage.go), 429
+// transaction, in the owner's scope: a professor, or the platform admin for
+// an org-key test). An owner with maxOpenRequests requests still open gets
+// 429 ai_busy; past a cap (usage.go), 429
 // ai_rate_limited, ai_cap_reached or ai_budget_reached.
 func (s *Service) createRequest(ctx context.Context, tx pgx.Tx, owner uuid.UUID, n newRequest) (dbq.AiRequest, error) {
 	q := dbq.New(tx)
-	// One professor's requests are created one at a time, so parallel
+	// One owner's requests are created one at a time, so parallel
 	// calls cannot each count below the bound and all insert.
 	if err := q.LockAIRequestsOfOwner(ctx, "ai_requests:"+owner.String()); err != nil {
 		return dbq.AiRequest{}, err
@@ -148,7 +154,7 @@ func (s *Service) createRequest(ctx context.Context, tx pgx.Tx, owner uuid.UUID,
 	if open >= maxOpenRequests {
 		return dbq.AiRequest{}, &httpx.Error{Status: http.StatusTooManyRequests, Code: "ai_busy", Message: "wait for your AI requests in progress to finish"}
 	}
-	if err := s.checkCaps(ctx, q, owner, n.key); err != nil {
+	if err := s.checkCaps(ctx, q, owner, n.key, !n.noBudget); err != nil {
 		return dbq.AiRequest{}, err
 	}
 	req, err := q.InsertAIRequest(ctx, dbq.InsertAIRequestParams{
@@ -198,7 +204,38 @@ func (s *Service) testKey(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 	return httpx.JSON(w, http.StatusAccepted, map[string]any{"id": req.ID, "status": req.Status})
 }
 
-// RequestView is a request as its professor sees it.
+// testOrgKey answers POST /app/admin/orgs/{orgId}/ai/keys/{provider}/test
+// (AI-T01): the same tiny request with the org's key, owned by the admin
+// (read on GET /app/admin/ai/requests/{id}, ai.request_done on the admin's
+// user: topic), 202 {id, status}. No key for that provider: 404. No class:
+// the org's budget is not checked (the admin sets it); the per-owner bounds
+// are the admin's own.
+func (s *Service) testOrgKey(w http.ResponseWriter, x adminReq) error {
+	ctx := x.r.Context()
+	prov, err := pathProvider(x.r)
+	if err != nil {
+		return err
+	}
+	k, err := x.q.GetOrgAIKey(ctx, dbq.GetOrgAIKeyParams{OrgID: x.org, Provider: prov})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return httpx.NotFound("not_found")
+	}
+	if err != nil {
+		return err
+	}
+	if !supported(prov) {
+		return httpx.Conflict(CodeUnsupported, "this provider is not available yet")
+	}
+	org := x.org
+	req, err := s.createRequest(ctx, x.tx, x.actor.AccountID, newRequest{kind: KindKeyTest, provider: prov,
+		key: keyRef{source: sourceOrg, id: k.ID, orgID: &org, model: k.Model}, noBudget: true})
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusAccepted, map[string]any{"id": req.ID, "status": req.Status})
+}
+
+// RequestView is a request as its owner sees it.
 type RequestView struct {
 	ID           uuid.UUID  `json:"id"`
 	Kind         string     `json:"kind"`
@@ -361,6 +398,9 @@ func (s *Service) runRequest(ctx context.Context, j jobs.Job) error {
 		// Not reached: the handler is registered only with a keyring.
 		return jobs.Permanent(errors.New("ai: request: AI is not set up"))
 	}
+	// RoleProfessor even when the owner is the platform admin (an org-key
+	// test): this works through owner RLS on ai_requests and org RLS on
+	// org_ai_keys; it would break if those policies became role-based.
 	scope := db.Scope{AccountID: p.OwnerID, Role: db.RoleProfessor}
 	if p.OrgID != nil {
 		scope.OrgID = *p.OrgID
@@ -408,7 +448,7 @@ func (s *Service) runRequest(ctx context.Context, j jobs.Job) error {
 		return ctx.Err()
 	}
 
-	// 3. Settle and tell the professor. A context that ended now still
+	// 3. Settle and tell the owner. A context that ended now still
 	// settles: the provider was called and billed.
 	sctx := context.WithoutCancel(ctx)
 	sctx, cancel := context.WithTimeout(sctx, 10*time.Second)
@@ -438,10 +478,18 @@ func (s *Service) openKey(ctx context.Context, q *dbq.Queries, req dbq.AiRequest
 	case sourceOrg:
 		// The admin's switch and the class's owner are checked again: either
 		// may have changed since the request was made.
-		if req.KeyOrgID == nil || req.ClassID == nil || p.OrgID == nil || *p.OrgID != *req.KeyOrgID {
+		if req.KeyOrgID == nil || p.OrgID == nil || *p.OrgID != *req.KeyOrgID {
 			return x, CodeNoKey, nil
 		}
-		ok, err := q.ClassAllowsOrgKey(ctx, dbq.ClassAllowsOrgKeyParams{ClassID: *req.ClassID, OrgID: *req.KeyOrgID, OwnerID: req.OwnerID})
+		var ok bool
+		var err error
+		if req.ClassID == nil {
+			// No class: only the platform admin's key test (AI-T01), and
+			// only while the owner is still an active platform admin.
+			ok, err = s.ownerIsAdmin(ctx, q, req)
+		} else {
+			ok, err = q.ClassAllowsOrgKey(ctx, dbq.ClassAllowsOrgKeyParams{ClassID: *req.ClassID, OrgID: *req.KeyOrgID, OwnerID: req.OwnerID})
+		}
 		if err != nil {
 			return x, "", err
 		}
@@ -464,6 +512,22 @@ func (s *Service) openKey(ctx context.Context, q *dbq.Queries, req dbq.AiRequest
 		return x, CodeUnsupported, nil
 	}
 	return x, "", nil
+}
+
+// ownerIsAdmin reports whether req, an org-key request with no class, is a
+// key test whose owner is still an active platform admin.
+func (s *Service) ownerIsAdmin(ctx context.Context, q *dbq.Queries, req dbq.AiRequest) (bool, error) {
+	if req.Kind != KindKeyTest {
+		return false, nil
+	}
+	acc, err := q.GetAccount(ctx, req.OwnerID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return acc.Kind == db.RolePlatformAdmin && acc.Status == "active", nil
 }
 
 // call runs the provider call. An empty status means ctx ended before an
@@ -493,7 +557,7 @@ func (s *Service) call(ctx context.Context, pr *prepared) outcome {
 }
 
 // settle records a request's outcome, if it is still running, keeps a done
-// request's result (store), and emits ai.request_done on its professor's
+// request's result (store), and emits ai.request_done on its owner's
 // topic.
 func settle(ctx context.Context, tx pgx.Tx, req dbq.AiRequest, out outcome, store storeFunc) error {
 	q := dbq.New(tx)
@@ -570,7 +634,7 @@ func tokens(n int) int32 {
 }
 
 // FailStale is the sweeper task: a request running for 5 minutes, or queued
-// for 10, fails with ai_timeout and its professor is told.
+// for 10, fails with ai_timeout and its owner is told.
 func (s *Service) FailStale(ctx context.Context) error {
 	now := time.Now()
 	var due []dbq.StaleAIRequestsRow

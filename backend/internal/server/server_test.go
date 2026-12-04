@@ -312,6 +312,8 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"GET /app/admin/orgs/{orgId}/ai/keys":                                                authz.Platform,
 		"PUT /app/admin/orgs/{orgId}/ai/keys/{provider}":                                     authz.Platform,
 		"DELETE /app/admin/orgs/{orgId}/ai/keys/{provider}":                                  authz.Platform,
+		"POST /app/admin/orgs/{orgId}/ai/keys/{provider}/test":                               authz.Platform,
+		"GET /app/admin/ai/requests/{id}":                                                    authz.Platform,
 		"GET /app/admin/orgs/{orgId}/ai/classes":                                             authz.Platform,
 		"PUT /app/admin/orgs/{orgId}/ai/classes/{classId}":                                   authz.Platform,
 		"GET /app/admin/orgs/{orgId}/ai/usage":                                               authz.Platform,

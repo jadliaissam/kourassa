@@ -2,7 +2,7 @@ package ai
 
 // Caps and usage (M9-T06a, M9 decision 9, docs/specs/ai.md "Caps and
 // usage"). Every request is checked when it is created, under the
-// professor's advisory lock (createRequest), so parallel calls cannot pass
+// owner's advisory lock (createRequest), so parallel calls cannot pass
 // a bound together:
 //   - at most Limits.PerMinute requests in the last minute (429 ai_rate_limited);
 //   - at most Limits.MonthlyRequests in the calendar month, Africa/Casablanca
@@ -106,10 +106,11 @@ func tooMany(code, msg string) error {
 }
 
 // checkCaps refuses a request past a bound. It runs in createRequest's
-// transaction, after the professor's advisory lock. Windows use the
+// transaction, after the owner's advisory lock. Windows use the
 // database's clock (the transaction's now(), which is also the new row's
-// created_at), never the server's.
-func (s *Service) checkCaps(ctx context.Context, q *dbq.Queries, owner uuid.UUID, k keyRef) error {
+// created_at), never the server's. withBudget false skips the org's token budget
+// (the admin's org-key test).
+func (s *Service) checkCaps(ctx context.Context, q *dbq.Queries, owner uuid.UUID, k keyRef, withBudget bool) error {
 	now, err := q.TxNow(ctx)
 	if err != nil {
 		return err
@@ -129,7 +130,7 @@ func (s *Service) checkCaps(ctx context.Context, q *dbq.Queries, owner uuid.UUID
 	if int(month) >= s.limits.MonthlyRequests {
 		return tooMany(CodeCapReached, "the monthly AI request limit is reached")
 	}
-	if k.source != sourceOrg {
+	if k.source != sourceOrg || !withBudget {
 		return nil
 	}
 	if k.orgID == nil {
