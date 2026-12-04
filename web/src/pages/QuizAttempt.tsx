@@ -263,10 +263,10 @@ function AttemptScreen({ attempt, receivedAt }: { attempt: Attempt; receivedAt: 
         data-testid="attempt-question"
         data-kind={question.kind}
         aria-labelledby="attempt-question-title"
-        className="flex scroll-mt-32 flex-col gap-4 rounded-2xl border border-border bg-surface p-4 shadow-sm outline-none sm:p-6"
+        className="flex scroll-mt-32 flex-col gap-4 rounded-2xl border border-border bg-surface p-4 outline-none sm:p-6"
       >
         <div data-testid="attempt-question-head" className="flex items-baseline justify-between gap-3">
-          <h2 id="attempt-question-title" data-testid="attempt-question-title" className="text-sm font-semibold text-fg-muted">
+          <h2 id="attempt-question-title" data-testid="attempt-question-title" className="text-heading text-fg">
             {t('take.question', { n: at + 1, count })}
           </h2>
           <span data-testid="attempt-question-points" className="text-sm text-fg-muted">
