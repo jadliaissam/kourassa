@@ -8,9 +8,51 @@ permissions:
   contents: read
 
 jobs:
+  # gofmt, vet, the sqlc check and the build need no database: they run beside
+  # the tests, so a formatting or generated-code error fails in a few minutes.
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      # The PR's head commit, which lands on main as is (see ci.yml), not
+      # GitHub's merge preview.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: sqlc generated code is up to date
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src sqlc/sqlc:1.29.0 generate
+          git diff --exit-code -- internal/db/dbq
+          test -z "$(git status --porcelain -- internal/db/dbq)" || { git status --porcelain -- internal/db/dbq; echo "::error::untracked sqlc output; run sqlc generate and commit"; exit 1; }
+
+      - name: build
+        run: CGO_ENABLED=0 go build -trimpath -ldflags "-X github.com/jadliaissam/kourassa/backend/internal/config.BuildRevision=${GITHUB_SHA}" -o /tmp/kourassa ./cmd/kourassa
+
+  # Tests with the race detector, in five parallel shards: the packages, in
+  # alphabetical order, are dealt out round-robin (the cost is spread over many
+  # packages, the biggest being chat at about 4.5 minutes).
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4]
     services:
       postgres:
         image: postgres:17-alpine
@@ -55,22 +97,10 @@ jobs:
           for _ in $(seq 1 30); do curl -fs http://localhost:9000/minio/health/live && exit 0; sleep 1; done
           docker logs minio; exit 1
 
-      - name: gofmt
-        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
-
-      - name: go vet
-        run: go vet ./...
-
-      - name: sqlc generated code is up to date
+      - name: test (race; includes the .env.example completeness test) - shard ${{ matrix.shard }} of 5
+        env:
+          SHARD: ${{ matrix.shard }}
         run: |
-          docker run --rm -v "$PWD:/src" -w /src sqlc/sqlc:1.29.0 generate
-          git diff --exit-code -- internal/db/dbq
-          test -z "$(git status --porcelain -- internal/db/dbq)" || { git status --porcelain -- internal/db/dbq; echo "::error::untracked sqlc output; run sqlc generate and commit"; exit 1; }
-
-      - name: test (race; includes the .env.example completeness test)
-        run: go test -race -count=1 ./...
-
-      - name: build
-        run: CGO_ENABLED=0 go build -trimpath -ldflags "-X github.com/jadliaissam/kourassa/backend/internal/config.BuildRevision=${GITHUB_SHA}" -o /tmp/kourassa ./cmd/kourassa
+          go list ./... | awk -v k="$SHARD" 'NR % 5 == k' | xargs go test -race -count=1 -timeout 30m
 
       # The image itself is built and run by the ops job in ci.yml.
