@@ -418,6 +418,16 @@ test('the student card in Arabic, right to left', async () => {
   }
 })
 
+test('the student card is a flat kit card: border, no shadow, heading in the heading style, divider head', async () => {
+  student({ messages: [msg('m01')] })
+  renderApp('/home/classes/k1?tab=discussion')
+  const card = await screen.findByTestId('student-chat')
+  expect(card).toHaveClass('border')
+  expect(card).not.toHaveClass('shadow-sm')
+  expect(screen.getByTestId('student-chat-title')).toHaveClass('text-heading')
+  expect(screen.getByTestId('student-chat-head')).toHaveClass('border-divider')
+})
+
 test('one’s own message listed before its ack shows once', async () => {
   const { ch } = student({ messages: [msg('m01')] })
   const r = renderApp('/home/classes/k1?tab=discussion')
