@@ -130,6 +130,18 @@ test('the status shows as icons whose tooltip and accessible name carry the text
   expect(screen.queryByTestId('students-status-unmatched-m2-trigger')).not.toBeInTheDocument()
 })
 
+test('a confirmed roster match shows in the members view: matched, in the group of its entry', async () => {
+  backend({ roster: true })
+  await open()
+  expect(screen.getByTestId('students-status-unmatched-m1-trigger')).toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('students-view-matches'))
+  fireEvent.click(await screen.findByTestId('matches-row-m1-e1-confirm'))
+  await screen.findByTestId('matches-empty')
+  fireEvent.click(screen.getByTestId('students-view-members'))
+  await waitFor(() => expect(screen.getByTestId('students-groups-m1')).toHaveTextContent('TD1'))
+  expect(screen.queryByTestId('students-status-unmatched-m1-trigger')).not.toBeInTheDocument()
+})
+
 test('sorting asks the server, by name and by a figure', async () => {
   const { reads } = backend()
   await open()

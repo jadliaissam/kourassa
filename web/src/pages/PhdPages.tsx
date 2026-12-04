@@ -1125,7 +1125,10 @@ export function PhdDetailPage() {
   const role: PhdRole = p?.role ?? 'supervisor'
   const isCosupervisor = role === 'cosupervisor'
   const isArchived = p?.state === 'archived'
-  const isRecordReadOnly = Boolean(p?.read_only || impersonating)
+  // The server sends read_only for every co-supervisor (no edits); the record
+  // itself locks a co-supervisor's comments only once archived (docs/specs/phd.md
+  // "Access and read-only rules": view + comment).
+  const isRecordReadOnly = Boolean(impersonating || (isCosupervisor ? isArchived : p?.read_only))
   const canEdit = Boolean(p && !isCosupervisor && !isRecordReadOnly)
   const canUnarchive = Boolean(p && !isCosupervisor && isArchived && !impersonating)
   const canComment = Boolean(p && !isRecordReadOnly)

@@ -209,7 +209,8 @@ function phdBackend(
         const id = url.pathname.split('/')[3] ?? ''
         const p = records.find((x) => x.id === id)
         if (!p) return apiError(404, 'not_found')
-        if (p.read_only || p.state === 'archived') return apiError(409, 'phd_archived')
+        // A co-supervisor's read_only is the role's (no edits), not the record's: comments stay open.
+        if (p.state === 'archived' || (p.read_only && p.role !== 'cosupervisor')) return apiError(409, 'phd_archived')
         const b = JSON.parse(String(init!.body)) as PhdCommentInput
         if (!b.body_md.trim()) return apiError(400, 'invalid_body')
         const c: PhdComment = {
@@ -370,12 +371,15 @@ test('phd detail: co-supervisor sees view+comment access only and cannot mutate 
       supervisor_id: 'prof-owner',
       supervisor_name: 'Nadia Owner',
       role: 'cosupervisor',
+      // As the server sends it to every co-supervisor (no edits): not a locked record.
+      read_only: true,
       cosupervisors: [{ professor_id: PROF.id, display_name: PROF.display_name, email: PROF.email, added_at: '2026-11-10T10:00:00Z' }],
     }),
   ])
 
   const { container } = renderApp('/workspace/org-a/phd/phd-co')
   expect(await screen.findByTestId('phd-cosupervisor-banner')).toBeInTheDocument()
+  expect(screen.queryByTestId('phd-readonly-banner')).not.toBeInTheDocument()
   expect(screen.getByTestId('phd-role-badge')).toHaveTextContent('Co-encadrant')
   expect(screen.getByTestId('phd-edit-title')).toBeDisabled()
   expect(screen.getByTestId('phd-save')).toBeDisabled()

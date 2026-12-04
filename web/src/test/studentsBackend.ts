@@ -129,7 +129,19 @@ export function backend({ risk = [] as MemberRisk[], archived = false, many = 0,
         return refuse('message') ?? json(201, { sent: b.member_ids.length - 1, already: 0, skipped: [{ member_id: b.member_ids[0], reason: 'not_active' }] })
       },
       'GET /app/classes/k/roster': () => json(200, { entries: roster ? [{ id: 'e1' }] : [], next: '', total: roster ? 1 : 0, claimed: 0 }),
-      'GET /app/classes/k/matches': () => json(200, { matches: [], unmatched: [], truncated: false }),
+      // With roster: Amine (m1) is suggested for the list's entry e1 (TD1); confirming claims it and puts him in TD1.
+      'GET /app/classes/k/matches': () => {
+        const m1 = rows.find((r) => r.id === 'm1' && r.matched === false)
+        const matches = m1
+          ? [{ member: { id: 'm1', account_id: 'a-m1', display_name: m1.display_name, alt_name: null, email: m1.email, institutional_id: 'R130045', institutional_email: null },
+              entry: { id: 'e1', name: m1.display_name, alt_name: null, institutional_id: 'R13-0045', email: null, groups: [{ id: 'td1', kind: 'td', name: 'TD1' }] }, by: 'id' }]
+          : []
+        return json(200, { matches, unmatched: [], truncated: false })
+      },
+      'POST /app/classes/k/matches/confirm': () => {
+        rows = rows.map((r) => (r.id === 'm1' ? { ...r, matched: true, groups: [{ id: 'td1', kind: 'td', name: 'TD1' }] } : r))
+        return json(200, { matched: { member_id: 'm1', entry_id: 'e1', confirmed_id_kept: false } })
+      },
       'GET /app/classes/k/identity-reviews': () => json(200, { reviews: [] }),
       'GET /app/classes/k/risk': () => json(200, { enabled: true, rules: {}, server_time: '', members: risk }),
       'PUT /app/classes/k/members/*/risk/*/snooze': (init) => json(200, { snooze: JSON.parse(String(init!.body)) }),
