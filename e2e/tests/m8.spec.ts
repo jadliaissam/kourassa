@@ -233,7 +233,7 @@ test('unread in two tabs, typing, delete, a report from the bell, mute, chat off
 
   // Amina types: the professor sees it; she sends.
   await amina.getByTestId('student-chat-conversation-composer-input').fill('Je reviens vers vous')
-  await expect(prof.getByTestId('class-chat-conversation-typing')).toHaveText('Amina Benali est en train d’écrire…')
+  await expect(prof.getByTestId('class-chat-conversation-typing')).toHaveText(/^⁨?Amina Benali⁩? est en train d’écrire…$/)
   await amina.getByTestId('student-chat-conversation-composer-input').press('Enter')
   await expect(bodies(prof, 'class-chat')).toHaveText(['Message hors sujet à supprimer', 'Propos à signaler', 'Je reviens vers vous'])
 
