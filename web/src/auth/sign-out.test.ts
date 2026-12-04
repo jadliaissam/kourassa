@@ -55,7 +55,7 @@ test('a login waits for the sign-out still in flight', async () => {
   expect(calls).toEqual(['/app/auth/logout', '/app/auth/login'])
 })
 
-test('a login waits 5 s at most for a sign-out the browser holds', async () => {
+test('a login waits 30 s at most for a sign-out the browser holds', async () => {
   vi.useFakeTimers()
   const calls: string[] = []
   vi.stubGlobal(
@@ -69,7 +69,7 @@ test('a login waits 5 s at most for a sign-out the browser holds', async () => {
   const qc = new QueryClient()
   void signOutNow(qc)
   const signedIn = login(qc, 'e@x.test', 'pw')
-  await vi.advanceTimersByTimeAsync(4900)
+  await vi.advanceTimersByTimeAsync(29_900)
   expect(calls).toEqual(['/app/auth/logout'])
   await vi.advanceTimersByTimeAsync(200)
   await signedIn
