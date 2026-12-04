@@ -142,6 +142,22 @@ test('a review that is not open says so; it follows a withdrawal live', async ()
   expect(await screen.findByTestId('quiz-review-missing')).toHaveTextContent('Cette correction n’est pas disponible')
 })
 
+test('the review is flat cards under one h1, and renders right to left in Arabic', async () => {
+  fakeApi({
+    account: { ...STUDENT, locale: 'ar', prefs_saved: true },
+    routes: {
+      'GET /app/me/classes/k1': () => json(200, { class: CLASS }),
+      'GET /app/me/classes/k1/quizzes/z1/review': () => json(200, { review: KEYED }),
+    },
+  })
+  const { container } = renderApp('/home/classes/k1/quizzes/z1/review')
+  const card = await screen.findByTestId('quiz-review-attempt-2-q-0-card')
+  expect(document.documentElement).toHaveAttribute('dir', 'rtl')
+  expect(card).not.toHaveClass('shadow-sm')
+  expect(screen.getByTestId('quiz-review-attempt-2-summary')).not.toHaveClass('shadow-sm')
+  expect(container.querySelectorAll('h1')).toHaveLength(1)
+})
+
 test('in Arabic', async () => {
   fakeApi({
     account: { ...STUDENT, locale: 'ar', prefs_saved: true },

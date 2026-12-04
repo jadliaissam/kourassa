@@ -20,6 +20,7 @@ import { useFormat } from '../i18n/time-zone'
 import { PageHeader } from '../layouts/PageHeader'
 import { fenced } from '../markdown/fence'
 import { Badge } from '../ui/Badge'
+import { Card } from '../ui/Card'
 import { Icon } from '../ui/Icon'
 import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
@@ -91,9 +92,9 @@ function AttemptView({ attempt, keyed }: { attempt: ReviewAttempt; keyed: boolea
   const id = `quiz-review-attempt-${attempt.attempt_no}`
   return (
     <section data-testid={id} aria-labelledby={`${id}-title`} className="flex flex-col gap-4">
-      <div data-testid={`${id}-summary`} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-surface px-4 py-3 shadow-sm">
+      <Card testId={`${id}-summary`} variant="section" className="flex flex-wrap items-center justify-between gap-2">
         <div data-testid={`${id}-info`} className="flex min-w-0 flex-col">
-          <h2 id={`${id}-title`} data-testid={`${id}-title`} className="font-semibold">
+          <h2 id={`${id}-title`} data-testid={`${id}-title`} className="text-heading text-fg">
             {t('myReview.attemptN', { n: attempt.attempt_no })}
           </h2>
           {attempt.submitted_at && (
@@ -111,7 +112,7 @@ function AttemptView({ attempt, keyed }: { attempt: ReviewAttempt; keyed: boolea
             {t('take.grading')}
           </Badge>
         )}
-      </div>
+      </Card>
       {/* One boundary for every Markdown block: the questions appear in one pass. */}
       <Suspense fallback={<SkeletonText testId={`${id}-loading`} lines={8} />}>
         <ol data-testid={`${id}-questions`} className="flex flex-col gap-4">
@@ -130,24 +131,26 @@ function QuestionCard({ id, q, keyed }: { id: string; q: ReviewQuestion; keyed: 
   const num = (v: number) => fmt.number(v, { maximumFractionDigits: 2 })
   const feedback = (q.comment ?? '') !== '' || q.rubric
   return (
-    <li data-testid={id} className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-4 shadow-sm sm:p-6">
-      <div data-testid={`${id}-head`} className="flex flex-wrap items-center justify-between gap-2">
-        <h3 data-testid={`${id}-title`} className="font-semibold">
-          {t('review.question', { n: q.position + 1 })} · {t(`questions.kind.${q.kind}`)}
-        </h3>
-        {q.earned === null ? (
-          <Badge testId={`${id}-pending`} tone="warning">
-            {t('take.grading')}
-          </Badge>
-        ) : (
-          <bdi data-testid={`${id}-earned`} dir="ltr" className="text-sm font-medium tabular-nums">
-            {t('review.earned', { earned: num(q.earned), max: num(q.points) })}
-          </bdi>
-        )}
-      </div>
-      <Markdown testId={`${id}-prompt`} source={q.prompt_md} />
-      <Answer id={id} q={q} keyed={keyed} />
-      {feedback && <Feedback testId={`${id}-feedback`} f={{ comment: q.comment ?? '', rubric: q.rubric ?? null }} maxPoints={q.points} />}
+    <li data-testid={id}>
+      <Card testId={`${id}-card`} variant="section" className="flex flex-col gap-3 sm:p-6">
+        <div data-testid={`${id}-head`} className="flex flex-wrap items-center justify-between gap-2">
+          <h3 data-testid={`${id}-title`} className="text-heading text-fg">
+            {t('review.question', { n: q.position + 1 })} · {t(`questions.kind.${q.kind}`)}
+          </h3>
+          {q.earned === null ? (
+            <Badge testId={`${id}-pending`} tone="warning">
+              {t('take.grading')}
+            </Badge>
+          ) : (
+            <bdi data-testid={`${id}-earned`} dir="ltr" className="text-sm font-medium tabular-nums">
+              {t('review.earned', { earned: num(q.earned), max: num(q.points) })}
+            </bdi>
+          )}
+        </div>
+        <Markdown testId={`${id}-prompt`} source={q.prompt_md} />
+        <Answer id={id} q={q} keyed={keyed} />
+        {feedback && <Feedback testId={`${id}-feedback`} f={{ comment: q.comment ?? '', rubric: q.rubric ?? null }} maxPoints={q.points} />}
+      </Card>
     </li>
   )
 }
