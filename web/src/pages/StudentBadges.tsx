@@ -18,6 +18,7 @@ import { useI18n } from '../i18n/i18n-context'
 import type { MessageKey } from '../i18n/messages'
 import { useFormat } from '../i18n/time-zone'
 import { Button } from '../ui/Button'
+import { Card } from '../ui/Card'
 import { cn } from '../ui/cn'
 import { Icon } from '../ui/Icon'
 import { BADGES } from '../workspace/engagement-api'
@@ -30,9 +31,9 @@ export function MyBadges({ data }: { data: UseQueryResult<MyEngagement> }) {
   if (!e?.enabled || !e.badges) return null
   const earned = new Map(e.badges.map((b) => [b.badge, b.earned_at]))
   return (
-    <section data-testid="student-badges" aria-labelledby="student-badges-title" className="mb-4 flex flex-col gap-3 rounded-2xl border border-border bg-surface p-4 shadow-sm">
+    <Card testId="student-badges" as="section" aria-labelledby="student-badges-title" className="mb-4 flex flex-col gap-3">
       <div data-testid="student-badges-head" className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h2 id="student-badges-title" data-testid="student-badges-title" className="font-semibold">
+        <h2 id="student-badges-title" data-testid="student-badges-title" className="text-heading text-fg">
           {t('badges.title')}
         </h2>
         <p data-testid="student-badges-count" className="text-sm text-fg-muted">
@@ -47,7 +48,7 @@ export function MyBadges({ data }: { data: UseQueryResult<MyEngagement> }) {
               key={b}
               data-testid={`student-badge-${b}`}
               data-earned={at ? 'true' : 'false'}
-              className={cn('flex items-start gap-3 rounded-xl border p-3', at ? 'border-brand bg-brand-subtle' : 'border-border bg-surface-muted opacity-80')}
+              className={cn('flex items-start gap-3 rounded-xl border p-3', at ? 'border-brand bg-brand-subtle' : 'border-border bg-surface-subtle')}
             >
               <Icon testId={`student-badge-${b}-icon`} name="award" className={cn('mt-0.5 size-6 shrink-0', at ? 'text-brand' : 'text-fg-muted')} />
               <div data-testid={`student-badge-${b}-text`} className="min-w-0">
@@ -65,7 +66,7 @@ export function MyBadges({ data }: { data: UseQueryResult<MyEngagement> }) {
           )
         })}
       </ul>
-    </section>
+    </Card>
   )
 }
 
@@ -117,9 +118,9 @@ export function MyLeaderboard({ classId, active, readOnly }: { classId: string; 
   const joined = b.opted_in === true
   const locked = impersonating
   return (
-    <section data-testid="student-leaderboard" aria-labelledby="student-leaderboard-title" className="mb-4 flex flex-col gap-3 rounded-2xl border border-border bg-surface p-4 shadow-sm">
+    <Card testId="student-leaderboard" as="section" aria-labelledby="student-leaderboard-title" className="mb-4 flex flex-col gap-3">
       <div data-testid="student-leaderboard-head" className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h2 id="student-leaderboard-title" data-testid="student-leaderboard-title" className="font-semibold">
+        <h2 id="student-leaderboard-title" data-testid="student-leaderboard-title" className="text-heading text-fg">
           {t('leaderboard.title')}
         </h2>
         {joined && b.rank !== undefined && (
@@ -198,6 +199,6 @@ export function MyLeaderboard({ classId, active, readOnly }: { classId: string; 
           )}
         </div>
       )}
-    </section>
+    </Card>
   )
 }

@@ -175,6 +175,19 @@ test('the grades in Arabic; the new keys exist in both languages', async () => {
   expectEveryElementHasTestId(r.container)
 })
 
+test('the categories and the final are flat cards (no shadow), also in Arabic', async () => {
+  setup({ ...ALL, final: 8.5, passed: false }, { ...STUDENT, locale: 'ar', prefs_saved: true })
+  const r = renderApp('/home/grades')
+  const card = await screen.findByTestId('grades-k1-category-cc')
+  expect(card).toHaveClass('border')
+  expect(card.className).not.toMatch(/shadow/)
+  expect(screen.getByTestId('grades-k1-final').className).not.toMatch(/shadow/)
+  expect(screen.getByTestId('grades-k1-final-value')).toHaveClass('text-danger-fg')
+  expect(r.container.innerHTML).not.toMatch(/ (ml|mr|pl|pr|left|right)-\d/)
+  expectEveryElementHasTestId(r.container)
+  expectNoDuplicateTestIds(r.container)
+})
+
 // The student's feedback (M5-T05): an assignment's comment under its grade,
 // the rubric's detail when the professor shows it.
 const FEEDBACK: MyGrades = {
