@@ -438,12 +438,18 @@ func TestSlowConsumer(t *testing.T) {
 	// (the close handshake has a 5 s window).
 	payload := strings.Repeat("x", 1<<10)
 	topic := realtime.UserTopic(f.world.A.Professor.ID)
-	const total = 2000
-	delivered := 0
-	for range total {
-		delivered += f.hub.Publish(topic, "test.burst", payload)
+	// Publish until the hub drops the slow connection (a publish reaches 0
+	// connections): on a fast runner the writer can keep up with 2000 frames,
+	// so a fixed count made this test flaky.
+	const max = 100000
+	dropped := false
+	for range max {
+		if f.hub.Publish(topic, "test.burst", payload) == 0 {
+			dropped = true
+			break
+		}
 	}
-	if delivered == total {
+	if !dropped {
 		t.Fatal("every message was queued: the queue is not bounded")
 	}
 	if c := closedWith(t, slow); c != realtime.CloseResync {
