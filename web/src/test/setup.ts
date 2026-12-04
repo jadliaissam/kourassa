@@ -13,6 +13,10 @@ afterEach(() => {
 // jsdom has no scrollTo; the router calls it on navigation.
 window.scrollTo = () => {}
 
+// jsdom has no scrollIntoView either; a message link or an anchor scrolls to its target.
+// Without a stub the call throws and, depending on timing, takes the screen down.
+if (typeof Element.prototype.scrollIntoView !== 'function') Element.prototype.scrollIntoView = () => {}
+
 // jsdom has no <dialog> modal support: emulate open/close. Like browsers, the
 // `close` event fires in a later task (not synchronously inside close()).
 const dialog = window.HTMLDialogElement.prototype

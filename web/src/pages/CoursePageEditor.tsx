@@ -112,7 +112,7 @@ function PageBody({ courseId, item }: { courseId: string; item: Item }) {
           <GeneratePageDialog courseId={courseId} itemId={item.id} pageTitle={title} ownProviders={keys.data?.map((k) => k.provider) ?? []} onDone={pasteGenerated} onClose={() => setAiOpen(false)} />
         </Suspense>
       )}
-      <div data-testid={`${id}-body-wrap`} className={flash ? 'rounded-xl ring-2 ring-accent transition-shadow' : 'rounded-xl ring-2 ring-transparent transition-shadow'}>
+      <div data-testid={`${id}-body-wrap`} className={flash ? 'rounded-xl ring-2 ring-accent transition-shadow motion-reduce:transition-none' : 'rounded-xl ring-2 ring-transparent transition-shadow motion-reduce:transition-none'}>
         <Suspense fallback={<SkeletonText testId={`${id}-editor-loading`} lines={8} />}>
           <MarkdownEditor
             testId={`${id}-body`}
