@@ -39,6 +39,9 @@ import { useFormat } from '../i18n/time-zone'
 import { PageHeader } from '../layouts/PageHeader'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
+import { Card } from '../ui/Card'
+import { Input } from '../ui/Input'
+import { listRowClasses } from '../ui/list-row-styles'
 import { Textarea } from '../ui/Textarea'
 import { Icon } from '../ui/Icon'
 import { useNow } from '../ui/useNow'
@@ -62,15 +65,15 @@ export function LabsCard({ classId, data: list }: { classId: string; data: UseQu
   if (list.isError) return <FormError testId="student-labs-error" message={t(errorMessageKey(list.error))} />
   if (!list.data || list.data.length === 0) return null
   return (
-    <section data-testid="student-labs" aria-labelledby="student-labs-title" className="mb-4 rounded-2xl border border-border bg-surface shadow-sm">
-      <h2 id="student-labs-title" data-testid="student-labs-title" className="border-b border-border px-4 py-3 font-semibold">
+    <Card testId="student-labs" as="section" aria-labelledby="student-labs-title" padding="none" className="mb-4">
+      <h2 id="student-labs-title" data-testid="student-labs-title" className="px-4 py-3 text-heading text-fg md:px-4.5">
         {t('class.tab.labs')}
       </h2>
-      <ul data-testid="student-labs-list" className="divide-y divide-border">
+      <ul data-testid="student-labs-list">
         {list.data.map((l) => {
           const reopened = reopenedUntil(l.extension_until, now)
           return (
-            <li key={l.id} data-testid={`student-lab-${l.id}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
+            <li key={l.id} data-testid={`student-lab-${l.id}`} className={listRowClasses('item', false, 'gap-x-3 gap-y-1')}>
               <Link
                 data-testid={`student-lab-${l.id}-open`}
                 to="/home/classes/$classId/labs/$labId"
@@ -100,7 +103,7 @@ export function LabsCard({ classId, data: list }: { classId: string; data: UseQu
           )
         })}
       </ul>
-    </section>
+    </Card>
   )
 }
 
@@ -189,13 +192,13 @@ function StudentLabPageIn() {
           {lab.data.kind === 'live' && lab.data.room_message && <RoomMessageBanner message={lab.data.room_message} />}
           <Suspense fallback={<SkeletonText testId="student-lab-body-loading" lines={8} />}>
             {lab.data.body_md !== '' && (
-              <div data-testid="student-lab-body" className="rounded-2xl border border-border bg-surface p-4 shadow-sm sm:p-6">
+              <Card testId="student-lab-body" className="sm:p-6">
                 <Markdown testId="student-lab-content" source={lab.data.body_md} />
-              </div>
+              </Card>
             )}
             {lab.data.files.length > 0 && (
-              <section data-testid="student-lab-files" aria-labelledby="student-lab-files-title" className="rounded-2xl border border-border bg-surface p-4 shadow-sm sm:p-6">
-                <h2 id="student-lab-files-title" data-testid="student-lab-files-title" className="mb-2 font-semibold">
+              <Card testId="student-lab-files" as="section" aria-labelledby="student-lab-files-title" className="sm:p-6">
+                <h2 id="student-lab-files-title" data-testid="student-lab-files-title" className="mb-2 text-heading text-fg">
                   {t('labs.files')}
                 </h2>
                 <ul data-testid="student-lab-files-list" className="flex flex-col gap-2">
@@ -205,7 +208,7 @@ function StudentLabPageIn() {
                     </li>
                   ))}
                 </ul>
-              </section>
+              </Card>
             )}
             {lab.data.kind === 'live' && lab.data.state === 'open' && lab.data.exercises.length === 0 && (
               <p data-testid="student-lab-waiting" role="status" className="rounded-lg bg-surface-muted px-3 py-2 text-sm text-fg-muted">
@@ -214,8 +217,9 @@ function StudentLabPageIn() {
             )}
             <ol data-testid="student-lab-exercises" className="flex flex-col gap-4">
               {lab.data.exercises.map((e) => (
-                <li key={e.id} data-testid={`student-lab-exercise-${e.id}`} className="rounded-2xl border border-border bg-surface p-4 shadow-sm sm:p-6">
-                  <h2 data-testid={`student-lab-exercise-${e.id}-title`} dir="auto" className="mb-2 font-semibold">
+                <li key={e.id} data-testid={`student-lab-exercise-${e.id}`}>
+                  <Card testId={`student-lab-exercise-${e.id}-card`} className="sm:p-6">
+                  <h2 data-testid={`student-lab-exercise-${e.id}-title`} dir="auto" className="mb-2 text-heading text-fg">
                     {t('labs.exerciseNumber', { n: e.position + 1 })} · {e.title}
                   </h2>
                   {e.answer?.feedback && !e.answer.feedback.cleared && <AnswerFeedback testId={`student-lab-exercise-${e.id}-feedback`} feedback={e.answer.feedback} />}
@@ -233,6 +237,7 @@ function StudentLabPageIn() {
                     exercise={e}
                     open={(reopened !== null || (lab.data.state === 'open' && lab.data.present !== false && !pastDue(lab.data.closes_at))) && !(cls.data?.read_only ?? false)}
                   />
+                  </Card>
                 </li>
               ))}
             </ol>
@@ -284,7 +289,8 @@ function LiveTools({ classId, lab }: { classId: string; lab: MyLab }) {
   const help = lab.help ?? null
   const n = help?.exercise_id ? (lab.exercises.find((e) => e.id === help.exercise_id)?.position ?? -1) + 1 : 0
   return (
-    <section data-testid="student-lab-help" aria-label={t('student.help.title')} className="flex flex-wrap items-center gap-3 rounded-2xl border border-border bg-surface p-4 shadow-sm">
+    <section data-testid="student-lab-help" aria-label={t('student.help.title')}>
+    <Card testId="student-lab-help-card" className="flex flex-wrap items-center gap-3">
       {help ? (
         <>
           <p data-testid="student-lab-help-status" role="status" className="flex min-w-0 flex-1 basis-56 items-center gap-2 text-sm">
@@ -357,6 +363,7 @@ function LiveTools({ classId, lab }: { classId: string; lab: MyLab }) {
           {ask.isError && <FormError testId="student-lab-help-send-error" message={t(errorMessageKey(ask.error, HELP_ERRORS))} />}
         </div>
       </Modal>
+    </Card>
     </section>
   )
 }
@@ -503,13 +510,12 @@ function AnswerForm({ classId, labId, live, exercise, open }: { classId: string;
         </ul>
       )}
       {files.length < ANSWER_FILES_MAX && (
-        <label data-testid={`${id}-add-field`} className="flex flex-col gap-1.5 text-sm font-medium">
-          {upload.isPending ? t('items.uploading') : t('labs.answerFileAdd')}
-          <input
-            data-testid={`${id}-add`}
+        <Input
+            testId={`${id}-add`}
+            label={upload.isPending ? t('items.uploading') : t('labs.answerFileAdd')}
             type="file"
             disabled={upload.isPending}
-            className="h-10 w-full rounded-lg border border-border-strong bg-surface px-1.5 py-1 text-sm font-normal shadow-xs file:me-3 file:h-full file:rounded-md file:border-0 file:bg-surface-muted file:px-3"
+            className="file:me-3 file:rounded-md file:border-0 file:bg-surface-muted file:px-3 file:py-1"
             onChange={(e) => {
               const f = e.target.files?.[0]
               e.target.value = ''
@@ -519,7 +525,6 @@ function AnswerForm({ classId, labId, live, exercise, open }: { classId: string;
               if (f.size <= ANSWER_FILE_BYTES) upload.mutate(f)
             }}
           />
-        </label>
       )}
       {tooLarge && <FormError testId={`${id}-too-large`} message={t('labs.answerFileTooLarge')} />}
       {upload.isError && <FormError testId={`${id}-upload-error`} message={t(errorMessageKey(upload.error))} />}
