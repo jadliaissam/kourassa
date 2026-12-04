@@ -1,7 +1,8 @@
 // Package calendar serves a person's dates over a bounded window (M7-T05a)
 // and the per-account iCal feed (M7-T05b, feed.go and ics.go):
 // quiz windows, assignment due dates, lab windows and the attendance
-// sessions planned or open, over their active classes. A student reads
+// sessions planned or open, over their active classes, and the office hours
+// (UX12-T02s, office_hours.go). A student reads
 // theirs (their own extensions applied, their own groups' sessions); a
 // professor reads those of the classes they own in the active org (the
 // plain windows). Student and Professor build the items for one account
@@ -35,6 +36,9 @@ const (
 	Assignment = "assignment"
 	Lab        = "lab"
 	Session    = "session"
+	// OfficeHourKind is a professor's office hour (UX12-T02s): one item
+	// per occurrence, with no class of its own.
+	OfficeHourKind = "office_hour"
 )
 
 // Group is a session's group (null: the whole class).
@@ -47,11 +51,14 @@ type Group struct {
 // Item is one date of the calendar. Start and End are instants (UTC); End is
 // null for a point (an assignment's due date, a lab with only one date).
 type Item struct {
-	Kind       string    `json:"kind"`
-	ID         uuid.UUID `json:"id"`
-	ClassID    uuid.UUID `json:"class_id"`
-	ClassTitle string    `json:"class_title"`
-	// Title is the quiz's, assignment's or lab's; "" for a session.
+	Kind string    `json:"kind"`
+	ID   uuid.UUID `json:"id"`
+	// ClassID is null and ClassTitle "" for an office hour (its classes are
+	// in OfficeHour).
+	ClassID    *uuid.UUID `json:"class_id"`
+	ClassTitle string     `json:"class_title"`
+	// Title is the quiz's, assignment's or lab's; "" for a session and an
+	// office hour.
 	Title string     `json:"title"`
 	Start time.Time  `json:"start"`
 	End   *time.Time `json:"end"`
@@ -64,6 +71,9 @@ type Item struct {
 	Extended bool `json:"extended"`
 	// TimeZone is the class's org's zone (ROADMAP 2.9 rule 13).
 	TimeZone string `json:"timezone"`
+	// OfficeHour is an office hour's room, repetition and classes; absent
+	// for the other kinds.
+	OfficeHour *OfficeHourInfo `json:"office_hour,omitempty"`
 }
 
 // Window is a read's [From, To).
@@ -114,6 +124,7 @@ func (s *Service) WithClock(now func() time.Time) *Service { s.now = now; return
 // feed's routes (M7-T05b).
 func (s *Service) Routes(reg *authz.Registry) {
 	s.feedRoutes(reg)
+	s.officeHourRoutes(reg)
 	reg.Handle("GET /app/me/calendar", authz.Student, s.run(func(ctx context.Context, q *dbq.Queries, a auth.Actor, w Window) ([]Item, error) {
 		return Student(ctx, q, a.ActiveOrgID, a.AccountID, w, s.now())
 	}))
@@ -157,6 +168,8 @@ func group(id *uuid.UUID, kind, name *string) *Group {
 }
 
 func ptr(t time.Time) *time.Time { return &t }
+
+func idPtr(id uuid.UUID) *uuid.UUID { return &id }
 
 // labDates is a lab's item dates: from its opening, else a point at its
 // close; close is null when it has none. ok is false when it has neither
@@ -211,8 +224,8 @@ func sorted(items []Item) []Item {
 // Student builds the items of a student account in org over w: the classes
 // they are an active member of (not archived, the org not archived), each
 // item with the student's own extension only; assignments and labs once
-// their opening has passed at now (as the class page shows them). One query
-// per kind.
+// their opening has passed at now (as the class page shows them); the office
+// hours shown to those classes. One query per kind.
 func Student(ctx context.Context, q *dbq.Queries, org, account uuid.UUID, w Window, now time.Time) ([]Item, error) {
 	items := []Item{}
 	quizzes, err := q.StudentCalendarQuizzes(ctx, dbq.StudentCalendarQuizzesParams{OrgID: org, AccountID: account, FromAt: w.From, ToAt: w.To})
@@ -220,7 +233,7 @@ func Student(ctx context.Context, q *dbq.Queries, org, account uuid.UUID, w Wind
 		return nil, err
 	}
 	for _, x := range quizzes {
-		items = append(items, Item{Kind: Quiz, ID: x.ID, ClassID: x.ClassID, ClassTitle: x.ClassTitle, Title: x.Title,
+		items = append(items, Item{Kind: Quiz, ID: x.ID, ClassID: idPtr(x.ClassID), ClassTitle: x.ClassTitle, Title: x.Title,
 			Start: x.StartsAt, End: ptr(x.EndsAt), Extended: x.Extended, TimeZone: x.Timezone})
 	}
 	assignments, err := q.StudentCalendarAssignments(ctx, dbq.StudentCalendarAssignmentsParams{OrgID: org, AccountID: account, FromAt: w.From, ToAt: w.To, Now: now})
@@ -228,7 +241,7 @@ func Student(ctx context.Context, q *dbq.Queries, org, account uuid.UUID, w Wind
 		return nil, err
 	}
 	for _, x := range assignments {
-		items = append(items, Item{Kind: Assignment, ID: x.ID, ClassID: x.ClassID, ClassTitle: x.ClassTitle, Title: x.Title,
+		items = append(items, Item{Kind: Assignment, ID: x.ID, ClassID: idPtr(x.ClassID), ClassTitle: x.ClassTitle, Title: x.Title,
 			Start: x.DueAt, Extended: x.Extended, TimeZone: x.Timezone})
 	}
 	labs, err := q.StudentCalendarLabs(ctx, dbq.StudentCalendarLabsParams{OrgID: org, AccountID: account, FromAt: w.From, ToAt: w.To, Now: now})
@@ -242,7 +255,7 @@ func Student(ctx context.Context, q *dbq.Queries, org, account uuid.UUID, w Wind
 		if !ok {
 			continue
 		}
-		items = append(items, Item{Kind: Lab, ID: x.ID, ClassID: x.ClassID, ClassTitle: x.ClassTitle, Title: x.Title,
+		items = append(items, Item{Kind: Lab, ID: x.ID, ClassID: idPtr(x.ClassID), ClassTitle: x.ClassTitle, Title: x.Title,
 			Start: start, End: end, Extended: closes != base, TimeZone: x.Timezone})
 	}
 	sessions, err := q.StudentCalendarSessions(ctx, dbq.StudentCalendarSessionsParams{OrgID: org, AccountID: account, FromAt: w.From, ToAt: w.To})
@@ -250,15 +263,19 @@ func Student(ctx context.Context, q *dbq.Queries, org, account uuid.UUID, w Wind
 		return nil, err
 	}
 	for _, x := range sessions {
-		items = append(items, Item{Kind: Session, ID: x.ID, ClassID: x.ClassID, ClassTitle: x.ClassTitle, Start: x.StartsAt, End: ptr(x.EndsAt),
+		items = append(items, Item{Kind: Session, ID: x.ID, ClassID: idPtr(x.ClassID), ClassTitle: x.ClassTitle, Start: x.StartsAt, End: ptr(x.EndsAt),
 			Group: group(x.GroupID, x.GroupKind, x.GroupName), Status: x.Status, TimeZone: x.Timezone})
 	}
-	return sorted(items), nil
+	hours, err := studentOfficeHours(ctx, q, org, account, w)
+	if err != nil {
+		return nil, err
+	}
+	return sorted(append(items, hours...)), nil
 }
 
 // Professor builds the items of the classes a professor owns in org over w
 // (not archived, the org not archived): the plain windows, no student's
-// extension. One query per kind.
+// extension; their own office hours in org. One query per kind.
 func Professor(ctx context.Context, q *dbq.Queries, org, account uuid.UUID, w Window) ([]Item, error) {
 	items := []Item{}
 	quizzes, err := q.ProfessorCalendarQuizzes(ctx, dbq.ProfessorCalendarQuizzesParams{OrgID: org, AccountID: account, FromAt: w.From, ToAt: w.To})
@@ -266,7 +283,7 @@ func Professor(ctx context.Context, q *dbq.Queries, org, account uuid.UUID, w Wi
 		return nil, err
 	}
 	for _, x := range quizzes {
-		items = append(items, Item{Kind: Quiz, ID: x.ID, ClassID: x.ClassID, ClassTitle: x.ClassTitle, Title: x.Title,
+		items = append(items, Item{Kind: Quiz, ID: x.ID, ClassID: idPtr(x.ClassID), ClassTitle: x.ClassTitle, Title: x.Title,
 			Start: x.StartsAt, End: ptr(x.EndsAt), TimeZone: x.Timezone})
 	}
 	assignments, err := q.ProfessorCalendarAssignments(ctx, dbq.ProfessorCalendarAssignmentsParams{OrgID: org, AccountID: account, FromAt: w.From, ToAt: w.To})
@@ -274,7 +291,7 @@ func Professor(ctx context.Context, q *dbq.Queries, org, account uuid.UUID, w Wi
 		return nil, err
 	}
 	for _, x := range assignments {
-		items = append(items, Item{Kind: Assignment, ID: x.ID, ClassID: x.ClassID, ClassTitle: x.ClassTitle, Title: x.Title,
+		items = append(items, Item{Kind: Assignment, ID: x.ID, ClassID: idPtr(x.ClassID), ClassTitle: x.ClassTitle, Title: x.Title,
 			Start: x.DueAt, TimeZone: x.Timezone})
 	}
 	labs, err := q.ProfessorCalendarLabs(ctx, dbq.ProfessorCalendarLabsParams{OrgID: org, AccountID: account, FromAt: w.From, ToAt: w.To})
@@ -286,7 +303,7 @@ func Professor(ctx context.Context, q *dbq.Queries, org, account uuid.UUID, w Wi
 		if !ok {
 			continue
 		}
-		items = append(items, Item{Kind: Lab, ID: x.ID, ClassID: x.ClassID, ClassTitle: x.ClassTitle, Title: x.Title,
+		items = append(items, Item{Kind: Lab, ID: x.ID, ClassID: idPtr(x.ClassID), ClassTitle: x.ClassTitle, Title: x.Title,
 			Start: start, End: end, TimeZone: x.Timezone})
 	}
 	sessions, err := q.ProfessorCalendarSessions(ctx, dbq.ProfessorCalendarSessionsParams{OrgID: org, AccountID: account, FromAt: w.From, ToAt: w.To})
@@ -294,8 +311,12 @@ func Professor(ctx context.Context, q *dbq.Queries, org, account uuid.UUID, w Wi
 		return nil, err
 	}
 	for _, x := range sessions {
-		items = append(items, Item{Kind: Session, ID: x.ID, ClassID: x.ClassID, ClassTitle: x.ClassTitle, Start: x.StartsAt, End: ptr(x.EndsAt),
+		items = append(items, Item{Kind: Session, ID: x.ID, ClassID: idPtr(x.ClassID), ClassTitle: x.ClassTitle, Start: x.StartsAt, End: ptr(x.EndsAt),
 			Group: group(x.GroupID, x.GroupKind, x.GroupName), Status: x.Status, TimeZone: x.Timezone})
 	}
-	return sorted(items), nil
+	hours, err := professorOfficeHours(ctx, q, org, account, w)
+	if err != nil {
+		return nil, err
+	}
+	return sorted(append(items, hours...)), nil
 }

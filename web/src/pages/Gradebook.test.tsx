@@ -1,3 +1,5 @@
+import { vi } from 'vitest'
+import { stubDesktopViewport } from '../test/viewport'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { Account } from '../auth/session'
 import { PROFESSOR, apiError, fakeApi, inZone, json } from '../test/fakeApi'
@@ -6,6 +8,8 @@ import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import { completeBook, type BookColumnInput } from '../test/gradebook'
 import { entryOf, pointsOf, type BookCell, type BookStudent, type Gradebook } from '../workspace/gradebook-api'
+
+stubDesktopViewport()
 
 // The gradebook grid (M3-T14): keyboard entry of a manual column's grades,
 // manual columns, overrides with their marker, the markers for missing and
@@ -749,4 +753,22 @@ test('the weights of the categories are on their bands, and a category with no g
   expect(await screen.findByTestId('gradebook-band-cat-share')).toHaveTextContent('aucune note · ne compte pas encore')
   expect(screen.getByTestId('gradebook-kpi-average-value')).toHaveTextContent('–')
   expect(screen.getByTestId('gradebook-kpi-average-note')).toHaveTextContent('Examens pas encore noté')
+})
+
+test('on a phone: one evaluation at a time, a field per student, the menu and the sheet to pick', async () => {
+  backend({ students: 3, quiz: { m1: 8, m2: 14 }, toGrade: ['m3:x1'] })
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {} }))
+  const { container } = renderApp('/workspace/org-a/classes/k?tab=grades')
+  expect(await screen.findByTestId('gradebook-phone')).toBeInTheDocument()
+  expect(screen.queryByTestId('gradebook-scroller')).not.toBeInTheDocument()
+  expect(screen.getByTestId('gradebook-phone-rows').children).toHaveLength(3)
+  expect(screen.getByTestId('gradebook-phone-more')).toBeInTheDocument()
+  expect(screen.queryByTestId('gradebook-tools')).not.toBeInTheDocument()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+  fireEvent.click(screen.getByTestId('gradebook-phone-picker'))
+  const options = await screen.findAllByTestId(/^gradebook-phone-pick-[^-]+$/)
+  expect(options.length).toBeGreaterThan(1)
+  fireEvent.click(options[1]!)
+  await waitFor(() => expect(screen.getByTestId('gradebook-phone-picker-title')).toHaveTextContent(options[1]!.textContent!.split(' · ')[0]!.slice(0, 3)))
 })

@@ -4,6 +4,9 @@ import { describeAgent } from '../auth/password-api'
 import { ADMIN, apiError, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
+import { stubDesktopViewport } from '../test/viewport'
+
+stubDesktopViewport()
 
 const CHROME_MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36'
 const FIREFOX_WIN = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:131.0) Gecko/20100101 Firefox/131.0'

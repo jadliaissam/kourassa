@@ -141,6 +141,82 @@ func (q *Queries) ProfessorCalendarLabs(ctx context.Context, arg ProfessorCalend
 	return items, nil
 }
 
+const professorCalendarOfficeHours = `-- name: ProfessorCalendarOfficeHours :many
+SELECT h.id, h.room, h.first_on, h.start_minute, h.end_minute, h.weekly, h.until_on, o.timezone, x.class_ids, x.class_titles
+FROM office_hours h
+JOIN orgs o ON o.id = h.org_id AND o.archived_at IS NULL
+CROSS JOIN LATERAL (
+  SELECT coalesce(array_agg(c.id ORDER BY c.title, c.id), '{}')::uuid[] AS class_ids,
+         coalesce(array_agg(c.title ORDER BY c.title, c.id), '{}')::text[] AS class_titles
+  FROM office_hour_classes hc
+  JOIN classes c ON c.id = hc.class_id AND c.org_id = hc.org_id AND c.owner_id = h.owner_id AND c.archived_at IS NULL
+  WHERE hc.office_hour_id = h.id AND hc.org_id = h.org_id
+) x
+WHERE h.org_id = $1 AND h.owner_id = $2
+  AND h.first_on <= ($3::timestamptz AT TIME ZONE o.timezone)::date + 1
+  AND coalesce(CASE WHEN h.weekly THEN h.until_on ELSE h.first_on END, 'infinity'::date) >= ($4::timestamptz AT TIME ZONE o.timezone)::date - 1
+ORDER BY h.first_on, h.id
+LIMIT 1000
+`
+
+type ProfessorCalendarOfficeHoursParams struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	ToAt      time.Time
+	FromAt    time.Time
+}
+
+type ProfessorCalendarOfficeHoursRow struct {
+	ID          uuid.UUID
+	Room        string
+	FirstOn     time.Time
+	StartMinute int16
+	EndMinute   int16
+	Weekly      bool
+	UntilOn     *time.Time
+	Timezone    string
+	ClassIds    []uuid.UUID
+	ClassTitles []string
+}
+
+// A professor sees their own, with the classes they are shown to (theirs,
+// not archived).
+func (q *Queries) ProfessorCalendarOfficeHours(ctx context.Context, arg ProfessorCalendarOfficeHoursParams) ([]ProfessorCalendarOfficeHoursRow, error) {
+	rows, err := q.db.Query(ctx, professorCalendarOfficeHours,
+		arg.OrgID,
+		arg.AccountID,
+		arg.ToAt,
+		arg.FromAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ProfessorCalendarOfficeHoursRow
+	for rows.Next() {
+		var i ProfessorCalendarOfficeHoursRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Room,
+			&i.FirstOn,
+			&i.StartMinute,
+			&i.EndMinute,
+			&i.Weekly,
+			&i.UntilOn,
+			&i.Timezone,
+			&i.ClassIds,
+			&i.ClassTitles,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const professorCalendarQuizzes = `-- name: ProfessorCalendarQuizzes :many
 SELECT a.id, a.title, c.id AS class_id, c.title AS class_title, o.timezone,
        a.opens_at::timestamptz AS starts_at, a.closes_at::timestamptz AS ends_at
@@ -419,6 +495,84 @@ func (q *Queries) StudentCalendarLabs(ctx context.Context, arg StudentCalendarLa
 			&i.ClosesAt,
 			&i.ClosedAt,
 			&i.ExtensionUntil,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const studentCalendarOfficeHours = `-- name: StudentCalendarOfficeHours :many
+SELECT h.id, h.room, h.first_on, h.start_minute, h.end_minute, h.weekly, h.until_on, o.timezone,
+       array_agg(c.id ORDER BY c.title, c.id)::uuid[] AS class_ids,
+       array_agg(c.title ORDER BY c.title, c.id)::text[] AS class_titles
+FROM class_members m
+JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id AND c.archived_at IS NULL
+JOIN orgs o ON o.id = m.org_id AND o.archived_at IS NULL
+JOIN office_hour_classes hc ON hc.class_id = c.id AND hc.org_id = c.org_id
+JOIN office_hours h ON h.id = hc.office_hour_id AND h.org_id = hc.org_id AND h.owner_id = c.owner_id
+WHERE m.org_id = $1 AND m.account_id = $2 AND m.status = 'active'
+  AND h.first_on <= ($3::timestamptz AT TIME ZONE o.timezone)::date + 1
+  AND coalesce(CASE WHEN h.weekly THEN h.until_on ELSE h.first_on END, 'infinity'::date) >= ($4::timestamptz AT TIME ZONE o.timezone)::date - 1
+GROUP BY h.id, o.id
+ORDER BY h.first_on, h.id
+LIMIT 1000
+`
+
+type StudentCalendarOfficeHoursParams struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	ToAt      time.Time
+	FromAt    time.Time
+}
+
+type StudentCalendarOfficeHoursRow struct {
+	ID          uuid.UUID
+	Room        string
+	FirstOn     time.Time
+	StartMinute int16
+	EndMinute   int16
+	Weekly      bool
+	UntilOn     *time.Time
+	Timezone    string
+	ClassIds    []uuid.UUID
+	ClassTitles []string
+}
+
+// Office hours (UX12-T02s): the rows whose dates may fall in the window
+// (a day's margin on each side for the zone); calendar.occurrences expands
+// a weekly series and keeps the occurrences overlapping the window. A
+// student sees those shown to a class they are an active member of (the
+// class still the office hour's owner's), with those classes only.
+func (q *Queries) StudentCalendarOfficeHours(ctx context.Context, arg StudentCalendarOfficeHoursParams) ([]StudentCalendarOfficeHoursRow, error) {
+	rows, err := q.db.Query(ctx, studentCalendarOfficeHours,
+		arg.OrgID,
+		arg.AccountID,
+		arg.ToAt,
+		arg.FromAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StudentCalendarOfficeHoursRow
+	for rows.Next() {
+		var i StudentCalendarOfficeHoursRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Room,
+			&i.FirstOn,
+			&i.StartMinute,
+			&i.EndMinute,
+			&i.Weekly,
+			&i.UntilOn,
+			&i.Timezone,
+			&i.ClassIds,
+			&i.ClassTitles,
 		); err != nil {
 			return nil, err
 		}

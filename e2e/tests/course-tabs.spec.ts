@@ -39,12 +39,9 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 900 }], ['pho
     await expect(prof.getByTestId('course-tabs-tab-questions-badge')).toHaveText('3')
     await expect(prof.getByTestId('course-tabs-tab-classes-badge')).toHaveText('2')
     await expect(prof.getByTestId('course-header')).toContainText('utilisé par 2 classes')
-    // The phone's outline: a bar naming the chapter, the outline in a sheet.
-    if (viewport.width < 768) {
-      await prof.getByTestId('course-outline-open').click()
-      await expect(prof.getByTestId('outline-item-' + (await firstSection(api, course)) + '-select')).toBeVisible()
-      await prof.getByTestId('course-outline-sheet-close').click()
-    }
+    // The outline is a plain list at every width (no sheet), each row a link to its page (UX6-T08).
+    await expect(prof.getByTestId('course-outline-open')).toHaveCount(0)
+    await expect(prof.getByTestId('outline-item-' + (await firstSection(api, course)) + '-title')).toBeVisible()
     await prof.getByTestId('course-tabs-tab-classes').click()
     await expect(prof).toHaveURL(/tab=classes/)
     await expect(prof.getByTestId('course-classes-list').locator('> li')).toHaveCount(2)

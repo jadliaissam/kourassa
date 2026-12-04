@@ -4,17 +4,19 @@
 // server is the check (403 for a collaborator short of the role), the screens
 // only stop offering what a role cannot do.
 import { useQuery } from '@tanstack/react-query'
+import { meQuery } from '../auth/session'
 import { canEditContent, courseQuery, isOwner, type Course } from './courses-api'
 
 export interface CourseAccessInfo {
   course: Course | undefined
   /** The course's owner: settings, uploads, releases, uses, rubrics, AI drafts, sharing, copying into it. */
   owner: boolean
-  /** The owner or an `edit` collaborator: the syllabus, outline, items and bank. */
+  /** The owner or an `edit` collaborator: the syllabus, outline, items and bank (never during an impersonation, which reads only). */
   canEdit: boolean
 }
 
 export function useCourseAccess(courseId: string): CourseAccessInfo {
   const course = useQuery(courseQuery(courseId)).data
-  return { course, owner: !course || isOwner(course), canEdit: !course || canEditContent(course) }
+  const impersonating = Boolean(useQuery({ ...meQuery, enabled: false }).data?.impersonator_id)
+  return { course, owner: !course || isOwner(course), canEdit: (!course || canEditContent(course)) && !impersonating }
 }

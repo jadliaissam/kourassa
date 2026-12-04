@@ -17,34 +17,44 @@ import (
 // maxJSONBody bounds a request body read by DecodeJSON.
 const maxJSONBody = 1 << 16
 
-// Error is an API error rendered as {"error":{"code":...,"message":...}}.
+// Error is an API error rendered as {"error":{"code":...,"message":...}};
+// Line, when set, adds "line" (the 1-based line of a pasted text at fault).
 type Error struct {
 	Status        int
 	Code, Message string
+	Line          int
 }
 
 func (e *Error) Error() string { return e.Code + ": " + e.Message }
 
 // NotFound is a 404 with the given code.
-func NotFound(code string) *Error { return &Error{http.StatusNotFound, code, "not found"} }
+func NotFound(code string) *Error {
+	return &Error{Status: http.StatusNotFound, Code: code, Message: "not found"}
+}
 
 // BadRequest is a 400 with the given code and message.
-func BadRequest(code, message string) *Error { return &Error{http.StatusBadRequest, code, message} }
+func BadRequest(code, message string) *Error {
+	return &Error{Status: http.StatusBadRequest, Code: code, Message: message}
+}
 
 // Unauthorized is a 401 with the given code.
 func Unauthorized(code string) *Error {
-	return &Error{http.StatusUnauthorized, code, "authentication required"}
+	return &Error{Status: http.StatusUnauthorized, Code: code, Message: "authentication required"}
 }
 
 // Conflict is a 409 with the given code and message (a unique value taken).
-func Conflict(code, message string) *Error { return &Error{http.StatusConflict, code, message} }
+func Conflict(code, message string) *Error {
+	return &Error{Status: http.StatusConflict, Code: code, Message: message}
+}
 
 // Forbidden is a 403 with the given code.
-func Forbidden(code string) *Error { return &Error{http.StatusForbidden, code, "forbidden"} }
+func Forbidden(code string) *Error {
+	return &Error{Status: http.StatusForbidden, Code: code, Message: "forbidden"}
+}
 
 // TooManyRequests is a 429 with code "rate_limited".
 func TooManyRequests() *Error {
-	return &Error{http.StatusTooManyRequests, "rate_limited", "too many requests, try again later"}
+	return &Error{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: "too many requests, try again later"}
 }
 
 // CodeReadOnly is the neutral code of a write refused by a READ ONLY
@@ -65,6 +75,7 @@ type errBody struct {
 	Error struct {
 		Code    string `json:"code"`
 		Message string `json:"message"`
+		Line    int    `json:"line,omitempty"`
 	} `json:"error"`
 }
 
@@ -85,16 +96,16 @@ func Handle(h HandlerFunc) http.Handler {
 		case errors.Is(err, context.Canceled):
 			return // the client went away; nobody reads a response
 		case errors.Is(err, context.DeadlineExceeded):
-			he = &Error{http.StatusServiceUnavailable, "timeout", "the server is busy, try again"}
+			he = &Error{Status: http.StatusServiceUnavailable, Code: "timeout", Message: "the server is busy, try again"}
 		case IsReadOnlyTx(err):
 			slog.ErrorContext(r.Context(), "write in a read-only transaction", "method", r.Method, "path", r.Pattern, "err", err)
 			he = Forbidden(CodeReadOnly)
 		default:
 			slog.ErrorContext(r.Context(), "handler error", "method", r.Method, "path", r.Pattern, "err", err)
-			he = &Error{http.StatusInternalServerError, "internal", "internal error"}
+			he = &Error{Status: http.StatusInternalServerError, Code: "internal", Message: "internal error"}
 		}
 		var b errBody
-		b.Error.Code, b.Error.Message = he.Code, he.Message
+		b.Error.Code, b.Error.Message, b.Error.Line = he.Code, he.Message, he.Line
 		_ = JSON(w, he.Status, &b)
 	})
 }

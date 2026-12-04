@@ -243,6 +243,8 @@ func TestSharing(t *testing.T) {
 		{"DELETE", base + "/ai/drafts/" + uuid.NewString(), ""},
 		{"POST", base + "/files", `{"name":"x.pdf","size":10}`},
 		{"POST", base + "/sections/copy", fmt.Sprintf(`{"source_id":%q,"section_ids":[%q]}`, course, sec)},
+		// Importing from pasted text is the owner's (UX6-T06s).
+		{"POST", base + "/sections/import", `{"text":"# Pris"}`},
 		// Copying into the shared course is the owner's (M10-T04b).
 		{"POST", base + "/questions/copy", fmt.Sprintf(`{"source_id":%q,"question_ids":[%q]}`, course, qn)},
 	}

@@ -4,6 +4,9 @@ import { ADMIN, PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import type { EmailPref, PrefCategory } from './notifications-api'
+import { stubDesktopViewport } from '../test/viewport'
+
+stubDesktopViewport()
 
 // The email preferences on /account (M7-T01d2): one switch per category the
 // server gives, saved on change, read-only under impersonation, none for the
@@ -13,7 +16,7 @@ const STUDENT: Account = { ...PROFESSOR, id: 's1', kind: 'student', email: 'amin
 
 // Every category is off until turned on (M7-T01d3).
 const STUDENT_CATS: PrefCategory[] = ['announcements', 'grades', 'absence', 'activity', 'join_decisions']
-const DEFAULTS: Record<PrefCategory, boolean> = { announcements: false, grades: false, absence: false, activity: false, join_decisions: false, join_requests: false }
+const DEFAULTS: Record<PrefCategory, boolean> = { announcements: false, grades: false, absence: false, activity: false, join_decisions: false, join_requests: false, weekly_summary: false }
 const prefs = (cats: PrefCategory[], set: Partial<Record<PrefCategory, boolean>> = {}): EmailPref[] =>
   cats.map((c) => ({ category: c, email: set[c] ?? DEFAULTS[c], default: DEFAULTS[c] }))
 

@@ -31,6 +31,7 @@ func (s *Service) sectionRoutes(reg *authz.Registry) {
 	reg.Handle("GET /app/courses/{id}/sections", authz.Professor, s.course(needRead, authz.Read, s.listSections))
 	reg.Handle("POST /app/courses/{id}/sections", authz.Professor, s.course(needEdit, authz.Create, s.createSection))
 	reg.Handle("POST /app/courses/{id}/sections/copy", authz.Professor, s.course(needOwner, authz.Create, s.copySections))
+	reg.Handle("POST /app/courses/{id}/sections/import", authz.Professor, s.course(needOwner, authz.Create, s.importSections))
 	reg.Handle("PUT /app/courses/{id}/sections/order", authz.Professor, s.course(needEdit, authz.Update, s.reorderSections))
 	reg.Handle("PUT /app/courses/{id}/sections/{sid}", authz.Professor, s.course(needEdit, authz.Update, s.renameSection))
 	reg.Handle("DELETE /app/courses/{id}/sections/{sid}", authz.Professor, s.course(needEdit, authz.Delete, s.deleteSection))

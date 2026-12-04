@@ -83,8 +83,8 @@ export function AiKeys({ scope, testId, title, hint, whenOff }: AiKeysProps) {
   const current = editing ? byProvider.get(editing) : undefined
 
   return (
-    <section data-testid={testId} className="rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
-      <h2 data-testid={`${testId}-title`} className="text-base font-semibold">
+    <section data-testid={testId} className="scroll-mt-4 rounded-2xl border border-border bg-surface px-4 py-3.5 md:rounded-3xl md:px-6 md:py-5.5">
+      <h2 data-testid={`${testId}-title`} className="text-heading md:text-title-3">
         {t(title)}
       </h2>
       <p data-testid={`${testId}-hint`} className="mb-4 text-sm text-fg-muted">

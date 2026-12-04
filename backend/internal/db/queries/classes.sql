@@ -113,3 +113,60 @@ UPDATE classes SET
   banner_file_id = CASE WHEN @slot::text = 'banner' THEN sqlc.narg(file_id)::uuid ELSE banner_file_id END
 WHERE id = @id AND org_id = @org_id AND owner_id = @owner_id
 RETURNING *;
+
+-- Reusing an archived class (UX12-T03s, docs/specs/classes.md "Reuse"): the
+-- new class takes the body's settings (over the source's) and copies the
+-- source's other class settings; never its members, sessions, work, grades
+-- or chat. The source is the actor's own (owner filter), checked and locked
+-- before (GetClassForUpdate).
+-- name: CloneClass :one
+INSERT INTO classes (id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve,
+                     projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release,
+                     allocated_cours_minutes, allocated_td_minutes, allocated_tp_minutes,
+                     grading_config, email_announcements, email_grades, email_absence, email_activity, email_join_decisions,
+                     absence_limit, chat_class_enabled, chat_dm_enabled, ai_language, attendance_auto_open, notify_on_release,
+                     late_penalty_unit, late_penalty_amount, late_penalty_period, late_penalty_cap)
+SELECT @id, s.org_id, @course_id, @semester_id, s.owner_id, @title, @join_code, @join_enabled, @join_auto_approve,
+       @projector_show_names, @default_session_minutes, @default_late_after_minutes, @qr_step_seconds, @grade_release,
+       sqlc.narg(allocated_cours_minutes)::integer, sqlc.narg(allocated_td_minutes)::integer, sqlc.narg(allocated_tp_minutes)::integer,
+       s.grading_config, s.email_announcements, s.email_grades, s.email_absence, s.email_activity, s.email_join_decisions,
+       s.absence_limit, s.chat_class_enabled, s.chat_dm_enabled, s.ai_language, s.attendance_auto_open, s.notify_on_release,
+       s.late_penalty_unit, s.late_penalty_amount, s.late_penalty_period, s.late_penalty_cap
+FROM classes s
+WHERE s.id = @source_id AND s.org_id = @org_id AND s.owner_id = @owner_id
+RETURNING *;
+
+-- The source's groups (names and kinds, no member).
+-- name: CloneClassGroups :execrows
+INSERT INTO class_groups (id, org_id, class_id, kind, name)
+SELECT gen_random_uuid(), g.org_id, @class_id, g.kind, g.name
+FROM class_groups g
+WHERE g.class_id = @source_id AND g.org_id = @org_id;
+
+-- The source's grade categories (name, weight, order, dropped lowest).
+-- name: CloneClassGradeCategories :execrows
+INSERT INTO grade_categories (id, org_id, class_id, name, weight, position, drop_lowest)
+SELECT gen_random_uuid(), c.org_id, @class_id, c.name, c.weight, c.position, c.drop_lowest
+FROM grade_categories c
+WHERE c.class_id = @source_id AND c.org_id = @org_id;
+
+-- The source's engagement settings (switches and rules), when it has a row.
+-- name: CloneClassEngagement :execrows
+INSERT INTO class_engagement (class_id, org_id, enabled, leaderboard, rules, updated_by)
+SELECT @class_id, e.org_id, e.enabled, e.leaderboard, e.rules, @owner_id
+FROM class_engagement e
+WHERE e.class_id = @source_id AND e.org_id = @org_id;
+
+-- The owner's AI instructions for the source class, when set.
+-- name: CloneClassAIPrompt :execrows
+INSERT INTO class_ai_prompts (class_id, owner_id, prompt)
+SELECT @class_id, p.owner_id, p.prompt
+FROM class_ai_prompts p
+WHERE p.class_id = @source_id AND p.owner_id = @owner_id;
+
+-- The source's at-risk settings (switch and rules), when it has a row.
+-- name: CloneClassRisk :execrows
+INSERT INTO class_risk (class_id, org_id, enabled, rules, updated_by)
+SELECT @class_id, r.org_id, r.enabled, r.rules, @owner_id
+FROM class_risk r
+WHERE r.class_id = @source_id AND r.org_id = @org_id;

@@ -633,6 +633,20 @@ const workspaceCourseItemRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/CourseItemPage'), 'CourseItemPage'),
 })
 
+// A section's or chapter's own page (UX6-T08): its items, chapters and releases.
+const workspaceCourseSectionRoute = createRoute({
+  getParentRoute: () => workspaceCoursesRoute,
+  path: '$courseId/sections/$sectionId',
+  component: lazyRouteComponent(() => import('./pages/CourseSectionPage'), 'CourseSectionPage'),
+})
+
+// The course's syllabus page (UX6-T08).
+const workspaceCourseSyllabusRoute = createRoute({
+  getParentRoute: () => workspaceCoursesRoute,
+  path: '$courseId/syllabus',
+  component: lazyRouteComponent(() => import('./pages/CourseSyllabusPage'), 'CourseSyllabusPage'),
+})
+
 // The rubric library (M5-T03a): the list, a new rubric, one rubric's editor.
 const workspaceRubricsRoute = createRoute({
   getParentRoute: () => workspaceOrgRoute,
@@ -794,7 +808,7 @@ const routeTree = rootRoute.addChildren([
       workspaceStudentRoute,
       workspaceCalendarRoute,
       workspaceSearchRoute,
-      workspaceCoursesRoute.addChildren([workspaceCoursesListRoute, workspaceCourseRoute, workspaceCourseItemRoute, workspaceQuestionNewRoute, workspaceQuestionRoute, workspaceAiDraftsRoute, workspaceAiDraftRoute]),
+      workspaceCoursesRoute.addChildren([workspaceCoursesListRoute, workspaceCourseRoute, workspaceCourseItemRoute, workspaceCourseSectionRoute, workspaceCourseSyllabusRoute, workspaceQuestionNewRoute, workspaceQuestionRoute, workspaceAiDraftsRoute, workspaceAiDraftRoute]),
       workspaceRubricsRoute.addChildren([workspaceRubricsListRoute, workspaceRubricNewRoute, workspaceRubricRoute]),
       workspaceProjectsRoute.addChildren([workspaceProjectsListRoute, workspaceProjectRoute]),
       workspacePhdRoute.addChildren([workspacePhdListRoute, workspacePhdDetailRoute]),

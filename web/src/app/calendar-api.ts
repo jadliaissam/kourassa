@@ -31,6 +31,50 @@ export interface CalendarItem {
   timezone: string
 }
 
+/**
+ * A professor's office hour (UX12-T02s), one item per occurrence (the same
+ * `id` for every week of a series: an occurrence is told by its `start`).
+ * No class of its own: `classes` are those it is shown to (a student's own
+ * among them). Not drawn yet: the read keeps only CalendarItem until the
+ * calendar screens take it.
+ */
+export interface OfficeHourItem {
+  kind: 'office_hour'
+  id: string
+  class_id: null
+  class_title: ''
+  title: ''
+  start: string
+  end: string
+  group: null
+  status: ''
+  extended: false
+  timezone: string
+  office_hour: { room: string; weekly: boolean; classes: { id: string; title: string }[] }
+}
+
+/** An item of the read's answer. */
+export type CalendarAnswerItem = CalendarItem | OfficeHourItem
+
+export const isOfficeHour = (x: CalendarAnswerItem): x is OfficeHourItem => x.kind === 'office_hour'
+
+/** A professor's office hour as `/app/office-hours` lists it (times in the org's zone). */
+export interface OfficeHour {
+  id: string
+  room: string
+  /** YYYY-MM-DD: a one-off's day, a weekly series' first day (its weekday). */
+  date: string
+  /** HH:MM, wall-clock in the org's zone. */
+  start_time: string
+  end_time: string
+  weekly: boolean
+  /** A weekly series' last day (YYYY-MM-DD), null: no end. */
+  until: string | null
+  class_ids: string[]
+  created_at: string
+  updated_at: string
+}
+
 export type CalendarRole = 'student' | 'professor'
 
 /** The longest window the server answers (days). */
@@ -45,8 +89,8 @@ export const calendarQuery = (role: CalendarRole, from: string, to: string) =>
     queryKey: [...calendarKey(role), from, to],
     queryFn: ({ signal }) =>
       api
-        .get<{ items: CalendarItem[] }>(`${role === 'student' ? '/app/me/calendar' : '/app/calendar'}?${new URLSearchParams({ from, to })}`, { signal })
-        .then((r) => r.items),
+        .get<{ items: CalendarAnswerItem[] }>(`${role === 'student' ? '/app/me/calendar' : '/app/calendar'}?${new URLSearchParams({ from, to })}`, { signal })
+        .then((r) => r.items.filter((x): x is CalendarItem => !isOfficeHour(x))),
   })
 
 // Live: the calendar's keys sit under the student's classes and the
@@ -176,4 +220,45 @@ export async function createCalendarFeed(): Promise<{ feed: CalendarFeedState; u
 /** Turns the feed off (its URL stops at once). */
 export async function deleteCalendarFeed(): Promise<void> {
   await api.delete('/app/me/calendar/feed')
+}
+
+/** The day n days after day (YYYY-MM-DD). */
+export function addDays(day: string, n: number): string {
+  const [y, m, d] = day.split('-').map(Number) as [number, number, number]
+  return ymd(Date.UTC(y, m - 1, d + n))
+}
+
+/** The seven days (Monday to Sunday) of the week holding day. */
+export function weekDays(day: string): string[] {
+  const [y, m, d] = day.split('-').map(Number) as [number, number, number]
+  const monday = addDays(day, -((new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7))
+  return Array.from({ length: 7 }, (_, i) => addDays(monday, i))
+}
+
+/** An item standing for the same assessment given to several classes. */
+export type MergedItem = CalendarItem & { merged?: CalendarItem[] }
+
+/**
+ * The same quiz, assignment or lab (same kind, title and dates) of several
+ * classes as one item carrying them all in `merged`; sessions never merge.
+ */
+export function mergeSameAssessments(items: CalendarItem[]): MergedItem[] {
+  const out: MergedItem[] = []
+  const seen = new Map<string, MergedItem>()
+  for (const item of items) {
+    if (item.kind === 'session') {
+      out.push(item)
+      continue
+    }
+    const key = `${item.kind}\u0000${item.title}\u0000${item.start}\u0000${item.end ?? ''}`
+    const first = seen.get(key)
+    if (!first) {
+      const one: MergedItem = { ...item }
+      seen.set(key, one)
+      out.push(one)
+    } else {
+      first.merged = [...(first.merged ?? [{ ...first } as CalendarItem]), item]
+    }
+  }
+  return out
 }

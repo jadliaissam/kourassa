@@ -8,6 +8,7 @@ import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
 import { Button } from '../ui/Button'
+import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
 import { SkeletonText } from '../ui/Skeleton'
 import { useCourseAccess } from '../workspace/course-access'
@@ -54,6 +55,25 @@ function PageBody({ courseId, item }: { courseId: string; item: Item }) {
   return (
     <div data-testid={`${id}-page`} onBlur={auto.flush} className="flex flex-col gap-3">
       <Input testId={`${id}-page-title`} label={t('items.pageTitle')} value={title} maxLength={200} required onChange={(e) => setTitle(e.target.value)} />
+      {!body.trim() && (
+        <div data-testid={`${id}-ai-prompt`} className="flex flex-wrap items-center gap-4 rounded-2xl border-[1.5px] border-dashed border-accent bg-accent-subtle p-4">
+          <span data-testid={`${id}-ai-prompt-icon`} aria-hidden="true" className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-surface text-accent">
+            <Icon testId={`${id}-ai-prompt-glyph`} name="sparkles" size={22} />
+          </span>
+          <div data-testid={`${id}-ai-prompt-text`} className="flex min-w-0 flex-1 basis-64 flex-col gap-0.5">
+            <p data-testid={`${id}-ai-prompt-title`} className="text-body font-semibold">
+              {t('section.aiEmptyTitle')}
+            </p>
+            <p data-testid={`${id}-ai-prompt-hint`} className="text-body-sm text-fg-muted">
+              {t('section.aiEmptyHint')}
+            </p>
+          </div>
+          {/* The generation itself is AI-T02: until it lands the button is drawn and disabled. */}
+          <Button testId={`${id}-ai-generate`} disabled title={t('section.aiSoon')} icon="sparkles">
+            {t('section.aiGenerate')}
+          </Button>
+        </div>
+      )}
       <Suspense fallback={<SkeletonText testId={`${id}-editor-loading`} lines={8} />}>
         <MarkdownEditor
           testId={`${id}-body`}

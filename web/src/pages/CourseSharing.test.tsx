@@ -90,9 +90,20 @@ test('a read collaborator sees the course, the owner and the role, and cannot ch
   expect(screen.getByTestId('course-owner-only')).toBeInTheDocument()
   expect(screen.queryByTestId('course-save')).not.toBeInTheDocument()
   expect(screen.queryByTestId('course-share')).not.toBeInTheDocument()
-  // The syllabus is shown rendered, without an editor.
+  // The syllabus card leads to its page, which shows it rendered, without an editor.
+  expect(screen.getByTestId('syllabus-open')).toHaveAttribute('href', '/workspace/org-a/courses/s/syllabus')
+  expect(screen.queryByTestId('syllabus')).not.toBeInTheDocument()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+})
+
+test('a read collaborator reads the syllabus page rendered, without an editor', async () => {
+  const shared = course({ id: 's', title: 'Réseaux', access: 'read', owner: { id: 'p-leila', display_name: 'Leïla Bennani' }, syllabus_md: '# Programme' })
+  backend({ shared: [shared] })
+  const { container } = renderApp('/workspace/org-a/courses/s/syllabus')
   expect(await screen.findByTestId('syllabus-rendered')).toHaveTextContent('Programme')
   expect(screen.queryByTestId('syllabus')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('syllabus-save')).not.toBeInTheDocument()
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
 })
@@ -100,11 +111,9 @@ test('a read collaborator sees the course, the owner and the role, and cannot ch
 test('an edit collaborator edits the syllabus, with no image upload', async () => {
   const shared = course({ id: 's', title: 'Réseaux', access: 'edit', owner: { id: 'p-leila', display_name: 'Leïla Bennani' }, syllabus_md: '' })
   backend({ shared: [shared] })
-  renderApp('/workspace/org-a/courses/s')
+  renderApp('/workspace/org-a/courses/s/syllabus')
   expect(await screen.findByTestId('syllabus')).toBeInTheDocument()
-  expect(screen.getByTestId('course-shared-by')).toHaveTextContent('Modification')
   expect(screen.queryByTestId('syllabus-image')).not.toBeInTheDocument()
-  expect(screen.queryByTestId('course-share')).not.toBeInTheDocument()
 })
 
 test('the owner shares: a look-up that finds nobody, then a colleague at a role', async () => {

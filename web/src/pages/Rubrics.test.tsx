@@ -3,7 +3,7 @@ import type { Account } from '../auth/session'
 import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
-import type { Rubric, RubricCriterion, RubricInput } from '../workspace/rubrics-api'
+import type { Rubric, RubricCriterion, RubricInput, RubricUse, RubricUses } from '../workspace/rubrics-api'
 
 const PROF: Account = { ...PROFESSOR, active_org_id: 'org-a' }
 const ORGS = [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }]
@@ -19,7 +19,7 @@ const rubric = (over: Partial<Rubric> & Pick<Rubric, 'id' | 'title'>): Rubric =>
 }
 
 /** An in-memory rubric library with the server's rev rule. */
-function rubricsBackend(initial: Rubric[]) {
+function rubricsBackend(initial: Rubric[], usesOf: Record<string, RubricUses> = {}, usesRead: RubricUse[] = []) {
   const rubrics = structuredClone(initial)
   let n = 0
   const ided = (b: RubricInput) => b.criteria.map((c) => ({ ...c, id: c.id ?? `nc${++n}`, levels: c.levels.map((l) => ({ ...l, id: l.id ?? `nl${++n}` })) }))
@@ -29,7 +29,14 @@ function rubricsBackend(initial: Rubric[]) {
     routes: {
       'GET /app/me/orgs': () => json(200, { orgs: ORGS }),
       'GET /app/rubrics': () =>
-        json(200, { rubrics: rubrics.map((r) => ({ id: r.id, title: r.title, criteria_count: r.criteria.length, total_points: r.total_points, updated_at: r.updated_at })) }),
+        json(200, { rubrics: rubrics.map((r) => ({ id: r.id, title: r.title, criteria_count: r.criteria.length, level_count: Math.max(...r.criteria.map((c) => c.levels.length)), total_points: r.total_points, updated_at: r.updated_at, uses: usesOf[r.id] ?? { assignments: 0, questions: 0, recent: [] } })) }),
+      'GET /app/rubrics/templates': () => json(200, { templates: [{ key: 'report', language: 'fr', title: 'Rapport', description: 'Un rapport', criteria: [{ title: 'Fond', description: '', levels: [{ title: 'Bien', description: '', points: 20 }] }], total_points: 20 }] }),
+      'POST /app/rubrics/from-template': () => {
+        const r = rubric({ id: `r${++n}`, title: 'Rapport' })
+        rubrics.unshift(r)
+        return json(201, { rubric: r })
+      },
+      'POST /app/rubrics/import/csv': () => json(400, { error: { code: 'invalid_csv', message: 'invalid' }, errors: [{ line: 3, code: 'invalid_points', message: 'Points invalides.' }] }),
       'POST /app/rubrics': (init) => {
         const b = JSON.parse(String(init!.body)) as RubricInput
         if (!b.title.trim()) return apiError(400, 'invalid_title')
@@ -39,7 +46,7 @@ function rubricsBackend(initial: Rubric[]) {
       },
       'GET /app/rubrics/*': (_init, url) => {
         const r = find(url)
-        return r ? json(200, { rubric: r }) : apiError(404, 'not_found')
+        return r ? json(200, { rubric: r, uses: usesRead }) : apiError(404, 'not_found')
       },
       'PUT /app/rubrics/*': (init, url) => {
         const r = find(url)!
@@ -87,6 +94,7 @@ test('a new rubric starts from the template; criteria and levels are added, move
   const { body } = rubricsBackend([])
   const { container } = renderApp('/workspace/org-a/rubrics')
   fireEvent.click(await screen.findByTestId('rubrics-new'))
+  fireEvent.click(await screen.findByTestId('rubrics-new-blank'))
 
   // The template: one criterion of four levels, 0 to 3 points.
   expect(await screen.findByTestId('rubric-c0-title')).toHaveValue('Critère 1')
@@ -347,4 +355,57 @@ test('duplicate waits for unsaved edits to be saved', async () => {
   expect(await screen.findByText('Grille enregistrée.')).toBeInTheDocument()
   await waitFor(() => expect(screen.getByTestId('rubric-duplicate')).not.toBeDisabled())
   expect(calls('POST /app/rubrics/a/duplicate')).toHaveLength(0)
+})
+
+test('the list shows uses, filters by them and flags a repeated title', async () => {
+  rubricsBackend(
+    [rubric({ id: 'a', title: 'Rapport' }), rubric({ id: 'b', title: 'Rapport' }), rubric({ id: 'c', title: 'TP' })],
+    { a: { assignments: 2, questions: 1, recent: [{ kind: 'assignment', id: 'x', title: 'Devoir 2', context_id: 'k', context_title: 'GI2' }] } },
+  )
+  const { container } = renderApp('/workspace/org-a/rubrics')
+  expect(await screen.findByTestId('rubrics-uses-counts-a')).toHaveTextContent('Devoirs : 2 · Questions : 1')
+  expect(screen.getByTestId('rubrics-use-a-assignment-x')).toHaveTextContent('Devoir 2 — GI2')
+  expect(screen.getByTestId('rubrics-uses-none-b')).toHaveTextContent('Aucun travail')
+  expect(screen.getByTestId('rubrics-levels-a')).toHaveTextContent('2')
+  expect(screen.getByTestId('rubrics-duplicate-title-a')).toBeInTheDocument()
+  expect(screen.queryByTestId('rubrics-duplicate-title-c')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('rubrics-filter-unused'))
+  expect(screen.queryByTestId('rubrics-link-a')).not.toBeInTheDocument()
+  expect(screen.getByTestId('rubrics-link-b')).toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('rubrics-filter-used'))
+  expect(screen.getByTestId('rubrics-link-a')).toBeInTheDocument()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+})
+
+test('a template makes a rubric and opens it', async () => {
+  const { calls } = rubricsBackend([])
+  renderApp('/workspace/org-a/rubrics')
+  fireEvent.click(await screen.findByTestId('rubrics-new'))
+  fireEvent.click(await screen.findByTestId('rubrics-new-template'))
+  fireEvent.click(await screen.findByTestId('rubrics-template-report-use'))
+  expect(await screen.findByTestId('rubric-form')).toBeInTheDocument()
+  expect(JSON.parse(String(calls('POST /app/rubrics/from-template')[0]![1]!.body))).toEqual({ key: 'report', language: 'fr' })
+})
+
+test('a refused CSV lists the rows', async () => {
+  rubricsBackend([])
+  renderApp('/workspace/org-a/rubrics')
+  fireEvent.click(await screen.findByTestId('rubrics-new'))
+  fireEvent.click(await screen.findByTestId('rubrics-new-csv'))
+  fireEvent.change(await screen.findByTestId('rubrics-csv-file'), { target: { files: [new File(['a,b,c'], 'grille.csv', { type: 'text/csv' })] } })
+  await waitFor(() => expect(screen.getByTestId('rubrics-csv-title')).toHaveValue('grille'))
+  fireEvent.click(screen.getByTestId('rubrics-csv-submit'))
+  expect(await screen.findByTestId('rubrics-csv-error-0')).toHaveTextContent('Ligne 3 : Points invalides.')
+})
+
+test('a rubric lists its uses', async () => {
+  rubricsBackend([rubric({ id: 'a', title: 'Rapport' })], {}, [
+    { kind: 'assignment', id: 'x', title: 'Devoir 2', context_id: 'k', context_title: 'GI2', attached_at: '2026-11-10T10:00:00Z', source: 'changed', graded: true, archived: true, retired: false },
+  ])
+  renderApp('/workspace/org-a/rubrics/a')
+  expect(await screen.findByTestId('rubric-use-assignment-x-title')).toHaveTextContent('Devoir 2')
+  expect(screen.getByTestId('rubric-use-assignment-x-source')).toHaveTextContent('Modifiée depuis')
+  expect(screen.getByTestId('rubric-use-assignment-x-graded')).toBeInTheDocument()
+  expect(screen.getByTestId('rubric-use-assignment-x-archived')).toBeInTheDocument()
 })

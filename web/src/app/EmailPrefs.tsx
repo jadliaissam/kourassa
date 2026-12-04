@@ -1,6 +1,6 @@
 // The email preferences (M7-T01d2): one switch per category of the account
 // (student: announcements, grades, absence, activity, join_decisions;
-// professor: join_requests, absence; the platform admin has
+// professor: join_requests, absence, weekly_summary (UX12-T07s); the platform admin has
 // none and sees nothing). Every one is off until turned on (M7-T01d3). The
 // bell always gets everything; these only choose the emails. A student's
 // email about a class also needs the class's switch (its teacher's, M7-T01d4).
@@ -23,6 +23,7 @@ const LABELS: Record<PrefCategory, { label: MessageKey; hint: MessageKey }> = {
   activity: { label: 'emailPrefs.activity', hint: 'emailPrefs.activityHint' },
   join_decisions: { label: 'emailPrefs.joinDecisions', hint: 'emailPrefs.joinDecisionsHint' },
   join_requests: { label: 'emailPrefs.joinRequests', hint: 'emailPrefs.joinRequestsHint' },
+  weekly_summary: { label: 'emailPrefs.weeklySummary', hint: 'emailPrefs.weeklySummaryHint' },
 }
 
 /**
@@ -56,8 +57,8 @@ export function EmailPrefs({ readOnly, student = false }: { readOnly: boolean; s
 
   if (prefs.isSuccess && prefs.data.length === 0) return null
   return (
-    <section data-testid="account-email-prefs" className="rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
-      <h2 data-testid="account-email-prefs-title" className="text-base font-semibold">
+    <section data-testid="account-email-prefs" className="scroll-mt-4 rounded-2xl border border-border bg-surface px-4 py-3.5 md:rounded-3xl md:px-6 md:py-5.5">
+      <h2 data-testid="account-email-prefs-title" className="text-heading md:text-title-3">
         {t('emailPrefs.title')}
       </h2>
       <p data-testid="account-email-prefs-hint" className="mb-4 text-sm text-fg-muted">

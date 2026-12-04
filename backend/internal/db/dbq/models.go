@@ -1038,6 +1038,26 @@ type NotificationPref struct {
 	UpdatedAt time.Time
 }
 
+type OfficeHour struct {
+	ID          uuid.UUID
+	OrgID       uuid.UUID
+	OwnerID     uuid.UUID
+	Room        string
+	FirstOn     time.Time
+	StartMinute int16
+	EndMinute   int16
+	Weekly      bool
+	UntilOn     *time.Time
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+type OfficeHourClass struct {
+	OfficeHourID uuid.UUID
+	ClassID      uuid.UUID
+	OrgID        uuid.UUID
+}
+
 type Org struct {
 	ID                uuid.UUID
 	Name              string
@@ -1460,6 +1480,13 @@ type TimetableSlot struct {
 type TopicSeq struct {
 	Topic   string
 	LastSeq int64
+}
+
+type WeeklySummarySend struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	WeekStart time.Time
+	SentAt    time.Time
 }
 
 type WsDedupe struct {

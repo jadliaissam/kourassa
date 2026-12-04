@@ -45,7 +45,7 @@ func (f *fixture) setPref(c *http.Cookie, body string) (int, string) {
 
 // TestPrefsRoutes (M7-T01d1, T01d3): each account reads and sets its own
 // switch per category, all off by default; a student has five, a professor
-// two, the admin none; a
+// three, the admin none; a
 // category the account does not have is 400; impersonation reads, never
 // writes; another account's rows are never seen nor changed.
 func TestPrefsRoutes(t *testing.T) {
@@ -62,7 +62,7 @@ func TestPrefsRoutes(t *testing.T) {
 		t.Fatalf("student's categories: %v", st)
 	}
 	pr := f.prefs(t, w.ProfA)
-	if !slices.Equal(cats(pr), []string{"join_requests", "absence"}) {
+	if !slices.Equal(cats(pr), []string{"join_requests", "absence", "weekly_summary"}) {
 		t.Errorf("professor's: %+v", pr)
 	}
 	for _, p := range append(st, pr...) {
@@ -111,7 +111,7 @@ func TestPrefsRoutes(t *testing.T) {
 	}
 	// Impersonating A's professor: reads, never writes.
 	w.EnsureImpersonation(t)
-	if pr := f.prefs(t, w.ImpersonatingA); len(pr) != 2 {
+	if pr := f.prefs(t, w.ImpersonatingA); len(pr) != 3 {
 		t.Errorf("impersonation read: %+v", pr)
 	}
 	if code, body := f.setPref(w.ImpersonatingA, `{"category":"join_requests","email":true}`); code != http.StatusForbidden || !strings.Contains(body, "read_only_impersonation") {

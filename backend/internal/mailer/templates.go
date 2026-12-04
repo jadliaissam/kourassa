@@ -3,6 +3,7 @@ package mailer
 import (
 	"bytes"
 	"embed"
+	"encoding/json"
 	"fmt"
 	htmltemplate "html/template"
 	"io/fs"
@@ -86,7 +87,18 @@ var (
 // it as isolate.
 func Isolate(name string) string { return "\u2068" + name + "\u2069" }
 
-var textFuncs = texttemplate.FuncMap{"isolate": Isolate}
+var textFuncs = texttemplate.FuncMap{"isolate": Isolate, "rows": Rows}
+
+// Rows decodes a data value holding a JSON array of objects of strings (a
+// list of an email, such as the weekly summary's sessions); an empty or
+// unreadable value is no rows. Templates call it as rows.
+func Rows(s string) []map[string]string {
+	var out []map[string]string
+	if s == "" || json.Unmarshal([]byte(s), &out) != nil {
+		return nil
+	}
+	return out
+}
 
 // Name is the version of a person's name an email shows its recipient: the
 // Arabic one in an email written in Arabic, when the person has one, as the
@@ -178,6 +190,10 @@ var RequiredData = map[string][]string{
 	"notification": {"kind", "class", "url"},
 	// A Google identity was linked to the account (G-T02s).
 	"google_linked": {"url"},
+	// A professor's weekly summary (UX12-T07s): counts and titles only;
+	// grading, sessions and deadlines (JSON rows, Rows) and more_* are
+	// optional.
+	"weekly_summary": {"org", "week", "to_grade", "sessions_count", "url", "prefs_url"},
 }
 
 // HasTemplate reports whether name exists.

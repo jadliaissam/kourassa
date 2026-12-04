@@ -11,6 +11,7 @@ import { useFormat } from '../i18n/time-zone'
 import { Button } from '../ui/Button'
 import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
+import { RadioCardGroup } from '../ui/RadioCard'
 import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
@@ -37,6 +38,8 @@ import {
   type GradingRules,
   type RattrapageRule,
 } from '../workspace/grading-api'
+
+const MIX_TONES = ['bg-accent', 'bg-orange', 'bg-success', 'bg-cyan-fg']
 
 export function GradesTab({ classId, readOnly }: { classId: string; readOnly: boolean }) {
   const { t } = useI18n()
@@ -69,6 +72,7 @@ function Categories({ classId, grading, readOnly }: { classId: string; grading: 
   const fmt = useFormat()
   const qc = useQueryClient()
   const list = grading.categories
+  const total = list.reduce((n, c) => n + c.weight, 0)
   const [deleting, setDeleting] = useState<GradeCategory | null>(null)
   const refetch = () => void qc.invalidateQueries({ queryKey: gradingKey(classId) })
   const remove = useMutation({
@@ -97,6 +101,13 @@ function Categories({ classId, grading, readOnly }: { classId: string; grading: 
           {t('grading.categoriesHint')}
         </p>
       </div>
+      {total > 0 && (
+        <div data-testid="grading-mix" role="img" aria-label={t('grading.mixLabel')} className="flex h-2 gap-0.5 overflow-hidden rounded-pill bg-neutral-subtle">
+          {list.map((c, i) => (
+            <span key={c.id} data-testid={`grading-mix-${c.id}`} style={{ width: `${(c.weight / total) * 100}%` }} className={MIX_TONES[i % MIX_TONES.length]} />
+          ))}
+        </div>
+      )}
       {list.length === 0 ? (
         <p data-testid="grading-categories-empty" className="text-sm text-fg-muted">
           {t('grading.categoriesEmpty')}
@@ -121,7 +132,7 @@ function Categories({ classId, grading, readOnly }: { classId: string; grading: 
       )}
       {list.length > 0 && (
         <p data-testid="grading-categories-total" className="text-sm tabular-nums text-fg-muted">
-          {t('grading.total', { total: fmt.number(Math.round(list.reduce((s, c) => s + c.weight, 0) * 100) / 100) })}
+          {t('grading.total', { total: fmt.number(Math.round(total * 100) / 100) })}
         </p>
       )}
       {!readOnly && (list.length < CATEGORIES_MAX ? <AddCategory classId={classId} /> : <p data-testid="grading-categories-full" className="text-sm text-fg-muted">{t('grading.error.tooMany')}</p>)}
@@ -244,15 +255,15 @@ function CategoryRow({
             </span>
           )}
           {!readOnly && (
-            <div data-testid={`${id}-actions`} className="flex shrink-0 items-center gap-0.5 pointer-coarse:gap-3">
-              <Button testId={`${id}-up`} variant="ghost" size="icon" className="size-9" disabled={index === 0 || moving} aria-label={t('outline.up', { title: category.name })} onClick={() => onMove(-1)}>
+            <div data-testid={`${id}-actions`} className="flex shrink-0 items-center gap-0.5 pointer-coarse:gap-1">
+              <Button testId={`${id}-up`} variant="ghost" size="icon" className="size-9 pointer-coarse:size-11" disabled={index === 0 || moving} aria-label={t('outline.up', { title: category.name })} onClick={() => onMove(-1)}>
                 <Icon testId={`${id}-up-icon`} name="chevronUp" className="size-4" />
               </Button>
               <Button
                 testId={`${id}-down`}
                 variant="ghost"
                 size="icon"
-                className="size-9"
+                className="size-9 pointer-coarse:size-11"
                 disabled={index === count - 1 || moving}
                 aria-label={t('outline.down', { title: category.name })}
                 onClick={() => onMove(1)}
@@ -263,7 +274,7 @@ function CategoryRow({
                 testId={`${id}-edit`}
                 variant="ghost"
                 size="icon"
-                className="size-9"
+                className="size-9 pointer-coarse:size-11"
                 aria-label={t('grading.editOf', { name: category.name })}
                 onClick={() => {
                   setName(category.name)
@@ -274,7 +285,7 @@ function CategoryRow({
               >
                 <Icon testId={`${id}-edit-icon`} name="pencil" className="size-4" />
               </Button>
-              <Button testId={`${id}-delete`} variant="ghost" size="icon" className="size-9" aria-label={t('outline.deleteOf', { title: category.name })} onClick={onDelete}>
+              <Button testId={`${id}-delete`} variant="ghost" size="icon" className="size-9 pointer-coarse:size-11" aria-label={t('outline.deleteOf', { title: category.name })} onClick={onDelete}>
                 <Icon testId={`${id}-delete-icon`} name="trash" className="size-4" />
               </Button>
             </div>
@@ -418,22 +429,20 @@ function Rules({ classId, rules, readOnly }: { classId: string; rules: GradingRu
           options={RATTRAPAGE_RULES.map((r) => ({ value: r, label: t(`grading.rattrapage.${r}`) }))}
           onChange={(e) => setRule(e.target.value as RattrapageRule)}
         />
-        <Select
+        <RadioCardGroup
           testId="grading-release"
-          label={t('class.field.grade_release')}
-          hint={t(`grading.releaseHint.${release}`)}
+          name="grading-release"
+          legend={t('class.field.grade_release')}
+          className="sm:col-span-2"
+          layout="wrap"
           value={release}
-          disabled={readOnly}
-          options={[
-            { value: 'manual', label: t('class.gradeRelease.manual') },
-            { value: 'auto', label: t('class.gradeRelease.auto') },
-          ]}
-          onChange={(e) => setRelease(e.target.value as GradeRelease)}
+          onChange={(v) => !readOnly && setRelease(v as GradeRelease)}
+          options={(['manual', 'auto'] as const).map((r) => ({ value: r, title: t(`class.gradeRelease.${r}`), description: t(`grading.releaseHint.${r}`), disabled: readOnly }))}
         />
       </div>
       {save.isError && <FormError testId="grading-rules-error" message={t(errorMessageKey(save.error, GRADING_ERRORS))} />}
       {!readOnly && (
-        <div data-testid="grading-rules-actions" className="flex justify-end gap-2">
+        <div data-testid="grading-rules-actions" className="flex justify-end gap-2 max-md:sticky max-md:bottom-0 max-md:z-10 max-md:-mx-5 max-md:-mb-5 max-md:rounded-b-2xl max-md:border-t max-md:border-border max-md:bg-surface max-md:px-5 max-md:pt-3 max-md:pb-[max(1rem,env(safe-area-inset-bottom))] [&>*]:max-md:flex-1">
           <Button
             testId="grading-rules-reset"
             variant="ghost"

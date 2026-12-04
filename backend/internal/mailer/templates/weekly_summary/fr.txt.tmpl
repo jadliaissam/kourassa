@@ -1,0 +1,24 @@
+{{define "content" -}}
+Bonjour,
+
+Votre semaine du {{.Data.week}} à {{isolate .Data.org}}.
+
+À corriger : {{.Data.to_grade}} copie(s).
+{{range rows (index .Data "grading")}}- {{isolate .class}} : {{.count}}
+{{end}}{{if .Data.more_grading}}- et {{.Data.more_grading}} autre(s) classe(s)
+{{end}}
+Séances cette semaine : {{.Data.sessions_count}}.
+{{range rows (index .Data "sessions")}}- {{template "day" .day}} {{.date}} {{.time}} · {{isolate .class}}
+{{end}}{{if .Data.more_sessions}}- et {{.Data.more_sessions}} autre(s)
+{{end}}
+Échéances cette semaine :{{if not .Data.deadlines}} aucune.{{end}}
+{{range rows (index .Data "deadlines")}}- {{template "day" .day}} {{.date}} {{.time}} · {{template "kind" .kind}} « {{isolate .title}} » · {{isolate .class}}
+{{end}}{{if .Data.more_deadlines}}- et {{.Data.more_deadlines}} autre(s)
+{{end}}
+Ouvrir Kourassa : {{.Data.url}}
+{{- end}}
+{{define "footer" -}}
+Vous recevez ce résumé parce que vous l’avez activé dans vos préférences de notification. Pour ne plus le recevoir : {{.Data.prefs_url}}
+{{- end}}
+{{define "day"}}{{if eq . "1"}}lun.{{else if eq . "2"}}mar.{{else if eq . "3"}}mer.{{else if eq . "4"}}jeu.{{else if eq . "5"}}ven.{{else if eq . "6"}}sam.{{else}}dim.{{end}}{{end}}
+{{define "kind"}}{{if eq . "assignment"}}Devoir{{else if eq . "quiz"}}Quiz (clôture){{else}}TP (clôture){{end}}{{end}}

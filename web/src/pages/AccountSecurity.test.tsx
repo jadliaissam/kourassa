@@ -4,6 +4,9 @@ import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import { THEME_STORAGE_KEY } from '../theme'
+import { stubDesktopViewport } from '../test/viewport'
+
+stubDesktopViewport()
 
 // Account and security (M1-T07b): the language and theme follow the account
 // (applied at sign-in, saved on change), and the password change.
@@ -208,4 +211,30 @@ test('quick changes with slow answers: an older answer never brings back older v
   expect(document.documentElement).toHaveAttribute('dir', 'rtl')
   expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('system')
   expect(held.map((h) => h.body)).toEqual([{ theme: 'dark' }, { theme: 'system' }, { locale: 'ar' }])
+})
+
+test('a professor renames themselves in the profile section; the strength shows the length', async () => {
+  const bodies: unknown[] = []
+  const api = fakeApi({
+    account: { ...PROFESSOR, active_org_id: 'org-a', display_name: 'H. Alaoui' },
+    routes: {
+      'PUT /app/me/name': (init) => {
+        const b = JSON.parse(String(init?.body)) as Partial<Account>
+        bodies.push(b)
+        api.state.account = { ...api.state.account!, ...b }
+        return json(200, { account: api.state.account })
+      },
+    },
+  })
+  renderApp('/account')
+  const name = await screen.findByTestId('account-profile-name')
+  expect(screen.getByTestId('account-nav-profil')).toHaveAttribute('href', '#profil')
+  fireEvent.change(name, { target: { value: '  ' } })
+  fireEvent.submit(screen.getByTestId('account-profile-name-form'))
+  expect(await screen.findByTestId('account-profile-name-error')).toBeInTheDocument()
+  fireEvent.change(name, { target: { value: 'Hind Alaoui' } })
+  fireEvent.click(screen.getByTestId('account-profile-name-save'))
+  await waitFor(() => expect(bodies).toEqual([{ display_name: 'Hind Alaoui', display_name_ar: '' }]))
+  fireEvent.change(await screen.findByTestId('account-password-new'), { target: { value: 'abcdef' } })
+  expect(screen.getByTestId('account-password-strength-text')).toHaveTextContent('6 / 10')
 })

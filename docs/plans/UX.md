@@ -97,6 +97,8 @@ Each task leaves the app working. After T01, every screen already shows the new 
 - **UX6-T02 Supports** (Supports, MSupports).
 - **UX6-T03 Course content editor** (CourseContent: outline, chapter editor, live preview, autosave, add tiles, drag and drop).
 - **UX6-T04 Course tabs and linked classes; phone course** (MCourseContent).
+- **UX6-T06s Import sections and chapters from pasted text, server** (spec `docs/specs/courses.md` "Import from pasted text"; both levels, preview with `dry_run`, always appended last, no migration; Opus implementer, Opus reviewer).
+- **UX6-T07 Import dialog and LLM prompt** (course and section level, preview, the system prompt to copy in fr/ar; Sonnet, after T06s).
 
 ## UX7 — Question bank and AI
 - **UX7-T01s Bank counts and uses** (by kind and tag, never-used filter, uses in the list).

@@ -280,9 +280,9 @@ func (s *Service) feedEvents(ctx context.Context, acct feedAccount, win Window, 
 	l := feedLabels(acct.locale)
 	seen := map[string]bool{}
 	events := []Event{}
-	add := func(items []Item, link func(Item) string) {
+	add := func(items []Item, link func(Item) string, professor bool) {
 		for _, x := range items {
-			e := l.event(x, s.baseURL+link(x))
+			e := l.event(x, s.baseURL+link(x), professor)
 			if seen[e.UID] {
 				continue
 			}
@@ -304,7 +304,7 @@ func (s *Service) feedEvents(ctx context.Context, acct feedAccount, win Window, 
 		if err != nil {
 			return nil, err
 		}
-		add(items, studentLink)
+		add(items, studentLink, false)
 	case db.RoleProfessor:
 		var orgs []dbq.ListMyOrgsRow
 		err := db.InTx(ctx, s.pool, db.Scope{AccountID: acct.id, Role: db.RoleProfessor, ReadOnly: true}, func(tx pgx.Tx) (err error) {
@@ -323,7 +323,7 @@ func (s *Service) feedEvents(ctx context.Context, acct feedAccount, win Window, 
 			if err != nil {
 				return nil, err
 			}
-			add(items, professorLink(o.ID))
+			add(items, professorLink(o.ID), true)
 		}
 	default:
 		return nil, errNoFeed
@@ -338,9 +338,12 @@ func (s *Service) feedEvents(ctx context.Context, acct feedAccount, win Window, 
 	return events, nil
 }
 
-// studentLink is the web page of a student's item: a lab's own page, else
-// the class page.
+// studentLink is the web page of a student's item: a lab's own page, an
+// office hour the calendar, else the class page.
 func studentLink(x Item) string {
+	if x.ClassID == nil {
+		return "/home/calendar"
+	}
 	if x.Kind == Lab {
 		return "/home/classes/" + x.ClassID.String() + "/labs/" + x.ID.String()
 	}
@@ -348,9 +351,13 @@ func studentLink(x Item) string {
 }
 
 // professorLink is the web page of a professor's item in org: the quiz,
-// assignment or lab editor, a session's class attendance tab.
+// assignment or lab editor, a session's class attendance tab, an office
+// hour the calendar.
 func professorLink(org uuid.UUID) func(Item) string {
 	return func(x Item) string {
+		if x.ClassID == nil {
+			return "/workspace/" + org.String() + "/calendar"
+		}
 		base := "/workspace/" + org.String() + "/classes/" + x.ClassID.String()
 		switch x.Kind {
 		case Quiz:
@@ -373,9 +380,9 @@ type labels struct {
 
 var feedLabelSets = map[string]labels{
 	"fr": {name: "Kourassa · Calendrier", extended: "Prolongé pour vous",
-		kinds: map[string]string{Quiz: "Quiz", Assignment: "Devoir", Lab: "TP", Session: "Séance"}},
+		kinds: map[string]string{Quiz: "Quiz", Assignment: "Devoir", Lab: "TP", Session: "Séance", OfficeHourKind: "Permanence"}},
 	"ar": {name: "Kourassa · التقويم", extended: "ممدَّد لك",
-		kinds: map[string]string{Quiz: "اختبار", Assignment: "فرض", Lab: "عمل تطبيقي", Session: "حصة"}},
+		kinds: map[string]string{Quiz: "اختبار", Assignment: "فرض", Lab: "عمل تطبيقي", Session: "حصة", OfficeHourKind: "ساعات المكتب"}},
 }
 
 func feedLabels(locale string) labels {
@@ -388,8 +395,18 @@ func feedLabels(locale string) labels {
 // event is an item as a VEVENT: "Kind · title — class" (a session: its
 // group, if any, as its title), the class (and the extension mark) as the
 // description. Titles only: no grade, score, other person or Markdown body
-// is in an Item.
-func (l labels) event(x Item, url string) Event {
+// is in an Item. An office hour (UX12-T02s): "Permanence · room", its
+// classes as the description, the room as its location, one UID per
+// occurrence, busy time in the professor's feed only.
+func (l labels) event(x Item, url string, professor bool) Event {
+	if x.OfficeHour != nil {
+		titles := make([]string, 0, len(x.OfficeHour.Classes))
+		for _, c := range x.OfficeHour.Classes {
+			titles = append(titles, c.Title)
+		}
+		return Event{UID: x.Kind + "-" + x.ID.String() + "-" + icsTime(x.Start) + "@kourassa", Summary: l.kinds[x.Kind] + " · " + x.OfficeHour.Room,
+			Description: strings.Join(titles, ", "), Location: x.OfficeHour.Room, URL: url, Start: x.Start, End: x.End, Busy: professor}
+	}
 	title := x.Title
 	if x.Kind == Session && x.Group != nil {
 		title = x.Group.Name

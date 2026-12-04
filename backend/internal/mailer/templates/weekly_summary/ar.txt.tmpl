@@ -1,0 +1,24 @@
+{{define "content" -}}
+مرحباً،
+
+أسبوعك ابتداءً من {{.Data.week}} في {{isolate .Data.org}}.
+
+للتصحيح: {{.Data.to_grade}}.
+{{range rows (index .Data "grading")}}- {{isolate .class}}: {{.count}}
+{{end}}{{if .Data.more_grading}}- و{{.Data.more_grading}} أقسام أخرى
+{{end}}
+حصص هذا الأسبوع: {{.Data.sessions_count}}.
+{{range rows (index .Data "sessions")}}- {{template "day" .day}} {{.date}} {{.time}} · {{isolate .class}}
+{{end}}{{if .Data.more_sessions}}- و{{.Data.more_sessions}} أخرى
+{{end}}
+آجال هذا الأسبوع:{{if not .Data.deadlines}} لا شيء.{{end}}
+{{range rows (index .Data "deadlines")}}- {{template "day" .day}} {{.date}} {{.time}} · {{template "kind" .kind}} «{{isolate .title}}» · {{isolate .class}}
+{{end}}{{if .Data.more_deadlines}}- و{{.Data.more_deadlines}} أخرى
+{{end}}
+افتح Kourassa: {{.Data.url}}
+{{- end}}
+{{define "footer" -}}
+يصلك هذا الملخص لأنك فعّلته في تفضيلات الإشعارات. لإيقافه: {{.Data.prefs_url}}
+{{- end}}
+{{define "day"}}{{if eq . "1"}}الإثنين{{else if eq . "2"}}الثلاثاء{{else if eq . "3"}}الأربعاء{{else if eq . "4"}}الخميس{{else if eq . "5"}}الجمعة{{else if eq . "6"}}السبت{{else}}الأحد{{end}}{{end}}
+{{define "kind"}}{{if eq . "assignment"}}واجب{{else if eq . "quiz"}}اختبار (إغلاق){{else}}عمل تطبيقي (إغلاق){{end}}{{end}}

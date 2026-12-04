@@ -38,8 +38,68 @@ export interface RubricSummary {
   id: string
   title: string
   criteria_count: number
+  /** The most levels a criterion has (UX12-T05s). */
+  level_count: number
   total_points: number
   updated_at: string
+  uses: RubricUses
+}
+
+// Uses, import and templates (UX12-T05s). Spec: docs/specs/rubrics.md
+// ("Uses, import and templates").
+
+/** An item a rubric is attached to: an assignment (context: its class) or a question (context: its course). */
+export interface RubricUseLabel {
+  kind: 'assignment' | 'question'
+  id: string
+  /** The assignment's title, or the first line of the question's prompt. */
+  title: string
+  context_id: string
+  context_title: string
+}
+
+/** The list's aggregate: assignments of the active org's classes, questions of every bank; at most three recent of each kind. */
+export interface RubricUses {
+  assignments: number
+  questions: number
+  recent: RubricUseLabel[]
+}
+
+/** One use in a rubric's read: whether the copy still holds the library's content, and whether the item is graded. */
+export interface RubricUse extends RubricUseLabel {
+  attached_at: string
+  source: 'same' | 'changed'
+  graded: boolean
+  archived: boolean
+  retired: boolean
+}
+
+export type RubricTemplateKey = 'report' | 'presentation' | 'project'
+export type RubricTemplateLanguage = 'fr' | 'ar'
+
+export interface RubricTemplate {
+  key: RubricTemplateKey
+  language: RubricTemplateLanguage
+  title: string
+  description: string
+  criteria: { title: string; description: string; levels: { title: string; description: string; points: number }[] }[]
+  total_points: number
+}
+
+/** A rubric a course offers for import: the copy on one of its questions. */
+export interface CourseRubric {
+  question_id: string
+  title: string
+  description: string
+  criteria: RubricCriterion[]
+  total_points: number
+}
+
+/** A refused CSV row (400 invalid_csv): its line in the file, a stable code, a message. */
+export interface RubricCsvRowError {
+  line: number
+  code: string
+  message: string
 }
 
 export type RubricInput = Pick<Rubric, 'title' | 'description' | 'criteria'>
@@ -61,6 +121,9 @@ export const rubricKeys = {
   all: ['rubrics'] as const,
   list: ['rubrics', 'list'] as const,
   detail: (id: string) => ['rubrics', 'detail', id] as const,
+  uses: (id: string) => ['rubrics', 'uses', id] as const,
+  templates: (language?: RubricTemplateLanguage) => ['rubrics', 'templates', language ?? 'all'] as const,
+  courseRubrics: (courseId: string) => ['rubrics', 'course', courseId] as const,
 }
 
 export const rubricsQuery = queryOptions({
@@ -72,6 +135,30 @@ export const rubricQuery = (id: string) =>
   queryOptions({
     queryKey: rubricKeys.detail(id),
     queryFn: async ({ signal }) => (await api.get<{ rubric: Rubric }>(`/app/rubrics/${encodeURIComponent(id)}`, { signal })).rubric,
+  })
+
+/** A rubric's read with every use (200 of each kind at most). */
+export const rubricUsesQuery = (id: string) =>
+  queryOptions({
+    queryKey: rubricKeys.uses(id),
+    queryFn: ({ signal }) => api.get<{ rubric: Rubric; uses: RubricUse[] }>(`/app/rubrics/${encodeURIComponent(id)}`, { signal }),
+  })
+
+/** The built-in templates (three per language; both without one). */
+export const rubricTemplatesQuery = (language?: RubricTemplateLanguage) =>
+  queryOptions({
+    queryKey: rubricKeys.templates(language),
+    queryFn: async ({ signal }) =>
+      (await api.get<{ templates: RubricTemplate[] }>(`/app/rubrics/templates${language ? `?language=${language}` : ''}`, { signal })).templates,
+    staleTime: Infinity,
+  })
+
+/** The rubrics a course of the professor's, or shared with them at copy or edit, offers for import. */
+export const courseRubricsQuery = (courseId: string) =>
+  queryOptions({
+    queryKey: rubricKeys.courseRubrics(courseId),
+    queryFn: async ({ signal }) =>
+      (await api.get<{ rubrics: CourseRubric[] }>(`/app/rubrics/import/course/${encodeURIComponent(courseId)}`, { signal })).rubrics,
   })
 
 /** A criterion's most points: its highest level's. */
@@ -114,6 +201,8 @@ export async function createRubric(qc: QueryClient, input: RubricInput): Promise
 export async function updateRubric(qc: QueryClient, id: string, rev: number, input: RubricInput): Promise<Rubric> {
   const { rubric } = await api.put<{ rubric: Rubric }>(`/app/rubrics/${encodeURIComponent(id)}`, { rev, ...inputOf(input) })
   qc.setQueryData(rubricKeys.detail(id), rubric)
+  // The uses' source (same or changed) follows the edit.
+  void qc.invalidateQueries({ queryKey: rubricKeys.uses(id) })
   await qc.invalidateQueries({ queryKey: rubricKeys.list })
   return rubric
 }
@@ -129,6 +218,36 @@ export async function duplicateRubric(qc: QueryClient, id: string): Promise<Rubr
   qc.setQueryData(rubricKeys.detail(rubric.id), rubric)
   await qc.invalidateQueries({ queryKey: rubricKeys.list })
   return rubric
+}
+
+async function created(qc: QueryClient, rubric: Rubric): Promise<Rubric> {
+  qc.setQueryData(rubricKeys.detail(rubric.id), rubric)
+  await qc.invalidateQueries({ queryKey: rubricKeys.list })
+  return rubric
+}
+
+/** Copies a built-in template into the library. */
+export async function createRubricFromTemplate(qc: QueryClient, key: RubricTemplateKey, language: RubricTemplateLanguage): Promise<Rubric> {
+  return created(qc, (await api.post<{ rubric: Rubric }>('/app/rubrics/from-template', { key, language })).rubric)
+}
+
+/** Copies the rubric of a question of a course (own, or shared at copy or edit) into the library. */
+export async function importRubricFromCourse(qc: QueryClient, courseId: string, questionId: string): Promise<Rubric> {
+  return created(qc, (await api.post<{ rubric: Rubric }>('/app/rubrics/import/course', { course_id: courseId, question_id: questionId })).rubric)
+}
+
+/** Imports a CSV (criterion, level, points, description); a refusal is 400 invalid_csv with the rows (csvRowErrors). */
+export async function importRubricCsv(qc: QueryClient, title: string, csv: string, description = ''): Promise<Rubric> {
+  return created(qc, (await api.post<{ rubric: Rubric }>('/app/rubrics/import/csv', { title, description, csv })).rubric)
+}
+
+/** The CSV import's byte limit (the server's). */
+export const RUBRIC_CSV_MAX_BYTES = 256 * 1024
+
+/** The refused rows of a 400 invalid_csv; undefined for any other error. */
+export function csvRowErrors(err: unknown): RubricCsvRowError[] | undefined {
+  if (!isApiError(err) || err.code !== 'invalid_csv') return undefined
+  return (err.body as { errors?: RubricCsvRowError[] } | undefined)?.errors
 }
 
 /** The stored rubric of a 409 rubric_changed; undefined for any other error. */
@@ -151,6 +270,11 @@ export const RUBRIC_ERRORS: Partial<Record<string, MessageKey>> = {
   too_many_rubrics: 'rubric.error.tooMany',
   rubric_changed: 'rubric.error.changed',
   not_found: 'rubric.missing',
+  csv_too_large: 'rubric.csv.tooLarge',
+  invalid_csv: 'rubric.csv.invalid',
+  invalid_template: 'rubric.error.template',
+  rubric_not_found: 'rubric.course.gone',
+  forbidden: 'rubric.course.forbidden',
 }
 
 export const rubricErrorKey = (err: unknown): MessageKey => errorMessageKey(err, RUBRIC_ERRORS)

@@ -1,0 +1,211 @@
+[
+ {
+  "name": "course level: sections and chapters in order",
+  "level": "course",
+  "text": "# Introduction\n## Histoire\n## Notation\n# Tris\n",
+  "want": [
+   {
+    "title": "Introduction",
+    "line": 1,
+    "body": "",
+    "chapters": [
+     {
+      "title": "Histoire",
+      "line": 2,
+      "body": ""
+     },
+     {
+      "title": "Notation",
+      "line": 3,
+      "body": ""
+     }
+    ]
+   },
+   {
+    "title": "Tris",
+    "line": 4,
+    "body": "",
+    "chapters": []
+   }
+  ]
+ },
+ {
+  "name": "course level: bodies, trimmed; ### and # inside a line are text",
+  "level": "course",
+  "text": "# Introduction\n\nBienvenue.\n\n## Chapitre 1\n  Texte **gras**\n### Sous-titre\nligne # pas un titre\n#motclé\n\n\n# Vide\n\n",
+  "want": [
+   {
+    "title": "Introduction",
+    "line": 1,
+    "body": "Bienvenue.",
+    "chapters": [
+     {
+      "title": "Chapitre 1",
+      "line": 5,
+      "body": "  Texte **gras**\n### Sous-titre\nligne # pas un titre\n#motclé"
+     }
+    ]
+   },
+   {
+    "title": "Vide",
+    "line": 12,
+    "body": "",
+    "chapters": []
+   }
+  ]
+ },
+ {
+  "name": "blank lines before the first heading are ignored; titles trimmed",
+  "level": "course",
+  "text": "\n  \n\t\n#   Algorithmes  \n",
+  "want": [
+   {
+    "title": "Algorithmes",
+    "line": 4,
+    "body": "",
+    "chapters": []
+   }
+  ]
+ },
+ {
+  "name": "text before the first heading",
+  "level": "course",
+  "text": "\nMes notes\n# A\n",
+  "error": {
+   "code": "invalid_structure",
+   "line": 2
+  }
+ },
+ {
+  "name": "a heading without a space is text",
+  "level": "course",
+  "text": "#A\n",
+  "error": {
+   "code": "invalid_structure",
+   "line": 1
+  }
+ },
+ {
+  "name": "a chapter before any section",
+  "level": "course",
+  "text": "\n## Chapitre\n# Section\n",
+  "error": {
+   "code": "invalid_structure",
+   "line": 2
+  }
+ },
+ {
+  "name": "no heading at all",
+  "level": "course",
+  "text": "  \n\n",
+  "error": {
+   "code": "invalid_structure",
+   "line": 1
+  }
+ },
+ {
+  "name": "an empty title",
+  "level": "course",
+  "text": "# A\nbody\n#   \n",
+  "error": {
+   "code": "invalid_title",
+   "line": 3
+  }
+ },
+ {
+  "name": "a bidi override in a title",
+  "level": "section",
+  "text": "# A\n## B‮C\n",
+  "error": {
+   "code": "invalid_title",
+   "line": 2
+  }
+ },
+ {
+  "name": "a control character in a body",
+  "level": "course",
+  "text": "# A\nok\n## B\nbad \u0007 bell\n",
+  "error": {
+   "code": "invalid_body",
+   "line": 3
+  }
+ },
+ {
+  "name": "section level: # and ## are both chapters",
+  "level": "section",
+  "text": "# Chapitre 1\n## Chapitre 2\nCorps du chapitre 2\n# Chapitre 3\n",
+  "want": [
+   {
+    "title": "Chapitre 1",
+    "line": 1,
+    "body": ""
+   },
+   {
+    "title": "Chapitre 2",
+    "line": 2,
+    "body": "Corps du chapitre 2"
+   },
+   {
+    "title": "Chapitre 3",
+    "line": 4,
+    "body": ""
+   }
+  ]
+ },
+ {
+  "name": "CRLF and CR line ends",
+  "level": "course",
+  "text": "# A\r\nligne 1\r\nligne 2\r\n## B\rcorps\r",
+  "want": [
+   {
+    "title": "A",
+    "line": 1,
+    "body": "ligne 1\nligne 2",
+    "chapters": [
+     {
+      "title": "B",
+      "line": 4,
+      "body": "corps"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "Arabic text",
+  "level": "course",
+  "text": "# مقدمة\nنص الدرس الأول\n## الفصل الأول\n## الفصل الثاني\n",
+  "want": [
+   {
+    "title": "مقدمة",
+    "line": 1,
+    "body": "نص الدرس الأول",
+    "chapters": [
+     {
+      "title": "الفصل الأول",
+      "line": 3,
+      "body": ""
+     },
+     {
+      "title": "الفصل الثاني",
+      "line": 4,
+      "body": ""
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "name": "a leading byte-order mark is ignored",
+  "level": "course",
+  "text": "﻿# A\n",
+  "want": [
+   {
+    "title": "A",
+    "line": 1,
+    "body": "",
+    "chapters": []
+   }
+  ]
+ }
+]

@@ -30,6 +30,7 @@ var shownNamesAllowed = map[string]string{
 	// The own account's profile: both stored names (decision 5).
 	"GetStudentProfile": "own profile: both stored names",
 	"SetStudentContact": "own profile (RETURNING *): both stored names",
+	"SetProfessorNames": "own profile (UX12-T07s): the professor edits both stored names",
 	// Both names for the grading-suggestion pseudonymizer (decision 12).
 	"SuggestAssignmentTarget": "both names: the pseudonymizer replaces each",
 	"SuggestAnswerTarget":     "both names: the pseudonymizer replaces each",

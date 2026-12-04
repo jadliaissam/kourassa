@@ -15,10 +15,14 @@ import GoogleNotice from '../auth/GoogleNotice'
 import { useGoogleReturn } from '../auth/google-return'
 import { GoogleSection, SetPasswordSection } from './AccountGoogle'
 import { describeAgent, devicesQuery, revokeDevice, revokeOtherDevices, type Device } from '../auth/password-api'
-import { homePath, meQuery } from '../auth/session'
+import { homePath, meQuery, signOutNow } from '../auth/session'
+import { useNavigate } from '@tanstack/react-router'
+import { MobileAppHeader } from '../ui/MobileAppHeader'
+import { useIsPhone } from '../ui/useIsPhone'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
-import { PageHeader } from '../layouts/PageHeader'
+import { AccountHero, AccountNav, ACCOUNT_CARD, ACCOUNT_CARD_TITLE, PasswordStrength, PhoneAccountList, ProfileSection, type AccountNavItem, type PhoneRow } from './AccountParts'
+import { myOrgsQuery } from '../workspace/workspace-api'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { SkeletonText } from '../ui/Skeleton'
@@ -41,6 +45,11 @@ export function AccountPage() {
   const queryClient = useQueryClient()
   const toast = useToast()
   const [confirmAll, setConfirmAll] = useState(false)
+  const phone = useIsPhone()
+  const navigate = useNavigate()
+  // The phone shows a list of rows; one opens its section (MAccount). A link with a hash (the calendar's "subscribe") opens it at once.
+  const [view, setView] = useState<string | null>(() => (typeof window === 'undefined' ? null : window.location.hash.slice(1) || null))
+  const on = (id: string) => !phone || view === id
   // Back from linking or confirming with Google; /app/me was read afresh with the page.
   const google = useGoogleReturn(true)
   const refresh = () => queryClient.invalidateQueries({ queryKey: devicesQuery.queryKey })
@@ -63,37 +72,108 @@ export function AccountPage() {
     },
     onSettled: refresh,
   })
+  const orgs = useQuery({ ...myOrgsQuery, enabled: me?.kind === 'professor' })
+  const org = orgs.data?.find((o) => o.id === me?.active_org_id)?.name
+  const kind = me?.kind
+  const navItems: AccountNavItem[] = [
+    ...(kind && kind !== 'student' ? [{ id: 'profil', label: 'account.nav.profile' as const, icon: 'me' as const }] : []),
+    ...(me && !me.impersonator_id ? [{ id: 'securite', label: 'account.nav.security' as const, icon: 'lock' as const }] : []),
+    ...(kind && kind !== 'platform_admin'
+      ? [
+          { id: 'notifs', label: 'account.nav.notifications' as const, icon: 'bell' as const },
+          { id: 'calendar-feed', label: 'account.nav.ical' as const, icon: 'calendar' as const },
+        ]
+      : []),
+    ...(kind === 'professor' && !me?.impersonator_id ? [{ id: 'ia', label: 'account.nav.ai' as const, icon: 'sparkles' as const }] : []),
+    { id: 'appareils', label: 'account.nav.devices' as const, icon: 'monitor' as const },
+  ]
+  const { locale } = useI18n()
+  const phoneItem = (id: string, label: AccountNavItem['label'], icon: AccountNavItem['icon'], summary?: string): PhoneRow => ({ id, label, icon, summary })
+  const current = devices.data?.find((d) => d.current)
+  const currentName = current ? [describeAgent(current.user_agent).browser, describeAgent(current.user_agent).os].filter(Boolean).join(' · ') : ''
+  const phoneGroups = [
+    {
+      id: 'account',
+      title: 'account.phone.groupAccount' as const,
+      rows: [
+        ...(kind ? [phoneItem('profil', 'account.nav.profile', 'me', me ? `${me.display_name} · ${t(locale === 'ar' ? 'language.ar' : 'language.fr')}` : undefined)] : []),
+        ...navItems.filter((i) => i.id === 'securite').map((i) => phoneItem(i.id, 'account.password.title', i.icon, t('account.password.submit'))),
+        phoneItem('appareils', 'account.nav.devices', 'monitor', devices.data ? [t('account.phone.devices', { count: devices.data.length }), currentName].filter(Boolean).join(' · ') : undefined),
+      ],
+    },
+    {
+      id: 'prefs',
+      title: 'account.phone.groupPrefs' as const,
+      rows: navItems.filter((i) => i.id === 'notifs' || i.id === 'calendar-feed').map((i) => phoneItem(i.id, i.label, i.icon)),
+    },
+    { id: 'ai', title: 'account.phone.groupAi' as const, rows: navItems.filter((i) => i.id === 'ia').map((i) => phoneItem(i.id, i.label, i.icon)) },
+  ].filter((g) => g.rows.length > 0)
+  const viewLabel = navItems.find((i) => i.id === view)?.label ?? (view === 'profil' ? 'account.nav.profile' : null)
+  const subView = phone && view !== null && viewLabel !== null
   const otherCount = devices.data?.filter((d) => !d.current).length ?? 0
 
   const content = (
     <>
-      <PageHeader
-        testId="account-header"
-        title={t('account.title')}
-        description={me?.email}
-      />
-      {me?.kind === 'student' && <StudentProfile />}
-      <GoogleNotice testId="account-google-notice" back={google} />
-      {me &&
-        !me.impersonator_id &&
-        (me.has_password === false ? <SetPasswordSection email={me.email} onChanged={refresh} /> : <PasswordSection email={me.email} onChanged={refresh} />)}
-      {me && me.kind !== 'platform_admin' && !me.impersonator_id && <GoogleSection me={me} />}
-      {me && me.kind !== 'platform_admin' && <EmailPrefs readOnly={!!me.impersonator_id} student={me.kind === 'student'} />}
-      {me && me.kind !== 'platform_admin' && <CalendarFeed readOnly={!!me.impersonator_id} />}
-      {/* The professor's own AI keys (M9-T01b); an impersonating admin sees none. */}
-      {me?.kind === 'professor' && !me.impersonator_id && (
-        <AiKeys scope={OWN} testId="account-ai-keys" title="ai.keys.title" hint="ai.keys.hint" whenOff="hide" />
+      {subView ? (
+        <MobileAppHeader
+          testId="account-phone-header"
+          title={t(viewLabel)}
+          back={{ label: t('account.phone.back'), onNavigate: () => setView(null) }}
+        />
+      ) : (
+        <AccountHero me={me} org={org} />
       )}
-      {me?.kind === 'professor' && !me.impersonator_id && <ProfessorPromptCard testId="account-ai-prompt" />}
-      {/* The professor's AI usage this month and the limits (M9-T06b). */}
-      {me?.kind === 'professor' && !me.impersonator_id && <AiUsage testId="account-ai-usage" />}
-      <section data-testid="account-devices" className="rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+      {phone && !subView && me && (
+        <>
+          <GoogleNotice testId="account-google-notice" back={google} />
+          <PhoneAccountList
+            groups={phoneGroups}
+            onOpen={setView}
+            onSignOut={() => {
+              void signOutNow(queryClient)
+              void navigate({ to: '/login' })
+            }}
+          />
+        </>
+      )}
+      <div data-testid="account-layout" hidden={phone && !subView} className="flex flex-wrap items-start gap-5">
+        {me && <AccountNav items={navItems} />}
+        <div data-testid="account-sections" className="flex min-w-0 flex-1 flex-col gap-3 md:gap-4">
+          {me?.kind === 'student' && on('profil') && <StudentProfile />}
+          {!phone && <GoogleNotice testId="account-google-notice" back={google} />}
+          {me && me.kind !== 'student' && on('profil') && (
+            <div id="profil" data-testid="account-profile-anchor" className="scroll-mt-4">
+              <ProfileSection me={me} />
+            </div>
+          )}
+          {me && !me.impersonator_id && on('securite') && (
+            <div id="securite" data-testid="account-security" className="flex scroll-mt-4 flex-col gap-3 md:gap-4">
+              {me.has_password === false ? <SetPasswordSection email={me.email} onChanged={refresh} /> : <PasswordSection email={me.email} onChanged={refresh} />}
+              {me.kind !== 'platform_admin' && <GoogleSection me={me} />}
+            </div>
+          )}
+          {me && me.kind !== 'platform_admin' && on('notifs') && (
+            <div id="notifs" data-testid="account-notifs" className="scroll-mt-4">
+              <EmailPrefs readOnly={!!me.impersonator_id} student={me.kind === 'student'} />
+            </div>
+          )}
+          {me && me.kind !== 'platform_admin' && on('calendar-feed') && <CalendarFeed readOnly={!!me.impersonator_id} />}
+          {/* The professor's own AI keys (M9-T01b); an impersonating admin sees none. */}
+          {me?.kind === 'professor' && !me.impersonator_id && on('ia') && (
+            <div id="ia" data-testid="account-ai" className="flex scroll-mt-4 flex-col gap-3 md:gap-4">
+              <AiKeys scope={OWN} testId="account-ai-keys" title="ai.keys.title" hint="ai.keys.hint" whenOff="hide" />
+              <ProfessorPromptCard testId="account-ai-prompt" />
+              {/* The professor's AI usage this month and the limits (M9-T06b). */}
+              <AiUsage testId="account-ai-usage" />
+            </div>
+          )}
+      {on('appareils') && <section id="appareils" data-testid="account-devices" className={ACCOUNT_CARD}>
         <div data-testid="account-devices-heading" className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div data-testid="account-devices-text">
-            <h2 data-testid="account-devices-title" className="text-base font-semibold">
+            <h2 data-testid="account-devices-title" className={ACCOUNT_CARD_TITLE}>
               {t('account.devices.title')}
             </h2>
-            <p data-testid="account-devices-hint" className="text-sm text-fg-muted">
+            <p data-testid="account-devices-hint" className="mt-1 text-body-sm text-fg-muted">
               {t('account.devices.hint')}
             </p>
           </div>
@@ -112,7 +192,9 @@ export function AccountPage() {
             ))}
           </ul>
         )}
-      </section>
+      </section>}
+        </div>
+      </div>
       <ConfirmModal
         testId="account-revoke-confirm"
         open={confirmAll}
@@ -225,16 +307,17 @@ function PasswordSection({ email, onChanged }: { email: string; onChanged: () =>
     if (fields.submit(e.currentTarget) && !save.isPending) save.mutate()
   }
   return (
-    <section data-testid="account-password" className="rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
-      <h2 data-testid="account-password-title" className="text-base font-semibold">
+    <section data-testid="account-password" className={ACCOUNT_CARD}>
+      <h2 data-testid="account-password-title" className={ACCOUNT_CARD_TITLE}>
         {t('account.password.title')}
       </h2>
-      <p data-testid="account-password-hint" className="mb-4 text-sm text-fg-muted">
+      <p data-testid="account-password-hint" className="mb-4 mt-1 text-body-sm text-fg-muted">
         {t('account.password.hint')}
       </p>
-      <form data-testid="account-password-form" noValidate onSubmit={submit} onChange={() => save.error && save.reset()} className="grid gap-4 sm:grid-cols-2">
+      <form data-testid="account-password-form" noValidate onSubmit={submit} onChange={() => save.error && save.reset()} className="flex flex-wrap items-end gap-3.5">
         {/* For password managers: which entry this form updates. */}
         <input data-testid="account-password-username" type="email" autoComplete="username" value={email} readOnly hidden />
+        <div data-testid="account-password-current-wrap" className="min-w-0 flex-[1_1_240px]">
         <Input
           testId="account-password-current"
           type="password"
@@ -248,11 +331,12 @@ function PasswordSection({ email, onChanged }: { email: string; onChanged: () =>
           }}
           onBlur={() => fields.blur('current', current.length > 0)}
         />
+        </div>
+        <div data-testid="account-password-new-wrap" className="min-w-0 flex-[1_1_240px]">
         <PasswordInput
           testId="account-password-new"
           autoComplete="new-password"
           label={t('account.password.new')}
-          hint={t('account.password.rule', { min: MIN_PASSWORD })}
           error={fieldError('next')}
           value={next}
           onChange={(e) => {
@@ -261,16 +345,20 @@ function PasswordSection({ email, onChanged }: { email: string; onChanged: () =>
           }}
           onBlur={() => fields.blur('next', next.length > 0)}
         />
-        {err && (
-          <div data-testid="account-password-error-wrap" className="sm:col-span-2">
-            <FormError testId="account-password-error" message={t(err)} />
-          </div>
-        )}
-        <div data-testid="account-password-actions" className="sm:col-span-2">
-          <Button testId="account-password-submit" type="submit" loading={save.isPending}>
+        </div>
+        <div data-testid="account-password-actions" className="max-sm:basis-full">
+          <Button testId="account-password-submit" type="submit" loading={save.isPending} className="max-md:min-h-11">
             {t('account.password.submit')}
           </Button>
         </div>
+        <div data-testid="account-password-strength-wrap" className="basis-full">
+          <PasswordStrength length={next.length} min={MIN_PASSWORD} />
+        </div>
+        {err && (
+          <div data-testid="account-password-error-wrap" className="basis-full">
+            <FormError testId="account-password-error" message={t(err)} />
+          </div>
+        )}
       </form>
     </section>
   )
