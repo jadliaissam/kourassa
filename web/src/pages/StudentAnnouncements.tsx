@@ -13,6 +13,7 @@ import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
+import { Card } from '../ui/Card'
 import { SkeletonText } from '../ui/Skeleton'
 
 const Markdown = lazy(() => import('../markdown/Markdown'))
@@ -26,13 +27,15 @@ export function AnnouncementsCard({ data: list }: { data: UseInfiniteQueryResult
   if (list.isPending) return null
   const items = list.data?.pages.flatMap((p) => p.announcements) ?? []
   return (
-    <section
+    <Card
       id="announcements"
-      data-testid="student-announcements"
+      testId="student-announcements"
+      as="section"
       aria-labelledby="student-announcements-title"
-      className="mb-4 scroll-mt-20 rounded-2xl border border-border bg-surface shadow-sm"
+      padding="none"
+      className="mb-4 scroll-mt-20"
     >
-      <h2 id="student-announcements-title" data-testid="student-announcements-title" className="border-b border-border px-4 py-3 font-semibold">
+      <h2 id="student-announcements-title" data-testid="student-announcements-title" className="px-4 py-3 text-heading text-fg md:px-4.5">
         {t('announcements.title')}
       </h2>
       {list.isError && items.length === 0 ? (
@@ -40,18 +43,18 @@ export function AnnouncementsCard({ data: list }: { data: UseInfiniteQueryResult
           <FormError testId="student-announcements-error" message={t(errorMessageKey(list.error))} />
         </div>
       ) : items.length === 0 ? (
-        <p data-testid="student-announcements-empty" className="px-4 py-3 text-sm text-fg-muted">
+        <p data-testid="student-announcements-empty" className="border-t border-divider px-4 py-3 text-body-sm text-fg-muted md:px-4.5">
           {t('announcements.studentEmpty')}
         </p>
       ) : (
-        <ul data-testid="student-announcements-list" className="divide-y divide-border">
+        <ul data-testid="student-announcements-list">
           {items.map((a) => {
             const id = `student-announcement-${a.id}`
             return (
               <li key={a.id} data-testid={id}>
-                <article data-testid={`${id}-article`} aria-labelledby={`${id}-title`} className="flex flex-col gap-2 px-4 py-3">
+                <article data-testid={`${id}-article`} aria-labelledby={`${id}-title`} className="flex flex-col gap-2 border-t border-divider px-4 py-3 md:px-4.5">
                   <div data-testid={`${id}-line`} className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <h3 id={`${id}-title`} data-testid={`${id}-title`} dir="auto" className="min-w-0 flex-1 basis-48 font-medium">
+                    <h3 id={`${id}-title`} data-testid={`${id}-title`} dir="auto" className="min-w-0 flex-1 basis-48 text-heading text-fg">
                       {a.title}
                     </h3>
                     <Badge testId={`${id}-group`} tone={a.group ? 'brand' : 'neutral'}>
@@ -80,7 +83,7 @@ export function AnnouncementsCard({ data: list }: { data: UseInfiniteQueryResult
         </ul>
       )}
       {list.hasNextPage && (
-        <div data-testid="student-announcements-more-row" className="flex justify-center border-t border-border px-4 py-3">
+        <div data-testid="student-announcements-more-row" className="flex justify-center border-t border-divider px-4 py-3">
           <Button testId="student-announcements-more" variant="secondary" size="sm" loading={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
             {t('announcements.more')}
           </Button>
@@ -91,6 +94,6 @@ export function AnnouncementsCard({ data: list }: { data: UseInfiniteQueryResult
           <FormError testId="student-announcements-more-error" message={t(errorMessageKey(list.error))} />
         </div>
       )}
-    </section>
+    </Card>
   )
 }

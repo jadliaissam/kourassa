@@ -16,6 +16,7 @@ import { useFormat } from '../i18n/time-zone'
 import { PageHeader } from '../layouts/PageHeader'
 import { MediaImage } from '../ui/MediaImage'
 import { Badge } from '../ui/Badge'
+import { Card } from '../ui/Card'
 import { EmptyState } from '../ui/EmptyState'
 import { Icon } from '../ui/Icon'
 import { SkeletonText } from '../ui/Skeleton'
@@ -76,18 +77,14 @@ export function GradesPage() {
       ) : classes.isError ? (
         <FormError testId="grades-error" message={t(errorMessageKey(classes.error))} />
       ) : active.length === 0 ? (
-        <div data-testid="grades-card" className="rounded-lg border border-border bg-surface">
+        <Card testId="grades-card" padding="none">
           <EmptyState testId="grades-empty" icon="grades" title={t('grades.emptyTitle')} description={t('grades.emptyDescription')} />
-        </div>
+        </Card>
       ) : (
         <div data-testid="grades-classes" className="flex flex-col gap-4">
           {active.map((c) => (
-            <section
-              key={c.class_id}
-              id={`grades-class-${c.class_id}`}
-              data-testid={`grades-class-${c.class_id}`}
-              className="scroll-mt-20 rounded-2xl border border-border bg-surface shadow-sm">
-              <h2 data-testid={`grades-class-${c.class_id}-title`} className="border-b border-border px-4 py-3 font-semibold">
+            <Card key={c.class_id} id={`grades-class-${c.class_id}`} testId={`grades-class-${c.class_id}`} as="section" padding="none" className="scroll-mt-20">
+              <h2 data-testid={`grades-class-${c.class_id}-title`} className="border-b border-divider px-4 py-3 text-heading text-fg md:px-4.5">
                 <Link data-testid={`grades-class-${c.class_id}-link`} to="/home/classes/$classId" params={{ classId: c.class_id }} dir="auto" className="hover:underline">
                   {c.title}
                 </Link>
@@ -98,7 +95,7 @@ export function GradesPage() {
                   <ClassGradesList classId={c.class_id} testId={`grades-${c.class_id}`} />
                 </TimeZoneProvider>
               </div>
-            </section>
+            </Card>
           ))}
         </div>
       )}
@@ -374,14 +371,14 @@ function ClassContent({ classId, readOnly, banner }: { classId: string; readOnly
 function Section({ id, children }: { id: 'attendance' | 'grades'; children: ReactNode }) {
   const { t } = useI18n()
   return (
-    <section id={id} data-testid={`student-class-section-${id}`} className="scroll-mt-20 rounded-2xl border border-border bg-surface shadow-sm">
-      <h2 data-testid={`student-class-section-${id}-title`} className="border-b border-border px-4 py-3 font-semibold">
+    <Card id={id} testId={`student-class-section-${id}`} as="section" padding="none" className="scroll-mt-20">
+      <h2 data-testid={`student-class-section-${id}-title`} className="border-b border-divider px-4 py-3 text-heading text-fg md:px-4.5">
         {t(`studentClass.section.${id}`)}
       </h2>
       <div data-testid={`student-class-section-${id}-body`} className="p-4">
         {children}
       </div>
-    </section>
+    </Card>
   )
 }
 
@@ -397,13 +394,13 @@ function SyllabusCard({ markdown }: { markdown: string | undefined }) {
   return (
     <details
       data-testid="student-class-syllabus"
-      className="group mb-4 rounded-2xl border border-border bg-surface shadow-sm"
+      className="group mb-4 rounded-2xl border border-border bg-surface"
       open={open}
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
       <summary
         data-testid="student-class-syllabus-title"
-        className="flex min-h-12 cursor-pointer list-none items-center gap-2 px-4 py-3 font-semibold [&::-webkit-details-marker]:hidden"
+        className="flex min-h-12 cursor-pointer list-none items-center gap-2 px-4 py-3 text-heading text-fg [&::-webkit-details-marker]:hidden"
       >
         <span data-testid="student-class-syllabus-label" className="min-w-0 flex-1">
           {t('syllabus.studentTitle')}
