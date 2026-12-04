@@ -55,11 +55,15 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: playwright
-        run: npx playwright test
+        # Stop after 3 failed tests (retries included): a broken login otherwise burns
+        # the whole 15 minutes, is cancelled by the timeout and uploads nothing.
+        run: npx playwright test --max-failures=3
 
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: playwright-report
-          path: e2e/playwright-report/
+          path: |
+            e2e/playwright-report/
+            e2e/test-results/
           retention-days: 14
