@@ -132,6 +132,7 @@ async function groups(x: Setup, a: string, b: string) {
 /** Turns an email category on or off on the account page, as a student. */
 async function emailPref(s: Page, category: string, on: boolean) {
   await s.goto('/account')
+  await s.getByTestId('account-phone-row-notifs').click()
   const toggle = s.getByTestId(`account-email-pref-${category}`)
   await expect(toggle).toBeChecked({ checked: !on })
   const saved = s.waitForResponse((r) => r.url().endsWith('/app/notifications/prefs') && r.request().method() === 'PUT' && r.ok())
@@ -319,6 +320,7 @@ test('the calendar: own extensions, the timetable’s planned sessions; the iCal
   // The iCal feed: the URL answers a calendar app (no cookie) with her
   // dates; a regenerated URL stops the old one.
   await s.goto('/account')
+  await s.getByTestId('account-phone-row-calendar-feed').click()
   await s.getByTestId('account-calendar-feed-create').click()
   const first = await s.getByTestId('account-calendar-feed-url').inputValue()
   const app = await request.newContext({ baseURL })

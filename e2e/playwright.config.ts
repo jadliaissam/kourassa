@@ -5,6 +5,9 @@ const baseURL = process.env.PUBLIC_BASE_URL
 
 export default defineConfig({
   testDir: './tests',
+  // A slow local machine, one worker, about 60 lazy chunks per page.
+  timeout: 120_000,
+  expect: { timeout: 15_000 },
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',

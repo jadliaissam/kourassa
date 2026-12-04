@@ -78,6 +78,7 @@ test('a professor generates questions from a page, accepts, edits and discards d
   expect(((await (await prof.request.get(`/app/courses/${course.id}/questions`)).json()) as { questions: unknown[] }).questions).toHaveLength(1)
 
   // 2. Edited, then accepted: back on the review with the next draft in view, two questions tagged IA.
+  await prof.mouse.move(0, 0)
   await prof.getByTestId('drafts-detail-edit').click()
   await expect(prof.getByTestId('question-header')).toContainText('Brouillon de question (IA)')
   await prof.getByTestId('question-points').fill('2')
