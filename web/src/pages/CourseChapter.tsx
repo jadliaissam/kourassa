@@ -17,7 +17,6 @@ import { AddForm } from './CourseOutline'
 import { CopySectionsDialog } from './CopySectionsDialog'
 import { CourseItems } from './CourseItems'
 import { ImportSectionsDialog } from './ImportSectionsDialog'
-import { SectionAi } from './SectionAi'
 import { OUTLINE_ERRORS, type OutlineNode } from '../workspace/outline'
 
 const route = getRouteApi('/workspace/$orgId/courses/$courseId/sections/$sectionId')
@@ -116,7 +115,6 @@ export function CourseChapter({
           </div>
         )}
       </div>
-      <SectionAi key={`ai-${section.id}`} courseId={courseId} sectionId={section.id} />
       <CourseItems key={section.id} courseId={courseId} sectionId={section.id} chapter={chapter} onCopy={owner ? () => setCopying(true) : undefined} />
       {!chapter && <Chapters courseId={courseId} node={node} canEdit={canEdit} />}
       <CopySectionsDialog courseId={courseId} open={copying} onClose={() => setCopying(false)} />
