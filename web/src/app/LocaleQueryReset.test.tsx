@@ -46,6 +46,16 @@ test('a language switch resets the queries (the server picks names per language)
   expect(qc.getQueryData(['me'])).toEqual({ id: 'a1' })
 })
 
+test('a query marked the same in every language keeps its data through a switch', async () => {
+  const { qc } = setup()
+  qc.getQueryCache().build(qc, { queryKey: ['keys'], meta: { sameInEveryLanguage: true } })
+  qc.setQueryData(['keys'], ['openai'])
+  await waitFor(() => expect(screen.getByTestId('data')).toHaveTextContent('fetch-1'))
+  act(() => screen.getByTestId('switch').click())
+  await waitFor(() => expect(screen.getByTestId('data')).toHaveTextContent('fetch-2'))
+  expect(qc.getQueryData(['keys'])).toEqual(['openai'])
+})
+
 function SocketProbe({ socket }: { socket: SocketClient }) {
   const { locale, setLocale } = useI18n()
   const roster = useQuery({ queryKey: ['roster'], queryFn: () => socket.send<string>('roster.ask', {}), staleTime: Infinity })

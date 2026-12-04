@@ -242,6 +242,18 @@ test("a failed test names the reason and the provider's code", async () => {
   expect(screen.getByTestId('account-ai-keys-openai-test-result-code-value')).toHaveAttribute('dir', 'ltr')
 })
 
+test('the result stays through a change of language, and reads in the new one', async () => {
+  const state = { req: request({ status: 'failed', error_code: 'ai_key_rejected', provider_code: 'invalid_api_key', finished_at: SAVED }) }
+  testBackend(state)
+  renderApp('/account')
+  fireEvent.click(await screen.findByTestId('account-ai-keys-openai-test'))
+  await waitFor(() => expect(screen.getByTestId('account-ai-keys-openai-test-result')).toHaveAttribute('data-state', 'failed'))
+  fireEvent.click(screen.getByTestId(/-shell-topbar-language$/))
+  await waitFor(() => expect(document.documentElement).toHaveAttribute('dir', 'rtl'))
+  await waitFor(() => expect(screen.getByTestId('account-ai-keys-openai-test-result')).toHaveTextContent('فشل الاختبار'))
+  expect(screen.getByTestId('account-ai-keys-openai-test-result-code-value')).toHaveAttribute('dir', 'ltr')
+})
+
 test('a test refused at the start says why; a replaced key drops the old result', async () => {
   let answer = apiError(429, 'ai_busy')
   const state = { req: request({ status: 'done', finished_at: SAVED }) }

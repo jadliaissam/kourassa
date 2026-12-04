@@ -65,6 +65,8 @@ export const aiKeysQuery = (s: KeyScope) =>
     queryFn: async ({ signal }) => (await api.get<{ keys: AiKey[] }>(base(s), { signal })).keys,
     // 503 (AI off), 404 (an impersonating admin): an answer, not a hiccup.
     retry: false,
+    // No name in it: a language switch keeps it (and the key rows with their test result).
+    meta: { sameInEveryLanguage: true },
   })
 
 // The key dialog's price fields (M9-T06b).
@@ -154,6 +156,8 @@ export const aiRequestQuery = (id: string, scope: KeyScope = { kind: 'own' }) =>
       api.get<AiRequest>(`${scope.kind === 'own' ? '/app/ai/requests' : '/app/admin/ai/requests'}/${encodeURIComponent(id)}`, { signal }),
     // A settled request never changes again.
     staleTime: (q) => (isSettled(q.state.data) ? Infinity : 0),
+    // Codes only (the screen words them): a language switch keeps it.
+    meta: { sameInEveryLanguage: true },
   })
 
 export const testAiKey = (s: KeyScope, p: Provider) =>

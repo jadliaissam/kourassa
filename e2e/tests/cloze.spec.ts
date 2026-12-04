@@ -42,6 +42,11 @@ async function student(browser: Browser, code: string, name: string): Promise<{ 
   await page.getByTestId('verify-submit').click()
   await page.getByTestId('join-submit').click()
   await page.getByTestId('join-home').click()
+  await expect(page.getByTestId('home-class-list')).toBeVisible()
+  // The budget runs from the home page on: the sign-up's cards change size once
+  // the server answers, more than 0.5 s after the click on a slow machine, so the
+  // browser stops counting them as caused by the click.
+  await page.evaluate(() => sessionStorage.removeItem('__cls'))
   return { page, email }
 }
 

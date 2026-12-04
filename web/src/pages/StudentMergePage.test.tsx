@@ -200,6 +200,26 @@ test('a conflict names the classes and blocks the merge; a dropped request is ex
   expect(screen.getByTestId('merge-dropped-c8')).toHaveTextContent('compte absorbé')
 })
 
+test('a preview whose connection drops is read again and shows the conflict', async () => {
+  let calls = 0
+  backend({
+    preview: () => {
+      calls++
+      if (calls === 1) throw new TypeError('Failed to fetch')
+      return json(200, previewOf(AMINA, AMINA2, { conflicts: [{ class_id: 'c9', title: 'Analyse 2', keep_status: 'active', absorb_status: 'active' }] }))
+    },
+  })
+  renderApp(PAGE, { retry: true })
+  await screen.findByTestId('merge-header')
+  await pick('keep', 'amina bennani', 'a1')
+  await pick('absorb', 'amina b.', 'a2')
+
+  expect(await screen.findByTestId('merge-conflict-c9', {}, { timeout: 4000 })).toHaveTextContent('Analyse 2')
+  expect(screen.queryByTestId('merge-preview-error')).toBeNull()
+  expect(screen.getByTestId('merge-start')).toBeDisabled()
+  expect(calls).toBe(2)
+})
+
 test('a refused preview shows its message', async () => {
   backend({ preview: () => apiError(409, 'pending_deletion') })
   renderApp(PAGE)

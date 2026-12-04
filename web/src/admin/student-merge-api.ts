@@ -99,7 +99,11 @@ export const studentSearchQuery = (orgId: string, q: string) =>
     enabled: q.length >= MIN_QUERY,
   })
 
-/** A read, sent as a POST. Never cached: the preview must reflect the data as it is now. */
+/**
+ * A read, sent as a POST. Never cached: the preview must reflect the data as
+ * it is now. It reads only, so it keeps the app's retry of network errors and
+ * 5xx (a dropped connection must not leave the admin on an error).
+ */
 export const mergePreviewQuery = (orgId: string, keepId: string, absorbId: string) =>
   queryOptions({
     queryKey: ['admin', 'student-merge', orgId, 'preview', keepId, absorbId] as const,
@@ -107,7 +111,6 @@ export const mergePreviewQuery = (orgId: string, keepId: string, absorbId: strin
       api.post<MergePreview>(`${base(orgId)}/student-merges/preview`, { keep_id: keepId, absorb_id: absorbId }, { signal }),
     staleTime: 0,
     gcTime: 0,
-    retry: false,
   })
 
 /**

@@ -10,7 +10,10 @@ import { SocketContext } from '../realtime/socket-context'
  * reset, not invalidated, so an infinite list restarts from its first page
  * instead of paging with a cursor of the other language. The account itself
  * is the exception: it holds both names whatever the language, and resetting
- * it would read as a sign-out. The socket's language is the one of its
+ * it would read as a sign-out. So is a query marked `meta: { sameInEveryLanguage:
+ * true }` (no name nor text from the server, e.g. the AI keys and a key test's
+ * result): resetting it would unmount what it feeds and lose that screen's
+ * state (the key test's result). The socket's language is the one of its
  * upgrade, so it reconnects first: queries asked over it (the live roster)
  * then go over a connection in the new language. Renders nothing.
  */
@@ -24,7 +27,9 @@ export function LocaleQueryReset() {
     if (last.current === locale) return
     last.current = locale
     socket?.reconnect()
-    void qc.resetQueries({ predicate: (q) => q.queryKey.length !== 1 || q.queryKey[0] !== meQuery.queryKey[0] })
+    void qc.resetQueries({
+      predicate: (q) => (q.queryKey.length !== 1 || q.queryKey[0] !== meQuery.queryKey[0]) && q.meta?.sameInEveryLanguage !== true,
+    })
   }, [locale, qc, socket])
   return null
 }
