@@ -1,15 +1,10 @@
-# Playwright against the deployed site (vars.PUBLIC_BASE_URL). Runs after
-# each successful CI run on main (which includes the deploy) or manual
-# deploy, nightly, and by hand. Tests live in e2e/, outside web/.
+# Playwright against the deployed site (vars.PUBLIC_BASE_URL), by hand only.
+# The owner runs the suite locally (`make e2e-local` or `bash scripts/e2e-local.sh`,
+# ROADMAP 2.9 rule 1) instead of after each CI run (decision of 2026-12-04: the
+# automatic run kept timing out against production). Tests live in e2e/, outside web/.
 name: e2e
 
 on:
-  workflow_run:
-    workflows: [ci, deploy]
-    types: [completed]
-    branches: [main]
-  schedule:
-    - cron: "30 3 * * *"
   workflow_dispatch:
 
 permissions:
@@ -21,12 +16,6 @@ concurrency:
 
 jobs:
   e2e:
-    # After ci, only when it succeeded for a push (that run deployed) or for
-    # a manual deploy run.
-    if: >-
-      github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       (github.event.workflow_run.event == 'push' || github.event.workflow_run.name == 'deploy'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
