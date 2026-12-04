@@ -298,3 +298,19 @@ test('a cloze question (M10-T03b): typed and picked blanks in the text, one stri
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
 })
+
+test('the question is a flat card, and the attempt renders right to left in Arabic', async () => {
+  fakeApi({
+    account: { ...STUDENT, locale: 'ar', prefs_saved: true },
+    routes: {
+      'GET /app/me/classes': () => json(200, { classes: [CLASS] }),
+      'GET /app/me/classes/k1': () => json(200, { class: CLASS }),
+      'GET /app/attempts/a1': () => json(200, { attempt: attemptOf('free') }),
+    },
+  })
+  renderApp('/home/attempts/a1')
+  const card = await screen.findByTestId('attempt-question')
+  expect(document.documentElement).toHaveAttribute('dir', 'rtl')
+  expect(card).not.toHaveClass('shadow-sm')
+  expect(screen.getByTestId('attempt-question-title')).toHaveClass('text-heading')
+})
