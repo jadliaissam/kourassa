@@ -386,3 +386,18 @@ test('checking in to a cancelled session says so', async () => {
   fireEvent.click(screen.getByTestId(`${card}-panel-submit`))
   expect(await screen.findByText('Cette séance a été annulée.')).toBeInTheDocument()
 })
+
+test('the session is a flat card, and the page renders right to left in Arabic', async () => {
+  fakeApi({
+    account: { ...STUDENT, locale: 'ar', prefs_saved: true },
+    routes: {
+      'GET /app/me/classes/k1': () => json(200, { class: CLASS }),
+      'GET /app/me/classes/k1/attendance': () => json(200, { sessions: [OPEN], absence: null }),
+    },
+  })
+  renderApp('/home/classes/k1?tab=attendance')
+  const card = await screen.findByTestId(`student-attendance-session-${SID}-card`)
+  expect(document.documentElement).toHaveAttribute('dir', 'rtl')
+  expect(card).not.toHaveClass('shadow-sm')
+  expect(card).toHaveClass('border')
+})

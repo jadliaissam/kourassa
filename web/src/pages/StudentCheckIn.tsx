@@ -32,8 +32,11 @@ import { useSocket } from '../realtime/socket-context'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { buttonClasses } from '../ui/button-styles'
+import { Card } from '../ui/Card'
 import { cn } from '../ui/cn'
+import { EmptyState } from '../ui/EmptyState'
 import { Icon } from '../ui/Icon'
+import { InfoBanner } from '../ui/InfoBanner'
 import { Input } from '../ui/Input'
 import { SkeletonText } from '../ui/Skeleton'
 
@@ -145,9 +148,9 @@ export function CheckInPage() {
   else if (!me.data) body = <SignedOut sessionId={sessionId} token={token} />
   else if (me.data.kind !== 'student')
     body = (
-      <p data-testid="checkin-not-student" role="status" className="rounded-lg bg-brand-subtle px-3 py-2 text-sm text-accent">
+      <InfoBanner testId="checkin-not-student" tone="info" live="status">
         {t('checkIn.notStudent')}
-      </p>
+      </InfoBanner>
     )
   else body = <SignedIn sessionId={sessionId} token={token} />
 
@@ -280,12 +283,7 @@ export function StudentAttendance({ classId }: { classId: string }) {
     )
   } else if (sessions.data.length === 0 && cancelled.length === 0) {
     body = (
-      <p data-testid="student-attendance-none" className="flex flex-col items-center gap-3 py-6 text-center text-sm text-fg-muted">
-        <span data-testid="student-attendance-none-icon-wrap" className="grid size-12 place-items-center rounded-full bg-brand-subtle text-accent">
-          <Icon testId="student-attendance-none-icon" name="calendar" />
-        </span>
-        {t('checkIn.noSession')}
-      </p>
+      <EmptyState testId="student-attendance-none" icon="calendar" title={t('checkIn.noSession')} />
     )
   } else if (sessions.data.length > 0) {
     body = (
@@ -300,7 +298,7 @@ export function StudentAttendance({ classId }: { classId: string }) {
     <div data-testid="student-attendance" ref={top} tabIndex={-1} className="flex flex-col gap-3 outline-none">
       <AbsenceCount classId={classId} />
       {cancelled.map((s) => (
-        <p key={s.id} data-testid={`student-attendance-cancelled-${s.id}`} role="status" className="rounded-xl border border-border bg-surface-muted p-3 text-sm">
+        <p key={s.id} data-testid={`student-attendance-cancelled-${s.id}`} role="status" className="rounded-xl border border-border bg-surface px-3.5 py-3 text-body-sm">
           <span data-testid={`student-attendance-cancelled-${s.id}-group`} className="font-medium">
             {s.group_name || t('attendance.wholeClass')}
           </span>
@@ -370,7 +368,8 @@ function SessionCard({ session: s, onDone }: { session: MySession; onDone: (r: C
   const [open, setOpen] = useState(false)
   const id = `student-attendance-session-${s.id}`
   return (
-    <li data-testid={id} className="flex animate-step-in flex-col gap-3 rounded-xl border border-border bg-surface-muted p-3 motion-reduce:animate-none">
+    <li data-testid={id} className="animate-step-in motion-reduce:animate-none">
+      <Card testId={`${id}-card`} as="article" className="flex flex-col gap-3">
       <div data-testid={`${id}-head`} className="flex flex-wrap items-center justify-between gap-2">
         <div data-testid={`${id}-info`} className="flex flex-col">
           <span data-testid={`${id}-group`} className="font-medium">
@@ -396,6 +395,7 @@ function SessionCard({ session: s, onDone }: { session: MySession; onDone: (r: C
         )}
       </div>
       {!s.check_in && open && <CheckInPanel testId={`${id}-panel`} sessionId={s.id} onCancel={() => setOpen(false)} onDone={onDone} />}
+      </Card>
     </li>
   )
 }
@@ -476,9 +476,9 @@ function CheckInPanel({ testId, sessionId, onCancel, onDone }: { testId: string;
         </Button>
       )}
       {noCamera && (
-        <p data-testid={`${testId}-no-camera`} role="status" className="rounded-lg bg-warning-subtle px-3 py-2 text-sm text-warning-fg">
+        <InfoBanner testId={`${testId}-no-camera`} tone="warning" live="status">
           {t('checkIn.noCamera')}
-        </p>
+        </InfoBanner>
       )}
       <form data-testid={`${testId}-code-form`} noValidate onSubmit={onCode} className="flex flex-col gap-3">
         <Input
