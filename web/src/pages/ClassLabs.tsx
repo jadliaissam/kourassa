@@ -29,6 +29,7 @@ import { Skeleton } from '../ui/Skeleton'
 import { useIsPhone } from '../ui/useIsPhone'
 import { currentSessionsQuery } from '../workspace/attendance-api'
 import { ImportLabsDialog } from './ImportLabsDialog'
+import { LabCloseButton } from './LabCloseButton'
 import { createLab, LAB_ERRORS, LAB_TITLE_MAX, labsQuery, sessionLabel, type LabKind, type LabState, type LabSummary } from '../workspace/labs-api'
 
 type Filter = 'all' | 'normal' | 'live' | 'open' | 'draft' | 'closed'
@@ -229,7 +230,7 @@ export function LabsTab({ classId, readOnly: archived }: { classId: string; read
           ) : (
             <ul data-testid="labs-list" aria-label={t('llist.listLabel')} className="flex flex-col max-md:gap-2.5 md:divide-y md:divide-border md:border-t md:border-border">
               {shown.map((l) => (
-                <LabRow key={l.id} l={l} orgId={orgId} classId={classId} phone={phone} />
+                <LabRow key={l.id} l={l} orgId={orgId} classId={classId} phone={phone} readOnly={readOnly} />
               ))}
             </ul>
           )}
@@ -250,7 +251,7 @@ export function LabsTab({ classId, readOnly: archived }: { classId: string; read
   )
 }
 
-function LabRow({ l, orgId, classId, phone }: { l: LabSummary; orgId: string; classId: string; phone: boolean }) {
+function LabRow({ l, orgId, classId, phone, readOnly }: { l: LabSummary; orgId: string; classId: string; phone: boolean; readOnly: boolean }) {
   const { t } = useI18n()
   const fmt = useFormat()
   const id = `labs-l-${l.id}`
@@ -258,6 +259,12 @@ function LabRow({ l, orgId, classId, phone }: { l: LabSummary; orgId: string; cl
   const p = l.progress
   const graded = Boolean(l.grade)
   const cancelled = l.session_status === 'cancelled' ? t('labs.sessionCancelled') : ''
+  // An open live lab whose session has not started: students do not see it yet.
+  const waiting = live && l.state === 'open' && l.session_status === 'planned' ? t('llist.meta.waitingSession') : ''
+  // The manual close (owner 2026-12-05), above the row's link.
+  const closeButton = !readOnly && l.state === 'open' && (
+    <LabCloseButton classId={classId} lab={l} testId={`${id}-close`} label={t('labs.close')} size="sm" className="relative z-10" />
+  )
   const kindBadge = (
     <Badge testId={`${id}-kind`} tone={live ? 'accent' : 'neutral'} icon={live ? 'live' : 'upload'}>
       {t(`labs.kind.${l.kind}`)}
@@ -323,8 +330,9 @@ function LabRow({ l, orgId, classId, phone }: { l: LabSummary; orgId: string; cl
         </div>
         {link}
         <span data-testid={`${id}-meta`} className="text-caption text-fg-muted tabular-nums">
-          {[phoneWhen, cancelled].filter(Boolean).join(' · ')}
+          {[phoneWhen, waiting, cancelled].filter(Boolean).join(' · ')}
         </span>
+        {closeButton && <div data-testid={`${id}-actions`}>{closeButton}</div>}
         {progress && (
           <>
             {bar}
@@ -348,7 +356,7 @@ function LabRow({ l, orgId, classId, phone }: { l: LabSummary; orgId: string; cl
           {stateBadge}
         </div>
         <div data-testid={`${id}-meta`} className="mt-1 text-caption text-fg-muted tabular-nums">
-          {[t('labs.exercisesCount', { count: l.exercises }), l.state === 'draft' && !live ? t('llist.meta.prep') : '', when, cancelled].filter(Boolean).join(' · ')}
+          {[t('labs.exercisesCount', { count: l.exercises }), l.state === 'draft' && !live ? t('llist.meta.prep') : '', when, waiting, cancelled].filter(Boolean).join(' · ')}
         </div>
       </div>
       <div data-testid={`${id}-status`} className="flex min-w-0 flex-[1_1_18rem] flex-wrap items-center gap-x-3 gap-y-1.5 text-body-sm">
@@ -380,6 +388,7 @@ function LabRow({ l, orgId, classId, phone }: { l: LabSummary; orgId: string; cl
           </>
         )}
       </div>
+      {closeButton}
       <Icon testId={`${id}-chevron`} name="chevronRight" className="size-4 text-fg-muted rtl:-scale-x-100" />
     </li>
   )

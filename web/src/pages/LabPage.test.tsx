@@ -169,8 +169,16 @@ test('a normal lab: created from the TP tab, its text and dates saved, exercises
   await waitFor(() => expect(screen.getByTestId('lab-state')).toHaveTextContent('Ouvert'))
   expect(screen.queryByTestId('lab-delete')).not.toBeInTheDocument()
   expect(screen.queryByTestId('lab-exercise-e1-delete')).not.toBeInTheDocument()
+  // Closing asks to confirm (for good): cancelled, nothing is sent.
   fireEvent.click(screen.getByTestId('lab-close'))
+  expect(await screen.findByTestId('lab-close-confirm-message')).toHaveTextContent('ne se rouvre pas')
+  fireEvent.click(screen.getByTestId('lab-close-confirm-cancel'))
+  await waitFor(() => expect(screen.queryByTestId('lab-close-confirm-message')).not.toBeInTheDocument())
+  expect(screen.getByTestId('lab-state')).toHaveTextContent('Ouvert')
+  fireEvent.click(screen.getByTestId('lab-close'))
+  fireEvent.click(await screen.findByTestId('lab-close-confirm-submit'))
   await waitFor(() => expect(screen.getByTestId('lab-state')).toHaveTextContent('Clos'))
+  expect(await screen.findByText('TP clos : les réponses sont en lecture seule.')).toBeInTheDocument()
   expect(screen.getByTestId('lab-locked')).toBeInTheDocument()
   expect(screen.getByTestId('lab-title')).toBeDisabled()
   expect(screen.queryByTestId('lab-exercise-add')).not.toBeInTheDocument()
@@ -315,4 +323,34 @@ test('a normal lab in a Pacific/Honolulu org: its dates read, round-trip and sta
   await waitFor(() => expect(b.current()!.opens_at).toBe('2026-12-02T20:00:00Z'))
   await waitFor(() => expect(screen.getByTestId('lab-save')).toBeDisabled())
   expect(screen.getByTestId('lab-opens')).toHaveValue('2026-12-02T10:00')
+})
+
+test('an open live lab whose session has not started says students do not see it yet; its close keeps the session (owner 2026-12-05)', async () => {
+  const b = backend()
+  const live = (status: 'planned' | 'open'): Lab => ({ id: 'l1', kind: 'live', title: 'TP Jointures', state: 'open', session_id: 's9', session_status: status, session_at: SESSION.planned_for,
+    opens_at: null, closes_at: null, exercises: 0, updated_at: '', body_md: '', created_at: '', files: [], exercises_list: [] })
+  b.set(live('planned'))
+  const r = renderApp('/workspace/org-a/classes/k/labs/l1')
+  expect(await screen.findByTestId('lab-waiting-session')).toHaveTextContent('Les étudiants ne voient pas encore ce TP')
+  expect(screen.getByTestId('lab-waiting-session-link')).toHaveAttribute('href', '/workspace/org-a/classes/k/sessions/s9/live')
+  expectEveryElementHasTestId(r.container)
+  // The live lab's close says the session goes on.
+  fireEvent.click(screen.getByTestId('lab-close'))
+  expect(await screen.findByTestId('lab-close-confirm-message')).toHaveTextContent('La séance continue.')
+  fireEvent.click(screen.getByTestId('lab-close-confirm-submit'))
+  await waitFor(() => expect(screen.getByTestId('lab-state')).toHaveTextContent('Clos'))
+  expect(screen.queryByTestId('lab-waiting-session')).not.toBeInTheDocument()
+})
+
+test('the labs list closes an open lab from its row, after a confirmation; a draft has no close (owner 2026-12-05)', async () => {
+  const b = backend()
+  b.set({ id: 'l1', kind: 'live', title: 'TP Jointures', state: 'open', session_id: 's9', session_status: 'planned', session_at: SESSION.planned_for, opens_at: null, closes_at: null,
+    exercises: 0, updated_at: '', body_md: '', created_at: '', files: [], exercises_list: [] })
+  renderApp('/workspace/org-a/classes/k?tab=labs')
+  expect(await screen.findByTestId('labs-l-l1-meta')).toHaveTextContent('visible par les étudiants au début de la séance')
+  fireEvent.click(screen.getByTestId('labs-l-l1-close'))
+  fireEvent.click(await screen.findByTestId('labs-l-l1-close-confirm-submit'))
+  await waitFor(() => expect(b.current()?.state).toBe('closed'))
+  await waitFor(() => expect(screen.queryByTestId('labs-l-l1-close')).not.toBeInTheDocument())
+  expect(screen.getByTestId('labs-l-l1-state')).toHaveTextContent('Clos')
 })

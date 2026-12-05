@@ -88,6 +88,7 @@ import {
 } from '../workspace/labs-api'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import { LiveAside, LiveHeaderActions, LiveKpis, RoomGrid, RoomLegend } from './LiveLab'
+import { LabCloseButton } from './LabCloseButton'
 import { behindExercise, liveFilterRows, LIVE_FILTERS, roomQuery, type LiveFilter } from '../workspace/lab-live-api'
 
 const MarkdownEditor = lazy(() => import('../markdown/MarkdownEditor'))
@@ -161,7 +162,7 @@ function Editor({ classId, lab, readOnly }: { classId: string; lab: Lab; readOnl
   const { orgId } = route.useParams()
   const [deleting, setDeleting] = useState(false)
   const now = useNow([lab.closes_at])
-  const act = useMutation({ mutationFn: (to: 'open' | 'close') => setLabState(qc, classId, lab.id, to) })
+  const act = useMutation({ mutationFn: (to: 'open') => setLabState(qc, classId, lab.id, to) })
   const remove = useMutation({
     mutationFn: () => deleteLab(qc, classId, lab.id),
     onSuccess: () => void navigate({ to: '/workspace/$orgId/classes/$classId', params: { orgId, classId }, search: { tab: 'labs' } }),
@@ -222,12 +223,7 @@ function Editor({ classId, lab, readOnly }: { classId: string; lab: Lab; readOnl
                 {t('labs.open')}
               </Button>
             )}
-            {!readOnly && lab.state === 'open' && (
-              <Button testId="lab-close" variant="danger-outline" loading={act.isPending} onClick={() => act.mutate('close')}>
-                <Icon testId="lab-close-icon" name={liveOpen ? 'stop' : 'lock'} className="size-4" />
-                {t(liveOpen ? 'lpage.live.finish' : 'labs.close')}
-              </Button>
-            )}
+            {!readOnly && lab.state === 'open' && <LabCloseButton classId={classId} lab={lab} testId="lab-close" label={t(liveOpen ? 'lpage.live.finish' : 'labs.close')} />}
             {!readOnly && lab.state === 'draft' && (
               <Button testId="lab-delete" variant="ghost" size="icon" aria-label={t('labs.delete')} onClick={() => setDeleting(true)}>
                 <Icon testId="lab-delete-icon" name="trash" className="size-4" />
@@ -237,6 +233,23 @@ function Editor({ classId, lab, readOnly }: { classId: string; lab: Lab; readOnl
         }
       />
       {act.isError && <FormError testId="lab-action-error" message={t(errorMessageKey(act.error, LAB_ERRORS))} />}
+      {/* A live lab opened before its session started: students see it only once the session opens (labs.md, Live labs). */}
+      {lab.kind === 'live' && lab.state === 'open' && lab.session_status === 'planned' && (
+        <p data-testid="lab-waiting-session" role="status" className="mb-4 rounded-xl bg-warning-subtle px-3 py-2 text-body-sm text-warning-fg">
+          {t('lpage.live.waitingSession')}{' '}
+          {lab.session_id && (
+            <Link
+              data-testid="lab-waiting-session-link"
+              to="/workspace/$orgId/classes/$classId/sessions/$sessionId/live"
+              params={{ orgId, classId, sessionId: lab.session_id }}
+              search={{}}
+              className="font-semibold underline"
+            >
+              {t('lpage.live.startSession')}
+            </Link>
+          )}
+        </p>
+      )}
       {lab.state === 'closed' && (
         <p data-testid="lab-locked" className="mb-4 text-sm text-fg-muted">
           {t('labs.lockedClosed')}

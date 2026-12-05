@@ -414,6 +414,20 @@ func (s *Service) updateColumn(w http.ResponseWriter, r *http.Request, a auth.Ac
 	if _, err := writeManual(ctx, q, a, c, x, in); err != nil {
 		return err
 	}
+	// An assignment closed by hand (owner 2026-12-05) whose due date moves
+	// ahead again reopens, as the assignment's own editor does; a date
+	// still past leaves it closed.
+	if in.ClosesAt != nil && in.ClosesAt.After(s.now()) {
+		n, err := q.ReopenAssignment(ctx, dbq.ReopenAssignmentParams{ID: x.ID, ClassID: c.ID, OrgID: c.OrgID})
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			if err := audit.Org(ctx, q, a, c.OrgID, "assignment.reopened", "assessment", x.ID, nil); err != nil {
+				return err
+			}
+		}
+	}
 	return s.book(w, r, q, c, http.StatusOK)
 }
 

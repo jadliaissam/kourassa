@@ -289,6 +289,7 @@ type Assignment struct {
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
 	Rubric       []byte
+	ClosedAt     *time.Time
 }
 
 type AssignmentAnnotation struct {
