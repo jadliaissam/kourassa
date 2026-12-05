@@ -15,6 +15,8 @@ import { PageHeader } from '../layouts/PageHeader'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { EmptyState } from '../ui/EmptyState'
+import { Card as KitCard } from '../ui/Card'
+import { StatCard } from '../ui/StatCard'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
 
@@ -51,15 +53,15 @@ export function AdminHomePage() {
 
 function Card({ testId, title, action, children }: { testId: string; title: string; action?: ReactNode; children: ReactNode }) {
   return (
-    <section data-testid={testId} aria-labelledby={`${testId}-title`} className="animate-fade-in rounded-lg border border-border bg-surface p-5 shadow-sm motion-reduce:animate-none">
+    <KitCard testId={testId} as="section" aria-labelledby={`${testId}-title`} className="animate-fade-in motion-reduce:animate-none">
       <div data-testid={`${testId}-head`} className="mb-4 flex items-center justify-between gap-3">
-        <h2 id={`${testId}-title`} data-testid={`${testId}-title`} className="text-base font-semibold">
+        <h2 id={`${testId}-title`} data-testid={`${testId}-title`} className="text-heading text-fg">
           {title}
         </h2>
         {action}
       </div>
       {children}
-    </section>
+    </KitCard>
   )
 }
 
@@ -83,14 +85,7 @@ function Activity({ home }: { home: AdminHome }) {
   return (
     <section data-testid="admin-home-activity" aria-label={t('admin.home.activity.title')} className="grid grid-cols-2 gap-4 lg:grid-cols-4">
       {tiles.map(([id, label, n]) => (
-        <div key={id} data-testid={`admin-home-stat-${id}`} className="animate-fade-in rounded-lg border border-border bg-surface p-4 shadow-sm motion-reduce:animate-none">
-          <p data-testid={`admin-home-stat-${id}-label`} className="text-xs font-medium text-fg-muted">
-            {label}
-          </p>
-          <p data-testid={`admin-home-stat-${id}-value`} className="mt-1 text-2xl font-semibold tabular-nums">
-            {fmt.number(n)}
-          </p>
-        </div>
+        <StatCard key={id} testId={`admin-home-stat-${id}`} label={label} value={fmt.number(n)} className="animate-fade-in motion-reduce:animate-none" />
       ))}
     </section>
   )

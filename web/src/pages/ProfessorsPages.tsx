@@ -236,7 +236,7 @@ function ProfessorDetail({ data }: { data: { professor: Professor; orgs: Members
         </div>
       </dl>
 
-      <h2 data-testid="professor-orgs-title" className="mb-3 text-lg font-semibold tracking-tight">
+      <h2 data-testid="professor-orgs-title" className="mb-3 text-heading-lg text-fg">
         {t('professor.orgs')}
       </h2>
       <Table<Membership>
@@ -280,7 +280,7 @@ function ProfessorDetail({ data }: { data: { professor: Professor; orgs: Members
         ]}
       />
 
-      <h2 data-testid="professor-invites-title" className="mb-3 mt-8 text-lg font-semibold tracking-tight">
+      <h2 data-testid="professor-invites-title" className="mb-3 mt-8 text-heading-lg text-fg">
         {t('professor.invites')}
       </h2>
       <Table<PendingInvite>

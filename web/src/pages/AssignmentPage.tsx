@@ -638,7 +638,7 @@ function Submissions({ orgId, classId, a, readOnly, phone }: { orgId: string; cl
                         </span>
                         <span data-testid={`${id}-submitted-cell`} className="min-w-0 text-body-sm">
                           {s.submission_id ? (
-                            <Button testId={`${id}-open`} variant="ghost" size="sm" aria-expanded={open === s.submission_id} onClick={() => setOpen(open === s.submission_id ? null : s.submission_id)}>
+                            <Button testId={`${id}-open`} variant="ghost" size="sm" className="h-auto min-w-0 max-w-full shrink whitespace-normal py-1 text-start" aria-expanded={open === s.submission_id} onClick={() => setOpen(open === s.submission_id ? null : s.submission_id)}>
                               {t('assignments.submittedOn', { date: fmt.dateTime(s.submitted_at!, 'short'), rev: s.rev! })}
                             </Button>
                           ) : (

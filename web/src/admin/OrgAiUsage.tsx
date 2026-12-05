@@ -15,6 +15,7 @@ import { MonthSelect, Stat } from '../app/AiUsage'
 import { useUsd } from '../app/ai-format'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
+import { Card } from '../ui/Card'
 import { Button } from '../ui/Button'
 import { Input } from '../ui/Input'
 import { SkeletonText } from '../ui/Skeleton'
@@ -59,10 +60,10 @@ export function OrgAiUsage({ orgId }: { orgId: string }) {
   const isCurrent = month === null || month === current.data?.month
 
   return (
-    <section data-testid={testId} className="rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+    <Card testId={testId} as="section">
       <div data-testid={`${testId}-heading`} className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div data-testid={`${testId}-text`}>
-          <h2 data-testid={`${testId}-title`} className="text-base font-semibold">
+          <h2 data-testid={`${testId}-title`} className="text-heading text-fg">
             {t('ai.usage.orgTitle')}
           </h2>
           <p data-testid={`${testId}-hint`} className="text-sm text-fg-muted">
@@ -109,7 +110,7 @@ export function OrgAiUsage({ orgId }: { orgId: string }) {
           </div>
         )
       )}
-    </section>
+    </Card>
   )
 }
 
