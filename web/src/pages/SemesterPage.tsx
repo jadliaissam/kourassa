@@ -91,7 +91,7 @@ function SemesterDetail({ orgId, year, semester }: { orgId: string; year: Year; 
           </Button>
         }
       />
-      <form data-testid="semester-form" onSubmit={submit} className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+      <form data-testid="semester-form" onSubmit={submit} className="flex flex-col gap-4 rounded-2xl border border-border bg-surface px-4 py-3.5 md:p-4.5">
         <p data-testid="semester-within" className="text-sm text-fg-muted">
           {t('semester.within', { year: year.label })} <PeriodText testId="semester-year-dates" starts={year.starts_on} ends={year.ends_on} />
         </p>

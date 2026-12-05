@@ -102,7 +102,7 @@ function YearDetail({ orgId, year }: { orgId: string; year: Year }) {
           </Button>
         }
       />
-      <form data-testid="year-form" onSubmit={submit} className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+      <form data-testid="year-form" onSubmit={submit} className="flex flex-col gap-4 rounded-2xl border border-border bg-surface px-4 py-3.5 md:p-4.5">
         <PeriodFields
           testId="year"
           value={draft}
@@ -123,7 +123,7 @@ function YearDetail({ orgId, year }: { orgId: string; year: Year }) {
 
       <section data-testid="semesters" className="mt-8">
         <div data-testid="semesters-heading" className="mb-3 flex items-center justify-between gap-3">
-          <h2 data-testid="semesters-title" className="text-lg font-semibold tracking-tight">
+          <h2 data-testid="semesters-title" className="text-heading-lg text-fg">
             {t('semesters.title')}
           </h2>
           <Button testId="semesters-new" size="sm" onClick={() => setCreating(true)}>

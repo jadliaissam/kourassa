@@ -29,6 +29,7 @@ import { TimeZoneProvider } from '../i18n/TimeZoneProvider'
 import { useFormat } from '../i18n/time-zone'
 import { PageHeader } from '../layouts/PageHeader'
 import { AltName } from '../ui/AltName'
+import { Card } from '../ui/Card'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Icon } from '../ui/Icon'
@@ -140,8 +141,8 @@ function Picker({ orgId, side, chosen, other, onChoose }: PickerProps) {
   }
 
   return (
-    <section data-testid={id} className="rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
-      <h2 data-testid={`${id}-title`} className="text-base font-semibold">
+    <Card testId={id} as="section">
+      <h2 data-testid={`${id}-title`} className="text-heading text-fg">
         {t(side === 'keep' ? 'merge.keep.title' : 'merge.absorb.title')}
       </h2>
       <p data-testid={`${id}-hint`} className="mb-4 text-sm text-fg-muted">
@@ -211,7 +212,7 @@ function Picker({ orgId, side, chosen, other, onChoose }: PickerProps) {
           </div>
         </>
       )}
-    </section>
+    </Card>
   )
 }
 
@@ -293,8 +294,8 @@ function Preview({ orgId, keep, absorb, onDone }: PreviewProps) {
   const moved = COUNT_KINDS.filter((k) => p.counts[k] > 0)
 
   return (
-    <section data-testid="merge-preview" className="flex flex-col gap-5 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
-      <h2 data-testid="merge-preview-title" className="text-base font-semibold">
+    <Card testId="merge-preview" as="section" className="flex flex-col gap-5">
+      <h2 data-testid="merge-preview-title" className="text-heading text-fg">
         {t('merge.preview.title')}
       </h2>
       <div data-testid="merge-accounts" className="grid gap-4 lg:grid-cols-2">
@@ -396,7 +397,7 @@ function Preview({ orgId, keep, absorb, onDone }: PreviewProps) {
         onStale={() => void preview.refetch()}
         onDone={onDone}
       />
-    </section>
+    </Card>
   )
 }
 
@@ -496,8 +497,8 @@ function MergeDone({ result, keep, absorb, onAgain }: { result: MergeResult; kee
   const { t } = useI18n()
   const moved = COUNT_KINDS.filter((k) => result.counts[k] > 0)
   return (
-    <section data-testid="merge-done" className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
-      <h2 data-testid="merge-done-title" className="text-base font-semibold">
+    <Card testId="merge-done" as="section" className="flex flex-col gap-4">
+      <h2 data-testid="merge-done-title" className="text-heading text-fg">
         {t('merge.done.title')}
       </h2>
       <p data-testid="merge-done-body" className="text-sm text-fg-muted">
@@ -520,6 +521,6 @@ function MergeDone({ result, keep, absorb, onAgain }: { result: MergeResult; kee
           {t('merge.again')}
         </Button>
       </div>
-    </section>
+    </Card>
   )
 }
