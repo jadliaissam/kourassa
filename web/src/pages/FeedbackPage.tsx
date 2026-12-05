@@ -74,7 +74,7 @@ function FeedbackCard({ item: f }: { item: FeedbackItem }) {
     onError: (err) => toast.push({ kind: 'error', message: t(errorMessageKey(err)) }),
   })
   return (
-    <li data-testid={`feedback-${id}`} className="flex flex-col gap-2 rounded-xl border border-border bg-surface p-4 shadow-xs">
+    <li data-testid={`feedback-${id}`} className="flex flex-col gap-2 rounded-2xl border border-border bg-surface px-4 py-3.5 md:p-4.5">
       <div data-testid={`feedback-${id}-head`} className="flex flex-wrap items-center justify-between gap-2">
         <div data-testid={`feedback-${id}-who`} className="min-w-0">
           <p data-testid={`feedback-${id}-author`} className="font-medium">

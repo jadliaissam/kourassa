@@ -7,6 +7,7 @@ import { createOrg, orgKeys, orgsListQuery, slugify, timeZones, type Org, type O
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
 import { PageHeader } from '../layouts/PageHeader'
+import { Card } from '../ui/Card'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { EmptyState } from '../ui/EmptyState'
@@ -53,9 +54,9 @@ export function OrgsPage() {
       </div>
 
       {list.isPending ? (
-        <div data-testid="orgs-loading" className="rounded-xl border border-border bg-surface p-4">
+        <Card testId="orgs-loading" variant="kpi">
           <Skeleton testId="orgs-loading-line" className="h-8 w-full" />
-        </div>
+        </Card>
       ) : list.isError ? (
         <p data-testid="orgs-error" role="alert" className="rounded-lg bg-danger-subtle px-3 py-2 text-sm text-danger-fg">
           {t(errorMessageKey(list.error))}

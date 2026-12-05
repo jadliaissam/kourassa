@@ -28,6 +28,7 @@ import { Checkbox } from '../ui/Checkbox'
 import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
 import { MediaCard } from '../ui/MediaCard'
+import { Card } from '../ui/Card'
 import { Modal } from '../ui/Modal'
 import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
@@ -121,14 +122,14 @@ function settingsOf(f: FormState, saved: Org): OrgSettings {
 
 function Section({ testId, title, children }: { testId: string; title: string; children: ReactNode }) {
   return (
-    <section data-testid={testId} className="rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
-      <h2 data-testid={`${testId}-title`} className="mb-4 text-sm font-semibold tracking-tight text-fg-muted">
+    <Card testId={testId} as="section">
+      <h2 data-testid={`${testId}-title`} className="mb-4 text-heading text-fg">
         {title}
       </h2>
       <div data-testid={`${testId}-body`} className="grid gap-4 sm:grid-cols-2">
         {children}
       </div>
-    </section>
+    </Card>
   )
 }
 

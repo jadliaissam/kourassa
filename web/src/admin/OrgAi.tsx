@@ -10,6 +10,7 @@ import { AiKeys } from '../app/AiKeys'
 import { OrgAiUsage } from './OrgAiUsage'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
+import { Card } from '../ui/Card'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Checkbox } from '../ui/Checkbox'
@@ -45,8 +46,8 @@ function OrgAiClasses({ orgId }: { orgId: string }) {
   const classes = list.data?.pages.flatMap((p) => p.classes) ?? []
 
   return (
-    <section data-testid="org-ai-classes" className="rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
-      <h2 data-testid="org-ai-classes-title" className="text-base font-semibold">
+    <Card testId="org-ai-classes" as="section">
+      <h2 data-testid="org-ai-classes-title" className="text-heading text-fg">
         {t('ai.classes.title')}
       </h2>
       <p data-testid="org-ai-classes-hint" className="mb-4 text-sm text-fg-muted">
@@ -72,7 +73,7 @@ function OrgAiClasses({ orgId }: { orgId: string }) {
           {t('ai.classes.more')}
         </Button>
       )}
-    </section>
+    </Card>
   )
 }
 
