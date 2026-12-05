@@ -132,12 +132,12 @@ function Audience({ id, features, actions }: { id: 'professors' | 'students'; fe
           <li
             key={f.id}
             data-testid={`landing-${id}-feature-${f.id}`}
-            className="flex flex-col gap-2 rounded-2xl border border-border bg-surface p-5 shadow-sm transition-shadow duration-200 hover:shadow-md motion-reduce:transition-none"
+            className="flex flex-col gap-2 rounded-2xl border border-border bg-surface px-4 py-3.5 md:p-4.5"
           >
             <span data-testid={`landing-${id}-feature-${f.id}-icon`} className="inline-flex size-10 items-center justify-center rounded-xl bg-brand-subtle text-accent">
               <Icon testId={`landing-${id}-feature-${f.id}-svg`} name={f.icon} className="size-5" />
             </span>
-            <h3 data-testid={`landing-${id}-feature-${f.id}-title`} className="font-semibold">
+            <h3 data-testid={`landing-${id}-feature-${f.id}-title`} className="text-heading text-fg">
               {t(k(`${f.id}.title`))}
             </h3>
             <p data-testid={`landing-${id}-feature-${f.id}-text`} className="text-sm text-fg-muted">
@@ -190,7 +190,7 @@ function ContactForm({ role, onRole }: { role: Role; onRole: (r: Role) => void }
           {t('landing.contact.sent')}
         </p>
       ) : (
-        <form data-testid="landing-contact-form" onSubmit={submit} className="grid max-w-2xl gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:grid-cols-2 sm:p-6">
+        <form data-testid="landing-contact-form" onSubmit={submit} className="grid max-w-2xl gap-4 rounded-2xl border border-border bg-surface px-4 py-3.5 sm:grid-cols-2 md:p-4.5">
           <Input testId="landing-contact-name" label={t('landing.contact.name')} autoComplete="name" maxLength={200} required value={name} onChange={(e) => setName(e.target.value)} />
           <Input testId="landing-contact-email" label={t('landing.contact.email')} type="email" autoComplete="email" dir="ltr" maxLength={254} required value={email} onChange={(e) => setEmail(e.target.value)} />
           <div data-testid="landing-contact-role-cell" className="sm:col-span-2">
