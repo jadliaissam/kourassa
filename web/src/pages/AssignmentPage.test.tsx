@@ -203,3 +203,49 @@ test('a phone: the sticky grader, the two KPI cards, the toggle in Grille, no as
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
 })
+
+test('Fermer le devoir asks to confirm, then ends submission now and says so (owner 2026-12-05)', async () => {
+  const due = new Date(Date.now() + 86400000).toISOString()
+  let closedAt: string | null = null
+  const { calls } = backend({ closes_at: due }, {
+    'POST /app/classes/k/assignments/a1/close': () => {
+      closedAt = new Date().toISOString()
+      return json(200, { assignment: { ...A, closes_at: closedAt, closed_at: closedAt } })
+    },
+  })
+  const r = open()
+  fireEvent.click(await screen.findByTestId('assignment-close'))
+  expect(await screen.findByTestId('assignment-close-confirm-message')).toHaveTextContent('Les prolongations en cours restent valables.')
+  expectEveryElementHasTestId(r.container)
+  fireEvent.click(screen.getByTestId('assignment-close-confirm-cancel'))
+  await waitFor(() => expect(screen.queryByTestId('assignment-close-confirm-message')).toBeNull())
+  expect(calls('POST /app/classes/k/assignments/a1/close')).toHaveLength(0)
+  fireEvent.click(screen.getByTestId('assignment-close'))
+  fireEvent.click(await screen.findByTestId('assignment-close-confirm-submit'))
+  await waitFor(() => expect(calls('POST /app/classes/k/assignments/a1/close')).toHaveLength(1))
+  expect(await screen.findByTestId('assignment-closed')).toHaveTextContent('Fermé')
+  expect(screen.queryByTestId('assignment-past-due')).toBeNull()
+  expect(screen.queryByTestId('assignment-close')).toBeNull()
+  expect(await screen.findByText('Devoir fermé : les rendus sont arrêtés.')).toBeInTheDocument()
+})
+
+test('no Fermer le devoir on a draft, past its due date, before its opening or in an archived class', async () => {
+  const ahead = new Date(Date.now() + 86400000).toISOString()
+  for (const over of [{ state: 'draft' as const, closes_at: ahead }, {}, { closes_at: ahead, opens_at: new Date(Date.now() + 3600000).toISOString() }]) {
+    backend(over)
+    const r = open()
+    expect(await screen.findByTestId('assignment-header')).toBeInTheDocument()
+    expect(screen.queryByTestId('assignment-close')).toBeNull()
+    r.unmount()
+  }
+  cls.archived_at = '2026-11-01T10:00:00Z' as unknown as null
+  try {
+    backend({ closes_at: ahead })
+    open()
+    expect(await screen.findByTestId('assignment-header')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByTestId('assignment-sub-m3')).toBeInTheDocument())
+    expect(screen.queryByTestId('assignment-close')).toBeNull()
+  } finally {
+    cls.archived_at = null
+  }
+})

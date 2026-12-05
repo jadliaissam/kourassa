@@ -5,7 +5,7 @@
 
 -- name: ListAssignments :many
 SELECT a.id, a.title, a.category_id, a.max_points::float8 AS max_points, a.closes_at, a.grades_published_at,
-       s.state, s.opens_at, s.updated_at,
+       s.state, s.opens_at, s.closed_at, s.updated_at,
        (SELECT count(*) FROM assignment_submissions x WHERE x.assessment_id = a.id AND x.org_id = a.org_id)::integer AS submissions
 FROM assignments s
 JOIN assessments a ON a.id = s.assessment_id AND a.org_id = s.org_id
@@ -15,7 +15,7 @@ LIMIT 200;
 
 -- name: GetAssignment :one
 SELECT a.id, a.title, a.category_id, a.max_points::float8 AS max_points, a.closes_at, a.grades_published_at,
-       s.state, s.opens_at, s.body_md, s.created_at, s.updated_at, s.rubric, a.show_rubric,
+       s.state, s.opens_at, s.closed_at, s.body_md, s.created_at, s.updated_at, s.rubric, a.show_rubric,
        (SELECT count(*) FROM assignment_submissions x WHERE x.assessment_id = a.id AND x.org_id = a.org_id)::integer AS submissions
 FROM assignments s
 JOIN assessments a ON a.id = s.assessment_id AND a.org_id = s.org_id
@@ -34,6 +34,17 @@ WHERE assessment_id = @id AND class_id = @class_id AND org_id = @org_id;
 -- name: OpenAssignment :execrows
 UPDATE assignments SET state = 'open', updated_at = now()
 WHERE assessment_id = @id AND class_id = @class_id AND org_id = @org_id AND state = 'draft';
+
+-- The professor's manual close (owner 2026-12-05): an open assignment not
+-- closed yet records when; the caller moves the column's due date.
+-- name: CloseAssignment :execrows
+UPDATE assignments SET closed_at = @now::timestamptz, updated_at = now()
+WHERE assessment_id = @id AND class_id = @class_id AND org_id = @org_id AND state = 'open' AND closed_at IS NULL;
+
+-- A due date moved ahead again reopens a closed assignment.
+-- name: ReopenAssignment :execrows
+UPDATE assignments SET closed_at = NULL, updated_at = now()
+WHERE assessment_id = @id AND class_id = @class_id AND org_id = @org_id AND closed_at IS NOT NULL;
 
 -- A draft assignment goes with its column (the cascade).
 -- name: DeleteAssignmentColumn :execrows
@@ -63,7 +74,7 @@ LIMIT 200;
 -- A student's save: the assignment under a shared lock (saves run side by
 -- side; a change of its column waits), with what decides a save.
 -- name: AssignmentSaveContext :one
-SELECT s.state, s.opens_at, a.closes_at,
+SELECT s.state, s.opens_at, a.closes_at, s.closed_at,
        c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
        (CASE WHEN acc.status <> 'active' THEN acc.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
        -- The class's late-penalty rule (UX9-T01s): with one, late work is taken.

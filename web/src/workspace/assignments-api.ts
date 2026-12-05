@@ -58,6 +58,8 @@ export interface AssignmentSummary {
   max_points: number
   opens_at: string | null
   closes_at: string | null
+  /** When the professor closed it by hand (the due date then reads that instant); null or absent: never. */
+  closed_at?: string | null
   published_at: string | null
   submissions: number
   updated_at: string
@@ -196,6 +198,10 @@ export const updateAssignment = async (qc: QueryClient, classId: string, id: str
 export const openAssignment = async (qc: QueryClient, classId: string, id: string) =>
   stored(qc, classId, (await api.post<{ assignment: Assignment }>(`${root(classId)}/${encodeURIComponent(id)}/open`)).assignment)
 
+/** POST …/{aid}/close: the professor's manual close; submission ends now (running extensions kept). */
+export const closeAssignment = async (qc: QueryClient, classId: string, id: string) =>
+  stored(qc, classId, (await api.post<{ assignment: Assignment }>(`${root(classId)}/${encodeURIComponent(id)}/close`)).assignment)
+
 /** PUT …/{aid}/show-rubric (M5-T05): whether students see their rubric's detail once the grades are published. */
 export const setShowRubric = async (qc: QueryClient, classId: string, id: string, show: boolean) =>
   stored(qc, classId, (await api.put<{ assignment: Assignment }>(`${root(classId)}/${encodeURIComponent(id)}/show-rubric`, { show_rubric: show })).assignment)
@@ -300,6 +306,7 @@ export const ASSIGNMENT_ERRORS: Partial<Record<string, MessageKey>> = {
   too_many: 'assignments.error.tooMany',
   grades_above_max: 'assignments.error.gradesAboveMax',
   has_submissions: 'assignments.error.hasSubmissions',
+  invalid_state: 'assignments.error.invalidState',
   invalid_until: 'assignments.error.until',
   assignment_draft: 'assignments.error.draft',
   not_found: 'assignments.error.gone',

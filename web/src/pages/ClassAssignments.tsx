@@ -248,12 +248,14 @@ function AssignmentRow({ a, orgId, classId, category, now, phone }: { a: Assignm
   const s = a.stats
   const pastDue = isPastDue(a, now)
   const live = a.state === 'open'
+  // Closed by hand (owner 2026-12-05): past due too, said as closed.
+  const closed = live && Boolean(a.closed_at)
   const points = formatNumber(fmt, a.max_points, 2)
   const pointsLine = category ? t('alist.pointsCategory', { points, category }) : t('alist.pointsLine', { points })
   const due = a.closes_at ? t('assignments.dueOn', { date: fmt.dateTime(a.closes_at, 'short') }) : ''
   const stateBadge = (
-    <Badge testId={`${id}-state`} tone={!live ? 'neutral' : pastDue ? 'warning' : 'success'}>
-      {t(pastDue ? 'alist.state.pastDue' : `assignments.state.${a.state}`)}
+    <Badge testId={`${id}-state`} tone={!live || closed ? 'neutral' : pastDue ? 'warning' : 'success'}>
+      {t(closed ? 'alist.state.closed' : pastDue ? 'alist.state.pastDue' : `assignments.state.${a.state}`)}
     </Badge>
   )
   const showStats = live && s !== undefined && s.students > 0
