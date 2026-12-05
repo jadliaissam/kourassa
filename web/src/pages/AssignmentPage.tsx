@@ -7,9 +7,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
 import { lazy, Suspense, useMemo, useState, type FormEvent, type ReactNode } from 'react'
-import { BackLink, FormError } from '../admin/period-ui'
+import { BackLink, ConfirmModal, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
+import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import { formatBytes, formatNumber } from '../i18n/format'
 import { useFormat } from '../i18n/time-zone'
@@ -22,6 +23,7 @@ import { buttonClasses } from '../ui/button-styles'
 import { Checkbox } from '../ui/Checkbox'
 import { EmptyState } from '../ui/EmptyState'
 import { ChipRow, FilterChip } from '../ui/FilterChip'
+import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
 import { Modal } from '../ui/Modal'
 import { Select } from '../ui/Select'
@@ -43,6 +45,7 @@ import {
   assignmentsKey,
   deleteAssignment,
   openAssignment,
+  closeAssignment,
   remindStudent,
   setAssignmentExtension,
   setShowRubric,
@@ -105,6 +108,10 @@ function AssignmentView({ orgId, classId, a, readOnly }: { orgId: string; classI
   const now = useNow([a.closes_at])
   const s = a.stats
   const pastDue = a.state === 'open' && a.closes_at !== null && Date.parse(a.closes_at) <= now
+  const closedByHand = Boolean(a.closed_at)
+  // The manual close (owner 2026-12-05): an open assignment past its opening, before its due date.
+  const impersonating = Boolean(useQuery({ ...meQuery, enabled: false }).data?.impersonator_id)
+  const closable = !readOnly && !impersonating && a.state === 'open' && !closedByHand && !pastDue && (a.opens_at === null || Date.parse(a.opens_at) <= now)
   const category = a.category_id ? (grading.data?.categories ?? []).find((c) => c.id === a.category_id)?.name : undefined
   const points = formatNumber(fmt, a.max_points, 2)
   const meta = [
@@ -128,10 +135,16 @@ function AssignmentView({ orgId, classId, a, readOnly }: { orgId: string; classI
             <Badge testId="assignment-state" tone={a.state === 'open' ? 'success' : 'neutral'}>
               {t(`assignments.state.${a.state}`)}
             </Badge>
-            {pastDue && (
-              <Badge testId="assignment-past-due" tone="warning">
-                {t('apage.pastDue')}
+            {closedByHand ? (
+              <Badge testId="assignment-closed" tone="neutral" icon="lock">
+                {t('apage.closed')}
               </Badge>
+            ) : (
+              pastDue && (
+                <Badge testId="assignment-past-due" tone="warning">
+                  {t('apage.pastDue')}
+                </Badge>
+              )
             )}
             {a.published_at !== null && (
               <Badge testId="assignment-published" tone="success">
@@ -144,6 +157,7 @@ function AssignmentView({ orgId, classId, a, readOnly }: { orgId: string; classI
           <>
             {!phone && !readOnly && a.state === 'open' && a.published_at === null && (s?.graded ?? 0) > 0 && <PublishButton classId={classId} a={a} />}
             {!phone && hasStudents && <GraderLink orgId={orgId} classId={classId} id={a.id} size="md" label={graderLabel} />}
+            {closable && <CloseButton classId={classId} a={a} />}
           </>
         }
       />
@@ -230,6 +244,43 @@ function GraderLink({ orgId, classId, id, size, label }: { orgId: string; classI
     >
       {label}
     </Link>
+  )
+}
+
+/** "Fermer le devoir" (owner 2026-12-05): asks to confirm, then ends submission now (the due date becomes now; running extensions are kept). */
+function CloseButton({ classId, a }: { classId: string; a: Assignment }) {
+  const { t } = useI18n()
+  const qc = useQueryClient()
+  const toast = useToast()
+  const [confirming, setConfirming] = useState(false)
+  const close = useMutation({
+    mutationFn: () => closeAssignment(qc, classId, a.id),
+    onSuccess: () => {
+      setConfirming(false)
+      toast.push({ kind: 'success', message: t('assignments.closed') })
+    },
+  })
+  return (
+    <>
+      <Button testId="assignment-close" variant="danger-outline" onClick={() => setConfirming(true)}>
+        <Icon testId="assignment-close-icon" name="lock" className="size-4" />
+        {t('assignments.close')}
+      </Button>
+      <ConfirmModal
+        testId="assignment-close-confirm"
+        open={confirming}
+        title={t('assignments.closeTitle', { title: a.title })}
+        body={t('assignments.closeBody')}
+        confirmLabel={t('assignments.closeConfirm')}
+        pending={close.isPending}
+        error={close.isError ? t(errorMessageKey(close.error, ASSIGNMENT_ERRORS)) : undefined}
+        onConfirm={() => close.mutate()}
+        onClose={() => {
+          setConfirming(false)
+          close.reset()
+        }}
+      />
+    </>
   )
 }
 

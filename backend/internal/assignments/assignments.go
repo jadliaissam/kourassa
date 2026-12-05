@@ -79,6 +79,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET "+base+"/{aid}", authz.Professor, s.run(authz.Read, s.get))
 	reg.Handle("PUT "+base+"/{aid}", authz.Professor, s.run(authz.Update, s.update))
 	reg.Handle("POST "+base+"/{aid}/open", authz.Professor, s.run(authz.Update, s.open))
+	reg.Handle("POST "+base+"/{aid}/close", authz.Professor, s.run(authz.Update, s.close))
 	reg.Handle("DELETE "+base+"/{aid}", authz.Professor, s.run(authz.Delete, s.delete))
 	reg.Handle("GET "+base+"/{aid}/submissions", authz.Professor, s.run(authz.Read, s.submissions))
 	reg.Handle("GET "+base+"/{aid}/submissions/{sid}", authz.Professor, s.run(authz.Read, s.submission))
@@ -145,13 +146,16 @@ func fileView(id uuid.UUID, name, mime string, size int64) File {
 
 // Summary is an assignment in the class's list.
 type Summary struct {
-	ID          uuid.UUID  `json:"id"`
-	Title       string     `json:"title"`
-	State       string     `json:"state"`
-	CategoryID  *uuid.UUID `json:"category_id"`
-	MaxPoints   float64    `json:"max_points"`
-	OpensAt     *time.Time `json:"opens_at"`
-	ClosesAt    *time.Time `json:"closes_at"`
+	ID         uuid.UUID  `json:"id"`
+	Title      string     `json:"title"`
+	State      string     `json:"state"`
+	CategoryID *uuid.UUID `json:"category_id"`
+	MaxPoints  float64    `json:"max_points"`
+	OpensAt    *time.Time `json:"opens_at"`
+	ClosesAt   *time.Time `json:"closes_at"`
+	// ClosedAt: when the professor closed it by hand (null: never; Manual
+	// close). The due date then reads that instant too.
+	ClosedAt    *time.Time `json:"closed_at"`
 	PublishedAt *time.Time `json:"published_at"`
 	Submissions int32      `json:"submissions"`
 	UpdatedAt   time.Time  `json:"updated_at"`
@@ -195,7 +199,7 @@ func load(ctx context.Context, q *dbq.Queries, c dbq.Class, id uuid.UUID) (Assig
 	}
 	return Assignment{
 		Summary: Summary{ID: x.ID, Title: x.Title, State: x.State, CategoryID: x.CategoryID, MaxPoints: x.MaxPoints, OpensAt: x.OpensAt,
-			ClosesAt: x.ClosesAt, PublishedAt: x.GradesPublishedAt, Submissions: x.Submissions, UpdatedAt: x.UpdatedAt},
+			ClosesAt: x.ClosesAt, ClosedAt: x.ClosedAt, PublishedAt: x.GradesPublishedAt, Submissions: x.Submissions, UpdatedAt: x.UpdatedAt},
 		BodyMD: x.BodyMd, CreatedAt: x.CreatedAt, ShowRubric: x.ShowRubric, stored: x.Rubric,
 	}, nil
 }
@@ -247,7 +251,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, q *
 	out := make([]Summary, 0, len(rows))
 	for _, x := range rows {
 		out = append(out, Summary{ID: x.ID, Title: x.Title, State: x.State, CategoryID: x.CategoryID, MaxPoints: x.MaxPoints, OpensAt: x.OpensAt,
-			ClosesAt: x.ClosesAt, PublishedAt: x.GradesPublishedAt, Submissions: x.Submissions, UpdatedAt: x.UpdatedAt, Stats: st[x.ID]})
+			ClosesAt: x.ClosesAt, ClosedAt: x.ClosedAt, PublishedAt: x.GradesPublishedAt, Submissions: x.Submissions, UpdatedAt: x.UpdatedAt, Stats: st[x.ID]})
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, map[string]any{"assignments": out, "counts": countsOf(out, now), "late_penalty": RuleOf(c)})
@@ -397,6 +401,15 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	if _, err := grading.UpdateManual(r, q, a, c, col, x.column); err != nil {
 		return err
 	}
+	// A due date moved ahead again reopens an assignment closed by hand.
+	if cur.ClosedAt != nil && x.column.ClosesAt.After(s.now()) {
+		if _, err := q.ReopenAssignment(ctx, dbq.ReopenAssignmentParams{ID: col.ID, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
+			return err
+		}
+		if err := audit.Org(ctx, q, a, c.OrgID, "assignment.reopened", "assessment", col.ID, nil); err != nil {
+			return err
+		}
+	}
 	same := (cur.OpensAt == nil && x.opensAt == nil) || (cur.OpensAt != nil && x.opensAt != nil && cur.OpensAt.Equal(*x.opensAt))
 	if !same || cur.BodyMD != x.body {
 		if err := q.UpdateAssignment(ctx, dbq.UpdateAssignmentParams{ID: col.ID, ClassID: c.ID, OrgID: c.OrgID, BodyMd: x.body, OpensAt: x.opensAt}); err != nil {
@@ -425,6 +438,48 @@ func (s *Service) open(w http.ResponseWriter, r *http.Request, a auth.Actor, q *
 		if err := audit.Org(ctx, q, a, c.OrgID, "assignment.opened", "assessment", col.ID, nil); err != nil {
 			return err
 		}
+	}
+	return s.answer(w, r, q, c, col.ID, http.StatusOK)
+}
+
+// close answers POST …/{aid}/close: {assignment}, the professor's manual
+// close (owner 2026-12-05): submission ends now. An open assignment past
+// its opening gets closed_at now and, while its due date is still ahead,
+// its column's due date moved to now (through the gradebook's write, so the
+// gradebook, the stats, the calendar and the students read it past due). A
+// student's running extension is kept. Past its due date it only records
+// the close, which ends late work under the class's late-penalty rule.
+// Closed already: nothing changes. A draft or one not open yet: 409
+// invalid_state.
+func (s *Service) close(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+	c, col, state, err := locked(r, a, q)
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	cur, err := load(ctx, q, c, col.ID)
+	if err != nil {
+		return err
+	}
+	now := s.now()
+	if cur.ClosedAt != nil {
+		return s.answer(w, r, q, c, col.ID, http.StatusOK)
+	}
+	if state != Open || (cur.OpensAt != nil && cur.OpensAt.After(now)) {
+		return httpx.Conflict("invalid_state", "only an open assignment past its opening closes")
+	}
+	if _, err := q.CloseAssignment(ctx, dbq.CloseAssignmentParams{Now: now, ID: col.ID, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
+		return err
+	}
+	moved := col.ClosesAt == nil || col.ClosesAt.After(now)
+	if moved {
+		m := grading.ManualColumn{Title: col.Title, CategoryID: col.CategoryID, MaxPoints: col.MaxPoints, ClosesAt: &now}
+		if _, err := grading.UpdateManual(r, q, a, c, col, m); err != nil {
+			return err
+		}
+	}
+	if err := audit.Org(ctx, q, a, c.OrgID, "assignment.closed", "assessment", col.ID, map[string]any{"due_moved": moved}); err != nil {
+		return err
 	}
 	return s.answer(w, r, q, c, col.ID, http.StatusOK)
 }
@@ -627,7 +682,8 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request) error {
 		if reason := classes.ReadOnlyReason(dbq.Class{ArchivedAt: x.ClassArchivedAt}, dbq.Org{ArchivedAt: x.OrgArchivedAt}, x.OwnerStatus); reason != "" {
 			return classes.ErrReadOnly(reason)
 		}
-		if (x.ClosesAt == nil || !x.ClosesAt.After(now)) && !x.LateAccepted {
+		// Closed by hand: the late-penalty rule takes no more late work.
+		if (x.ClosesAt == nil || !x.ClosesAt.After(now)) && (!x.LateAccepted || x.ClosedAt != nil) {
 			// Past the due date: taken only while the student's own
 			// extension runs (the assignment is held shared: a grant or a
 			// removal lands before or after this save).

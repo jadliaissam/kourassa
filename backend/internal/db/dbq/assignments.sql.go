@@ -699,7 +699,7 @@ func (q *Queries) AssignmentRubricGrades(ctx context.Context, arg AssignmentRubr
 }
 
 const assignmentSaveContext = `-- name: AssignmentSaveContext :one
-SELECT s.state, s.opens_at, a.closes_at,
+SELECT s.state, s.opens_at, a.closes_at, s.closed_at,
        c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
        (CASE WHEN acc.status <> 'active' THEN acc.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
        -- The class's late-penalty rule (UX9-T01s): with one, late work is taken.
@@ -724,6 +724,7 @@ type AssignmentSaveContextRow struct {
 	State           string
 	OpensAt         *time.Time
 	ClosesAt        *time.Time
+	ClosedAt        *time.Time
 	ClassArchivedAt *time.Time
 	OrgArchivedAt   *time.Time
 	OwnerStatus     string
@@ -740,6 +741,7 @@ func (q *Queries) AssignmentSaveContext(ctx context.Context, arg AssignmentSaveC
 		&i.State,
 		&i.OpensAt,
 		&i.ClosesAt,
+		&i.ClosedAt,
 		&i.ClassArchivedAt,
 		&i.OrgArchivedAt,
 		&i.OwnerStatus,
@@ -1000,6 +1002,33 @@ func (q *Queries) AssignmentUngraded(ctx context.Context, arg AssignmentUngraded
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const closeAssignment = `-- name: CloseAssignment :execrows
+UPDATE assignments SET closed_at = $1::timestamptz, updated_at = now()
+WHERE assessment_id = $2 AND class_id = $3 AND org_id = $4 AND state = 'open' AND closed_at IS NULL
+`
+
+type CloseAssignmentParams struct {
+	Now     time.Time
+	ID      uuid.UUID
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+// The professor's manual close (owner 2026-12-05): an open assignment not
+// closed yet records when; the caller moves the column's due date.
+func (q *Queries) CloseAssignment(ctx context.Context, arg CloseAssignmentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, closeAssignment,
+		arg.Now,
+		arg.ID,
+		arg.ClassID,
+		arg.OrgID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const countAssignmentAnnotations = `-- name: CountAssignmentAnnotations :one
@@ -1286,7 +1315,7 @@ func (q *Queries) DropAssignmentRubricScores(ctx context.Context, arg DropAssign
 
 const getAssignment = `-- name: GetAssignment :one
 SELECT a.id, a.title, a.category_id, a.max_points::float8 AS max_points, a.closes_at, a.grades_published_at,
-       s.state, s.opens_at, s.body_md, s.created_at, s.updated_at, s.rubric, a.show_rubric,
+       s.state, s.opens_at, s.closed_at, s.body_md, s.created_at, s.updated_at, s.rubric, a.show_rubric,
        (SELECT count(*) FROM assignment_submissions x WHERE x.assessment_id = a.id AND x.org_id = a.org_id)::integer AS submissions
 FROM assignments s
 JOIN assessments a ON a.id = s.assessment_id AND a.org_id = s.org_id
@@ -1308,6 +1337,7 @@ type GetAssignmentRow struct {
 	GradesPublishedAt *time.Time
 	State             string
 	OpensAt           *time.Time
+	ClosedAt          *time.Time
 	BodyMd            string
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
@@ -1328,6 +1358,7 @@ func (q *Queries) GetAssignment(ctx context.Context, arg GetAssignmentParams) (G
 		&i.GradesPublishedAt,
 		&i.State,
 		&i.OpensAt,
+		&i.ClosedAt,
 		&i.BodyMd,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -1400,7 +1431,7 @@ func (q *Queries) GetAssignmentFeedback(ctx context.Context, arg GetAssignmentFe
 const listAssignments = `-- name: ListAssignments :many
 
 SELECT a.id, a.title, a.category_id, a.max_points::float8 AS max_points, a.closes_at, a.grades_published_at,
-       s.state, s.opens_at, s.updated_at,
+       s.state, s.opens_at, s.closed_at, s.updated_at,
        (SELECT count(*) FROM assignment_submissions x WHERE x.assessment_id = a.id AND x.org_id = a.org_id)::integer AS submissions
 FROM assignments s
 JOIN assessments a ON a.id = s.assessment_id AND a.org_id = s.org_id
@@ -1423,6 +1454,7 @@ type ListAssignmentsRow struct {
 	GradesPublishedAt *time.Time
 	State             string
 	OpensAt           *time.Time
+	ClosedAt          *time.Time
 	UpdatedAt         time.Time
 	Submissions       int32
 }
@@ -1449,6 +1481,7 @@ func (q *Queries) ListAssignments(ctx context.Context, arg ListAssignmentsParams
 			&i.GradesPublishedAt,
 			&i.State,
 			&i.OpensAt,
+			&i.ClosedAt,
 			&i.UpdatedAt,
 			&i.Submissions,
 		); err != nil {
@@ -1731,6 +1764,26 @@ type OpenAssignmentParams struct {
 
 func (q *Queries) OpenAssignment(ctx context.Context, arg OpenAssignmentParams) (int64, error) {
 	result, err := q.db.Exec(ctx, openAssignment, arg.ID, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const reopenAssignment = `-- name: ReopenAssignment :execrows
+UPDATE assignments SET closed_at = NULL, updated_at = now()
+WHERE assessment_id = $1 AND class_id = $2 AND org_id = $3 AND closed_at IS NOT NULL
+`
+
+type ReopenAssignmentParams struct {
+	ID      uuid.UUID
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+// A due date moved ahead again reopens a closed assignment.
+func (q *Queries) ReopenAssignment(ctx context.Context, arg ReopenAssignmentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, reopenAssignment, arg.ID, arg.ClassID, arg.OrgID)
 	if err != nil {
 		return 0, err
 	}

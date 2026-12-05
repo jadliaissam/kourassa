@@ -173,3 +173,9 @@ test('in Arabic the page is right to left and the counts take their plural forms
   expect(document.documentElement).toHaveAttribute('dir', 'rtl')
   expect(screen.getByTestId('assignments-filter-all')).toHaveTextContent('الكل')
 })
+
+test('an assignment closed by hand says Fermé in place of past due (owner 2026-12-05)', async () => {
+  backend({ ...LIST, assignments: [a('c', 'Fermé tôt', { closes_at: '2020-11-06T23:59:00Z', closed_at: '2020-11-06T23:59:00Z', stats: stats({}) })] })
+  open()
+  expect(await screen.findByTestId('assignments-a-c-state')).toHaveTextContent('Fermé')
+})
