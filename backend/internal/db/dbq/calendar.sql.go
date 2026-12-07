@@ -217,6 +217,76 @@ func (q *Queries) ProfessorCalendarOfficeHours(ctx context.Context, arg Professo
 	return items, nil
 }
 
+const professorCalendarPresentations = `-- name: ProfessorCalendarPresentations :many
+SELECT p.id, p.title, p.scheduled_at::timestamptz AS starts_at, p.duration_minutes, p.room, p.status,
+       c.id AS class_id, c.title AS class_title, o.timezone
+FROM classes c
+JOIN orgs o ON o.id = c.org_id AND o.archived_at IS NULL
+JOIN presentations p ON p.class_id = c.id AND p.org_id = c.org_id
+WHERE c.org_id = $1 AND c.owner_id = $2 AND c.archived_at IS NULL
+  AND p.scheduled_at IS NOT NULL AND p.status NOT IN ('cancelled', 'excused')
+  AND p.scheduled_at >= $3::timestamptz AND p.scheduled_at < $4::timestamptz
+  AND (p.scheduled_at >= $5::timestamptz OR p.scheduled_at + p.duration_minutes * interval '1 minute' > $5::timestamptz)
+ORDER BY p.scheduled_at, p.id
+LIMIT 1000
+`
+
+type ProfessorCalendarPresentationsParams struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	ScanFrom  time.Time
+	ToAt      time.Time
+	FromAt    time.Time
+}
+
+type ProfessorCalendarPresentationsRow struct {
+	ID              uuid.UUID
+	Title           string
+	StartsAt        time.Time
+	DurationMinutes *int16
+	Room            *string
+	Status          string
+	ClassID         uuid.UUID
+	ClassTitle      string
+	Timezone        string
+}
+
+func (q *Queries) ProfessorCalendarPresentations(ctx context.Context, arg ProfessorCalendarPresentationsParams) ([]ProfessorCalendarPresentationsRow, error) {
+	rows, err := q.db.Query(ctx, professorCalendarPresentations,
+		arg.OrgID,
+		arg.AccountID,
+		arg.ScanFrom,
+		arg.ToAt,
+		arg.FromAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ProfessorCalendarPresentationsRow
+	for rows.Next() {
+		var i ProfessorCalendarPresentationsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.StartsAt,
+			&i.DurationMinutes,
+			&i.Room,
+			&i.Status,
+			&i.ClassID,
+			&i.ClassTitle,
+			&i.Timezone,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const professorCalendarQuizzes = `-- name: ProfessorCalendarQuizzes :many
 SELECT a.id, a.title, c.id AS class_id, c.title AS class_title, o.timezone,
        a.opens_at::timestamptz AS starts_at, a.closes_at::timestamptz AS ends_at
@@ -573,6 +643,81 @@ func (q *Queries) StudentCalendarOfficeHours(ctx context.Context, arg StudentCal
 			&i.Timezone,
 			&i.ClassIds,
 			&i.ClassTitles,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const studentCalendarPresentations = `-- name: StudentCalendarPresentations :many
+SELECT p.id, p.title, p.scheduled_at::timestamptz AS starts_at, p.duration_minutes, p.room, p.status,
+       c.id AS class_id, c.title AS class_title, o.timezone
+FROM class_members m
+JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id AND c.archived_at IS NULL
+JOIN orgs o ON o.id = m.org_id AND o.archived_at IS NULL
+JOIN presentation_assignees pa ON pa.member_id = m.id AND pa.org_id = m.org_id
+JOIN presentations p ON p.id = pa.presentation_id AND p.org_id = pa.org_id
+  AND p.scheduled_at IS NOT NULL AND p.status NOT IN ('cancelled', 'excused')
+WHERE m.org_id = $1 AND m.account_id = $2 AND m.status = 'active'
+  AND p.scheduled_at < $3::timestamptz
+  AND (p.scheduled_at >= $4::timestamptz OR p.scheduled_at + p.duration_minutes * interval '1 minute' > $4::timestamptz)
+ORDER BY p.scheduled_at, p.id
+LIMIT 1000
+`
+
+type StudentCalendarPresentationsParams struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	ToAt      time.Time
+	FromAt    time.Time
+}
+
+type StudentCalendarPresentationsRow struct {
+	ID              uuid.UUID
+	Title           string
+	StartsAt        time.Time
+	DurationMinutes *int16
+	Room            *string
+	Status          string
+	ClassID         uuid.UUID
+	ClassTitle      string
+	Timezone        string
+}
+
+// Presentations (PR-T01s) with a date, not cancelled or excused: a student's
+// own (an active assignee), a professor's classes'. An item overlaps the
+// window: from its date to its end (date + duration), a point without a
+// duration. Duration at most 600 minutes: the professor's read uses
+// presentations_class_idx from scan_from, 10 hours before the window.
+func (q *Queries) StudentCalendarPresentations(ctx context.Context, arg StudentCalendarPresentationsParams) ([]StudentCalendarPresentationsRow, error) {
+	rows, err := q.db.Query(ctx, studentCalendarPresentations,
+		arg.OrgID,
+		arg.AccountID,
+		arg.ToAt,
+		arg.FromAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StudentCalendarPresentationsRow
+	for rows.Next() {
+		var i StudentCalendarPresentationsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.StartsAt,
+			&i.DurationMinutes,
+			&i.Room,
+			&i.Status,
+			&i.ClassID,
+			&i.ClassTitle,
+			&i.Timezone,
 		); err != nil {
 			return nil, err
 		}

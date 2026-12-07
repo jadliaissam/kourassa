@@ -36,6 +36,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/overview"
 	"github.com/jadliaissam/kourassa/backend/internal/participation"
 	"github.com/jadliaissam/kourassa/backend/internal/phd"
+	"github.com/jadliaissam/kourassa/backend/internal/presentations"
 	"github.com/jadliaissam/kourassa/backend/internal/professors"
 	"github.com/jadliaissam/kourassa/backend/internal/profiles"
 	"github.com/jadliaissam/kourassa/backend/internal/projects"
@@ -88,6 +89,8 @@ type Services struct {
 	Labs *labs.Service
 	// File-submission assignments (M5-T02a).
 	Assignments *assignments.Service
+	// Presentations: the student presentations (PR-T01s).
+	Presentations *presentations.Service
 	// Attempts serves the students' quiz attempts (M3-T06).
 	Attempts *attempts.Service
 	// Rubrics serves the professor's rubric library (M5-T03a).
@@ -207,6 +210,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.Assignments != nil {
 		svc.Assignments.Routes(reg)
+	}
+	if svc.Presentations != nil {
+		svc.Presentations.Routes(reg)
 	}
 	if svc.Rubrics != nil {
 		svc.Rubrics.Routes(reg)

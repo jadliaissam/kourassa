@@ -74,6 +74,9 @@ type Item struct {
 	// OfficeHour is an office hour's room, repetition and classes; absent
 	// for the other kinds.
 	OfficeHour *OfficeHourInfo `json:"office_hour,omitempty"`
+	// Presentation is a student presentation's room (PR-T01s); absent for
+	// the other kinds. Its Status is the presentation's.
+	Presentation *PresentationInfo `json:"presentation,omitempty"`
 }
 
 // Window is a read's [From, To).
@@ -270,7 +273,11 @@ func Student(ctx context.Context, q *dbq.Queries, org, account uuid.UUID, w Wind
 	if err != nil {
 		return nil, err
 	}
-	return sorted(append(items, hours...)), nil
+	shows, err := studentPresentations(ctx, q, org, account, w)
+	if err != nil {
+		return nil, err
+	}
+	return sorted(append(append(items, hours...), shows...)), nil
 }
 
 // Professor builds the items of the classes a professor owns in org over w
@@ -318,5 +325,9 @@ func Professor(ctx context.Context, q *dbq.Queries, org, account uuid.UUID, w Wi
 	if err != nil {
 		return nil, err
 	}
-	return sorted(append(items, hours...)), nil
+	shows, err := professorPresentations(ctx, q, org, account, w)
+	if err != nil {
+		return nil, err
+	}
+	return sorted(append(append(items, hours...), shows...)), nil
 }

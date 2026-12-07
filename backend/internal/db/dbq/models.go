@@ -1229,6 +1229,62 @@ type PhdYearlyReportFile struct {
 	Position int32
 }
 
+type Presentation struct {
+	ID               uuid.UUID
+	OrgID            uuid.UUID
+	ClassID          uuid.UUID
+	Title            string
+	Description      string
+	ScheduledAt      *time.Time
+	DurationMinutes  *int16
+	Room             *string
+	Status           string
+	StatusMotif      *string
+	StatusChangedAt  time.Time
+	UploadsReopened  bool
+	MarksPublishedAt *time.Time
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+}
+
+type PresentationAssignee struct {
+	PresentationID uuid.UUID
+	MemberID       uuid.UUID
+	OrgID          uuid.UUID
+	ClassID        uuid.UUID
+	CreatedAt      time.Time
+}
+
+type PresentationCategory struct {
+	ID             uuid.UUID
+	PresentationID uuid.UUID
+	OrgID          uuid.UUID
+	ClassID        uuid.UUID
+	Name           string
+	MaxPoints      pgtype.Numeric
+	Position       int16
+}
+
+type PresentationMark struct {
+	CategoryID     uuid.UUID
+	MemberID       uuid.UUID
+	PresentationID uuid.UUID
+	OrgID          uuid.UUID
+	ClassID        uuid.UUID
+	Value          pgtype.Numeric
+	UpdatedAt      time.Time
+}
+
+type PresentationResource struct {
+	ID             uuid.UUID
+	PresentationID uuid.UUID
+	OrgID          uuid.UUID
+	ClassID        uuid.UUID
+	FileID         uuid.UUID
+	MemberID       *uuid.UUID
+	CreatedAt      time.Time
+}
+
 type ProfessorAiKey struct {
 	ID              uuid.UUID
 	OwnerID         uuid.UUID

@@ -53,10 +53,31 @@ export interface OfficeHourItem {
   office_hour: { room: string; weekly: boolean; classes: { id: string; title: string }[] }
 }
 
+/**
+ * A student presentation (PR-T01s, docs/specs/presentations.md): dated, not
+ * cancelled or excused; `end` null without a duration. Not drawn yet: the
+ * read keeps only CalendarItem until the calendar screens take it.
+ */
+export interface PresentationItem {
+  kind: 'presentation'
+  id: string
+  class_id: string
+  class_title: string
+  title: string
+  start: string
+  end: string | null
+  group: null
+  status: 'in_progress' | 'ready_to_present' | 'done'
+  extended: false
+  timezone: string
+  presentation: { room: string }
+}
+
 /** An item of the read's answer. */
-export type CalendarAnswerItem = CalendarItem | OfficeHourItem
+export type CalendarAnswerItem = CalendarItem | OfficeHourItem | PresentationItem
 
 export const isOfficeHour = (x: CalendarAnswerItem): x is OfficeHourItem => x.kind === 'office_hour'
+export const isPresentation = (x: CalendarAnswerItem): x is PresentationItem => x.kind === 'presentation'
 
 /** A professor's office hour as `/app/office-hours` lists it (times in the org's zone). */
 export interface OfficeHour {
@@ -90,7 +111,7 @@ export const calendarQuery = (role: CalendarRole, from: string, to: string) =>
     queryFn: ({ signal }) =>
       api
         .get<{ items: CalendarAnswerItem[] }>(`${role === 'student' ? '/app/me/calendar' : '/app/calendar'}?${new URLSearchParams({ from, to })}`, { signal })
-        .then((r) => r.items.filter((x): x is CalendarItem => !isOfficeHour(x))),
+        .then((r) => r.items.filter((x): x is CalendarItem => !isOfficeHour(x) && !isPresentation(x))),
   })
 
 // Live: the calendar's keys sit under the student's classes and the

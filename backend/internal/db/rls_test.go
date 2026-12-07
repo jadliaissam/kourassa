@@ -465,6 +465,81 @@ func TestCrossTenant(t *testing.T) {
 			},
 		},
 		{
+			// Student presentations (PR-T01s): org RLS. The handle is the
+			// presentation's id.
+			Name: "presentations",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				c, err := seedClass(ctx, q, b)
+				if err != nil {
+					return nil, err
+				}
+				id := db.NewID()
+				return id, q.CreatePresentation(ctx, dbq.CreatePresentationParams{ID: id, OrgID: b.Org.ID, ClassID: c.ID, Title: "Exposé"})
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM presentations WHERE id = $1", h.(uuid.UUID)).Scan(&n)
+				return n > 0, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, "INSERT INTO presentations (id, org_id, class_id, title) VALUES ($1, $2, $3, 'x')", db.NewID(), b.Org.ID, db.NewID())
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE presentations SET title = 'hijack' WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM presentations WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+		},
+		{
+			// A presentation's marks (PR-T01s): org RLS. The handle is the
+			// marked member.
+			Name: "presentation_marks",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				m, _, err := seedMember(ctx, q, b)
+				if err != nil {
+					return nil, err
+				}
+				pid, cid := db.NewID(), db.NewID()
+				if err := q.CreatePresentation(ctx, dbq.CreatePresentationParams{ID: pid, OrgID: b.Org.ID, ClassID: m.ClassID, Title: "Exposé"}); err != nil {
+					return nil, err
+				}
+				if _, err := q.AddPresentationAssignees(ctx, dbq.AddPresentationAssigneesParams{PresentationID: pid, ClassID: m.ClassID, OrgID: b.Org.ID,
+					MemberIds: []uuid.UUID{m.ID}}); err != nil {
+					return nil, err
+				}
+				if err := q.CreatePresentationCategory(ctx, dbq.CreatePresentationCategoryParams{ID: cid, PresentationID: pid, OrgID: b.Org.ID, ClassID: m.ClassID,
+					Name: "Fond", MaxPoints: 10}); err != nil {
+					return nil, err
+				}
+				if _, err := q.SetPresentationMark(ctx, dbq.SetPresentationMarkParams{Value: 7, MemberID: m.ID, CategoryID: cid, PresentationID: pid, OrgID: b.Org.ID}); err != nil {
+					return nil, err
+				}
+				return m, nil
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM presentation_marks WHERE member_id = $1", h.(dbq.ClassMember).ID).Scan(&n)
+				return n > 0, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, "INSERT INTO presentation_marks (category_id, member_id, presentation_id, org_id, class_id, value) VALUES ($1, $2, $3, $4, $5, 1)",
+					db.NewID(), db.NewID(), db.NewID(), b.Org.ID, db.NewID())
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE presentation_marks SET value = 0 WHERE member_id = $1", h.(dbq.ClassMember).ID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM presentation_marks WHERE member_id = $1", h.(dbq.ClassMember).ID)
+				return tag.RowsAffected(), err
+			},
+		},
+		{
 			// Engagement settings (M11-T01a): org RLS, owner-only writes
 			// (restrictive policies; TestDatabaseRefusesOthersWrites in
 			// internal/engagement covers the same org).

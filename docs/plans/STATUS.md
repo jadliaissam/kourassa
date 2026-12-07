@@ -177,7 +177,7 @@ Reference: Design canvas https://claude.ai/artifact/ACzJ3BvbpJFcnBMkNqzC6U, snap
 ## Presentations — student presentations tab (plan `docs/plans/PRESENTATIONS.md`, owner request 2026-12-03)
 | ID | Task | Status |
 |---|---|---|
-| PR-T01s | Server: presentations, assignees, mark categories, marks, resources, statuses with motif | todo (after UX12/UX13 unless the owner moves it) |
+| PR-T01s | Server: presentations, assignees, mark categories, marks, resources, statuses with motif | done 2026-12-07 (local, branch `pr-t01s`, not pushed or deployed: the plan says local until the owner says so; implementer Opus, reviewer Opus: 0 blocking, 3 should-fix applied: concurrent attach of one file maps to 400, a motif-only status change keeps the reopen state, edge tests). Migration `00169` (5 tables, forced org RLS; 5 functions re-created, Down restores them), 21 routes in `authz.Registry` (15 professor, 6 student), bell notifications only, calendar and iCal kind `presentation`, export (published marks only), purge, merge, member delete; spec `docs/specs/presentations.md`. Go tests serial in golang:1.27, 10 packages ok, 0 SKIP; run them with `-p 1` and nothing else on the dev Postgres (parallel runs delete each other's template databases). Deferred: gradebook link, rubric reuse, realtime refresh, member-delete preview counts, notification kind copy (`notification-kinds.ts`) with PR-T02/T03. Risks: a student's purge blanks a group presentation's motif including a classmate's; unassigned students' resources stay. Next free migration: 00170 |
 | PR-T02 | Screens: professor tab | todo |
 | PR-T03 | Screens: student tab | todo |
 | PR-T04 | E2E journey, release note | todo |
