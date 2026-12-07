@@ -269,7 +269,8 @@ SELECT coalesce(c.title, '')::text AS class_title, n.kind,
        coalesce(n.payload->>'quiz_title', n.payload->>'lab_title', n.payload->>'section_title',
                 n.payload->>'assignment_title', n.payload->>'announcement_title',
                 n.payload->>'milestone_title', n.payload->>'meeting_title', n.payload->>'project_title',
-                n.payload->>'stage_title', n.payload->>'deliverable_title', n.payload->>'year_label', n.payload->>'phd_title', '')::text AS item,
+                n.payload->>'stage_title', n.payload->>'deliverable_title', n.payload->>'year_label', n.payload->>'phd_title',
+                n.payload->>'presentation_title', '')::text AS item,
        n.created_at, n.read_at
 FROM notifications n
 LEFT JOIN classes c ON c.id = n.class_id AND c.org_id = n.org_id
@@ -531,4 +532,33 @@ FROM phd_records r
 JOIN phd_comments c ON c.phd_id = r.id AND c.org_id = r.org_id
 WHERE r.org_id = @org_id AND r.student_id = @account_id AND c.author_id = @account_id
 ORDER BY c.created_at, c.id
+LIMIT @lim;
+
+-- Presentations (PR-T01s). The presentations the student is (or was, as a
+-- removed member) assigned to, with the status and its motif, and the names
+-- of the resources she uploaded (never a classmate's).
+-- name: ExportPresentations :many
+SELECT c.title AS class_title, p.title, p.scheduled_at, p.duration_minutes, p.room, p.status, p.status_motif, p.status_changed_at,
+       coalesce((SELECT string_agg(f.name, ', ' ORDER BY r.created_at, r.id)
+                 FROM presentation_resources r JOIN files f ON f.id = r.file_id AND f.org_id = r.org_id
+                 WHERE r.presentation_id = p.id AND r.org_id = p.org_id AND r.member_id = m.id), '')::text AS files
+FROM class_members m
+JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id
+JOIN presentation_assignees pa ON pa.member_id = m.id AND pa.org_id = m.org_id
+JOIN presentations p ON p.id = pa.presentation_id AND p.org_id = pa.org_id
+WHERE m.org_id = @org_id AND m.account_id = @account_id
+ORDER BY p.scheduled_at NULLS LAST, c.title, p.title, p.id
+LIMIT @lim;
+
+-- Her marks of the presentations whose marks are published (never before).
+-- name: ExportPresentationMarks :many
+SELECT c.title AS class_title, p.title AS presentation_title, pc.name AS category, mk.value::float8 AS value,
+       pc.max_points::float8 AS max_points, p.marks_published_at::timestamptz AS published_at
+FROM class_members m
+JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id
+JOIN presentation_marks mk ON mk.member_id = m.id AND mk.org_id = m.org_id
+JOIN presentation_categories pc ON pc.id = mk.category_id AND pc.org_id = mk.org_id
+JOIN presentations p ON p.id = mk.presentation_id AND p.org_id = mk.org_id AND p.marks_published_at IS NOT NULL
+WHERE m.org_id = @org_id AND m.account_id = @account_id
+ORDER BY c.title, p.title, p.id, pc.position, pc.id
 LIMIT @lim;

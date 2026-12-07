@@ -347,6 +347,9 @@ func studentLink(x Item) string {
 	if x.Kind == Lab {
 		return "/home/classes/" + x.ClassID.String() + "/labs/" + x.ID.String()
 	}
+	if x.Kind == PresentationKind {
+		return "/home/classes/" + x.ClassID.String() + "?tab=presentations"
+	}
 	return "/home/classes/" + x.ClassID.String()
 }
 
@@ -366,6 +369,8 @@ func professorLink(org uuid.UUID) func(Item) string {
 			return base + "/assignments/" + x.ID.String()
 		case Lab:
 			return base + "/labs/" + x.ID.String()
+		case PresentationKind:
+			return base + "?tab=presentations"
 		}
 		return base + "?tab=attendance"
 	}
@@ -380,9 +385,9 @@ type labels struct {
 
 var feedLabelSets = map[string]labels{
 	"fr": {name: "Kourassa · Calendrier", extended: "Prolongé pour vous",
-		kinds: map[string]string{Quiz: "Quiz", Assignment: "Devoir", Lab: "TP", Session: "Séance", OfficeHourKind: "Permanence"}},
+		kinds: map[string]string{Quiz: "Quiz", Assignment: "Devoir", Lab: "TP", Session: "Séance", OfficeHourKind: "Permanence", PresentationKind: "Exposé"}},
 	"ar": {name: "Kourassa · التقويم", extended: "ممدَّد لك",
-		kinds: map[string]string{Quiz: "اختبار", Assignment: "فرض", Lab: "عمل تطبيقي", Session: "حصة", OfficeHourKind: "ساعات المكتب"}},
+		kinds: map[string]string{Quiz: "اختبار", Assignment: "فرض", Lab: "عمل تطبيقي", Session: "حصة", OfficeHourKind: "ساعات المكتب", PresentationKind: "عرض"}},
 }
 
 func feedLabels(locale string) labels {
@@ -420,6 +425,11 @@ func (l labels) event(x Item, url string, professor bool) Event {
 	if x.Extended {
 		desc += "\n" + l.extended
 	}
-	return Event{UID: x.Kind + "-" + x.ID.String() + "@kourassa", Summary: summary, Description: desc, URL: url,
+	e := Event{UID: x.Kind + "-" + x.ID.String() + "@kourassa", Summary: summary, Description: desc, URL: url,
 		Start: x.Start, End: x.End, Busy: x.Kind == Session}
+	// A presentation (PR-T01s): its room as the location, busy time.
+	if x.Presentation != nil {
+		e.Location, e.Busy = x.Presentation.Room, true
+	}
+	return e
 }

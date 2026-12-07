@@ -177,10 +177,22 @@ Reference: Design canvas https://claude.ai/artifact/ACzJ3BvbpJFcnBMkNqzC6U, snap
 ## Presentations — student presentations tab (plan `docs/plans/PRESENTATIONS.md`, owner request 2026-12-03)
 | ID | Task | Status |
 |---|---|---|
-| PR-T01s | Server: presentations, assignees, mark categories, marks, resources, statuses with motif | todo (after UX12/UX13 unless the owner moves it) |
-| PR-T02 | Screens: professor tab | todo |
-| PR-T03 | Screens: student tab | todo |
+| PR-T01s | Server: presentations, assignees, mark categories, marks, resources, statuses with motif | done 2026-12-07 (local, branch `pr-t01s`, not pushed or deployed: the plan says local until the owner says so; implementer Opus, reviewer Opus: 0 blocking, 3 should-fix applied: concurrent attach of one file maps to 400, a motif-only status change keeps the reopen state, edge tests). Migration `00169` (5 tables, forced org RLS; 5 functions re-created, Down restores them), 21 routes in `authz.Registry` (15 professor, 6 student), bell notifications only, calendar and iCal kind `presentation`, export (published marks only), purge, merge, member delete; spec `docs/specs/presentations.md`. Go tests serial in golang:1.27, 10 packages ok, 0 SKIP; run them with `-p 1` and nothing else on the dev Postgres (parallel runs delete each other's template databases). Deferred: gradebook link, rubric reuse, realtime refresh, member-delete preview counts, notification kind copy (`notification-kinds.ts`) with PR-T02/T03. Risks: a student's purge blanks a group presentation's motif including a classmate's; unassigned students' resources stay. Next free migration: 00170 |
+| PR-T02 | Screens: professor tab | done 2026-12-07 (local, branch `pr-t02` on `pr-t01s`, not pushed or deployed; implementer Sonnet, controller review: tsc, eslint, 203 tests in 13 files green, build and budget green; not seen in a browser). Tab "Exposés": list, create/edit, group picker, categories, marks (per-student cards, publish), status with motif, uploads reopen, files, delete; the four notification kinds' copy; Arabic a draft. Deferred: professor calendar rendering of `presentation` items, upload/download and impersonation tests, not in pinnable sections (phone: sections sheet row). Student notification links `#presentations` need PR-T03 |
+| PR-T03 | Screens: student tab | done 2026-12-07 (implementer Sonnet, controller review: tsc, eslint, 167 tests in 13 files green, build and budget green (index chunk 109.3 KB); not seen in a browser). Tab "Exposés" for assigned presentations: status with motif, upload/remove own files, closed uploads message, published marks only, `#presentations` links; Arabic a draft. Deferred: calendar integration, marks chart |
 | PR-T04 | E2E journey, release note | todo |
+
+## Surveys — "Enquêtes" with a configurable export (plan `docs/plans/SURVEYS.md`, owner request 2026-12-07)
+| ID | Task | Status |
+|---|---|---|
+| SV-T01s | Server: surveys, pages, questions, logic, responses, validation engine, student routes | todo (planned; the owner decides when it starts) |
+| SV-T02s | Server: results, data rights, reminders and closing job | todo |
+| SV-T03 | Screens: professor form builder | todo |
+| SV-T04 | Screens: student form | todo |
+| SV-T05s | Server: export engine (formats, column control, missing-data rules, cleaning and transformations incl. one-hot and string replacement, recipes) | todo |
+| SV-T06 | Screens: export studio | todo |
+| SV-T07 | Screens: results and charts | todo |
+| SV-T08 | E2E journey, release note | todo |
 
 ## M4–M13 (post-pilot)
 M10 planned (`docs/plans/M10.md`, above); M11 done (v1.8, local); M12–M13 not started (M4, M5, M7, M8, M9, M10 above). Coarse task lists in ROADMAP.md section 4b; each milestone gets `M<n>.md` before it starts.

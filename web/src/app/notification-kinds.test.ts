@@ -29,6 +29,10 @@ test.each([
   ['assignment.extension', { assignment: 'a1', assignment_title: 'Devoir 1', until: '2026-11-20T10:00:00Z' }, 'Délai prolongé pour le devoir « Devoir 1 » en L3 Info', 'تمديد أجل الواجب «Devoir 1» في L3 Info', { ...classPage, hash: 'assignments' }],
   // M7-T02b: the class page at its announcements.
   ['announcement.published', { announcement: 'a1', announcement_title: 'Partiel reporté' }, 'Nouvelle annonce « Partiel reporté » en L3 Info', 'إعلان جديد «Partiel reporté» في L3 Info', { ...classPage, hash: 'announcements' }],
+  // PR-T02: the presentations' kinds (bell only).
+  ['presentation.assigned', { presentation: 'p1', presentation_title: 'Réseaux' }, 'Vous êtes assigné à l’exposé « Réseaux » en L3 Info', 'أُسند إليك العرض «Réseaux» في L3 Info', { ...classPage, hash: 'presentations' }],
+  ['presentation.unassigned', { presentation: 'p1', presentation_title: 'Réseaux' }, 'Vous n’êtes plus assigné à l’exposé « Réseaux » en L3 Info', 'لم تعد مُسندًا إلى العرض «Réseaux» في L3 Info', { ...classPage, hash: 'presentations' }],
+  ['presentation.marks_published', { presentation: 'p1', presentation_title: 'Réseaux' }, 'Vos notes de l’exposé « Réseaux » sont publiées en L3 Info', 'نُشرت نقط العرض «Réseaux» في L3 Info', { ...classPage, hash: 'presentations' }],
 ])('%s: sentence, link', (kind, payload, fr, ar, target) => {
   const x = n(kind, payload)
   const shown = shownOf(x, STUDENT)
@@ -336,4 +340,14 @@ test('attendance.session_cancelled: the sentence fr/ar, the start and the class 
   expect(shown.date).toBe('2026-11-27T09:00:00Z')
   expect(shown.target).toEqual({ ...classPage, hash: 'attendance' })
   expect(shownOf(x, PROFESSOR).target).toBeNull()
+})
+
+test('presentation.status_changed: to the professor, the tab of the class, the student named by id', () => {
+  const x = n('presentation.status_changed', { presentation: 'p1', presentation_title: 'Réseaux', status: 'done', member: 'm1' })
+  const prof: Account = { ...PROFESSOR, active_org_id: 'org-a' }
+  const shown = shownOf(x, prof)
+  expect(shown.member).toBe('m1')
+  expect(shown.target).toEqual({ to: '/workspace/$orgId/classes/$classId', params: { orgId: 'org-a', classId: 'k1' }, search: { tab: 'presentations' } })
+  expect(translate('fr', shown.key, { class: 'L3 Info', item: shown.item, student: 'Ada' })).toBe('Ada a changé le statut de l’exposé « Réseaux » en L3 Info')
+  expect(shownOf(x, STUDENT).target).toBeNull()
 })

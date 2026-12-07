@@ -11,7 +11,7 @@ import { SectionTile } from './SectionTile'
 import { STUDENT_TAB_ICONS, studentTabLabel, type StudentTabBadge } from './student-class-labels'
 import type { StudentClassTab } from './student-class-tabs'
 
-const PINNED_ORDER: readonly StudentClassTab[] = ['overview', 'attendance', 'discussion', 'assignments', 'quizzes', 'course', 'labs', 'grades']
+const PINNED_ORDER: readonly StudentClassTab[] = ['overview', 'attendance', 'discussion', 'assignments', 'quizzes', 'course', 'labs', 'presentations', 'grades']
 
 interface Props {
   /** The tabs the class has, in the page's order. */

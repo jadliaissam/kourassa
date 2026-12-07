@@ -1407,7 +1407,8 @@ SELECT coalesce(c.title, '')::text AS class_title, n.kind,
        coalesce(n.payload->>'quiz_title', n.payload->>'lab_title', n.payload->>'section_title',
                 n.payload->>'assignment_title', n.payload->>'announcement_title',
                 n.payload->>'milestone_title', n.payload->>'meeting_title', n.payload->>'project_title',
-                n.payload->>'stage_title', n.payload->>'deliverable_title', n.payload->>'year_label', n.payload->>'phd_title', '')::text AS item,
+                n.payload->>'stage_title', n.payload->>'deliverable_title', n.payload->>'year_label', n.payload->>'phd_title',
+                n.payload->>'presentation_title', '')::text AS item,
        n.created_at, n.read_at
 FROM notifications n
 LEFT JOIN classes c ON c.id = n.class_id AND c.org_id = n.org_id
@@ -1767,6 +1768,127 @@ func (q *Queries) ExportPhdYearlyReports(ctx context.Context, arg ExportPhdYearl
 			&i.ReviewedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const exportPresentationMarks = `-- name: ExportPresentationMarks :many
+SELECT c.title AS class_title, p.title AS presentation_title, pc.name AS category, mk.value::float8 AS value,
+       pc.max_points::float8 AS max_points, p.marks_published_at::timestamptz AS published_at
+FROM class_members m
+JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id
+JOIN presentation_marks mk ON mk.member_id = m.id AND mk.org_id = m.org_id
+JOIN presentation_categories pc ON pc.id = mk.category_id AND pc.org_id = mk.org_id
+JOIN presentations p ON p.id = mk.presentation_id AND p.org_id = mk.org_id AND p.marks_published_at IS NOT NULL
+WHERE m.org_id = $1 AND m.account_id = $2
+ORDER BY c.title, p.title, p.id, pc.position, pc.id
+LIMIT $3
+`
+
+type ExportPresentationMarksParams struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	Lim       int32
+}
+
+type ExportPresentationMarksRow struct {
+	ClassTitle        string
+	PresentationTitle string
+	Category          string
+	Value             float64
+	MaxPoints         float64
+	PublishedAt       time.Time
+}
+
+// Her marks of the presentations whose marks are published (never before).
+func (q *Queries) ExportPresentationMarks(ctx context.Context, arg ExportPresentationMarksParams) ([]ExportPresentationMarksRow, error) {
+	rows, err := q.db.Query(ctx, exportPresentationMarks, arg.OrgID, arg.AccountID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExportPresentationMarksRow
+	for rows.Next() {
+		var i ExportPresentationMarksRow
+		if err := rows.Scan(
+			&i.ClassTitle,
+			&i.PresentationTitle,
+			&i.Category,
+			&i.Value,
+			&i.MaxPoints,
+			&i.PublishedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const exportPresentations = `-- name: ExportPresentations :many
+SELECT c.title AS class_title, p.title, p.scheduled_at, p.duration_minutes, p.room, p.status, p.status_motif, p.status_changed_at,
+       coalesce((SELECT string_agg(f.name, ', ' ORDER BY r.created_at, r.id)
+                 FROM presentation_resources r JOIN files f ON f.id = r.file_id AND f.org_id = r.org_id
+                 WHERE r.presentation_id = p.id AND r.org_id = p.org_id AND r.member_id = m.id), '')::text AS files
+FROM class_members m
+JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id
+JOIN presentation_assignees pa ON pa.member_id = m.id AND pa.org_id = m.org_id
+JOIN presentations p ON p.id = pa.presentation_id AND p.org_id = pa.org_id
+WHERE m.org_id = $1 AND m.account_id = $2
+ORDER BY p.scheduled_at NULLS LAST, c.title, p.title, p.id
+LIMIT $3
+`
+
+type ExportPresentationsParams struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	Lim       int32
+}
+
+type ExportPresentationsRow struct {
+	ClassTitle      string
+	Title           string
+	ScheduledAt     *time.Time
+	DurationMinutes *int16
+	Room            *string
+	Status          string
+	StatusMotif     *string
+	StatusChangedAt time.Time
+	Files           string
+}
+
+// Presentations (PR-T01s). The presentations the student is (or was, as a
+// removed member) assigned to, with the status and its motif, and the names
+// of the resources she uploaded (never a classmate's).
+func (q *Queries) ExportPresentations(ctx context.Context, arg ExportPresentationsParams) ([]ExportPresentationsRow, error) {
+	rows, err := q.db.Query(ctx, exportPresentations, arg.OrgID, arg.AccountID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExportPresentationsRow
+	for rows.Next() {
+		var i ExportPresentationsRow
+		if err := rows.Scan(
+			&i.ClassTitle,
+			&i.Title,
+			&i.ScheduledAt,
+			&i.DurationMinutes,
+			&i.Room,
+			&i.Status,
+			&i.StatusMotif,
+			&i.StatusChangedAt,
+			&i.Files,
 		); err != nil {
 			return nil, err
 		}

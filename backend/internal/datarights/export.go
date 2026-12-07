@@ -93,6 +93,10 @@ type Export struct {
 	ProjectReports  []ProjectReport  `json:"project_reports"`
 	// Project milestones (PX-T01s): the plan of her linked projects.
 	ProjectMilestones []ProjectMilestone `json:"project_milestones"`
+	// Presentations (PR-T01s): those she is assigned to, and her published
+	// marks.
+	Presentations     []Presentation     `json:"presentations"`
+	PresentationMarks []PresentationMark `json:"presentation_marks"`
 	// PhD supervision (M13-T06a): her records, their stages, yearly reports,
 	// publications and conferences, and the comments she wrote.
 	PhdRecords       []PhdRecord       `json:"phd_records"`
@@ -448,6 +452,32 @@ type ProjectMilestone struct {
 	Status      string     `json:"status"`
 	DueAt       *time.Time `json:"due_at"`
 	CompletedAt *time.Time `json:"completed_at"`
+}
+
+// Presentation is a presentation the student is assigned to (PR-T01s):
+// its date, status and motif, and the names of the files she uploaded
+// (never a classmate's name or file).
+type Presentation struct {
+	Class           string     `json:"class"`
+	Title           string     `json:"title"`
+	ScheduledAt     *time.Time `json:"scheduled_at"`
+	DurationMinutes *int16     `json:"duration_minutes"`
+	Room            *string    `json:"room"`
+	Status          string     `json:"status"`
+	Motif           *string    `json:"motif"`
+	StatusChangedAt time.Time  `json:"status_changed_at"`
+	Files           string     `json:"files"`
+}
+
+// PresentationMark is one of her published presentation marks (PR-T01s):
+// unpublished marks are not in the export.
+type PresentationMark struct {
+	Class        string    `json:"class"`
+	Presentation string    `json:"presentation"`
+	Category     string    `json:"category"`
+	Value        float64   `json:"value"`
+	MaxPoints    float64   `json:"max_points"`
+	PublishedAt  time.Time `json:"published_at"`
 }
 
 // PhdRecord is a PhD record the student is linked to (M13-T06a): the
@@ -921,6 +951,30 @@ func (s *Service) collect(ctx context.Context, tx pgx.Tx, account, org uuid.UUID
 		out.ProjectMilestones = append(out.ProjectMilestones, ProjectMilestone{x.ProjectTitle, x.Position + 1, x.Title, x.DescriptionMd, x.Status, x.DueAt, x.CompletedAt})
 	}
 
+	// Presentations (PR-T01s): those she is assigned to, her published marks.
+	prz, err := q.ExportPresentations(ctx, dbq.ExportPresentationsParams{OrgID: org, AccountID: account, Lim: lim})
+	if err != nil {
+		return out, err
+	}
+	if cut("presentations", len(prz)) {
+		prz = prz[:rowLimit]
+	}
+	out.Presentations = make([]Presentation, 0, len(prz))
+	for _, x := range prz {
+		out.Presentations = append(out.Presentations, Presentation{x.ClassTitle, x.Title, x.ScheduledAt, x.DurationMinutes, x.Room, x.Status, x.StatusMotif, x.StatusChangedAt, x.Files})
+	}
+	pmk, err := q.ExportPresentationMarks(ctx, dbq.ExportPresentationMarksParams{OrgID: org, AccountID: account, Lim: lim})
+	if err != nil {
+		return out, err
+	}
+	if cut("presentation_marks", len(pmk)) {
+		pmk = pmk[:rowLimit]
+	}
+	out.PresentationMarks = make([]PresentationMark, 0, len(pmk))
+	for _, x := range pmk {
+		out.PresentationMarks = append(out.PresentationMarks, PresentationMark{x.ClassTitle, x.PresentationTitle, x.Category, x.Value, x.MaxPoints, x.PublishedAt})
+	}
+
 	// PhD supervision (M13-T06a): her records (student_id) and what hangs
 	// on them; only the comments she wrote.
 	phs, err := q.ExportPhdRecords(ctx, dbq.ExportPhdRecordsParams{OrgID: org, AccountID: account, Lim: lim})
@@ -1048,7 +1102,9 @@ badges (classe, badge, date) et, par classe, votre choix de figurer au
 classement (leaderboard_optin) ; projets et stages : projets auxquels vous
 êtes rattaché, jalons (titre, description, état, échéance, date de fin),
 réunions (ordre du jour et compte rendu), versions de
-rapports (fichiers et retours de l’encadrant) ; doctorat : vos dossiers de
+rapports (fichiers et retours de l’encadrant) ; exposés : ceux qui vous
+sont attribués (date, salle, état et motif, noms des fichiers que vous avez
+déposés) et vos notes d’exposé publiées ; doctorat : vos dossiers de
 thèse (encadrant et co-encadrants nommés), étapes, rapports annuels
 d’avancement (noms des fichiers, pas leur contenu, et avis de l’encadrant),
 publications et conférences, et les commentaires que vous avez écrits. Les points ne sont pas stockés : ils se
@@ -1062,7 +1118,7 @@ ou de code y figurent une fois les notes du quiz publiées et le quiz fermé
 pour tous. Le détail de la grille (critères, niveaux, commentaires) n’y est
 que si l’enseignant le montre (« Montrer la grille »).
 
-data.json: بياناتك في هذه المؤسسة: الحساب والملف الشخصي (بما فيه وجود اشتراكك في التقويم، دون عنوانه)، الأقسام، الحضور، المبررات؛ الاختبارات: المحاولات وإجاباتك (بما فيها الإجابات المحررة والشيفرة) والنتائج؛ النقط المنشورة؛ الأعمال التطبيقية: إجاباتك بنسخها وملاحظات الأستاذ وإعادات الفتح؛ الفروض: ما سلمته بنسخه وملفاته (الاسم والنوع والحجم والتاريخ، دون المحتوى: حمّلها من التطبيق) وتعليقات الأستاذ والتمديدات؛ إشعاراتك (القسم والنوع والعنصر وتاريخا الإرسال والقراءة؛ تُحفظ 90 يومًا)، واختياراتك للبريد الإلكتروني حسب الفئة (الفئة غير المذكورة معطلة، وهو الاختيار الافتراضي)، وتنبيهات الغياب التي بلغتها، ورسائلك في المحادثة (رسائلك أنت فقط: القسم أو المشروع، والقناة «class» أو الرسالة الخاصة «dm» أو محادثة المشروع «project»، والتاريخ، والنص، واسم الملف المرفق؛ الرسالة المحذوفة تظهر دون نصها ولا ملفها، مع تاريخ الحذف ومن حذفها: «author» أنت أو «professor» الأستاذ)، والرموز التعبيرية التي تفاعلت بها مع الرسائل (القسم أو المشروع والقناة والرمز والتاريخ؛ دون الرسالة)، وعناصر الدروس التي أشرت إلى إتمامها (القسم والعنصر والتاريخ)، وشاراتك (القسم والشارة والتاريخ)، واختيارك الظهور في الترتيب لكل قسم (leaderboard_optin)؛ المشاريع والتداريب: المشاريع المرتبط بها، والمراحل الرئيسية (العنوان والوصف والحالة والأجل وتاريخ الإنجاز)، والاجتماعات (جدول الأعمال والمحضر)، ونسخ التقارير (الملفات وملاحظات المشرف)؛ الدكتوراه: ملفات أطروحتك (مع اسم المشرف والمشرفين المشاركين)، والمراحل، والتقارير السنوية للتقدم (أسماء الملفات دون محتواها، ورأي المشرف)، والمنشورات والمؤتمرات، والتعليقات التي كتبتها. النقاط لا تُخزَّن: تُحسب من الحضور والاختبارات والتسليمات المذكورة أعلاه. ملفات CSV تتضمن القوائم نفسها (UTF-8). التواريخ بتوقيت UTC.
+data.json: بياناتك في هذه المؤسسة: الحساب والملف الشخصي (بما فيه وجود اشتراكك في التقويم، دون عنوانه)، الأقسام، الحضور، المبررات؛ الاختبارات: المحاولات وإجاباتك (بما فيها الإجابات المحررة والشيفرة) والنتائج؛ النقط المنشورة؛ الأعمال التطبيقية: إجاباتك بنسخها وملاحظات الأستاذ وإعادات الفتح؛ الفروض: ما سلمته بنسخه وملفاته (الاسم والنوع والحجم والتاريخ، دون المحتوى: حمّلها من التطبيق) وتعليقات الأستاذ والتمديدات؛ إشعاراتك (القسم والنوع والعنصر وتاريخا الإرسال والقراءة؛ تُحفظ 90 يومًا)، واختياراتك للبريد الإلكتروني حسب الفئة (الفئة غير المذكورة معطلة، وهو الاختيار الافتراضي)، وتنبيهات الغياب التي بلغتها، ورسائلك في المحادثة (رسائلك أنت فقط: القسم أو المشروع، والقناة «class» أو الرسالة الخاصة «dm» أو محادثة المشروع «project»، والتاريخ، والنص، واسم الملف المرفق؛ الرسالة المحذوفة تظهر دون نصها ولا ملفها، مع تاريخ الحذف ومن حذفها: «author» أنت أو «professor» الأستاذ)، والرموز التعبيرية التي تفاعلت بها مع الرسائل (القسم أو المشروع والقناة والرمز والتاريخ؛ دون الرسالة)، وعناصر الدروس التي أشرت إلى إتمامها (القسم والعنصر والتاريخ)، وشاراتك (القسم والشارة والتاريخ)، واختيارك الظهور في الترتيب لكل قسم (leaderboard_optin)؛ المشاريع والتداريب: المشاريع المرتبط بها، والمراحل الرئيسية (العنوان والوصف والحالة والأجل وتاريخ الإنجاز)، والاجتماعات (جدول الأعمال والمحضر)، ونسخ التقارير (الملفات وملاحظات المشرف)؛ العروض: المسندة إليك (التاريخ والقاعة والحالة والسبب وأسماء الملفات التي رفعتها) ونقط عروضك المنشورة؛ الدكتوراه: ملفات أطروحتك (مع اسم المشرف والمشرفين المشاركين)، والمراحل، والتقارير السنوية للتقدم (أسماء الملفات دون محتواها، ورأي المشرف)، والمنشورات والمؤتمرات، والتعليقات التي كتبتها. النقاط لا تُخزَّن: تُحسب من الحضور والاختبارات والتسليمات المذكورة أعلاه. ملفات CSV تتضمن القوائم نفسها (UTF-8). التواريخ بتوقيت UTC.
 
 لا تظهر النقطة أو النتيجة أو تعليق الأستاذ على الفرض إلا بعد نشرها. تظهر نقطة الإجابة المحررة أو الشيفرة وتعليقها بعد نشر نقط الاختبار وإغلاقه للجميع. لا يظهر تفصيل شبكة التقييم (المعايير والمستويات والتعليقات) إلا إذا أظهره الأستاذ.
 `
@@ -1327,6 +1383,24 @@ func writeZip(w io.Writer, e Export) error {
 		rows = append(rows, []string{cell(x.Project), strconv.Itoa(int(x.Position)), cell(x.Title), cell(x.Description), x.Status, at(x.DueAt), at(x.CompletedAt)})
 	}
 	if err := table("project_milestones.csv", []string{"project", "position", "title", "description", "status", "due_at", "completed_at"}, rows); err != nil {
+		return err
+	}
+	rows = make([][]string, 0, len(e.Presentations))
+	for _, x := range e.Presentations {
+		d := ""
+		if x.DurationMinutes != nil {
+			d = strconv.Itoa(int(*x.DurationMinutes))
+		}
+		rows = append(rows, []string{cell(x.Class), cell(x.Title), at(x.ScheduledAt), d, str(x.Room), x.Status, str(x.Motif), at(&x.StatusChangedAt), cell(x.Files)})
+	}
+	if err := table("presentations.csv", []string{"class", "title", "scheduled_at", "duration_minutes", "room", "status", "motif", "status_changed_at", "files"}, rows); err != nil {
+		return err
+	}
+	rows = make([][]string, 0, len(e.PresentationMarks))
+	for _, x := range e.PresentationMarks {
+		rows = append(rows, []string{cell(x.Class), cell(x.Presentation), cell(x.Category), num(&x.Value), num(&x.MaxPoints), at(&x.PublishedAt)})
+	}
+	if err := table("presentation_marks.csv", []string{"class", "presentation", "category", "value", "max_points", "published_at"}, rows); err != nil {
 		return err
 	}
 	rows = make([][]string, 0, len(e.PhdRecords))

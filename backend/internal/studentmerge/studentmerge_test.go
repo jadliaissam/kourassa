@@ -232,6 +232,8 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		"member_flag_snoozes.member_id": followsMembership, // M11-T03a
 		"roster_entries.claimed_by":     followsMembership,
 		"student_reminders.member_id":   followsMembership, // UX4-T05s
+		// PR-T01s: a presentation's group, marks and resources.
+		"presentation_assignees.member_id": followsMembership, "presentation_marks.member_id": followsMembership, "presentation_resources.member_id": followsMembership,
 		// Moved (decision 3).
 		"class_members.account_id": moved, "files.owner_id": moved, "chat_messages.sender_id": moved,
 		"chat_messages.deleted_by": moved, "chat_reads.account_id": moved, "chat_reactions.account_id": moved, "chat_reports.reporter_id": moved, "chat_reports.author_id": moved,

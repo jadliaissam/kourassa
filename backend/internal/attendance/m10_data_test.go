@@ -313,7 +313,11 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 		"absence_alerts.member_id": kept, "assessment_extensions.member_id": kept, "assignment_extensions.member_id": kept,
 		"assignment_submissions.member_id": kept, "grades.member_id": kept, "item_progress.member_id": kept,
 		"lab_extensions.member_id": kept, "lab_submissions.member_id": kept, "member_groups.member_id": kept,
-		"lab_help_requests.member_id":      kept, // UX10-T02s: the student's own writing, as the answers
+		"lab_help_requests.member_id": kept, // UX10-T02s: the student's own writing, as the answers
+		// PR-T01s: her presentation group and marks stay with the "former"
+		// member (the motif of her presentations scrubbed); the resources
+		// she uploaded go with their files.
+		"presentation_assignees.member_id": kept, "presentation_marks.member_id": kept, "presentation_resources.member_id": deleted,
 		"absence_justifications.member_id": deleted,
 		// Badges (M11-T02a) and the professor's risk snoozes with their notes
 		// (M11-T03a): deleted from the "former" member (M11-T04a, 00119).

@@ -174,3 +174,36 @@ WHERE h.org_id = @org_id AND h.owner_id = @account_id
   AND coalesce(CASE WHEN h.weekly THEN h.until_on ELSE h.first_on END, 'infinity'::date) >= (sqlc.arg(from_at)::timestamptz AT TIME ZONE o.timezone)::date - 1
 ORDER BY h.first_on, h.id
 LIMIT 1000;
+
+-- Presentations (PR-T01s) with a date, not cancelled or excused: a student's
+-- own (an active assignee), a professor's classes'. An item overlaps the
+-- window: from its date to its end (date + duration), a point without a
+-- duration. Duration at most 600 minutes: the professor's read uses
+-- presentations_class_idx from scan_from, 10 hours before the window.
+-- name: StudentCalendarPresentations :many
+SELECT p.id, p.title, p.scheduled_at::timestamptz AS starts_at, p.duration_minutes, p.room, p.status,
+       c.id AS class_id, c.title AS class_title, o.timezone
+FROM class_members m
+JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id AND c.archived_at IS NULL
+JOIN orgs o ON o.id = m.org_id AND o.archived_at IS NULL
+JOIN presentation_assignees pa ON pa.member_id = m.id AND pa.org_id = m.org_id
+JOIN presentations p ON p.id = pa.presentation_id AND p.org_id = pa.org_id
+  AND p.scheduled_at IS NOT NULL AND p.status NOT IN ('cancelled', 'excused')
+WHERE m.org_id = @org_id AND m.account_id = @account_id AND m.status = 'active'
+  AND p.scheduled_at < @to_at::timestamptz
+  AND (p.scheduled_at >= @from_at::timestamptz OR p.scheduled_at + p.duration_minutes * interval '1 minute' > @from_at::timestamptz)
+ORDER BY p.scheduled_at, p.id
+LIMIT 1000;
+
+-- name: ProfessorCalendarPresentations :many
+SELECT p.id, p.title, p.scheduled_at::timestamptz AS starts_at, p.duration_minutes, p.room, p.status,
+       c.id AS class_id, c.title AS class_title, o.timezone
+FROM classes c
+JOIN orgs o ON o.id = c.org_id AND o.archived_at IS NULL
+JOIN presentations p ON p.class_id = c.id AND p.org_id = c.org_id
+WHERE c.org_id = @org_id AND c.owner_id = @account_id AND c.archived_at IS NULL
+  AND p.scheduled_at IS NOT NULL AND p.status NOT IN ('cancelled', 'excused')
+  AND p.scheduled_at >= @scan_from::timestamptz AND p.scheduled_at < @to_at::timestamptz
+  AND (p.scheduled_at >= @from_at::timestamptz OR p.scheduled_at + p.duration_minutes * interval '1 minute' > @from_at::timestamptz)
+ORDER BY p.scheduled_at, p.id
+LIMIT 1000;

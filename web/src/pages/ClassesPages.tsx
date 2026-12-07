@@ -57,6 +57,7 @@ import { ClassSectionNav } from './ClassSectionNav'
 import { useIsPhone } from '../ui/useIsPhone'
 import { GradesTab } from './ClassGrades'
 import { LabsTab } from './ClassLabs'
+import { presentationsQuery } from '../workspace/presentations-api'
 import { AssignmentsTab } from './ClassAssignments'
 import { QuizzesTab } from './ClassQuizzes'
 import { AnnouncementsTab } from './ClassAnnouncements'
@@ -71,6 +72,7 @@ import type { TabItem } from '../ui/Tabs'
 import type { TranslateFn } from '../i18n/translate'
 
 // The Supports tab (UX6-T02) leaves the app shell: it loads when the tab opens.
+const PresentationsTab = lazy(() => import('./ClassPresentations').then((m) => ({ default: m.PresentationsTab })))
 const MaterialsTab = lazy(() => import('./ClassMaterials').then((m) => ({ default: m.MaterialsTab })))
 
 const listRoute = getRouteApi('/workspace/$orgId/')
@@ -84,7 +86,7 @@ declare module '@tanstack/history' {
 }
 
 /** The class page's tabs, in the artboard's order; the settings come last, pushed to the end (UX2-T02). */
-const CLASS_TABS = ['overview', 'announcements', 'discussion', 'students', 'attendance', 'materials', 'quizzes', 'assignments', 'labs', 'grades', 'settings'] as const
+const CLASS_TABS = ['overview', 'announcements', 'discussion', 'students', 'attendance', 'materials', 'quizzes', 'assignments', 'labs', 'presentations', 'grades', 'settings'] as const
 type ClassTab = (typeof CLASS_TABS)[number]
 
 type FieldError = ReturnType<typeof classError>
@@ -564,7 +566,11 @@ function semesterPill(cls: SchoolClass, years: { label: string; semesters: { id:
  * Devoirs (the alert pill). Nothing before the overview is read, nothing at 0,
  * and nothing if the read failed: the tabs work without their counts.
  */
-function tabBadge(t: TranslateFn, count: (n: number) => string, id: ClassTab, counts: ClassOverviewCounts | undefined): TabItem['badge'] {
+function tabBadge(t: TranslateFn, count: (n: number) => string, id: ClassTab, counts: ClassOverviewCounts | undefined, presentations?: number): TabItem['badge'] {
+  // The presentations' count comes from their own list (not in the overview): shown without the overview too.
+  if (id === 'presentations' && presentations !== undefined && presentations > 0) {
+    return { text: count(presentations), label: t('class.tabCount.presentations', { count: presentations }), tone: 'muted' }
+  }
   if (!counts) return undefined
   if (id === 'discussion') return unreadBadge(t, counts.unread)
   if (id === 'students' && counts.students > 0) {
@@ -612,6 +618,8 @@ export function ClassPage() {
   const overview = useQuery(overviewQuery(classId))
   useRefreshOverviewOnChange(classId)
   const counts = overview.data?.counts
+  // The Presentations tab's count: its own list's length (shared with the tab through the query cache).
+  const presentationCount = useQuery(presentationsQuery(classId)).data?.length
   const readOnly = cls.data ? cls.data.archived_at !== null : false
   // On a phone the tab row gives way to the section nav and its sheet (UX2-T04).
   const phone = useIsPhone()
@@ -643,6 +651,10 @@ export function ClassPage() {
       <AssignmentsTab key={c.id} classId={c.id} readOnly={c.archived_at !== null} />
     ) : id === 'labs' ? (
       <LabsTab key={c.id} classId={c.id} readOnly={c.archived_at !== null} />
+    ) : id === 'presentations' ? (
+      <Suspense fallback={<SkeletonText testId="presentations-chunk-loading" lines={4} />}>
+        <PresentationsTab key={c.id} classId={c.id} readOnly={c.archived_at !== null} />
+      </Suspense>
     ) : (
       <GradesTab key={c.id} classId={c.id} readOnly={c.archived_at !== null} />
     )
@@ -742,7 +754,7 @@ export function ClassPage() {
             tabs={CLASS_TABS.map((id) => ({
               id,
               label: t(`class.tab.${id}`),
-              badge: tabBadge(t, (n) => fmt.number(n), id, counts),
+              badge: tabBadge(t, (n) => fmt.number(n), id, counts, presentationCount),
               // The settings tab is pushed to the end of the row, with its icon (D8).
               ...(id === 'settings' ? { end: true, icon: 'settings' as const } : {}),
               content: contentOf(cls.data, id),

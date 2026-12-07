@@ -153,6 +153,23 @@ const (
 	// phd_title, deliverable, deliverable_title, kind, status, event} with
 	// event created | status_changed. Bell only: no email category.
 	PhdDeliverable = "phd.deliverable"
+
+	// The student presentations (PR-T01s). Bell only: no email category.
+	//
+	// PresentationAssigned, PresentationUnassigned: the class's professor
+	// added the student to a presentation's group, or took them out.
+	// {class, class_title, presentation, presentation_title}.
+	PresentationAssigned   = "presentation.assigned"
+	PresentationUnassigned = "presentation.unassigned"
+	// PresentationMarksPublished: the professor published a presentation's
+	// marks (one per publication action), to its assigned students. {class,
+	// class_title, presentation, presentation_title}: never a mark.
+	PresentationMarksPublished = "presentation.marks_published"
+	// PresentationStatusChanged: an assigned student changed a
+	// presentation's status, to the class's owner. {class, class_title,
+	// presentation, presentation_title, status, member}: the student by
+	// member id only (as JoinRequested), never the motif.
+	PresentationStatusChanged = "presentation.status_changed"
 )
 
 const (
