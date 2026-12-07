@@ -17,7 +17,8 @@ import {
   verifyInstitutionalEmail,
   type Profile,
 } from '../auth/profile-api'
-import { nameErrors } from '../auth/name-errors'
+import { hasNameErrors, nameErrors } from '../auth/name-errors'
+import { namePartsGuessed, namePartsOf, type NameParts } from '../auth/name-parts'
 import { NameFields } from '../auth/NameFields'
 import { useI18n } from '../i18n/i18n-context'
 import { Badge } from '../ui/Badge'
@@ -88,15 +89,13 @@ function ContactCard({ p }: { p: Profile }) {
   const qc = useQueryClient()
   const toast = useToast()
   const errorText = useErrorText()
-  const [name, setName] = useState(p.display_name)
-  const [nameAr, setNameAr] = useState(p.display_name_ar ?? '')
+  const [names, setNames] = useState<NameParts>(() => namePartsOf(p))
   const [phone, setPhone] = useState(p.phone ?? '')
   const picker = useRef<HTMLInputElement>(null)
   const contact = useMutation({
-    mutationFn: () => saveContact(qc, { display_name: name, display_name_ar: nameAr, phone }),
+    mutationFn: () => saveContact(qc, { names, phone }),
     onSuccess: (saved) => {
-      setName(saved.display_name)
-      setNameAr(saved.display_name_ar ?? '')
+      setNames(namePartsOf(saved))
       setPhone(saved.phone ?? '')
       toast.push({ kind: 'success', message: t('profile.saved') })
     },
@@ -116,7 +115,7 @@ function ContactCard({ p }: { p: Profile }) {
   }
   const nameInitials = initials(p.display_name)
   const fieldErrors = contact.isError ? nameErrors(contact.error) : {}
-  const hasFieldErrors = Boolean(fieldErrors.latin || fieldErrors.arabic)
+  const hasFieldErrors = hasNameErrors(fieldErrors)
 
   return (
     <Card testId="profile-contact" title={t('profile.title')}>
@@ -169,7 +168,7 @@ function ContactCard({ p }: { p: Profile }) {
             {t('names.review')}
           </p>
         )}
-        <NameFields testId="profile-name" latin={name} arabic={nameAr} onLatin={setName} onArabic={setNameAr} errors={fieldErrors} />
+        <NameFields testId="profile-name" value={names} onChange={setNames} errors={fieldErrors} guessed={namePartsGuessed(p)} />
         <Input
           testId="profile-phone"
           label={t('profile.phone')}

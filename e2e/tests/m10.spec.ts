@@ -39,7 +39,8 @@ async function professor(browser: Browser, admin: Page, orgId: string, name: str
   const email = `m10-prof-${unique()}@e2e.test`
   const page = await (await browser.newContext()).newPage()
   await page.goto(`/invite#${await invite(admin, orgId, email)}`)
-  await page.getByTestId('invite-name').fill(name)
+  await page.getByTestId('invite-name-first').fill(name.split(' ').slice(0, -1).join(' ') || name)
+  await page.getByTestId('invite-name-last').fill(name.split(' ').slice(-1)[0]!)
   await page.getByTestId('invite-password').fill('e2e-prof-password')
   await page.getByTestId('invite-submit').click()
   await expect(page.getByTestId('classes-to-courses')).toBeVisible()

@@ -176,7 +176,7 @@ func (q *Queries) EmailVerificationByTokenForUpdate(ctx context.Context, tokenHa
 
 const markEmailVerified = `-- name: MarkEmailVerified :one
 UPDATE accounts SET email_verified_at = coalesce(email_verified_at, $1) WHERE id = $2
-RETURNING id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar
+RETURNING id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar, first_name, last_name, first_name_ar, last_name_ar
 `
 
 type MarkEmailVerifiedParams struct {
@@ -209,6 +209,10 @@ func (q *Queries) MarkEmailVerified(ctx context.Context, arg MarkEmailVerifiedPa
 		&i.PinnedClassSections,
 		&i.DeletionSource,
 		&i.DisplayNameAr,
+		&i.FirstName,
+		&i.LastName,
+		&i.FirstNameAr,
+		&i.LastNameAr,
 	)
 	return i, err
 }

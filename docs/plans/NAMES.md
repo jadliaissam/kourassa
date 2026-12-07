@@ -52,6 +52,21 @@ plan replaces.
    `NOT NULL` stays (no nullable churn in every generated type) and the
    migration is additive. Same pair on official lists: `roster_entries.name`
    (required, as today) and new `roster_entries.name_ar` (nullable).
+   **Overridden for accounts (owner, 2026-12-07; NM-T01s, migration
+   `00170`):** "you put only one field for the whole name where it should be
+   4 fields: 2 for French (first and last name) and 2 for Arabic (first and
+   last)". Accounts gain `first_name`, `last_name` (Latin script, both
+   required once sent) and `first_name_ar`, `last_name_ar` (Arabic script,
+   optional, both or neither), nullable, 1–100 code points each.
+   `display_name` and `display_name_ar` stay as the composed full names
+   (`{first} {last}`), written with the parts in the same statement by every
+   writer (signup, invite acceptance, `PUT /app/me/profile`,
+   `PUT /app/me/name`), so every read, sort, search, export and shown-name
+   query is unchanged. Existing accounts keep their full names; their parts
+   stay null until the holder saves the name (no split guessed in the
+   database; the web proposes one). A body without the part keys is handled
+   as before and stores no part. Official lists keep one name per script.
+   Rules and codes: `docs/specs/profiles.md` "Name parts".
 2. **Shown name.** Arabic interface: `display_name_ar`, else `display_name`.
    French interface: `display_name` always. The other version is shown as a
    secondary line only where identity matters (decision 9).

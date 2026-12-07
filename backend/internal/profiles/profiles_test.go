@@ -491,6 +491,78 @@ func TestProfileTimeZone(t *testing.T) {
 	}
 }
 
+// TestProfileNameParts (NM-T01s): the student's profile takes the four
+// parts, composes the full names and answers with the parts (null for an
+// account from before them); a pair not sent is kept; the phone is saved with
+// them; an older client's unchanged display_name keeps the parts; the audit
+// names columns only; no write under an impersonation.
+func TestProfileNameParts(t *testing.T) {
+	const arF, arL = "أمينة", "بنعلي"
+	f := newFixture(t)
+	ctx := context.Background()
+	st, acct := f.student(t, f.world.A.Org.ID, "parts@gmail.test")
+	d := func(p *string) string {
+		if p == nil {
+			return "<nil>"
+		}
+		return *p
+	}
+	show := func(p profiles.Profile) string {
+		return strings.Join([]string{p.DisplayName, d(p.DisplayNameAr), d(p.FirstName), d(p.LastName), d(p.FirstNameAr), d(p.LastNameAr), d(p.Phone)}, "|")
+	}
+	if p := profileOf(t, f.do("GET", "/app/me/profile", "", st)); p.FirstName != nil || p.FirstNameAr != nil {
+		t.Errorf("before: %s", show(p))
+	}
+	for body, code := range map[string]string{
+		`{"first_name":"Amina","phone":""}`:                                     "invalid_last_name",
+		`{"first_name":"Amina","last_name":"Benali 2","phone":""}`:              "last_name_not_latin",
+		`{"first_name_ar":"` + arF + `","phone":""}`:                            "invalid_last_name_ar",
+		`{"first_name_ar":"` + arF + `","last_name_ar":"Benali","phone":""}`:    "last_name_ar_not_arabic",
+		`{"first_name":"Amina","last_name":"Benali","phone":"x"}`:               "invalid_phone",
+		`{"first_name":"Amina","last_name":"` + strings.Repeat("b", 101) + `"}`: "invalid_last_name",
+		`{"first_name_ar":"` + arF + "‏" + `","last_name_ar":"` + arL + `"}`:    "invalid_first_name_ar",
+	} {
+		if rec := f.do("PUT", "/app/me/profile", body, st); rec.Code != http.StatusBadRequest || errCode(rec) != code {
+			t.Errorf("%s: %d %s, want %s", body, rec.Code, rec.Body, code)
+		}
+	}
+	p := profileOf(t, f.do("PUT", "/app/me/profile", `{"first_name":" Aït ","last_name":"Ben  Ali","first_name_ar":"`+arF+`","last_name_ar":"`+arL+`","phone":"0600000000"}`, st))
+	want := "Aït Ben Ali|" + arF + " " + arL + "|Aït|Ben Ali|" + arF + "|" + arL + "|0600000000"
+	if show(p) != want {
+		t.Errorf("set: %s", show(p))
+	}
+	if p = profileOf(t, f.do("GET", "/app/me/profile", "", st)); show(p) != want {
+		t.Errorf("read back: %s", show(p))
+	}
+	// The Arabic pair only: the Latin one is kept.
+	p = profileOf(t, f.do("PUT", "/app/me/profile", `{"first_name_ar":"`+arL+`","last_name_ar":"`+arF+`","phone":"0600000000"}`, st))
+	if show(p) != "Aït Ben Ali|"+arL+" "+arF+"|Aït|Ben Ali|"+arL+"|"+arF+"|0600000000" {
+		t.Errorf("arabic pair: %s", show(p))
+	}
+	// An older client sends the unchanged full names: the parts stay.
+	p = profileOf(t, f.do("PUT", "/app/me/profile", `{"display_name":"Aït Ben Ali","phone":"0600000000"}`, st))
+	if d(p.FirstName) != "Aït" || d(p.FirstNameAr) != arL {
+		t.Errorf("single fields unchanged: %s", show(p))
+	}
+	var metas []string
+	rows, err := f.owner.Query(ctx, `SELECT meta::text FROM audit_log WHERE action = 'student.profile_updated' AND target_id = $1 ORDER BY at, id`, acct.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if metas, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+		t.Fatal(err)
+	}
+	wantMetas := []string{`{"fields": ["display_name", "display_name_ar", "first_name", "last_name", "first_name_ar", "last_name_ar", "phone"]}`,
+		`{"fields": ["display_name_ar", "first_name_ar", "last_name_ar"]}`, `{"fields": []}`}
+	if strings.Join(metas, "|") != strings.Join(wantMetas, "|") {
+		t.Errorf("audit metas %q, want %q", metas, wantMetas)
+	}
+	f.world.EnsureImpersonation(t)
+	if rec := f.do("PUT", "/app/me/profile", `{"first_name":"A","last_name":"B"}`, f.world.ImpersonatingA); rec.Code != http.StatusForbidden {
+		t.Errorf("impersonation: %d %s", rec.Code, rec.Body)
+	}
+}
+
 // TestProfileNames (N-T01s): the Latin and the Arabic name, their errors,
 // clearing, the review flag for a legacy Arabic name in the Latin field, an
 // audit naming the changed fields without values, and no write under an

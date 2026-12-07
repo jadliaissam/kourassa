@@ -20,7 +20,8 @@ test('the professor deletes a student with an attendance record after a wrong pa
   const profPassword = 'e2e-prof-password'
   const prof = await (await browser.newContext()).newPage()
   await prof.goto(`/invite#${await invite(page, orgId, `del-prof-${Date.now()}@e2e.test`)}`)
-  await prof.getByTestId('invite-name').fill('Test Delete Prof')
+  await prof.getByTestId('invite-name-first').fill('Test Delete')
+  await prof.getByTestId('invite-name-last').fill('Prof')
   await prof.getByTestId('invite-password').fill(profPassword)
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-to-courses')).toBeVisible()

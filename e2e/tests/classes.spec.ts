@@ -19,7 +19,8 @@ test('a professor creates a class, edits it, regenerates its join code and runs 
   await ensureSemester(page, orgId)
   const prof = await (await browser.newContext()).newPage()
   await prof.goto(`/invite#${await invite(page, orgId, `classes-${Date.now()}@e2e.test`)}`)
-  await prof.getByTestId('invite-name').fill('Test Classes Prof')
+  await prof.getByTestId('invite-name-first').fill('Test Classes')
+  await prof.getByTestId('invite-name-last').fill('Prof')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
   await prof.getByTestId('invite-submit').click()
 

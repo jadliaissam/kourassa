@@ -5,12 +5,18 @@ import { api } from '../api/client'
 import { uploadFile } from '../api/files'
 import { meQuery } from './session'
 import { resizeImage } from '../api/resize-image'
+import { namePartsBody, type NameParts } from './name-parts'
 
 export interface Profile {
   /** The Latin-script name. */
   display_name: string
   /** The Arabic-script name; null: none. */
   display_name_ar: string | null
+  /** The name parts; null: none stored. */
+  first_name: string | null
+  last_name: string | null
+  first_name_ar: string | null
+  last_name_ar: string | null
   /** The Latin field holds Arabic letters (a name from before the two fields): the page asks for the Latin name. */
   name_review: boolean
   email: string
@@ -40,9 +46,9 @@ async function save(qc: QueryClient, p: Promise<{ profile: Profile }>): Promise<
   return profile
 }
 
-/** Names and phone (an empty phone removes it, an empty Arabic name clears it); the header's name follows. */
-export async function saveContact(qc: QueryClient, input: { display_name: string; display_name_ar: string; phone: string }) {
-  const profile = await save(qc, api.put('/app/me/profile', input))
+/** The four name parts and the phone (an empty phone removes it, an empty Arabic pair clears it); the header's name follows. */
+export async function saveContact(qc: QueryClient, input: { names: NameParts; phone: string }) {
+  const profile = await save(qc, api.put('/app/me/profile', { ...namePartsBody(input.names), phone: input.phone }))
   await qc.invalidateQueries({ queryKey: meQuery.queryKey })
   return profile
 }

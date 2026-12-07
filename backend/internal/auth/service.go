@@ -64,7 +64,10 @@ type Actor struct {
 	// DisplayNameAr is the account's Arabic-script name, nil when unset
 	// (docs/plans/NAMES.md).
 	DisplayNameAr *string
-	Locale        string
+	// The name parts (NM-T01s), nil when unset or when they no longer
+	// compose the full names (names.Stored.Checked).
+	FirstName, LastName, FirstNameAr, LastNameAr *string
+	Locale                                       string
 	// ViewLocale is the request's language (httpx.RequestLocale, set by
 	// RequireSession): names are shown in it (Scope().Locale).
 	ViewLocale string
@@ -503,12 +506,14 @@ func actorOf(a dbq.Account, activeOrg uuid.UUID) Actor {
 	if a.OrgID != nil {
 		activeOrg = *a.OrgID
 	}
-	return Actor{
-		AccountID: a.ID, Kind: a.Kind, Email: a.Email, DisplayName: a.DisplayName, DisplayNameAr: a.DisplayNameAr,
+	out := Actor{
+		AccountID: a.ID, Kind: a.Kind, Email: a.Email,
 		Locale: a.Locale, Theme: a.Theme, ActiveOrgID: activeOrg, EmailVerified: a.EmailVerifiedAt != nil,
 		PrefsSaved: a.PrefsSavedAt != nil, PinnedSections: a.PinnedClassSections,
 		HasPassword: a.PasswordHash != nil, GoogleLinked: a.GoogleSub != nil,
 	}
+	setActorNames(&out, storedOf(a))
+	return out
 }
 
 func uuidPtr(id uuid.UUID) *uuid.UUID {

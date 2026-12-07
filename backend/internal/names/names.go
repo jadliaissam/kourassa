@@ -105,14 +105,21 @@ func isArabicMark(r rune) bool { return unicode.Is(unicode.Mn, r) && unicode.Is(
 // HasArabicLetter reports whether s holds a letter of the Arabic script.
 func HasArabicLetter(s string) bool { return strings.ContainsFunc(s, IsArabicLetter) }
 
-// Latin returns the Latin-script name, normalised, or a 400: invalid_name
-// (empty, over MaxLen, a control, bidi or zero-width character) or
-// name_not_latin (no letter, or a character other than a Latin letter, its
-// combining marks, a space, - ' ’ or .).
-func Latin(s string) (string, *httpx.Error) {
+// fault is why a name is refused.
+type fault int
+
+const (
+	faultNone    fault = iota
+	faultInvalid       // empty, too long, a control, bidi or zero-width character
+	faultScript        // a character the field's script rules refuse
+)
+
+// latin normalises s and checks it as a Latin-script name of at most max
+// code points.
+func latin(s string, max int) (string, fault) {
 	name, ok := normalize(s)
-	if !ok || name == "" || utf8.RuneCountInString(name) > MaxLen {
-		return "", invalid()
+	if !ok || name == "" || utf8.RuneCountInString(name) > max {
+		return "", faultInvalid
 	}
 	letters, prevLetter := 0, false
 	for _, r := range name {
@@ -125,31 +132,29 @@ func Latin(s string) (string, *httpx.Error) {
 		case r == ' ' || r == '-' || r == '\'' || r == rightSingleQuote || r == '.':
 			prevLetter = false
 		default:
-			return "", notLatin()
+			return "", faultScript
 		}
 	}
 	if letters == 0 {
-		return "", notLatin()
+		return "", faultScript
 	}
-	return name, nil
+	return name, faultNone
 }
 
-// Arabic returns the Arabic-script name, normalised with tatweel removed, or
-// nil when s is empty or white space (the name is cleared), or a 400:
-// invalid_name_ar (over MaxLen, a control, bidi or zero-width character) or
-// name_ar_not_arabic (no Arabic letter, or a character other than an Arabic
-// letter, its marks, a space or -).
-func Arabic(s string) (*string, *httpx.Error) {
+// arabic normalises s, removes tatweel and checks it as an Arabic-script
+// name of at most max code points; "" with faultNone when s is empty or
+// white space.
+func arabic(s string, max int) (string, fault) {
 	name, ok := normalize(s)
 	if !ok {
-		return nil, invalidAr()
+		return "", faultInvalid
 	}
 	if name == "" {
-		return nil, nil
+		return "", faultNone
 	}
 	name = strings.Join(strings.Fields(strings.ReplaceAll(name, string(tatweel), "")), " ")
-	if utf8.RuneCountInString(name) > MaxLen {
-		return nil, invalidAr()
+	if utf8.RuneCountInString(name) > max {
+		return "", faultInvalid
 	}
 	letters, prevLetter := 0, false
 	for _, r := range name {
@@ -162,11 +167,45 @@ func Arabic(s string) (*string, *httpx.Error) {
 		case r == ' ' || r == '-':
 			prevLetter = false
 		default:
-			return nil, notArabic()
+			return "", faultScript
 		}
 	}
 	if letters == 0 {
+		return "", faultScript
+	}
+	return name, faultNone
+}
+
+// Latin returns the Latin-script name, normalised, or a 400: invalid_name
+// (empty, over MaxLen, a control, bidi or zero-width character) or
+// name_not_latin (no letter, or a character other than a Latin letter, its
+// combining marks, a space, - ' ’ or .).
+func Latin(s string) (string, *httpx.Error) {
+	name, f := latin(s, MaxLen)
+	switch f {
+	case faultInvalid:
+		return "", invalid()
+	case faultScript:
+		return "", notLatin()
+	}
+	return name, nil
+}
+
+// Arabic returns the Arabic-script name, normalised with tatweel removed, or
+// nil when s is empty or white space (the name is cleared), or a 400:
+// invalid_name_ar (over MaxLen, a control, bidi or zero-width character) or
+// name_ar_not_arabic (no Arabic letter, or a character other than an Arabic
+// letter, its marks, a space or -).
+func Arabic(s string) (*string, *httpx.Error) {
+	name, f := arabic(s, MaxLen)
+	switch f {
+	case faultInvalid:
+		return nil, invalidAr()
+	case faultScript:
 		return nil, notArabic()
+	}
+	if name == "" {
+		return nil, nil
 	}
 	return &name, nil
 }

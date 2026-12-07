@@ -14,7 +14,8 @@ test('the admin impersonates a professor read-only, under the banner, and stops'
   // A professor of the org, created through an invite in a separate browser.
   const prof = await (await browser.newContext()).newPage()
   await prof.goto(`/invite#${await invite(page, orgId, email)}`)
-  await prof.getByTestId('invite-name').fill('Test Impersonated')
+  await prof.getByTestId('invite-name-first').fill('Test')
+  await prof.getByTestId('invite-name-last').fill('Impersonated')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-empty')).toBeVisible()

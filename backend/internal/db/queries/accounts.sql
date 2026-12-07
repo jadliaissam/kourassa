@@ -5,9 +5,12 @@ RETURNING *;
 
 -- locale NULL keeps the column default (fr).
 -- name: CreatePasswordAccount :one
-INSERT INTO accounts (id, kind, org_id, email, email_verified_at, password_hash, display_name, display_name_ar, locale)
+-- The name parts (NM-T01s) are NULL when the client sent the full names only.
+INSERT INTO accounts (id, kind, org_id, email, email_verified_at, password_hash, display_name, display_name_ar, locale,
+                      first_name, last_name, first_name_ar, last_name_ar)
 VALUES (@id, @kind, sqlc.narg(org_id), @email, sqlc.narg(email_verified_at), @password_hash, @display_name,
-        sqlc.narg(display_name_ar), coalesce(sqlc.narg(locale)::text, 'fr'))
+        sqlc.narg(display_name_ar), coalesce(sqlc.narg(locale)::text, 'fr'),
+        sqlc.narg(first_name), sqlc.narg(last_name), sqlc.narg(first_name_ar), sqlc.narg(last_name_ar))
 RETURNING *;
 
 -- name: GetAccount :one
@@ -62,12 +65,15 @@ WHERE id = @id
 RETURNING pinned_class_sections;
 
 -- A professor's own names (UX12-T07s; docs/plans/NAMES.md decision 3): the
--- Latin-script name and the optional Arabic-script one. Global accounts only.
+-- Latin-script name and the optional Arabic-script one, with their parts
+-- (NM-T01s; NULL when unset). Global accounts only.
 -- name: SetProfessorNames :one
 -- scope-exempt: by primary key; RLS (account_update) limits it to the account itself or the platform admin
-UPDATE accounts SET display_name = @display_name, display_name_ar = sqlc.narg(display_name_ar)
+UPDATE accounts SET display_name = @display_name, display_name_ar = sqlc.narg(display_name_ar),
+       first_name = sqlc.narg(first_name), last_name = sqlc.narg(last_name),
+       first_name_ar = sqlc.narg(first_name_ar), last_name_ar = sqlc.narg(last_name_ar)
 WHERE id = @id AND kind = 'professor' AND org_id IS NULL
-RETURNING display_name, display_name_ar;
+RETURNING display_name, display_name_ar, first_name, last_name, first_name_ar, last_name_ar;
 
 -- The password change (M1-T07b): only if the hash is still the one the
 -- current password was checked against (a reset in between wins).

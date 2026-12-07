@@ -3,7 +3,7 @@
 
 -- The profile, with the account's name, phone and photo and the open review.
 -- name: GetStudentProfile :one
-SELECT a.id, a.display_name, a.display_name_ar, a.phone, a.photo_file_id, a.email,
+SELECT a.id, a.display_name, a.display_name_ar, a.first_name, a.last_name, a.first_name_ar, a.last_name_ar, a.phone, a.photo_file_id, a.email,
        p.institutional_id, p.institutional_id_confirmed_at, p.institutional_email, p.institutional_email_verified_at,
        coalesce((SELECT c.email FROM institutional_email_codes c
                  WHERE c.account_id = a.id AND c.org_id = a.org_id AND c.used_at IS NULL AND c.expires_at > now() AND c.attempts < 5
@@ -25,7 +25,9 @@ ON CONFLICT (account_id) DO NOTHING;
 SELECT * FROM student_profiles WHERE account_id = @account_id AND org_id = @org_id FOR UPDATE;
 
 -- name: SetStudentContact :one
-UPDATE accounts SET display_name = @display_name, display_name_ar = sqlc.narg(display_name_ar), phone = sqlc.narg(phone)
+UPDATE accounts SET display_name = @display_name, display_name_ar = sqlc.narg(display_name_ar), phone = sqlc.narg(phone),
+       first_name = sqlc.narg(first_name), last_name = sqlc.narg(last_name),
+       first_name_ar = sqlc.narg(first_name_ar), last_name_ar = sqlc.narg(last_name_ar)
 WHERE id = @id AND org_id = @org_id
 RETURNING *;
 

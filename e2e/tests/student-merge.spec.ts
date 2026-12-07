@@ -18,7 +18,8 @@ test('the admin merges two accounts of a student and is stopped when both are in
   // A professor with two classes; the first one approves joins by itself.
   const prof = await (await browser.newContext()).newPage()
   await prof.goto(`/invite#${await invite(page, orgId, `merge-prof-${Date.now()}@e2e.test`)}`)
-  await prof.getByTestId('invite-name').fill('Test Merge Prof')
+  await prof.getByTestId('invite-name-first').fill('Test Merge')
+  await prof.getByTestId('invite-name-last').fill('Prof')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-to-courses')).toBeVisible()

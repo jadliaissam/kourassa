@@ -34,7 +34,8 @@ test('a professor resets a forgotten password; other sessions end', async ({ pag
   // The professor accepts and is signed in (this browser stays signed in).
   const first = await (await browser.newContext()).newPage()
   await first.goto(`/invite#${await linkTo(email, 'invite', '/invite')}`)
-  await first.getByTestId('invite-name').fill('Reset Prof')
+  await first.getByTestId('invite-name-first').fill('Reset')
+  await first.getByTestId('invite-name-last').fill('Prof')
   await first.getByTestId('invite-password').fill('first-password-1')
   await first.getByTestId('invite-submit').click()
   await expect(first.getByTestId('classes-empty')).toBeVisible()

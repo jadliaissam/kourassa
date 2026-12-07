@@ -9,7 +9,8 @@ import GoogleNotice from '../auth/GoogleNotice'
 import GoogleSignIn from '../auth/GoogleSignIn'
 import { Preferences } from '../app/Preferences'
 import { logout, meQuery } from '../auth/session'
-import { nameErrors } from '../auth/name-errors'
+import { hasNameErrors, nameErrors } from '../auth/name-errors'
+import { EMPTY_NAME_PARTS, type NameParts } from '../auth/name-parts'
 import { NameFields } from '../auth/NameFields'
 import { useI18n } from '../i18n/i18n-context'
 import { readLocaleCookie } from '../i18n/locale'
@@ -89,8 +90,7 @@ function InviteForm({ token, link }: { token: string; link: InviteLink }) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const me = useQuery(meQuery).data
-  const [name, setName] = useState('')
-  const [nameAr, setNameAr] = useState('')
+  const [names, setNames] = useState<NameParts>(EMPTY_NAME_PARTS)
   const [password, setPassword] = useState('')
 
   // The invite's language, unless the visitor already chose one.
@@ -99,7 +99,7 @@ function InviteForm({ token, link }: { token: string; link: InviteLink }) {
   }, [link.locale, setLocale])
 
   const accept = useMutation({
-    mutationFn: () => acceptInvite(token, name.trim(), nameAr.trim(), password),
+    mutationFn: () => acceptInvite(token, link.has_account ? null : names, password),
     onSuccess: async (r: AcceptResult) => {
       const to = `/workspace/${r.org_id}`
       void queryClient.invalidateQueries({ queryKey: myOrgsQuery.queryKey })
@@ -117,7 +117,7 @@ function InviteForm({ token, link }: { token: string; link: InviteLink }) {
   const err = accept.error
   // Signed in as another account: joining must happen as the invited address.
   const otherAccount = me && me.email.toLowerCase() !== link.email.toLowerCase() ? me : null
-  const nameFailed = Boolean(nameErrors(err).latin || nameErrors(err).arabic)
+  const nameFailed = hasNameErrors(nameErrors(err))
   const fieldErr = (code: string) => (isApiError(err) && err.code === code ? t(linkError(err)) : undefined)
 
   const submit = (e: FormEvent) => {
@@ -155,7 +155,7 @@ function InviteForm({ token, link }: { token: string; link: InviteLink }) {
           <>
             {/* For password managers: the account the new password belongs to. */}
             <input data-testid="invite-username" type="email" autoComplete="username" value={link.email} readOnly hidden />
-            <NameFields testId="invite-name" latin={name} arabic={nameAr} onLatin={setName} onArabic={setNameAr} errors={nameErrors(err)} />
+            <NameFields testId="invite-name" value={names} onChange={setNames} errors={nameErrors(err)} />
             <PasswordInput
               testId="invite-password"
               label={t('inviteAccept.password')}

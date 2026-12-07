@@ -64,10 +64,17 @@ type accountView struct {
 	DisplayName string    `json:"display_name"`
 	// DisplayNameAr is the Arabic-script name, null when unset: the own
 	// account carries both stored names (docs/plans/NAMES.md decision 5).
-	DisplayNameAr *string    `json:"display_name_ar"`
-	Locale        string     `json:"locale"`
-	Theme         string     `json:"theme"`
-	ActiveOrgID   *uuid.UUID `json:"active_org_id"`
+	DisplayNameAr *string `json:"display_name_ar"`
+	// The name parts (NM-T01s; docs/plans/NAMES.md decision 1), null when
+	// unset: an account from before them has its full names only, and the
+	// web proposes a split for the holder to confirm.
+	FirstName   *string    `json:"first_name"`
+	LastName    *string    `json:"last_name"`
+	FirstNameAr *string    `json:"first_name_ar"`
+	LastNameAr  *string    `json:"last_name_ar"`
+	Locale      string     `json:"locale"`
+	Theme       string     `json:"theme"`
+	ActiveOrgID *uuid.UUID `json:"active_org_id"`
 	// ImpersonatorID is set during a read-only impersonation: the web app
 	// shows the banner (M0-T20).
 	ImpersonatorID *uuid.UUID `json:"impersonator_id"`
@@ -96,6 +103,7 @@ type accountView struct {
 func (s *Service) writeAccount(w http.ResponseWriter, ctx context.Context, status int, a Actor) error {
 	v := accountView{
 		ID: a.AccountID, Kind: a.Kind, Email: a.Email, DisplayName: a.DisplayName, DisplayNameAr: a.DisplayNameAr,
+		FirstName: a.FirstName, LastName: a.LastName, FirstNameAr: a.FirstNameAr, LastNameAr: a.LastNameAr,
 		Locale: a.Locale, Theme: a.Theme, ActiveOrgID: uuidPtr(a.ActiveOrgID), ImpersonatorID: uuidPtr(a.ImpersonatorID),
 		EmailVerified: a.EmailVerified, PrefsSaved: a.PrefsSaved, PinnedSections: a.PinnedSections,
 		HasPassword: a.HasPassword, GoogleLinked: a.GoogleLinked,
