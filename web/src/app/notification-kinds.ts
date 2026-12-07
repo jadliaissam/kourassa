@@ -20,7 +20,7 @@ type Target =
   | { to: '/home/classes/$classId/labs/$labId'; params: { classId: string; labId: string } }
   | { to: '/home/projects/$projectId'; params: { projectId: string } }
   | { to: '/home/phd/$phdId'; params: { phdId: string } }
-  | { to: '/workspace/$orgId/classes/$classId'; params: { orgId: string; classId: string }; search?: { tab: 'discussion'; chat: 'reports' } }
+  | { to: '/workspace/$orgId/classes/$classId'; params: { orgId: string; classId: string }; search?: { tab: 'discussion'; chat: 'reports' } | { tab: 'presentations' } }
   | { to: '/workspace/$orgId/classes/$classId/students/$memberId'; params: { orgId: string; classId: string; memberId: string } }
   | { to: '/workspace/$orgId/projects/$projectId'; params: { orgId: string; projectId: string } }
   | { to: '/workspace/$orgId/phd/$phdId'; params: { orgId: string; phdId: string } }
@@ -264,6 +264,30 @@ export function describe(n: Notification, account: Account): Shown {
             ? { to: '/workspace/$orgId/classes/$classId', params: { orgId: account.active_org_id, classId }, search: { tab: 'discussion', chat: 'reports' } }
             : null,
       }
+    case 'presentation.assigned':
+    case 'presentation.unassigned':
+    case 'presentation.marks_published':
+      // Student side (PR-T01s): the class page at its presentations; an unassignment leads there too.
+      return {
+        icon: n.kind === 'presentation.marks_published' ? 'grades' : 'users',
+        key: n.kind === 'presentation.assigned' ? 'notifications.kind.presentationAssigned' : n.kind === 'presentation.unassigned' ? 'notifications.kind.presentationUnassigned' : 'notifications.kind.presentationMarksPublished',
+        item: str(p.presentation_title),
+        target: classAt('presentations'),
+      }
+    case 'presentation.status_changed': {
+      // To the class's owner: the student ({member}, an id) set a status; never the motif.
+      const member = str(p.member)
+      return {
+        icon: 'flag',
+        key: 'notifications.kind.presentationStatusChanged',
+        item: str(p.presentation_title),
+        member: member || undefined,
+        target:
+          account.kind === 'professor' && classId && account.active_org_id
+            ? { to: '/workspace/$orgId/classes/$classId', params: { orgId: account.active_org_id, classId }, search: { tab: 'presentations' } }
+            : null,
+      }
+    }
     default:
       return { icon: 'inbox', item: '', key: str(n.payload.class_title) ? 'notifications.kind.otherClass' : 'notifications.kind.other', target: null }
   }
