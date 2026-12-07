@@ -29,6 +29,7 @@ import { MyAbsences } from './Justifications'
 import { ClassGradesList } from './StudentGrades'
 import { MaterialsCard } from './StudentMaterials'
 import { LabsCard } from './StudentLabs'
+import { myPresentationsQuery } from '../auth/student-presentations-api'
 import { AssignmentsCard } from './StudentAssignments'
 import { endsAt, myAssignmentsQuery } from '../auth/student-assignments-api'
 import { mySessionsQuery } from '../auth/student-attendance-api'
@@ -50,6 +51,8 @@ import { STUDENT_CLASS_TABS, studentClassTabOfHash, studentClassTabParam, type S
 
 // The Markdown renderer is a lazy chunk (never in the app shell).
 const Markdown = lazy(() => import('../markdown/Markdown'))
+// The Exposés tab leaves the app shell: it loads when the tab opens (PR-T03).
+const StudentPresentationsTab = lazy(() => import('./StudentPresentations').then((m) => ({ default: m.StudentPresentationsTab })))
 
 // The student app's other screens (M1-T06): the Grades tab and the student's
 // class page. Spec: docs/specs/web-app.md.
@@ -202,6 +205,7 @@ function ClassContent({ classId, readOnly, banner }: { classId: string; readOnly
   const results = useQuery(myResultsQuery(classId))
   const labs = useQuery(myLabsQuery(classId))
   const assignments = useQuery(myAssignmentsQuery(classId))
+  const presentations = useQuery(myPresentationsQuery(classId))
   const announcements = useInfiniteQuery(myAnnouncementsQuery(classId))
   const chat = useQuery(myClassChatQuery(classId))
   // "Mes points" (M11-T01b); nothing while the class has points off.
@@ -209,7 +213,7 @@ function ClassContent({ classId, readOnly, banner }: { classId: string; readOnly
   // The open check-in sessions: the attendance badge and the overview's list.
   const sessions = useQuery(mySessionsQuery(classId))
   const impersonating = Boolean(useQuery({ ...meQuery, enabled: false }).data?.impersonator_id)
-  const loading = [chat, points, syllabus, materials, quizzes, results, labs, assignments, announcements, sessions].some((q) => q.isLoading)
+  const loading = [chat, points, syllabus, materials, quizzes, results, labs, assignments, presentations, announcements, sessions].some((q) => q.isLoading)
   // Latched: a later read of a list that had failed (a refocus, a tab mounting
   // its own observer) never swaps the tabs back for the skeleton, which would
   // lose what is typed, and for the attendance would loop.
@@ -232,6 +236,8 @@ function ClassContent({ classId, readOnly, banner }: { classId: string; readOnly
     quizzes: quizzes.isError || Boolean(quizzes.data?.quizzes.length) || Boolean(results.data?.length),
     assignments: !assignments.isError && Boolean(assignments.data?.length),
     labs: labs.isError || Boolean(labs.data?.length),
+    // Not for a class without the feature (404); kept while open, so an unassignment's link still lands here.
+    presentations: (presentations.isError && !(isApiError(presentations.error) && presentations.error.status === 404)) || Boolean(presentations.data?.length) || (requested === 'presentations' && presentations.data !== undefined),
     attendance: true,
     grades: true,
   }
@@ -308,6 +314,12 @@ function ClassContent({ classId, readOnly, banner }: { classId: string; readOnly
         return <AssignmentsCard classId={classId} data={assignments} readOnly={readOnly} />
       case 'labs':
         return <LabsCard classId={classId} data={labs} />
+      case 'presentations':
+        return (
+          <Suspense fallback={<SkeletonText testId="student-presentations-chunk-loading" lines={4} />}>
+            <StudentPresentationsTab classId={classId} data={presentations} readOnly={readOnly || impersonating} />
+          </Suspense>
+        )
       case 'attendance':
         return (
           <Section id="attendance">

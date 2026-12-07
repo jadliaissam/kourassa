@@ -314,7 +314,7 @@ function StatusCard({ classId, p, readOnly }: { classId: string; p: Presentation
 }
 
 /** The motif a cancellation or an excuse needs (1 to 500 characters). */
-function MotifDialog({ status, pending, error, onSubmit, onClose }: { status: PresentationStatus; pending: boolean; error?: string; onSubmit: (motif: string) => void; onClose: () => void }) {
+export function MotifDialog({ status, pending, error, onSubmit, onClose }: { status: PresentationStatus; pending: boolean; error?: string; onSubmit: (motif: string) => void; onClose: () => void }) {
   const { t } = useI18n()
   const [motif, setMotif] = useState('')
   const ok = motif.trim() !== ''

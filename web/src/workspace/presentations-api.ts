@@ -19,6 +19,8 @@ export interface PresentationAssignee {
   name: string
   /** Set on a member who has since left the class (the professor sees them all). */
   status?: string
+  /** Set on the student's own entry (the student's answers only). */
+  me?: boolean
 }
 
 export interface PresentationCategory {
