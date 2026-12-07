@@ -14,8 +14,11 @@ started**. Local until the owner says so (same as Presentations).
    server (and mirrored in the form).
 3. The form is **very customizable** by the professor, to cover every edge case
    of modern data collection.
-4. **Export** in several formats (Excel, CSV, PDF, and others).
-5. During export the professor controls everything: **column names**,
+4. **Export** in **three formats only: CSV, Excel (XLSX) and JSON** (narrowed by the owner on 2026-12-07; PDF and the others are out).
+5. **Access mode (added 2026-12-07):** the professor chooses, per survey,
+   whether it is **publicly available without signing in** (anyone with the
+   link) or **requires signing in** (the class's students).
+6. During export the professor controls everything: **column names**,
    **missing-data handling per column**, and **basic cleaning and
    transformation** operations, including **one-hot encoding** and **string
    replacement**.
@@ -53,7 +56,48 @@ started**. Local until the owner says so (same as Presentations).
   (equals, not equals, in, greater than, is empty...; AND/OR; bounded depth),
   **skip to page**, and **calculated fields** are deferred (see Deferred).
   Hidden questions are neither required nor validated nor stored.
-- **Respondents**: the class's active students. Options: **one response per
+- **Access mode** (per survey, chosen by the professor, changeable only
+  while the survey is a draft or has no responses):
+  - **Sign-in required** (default): the class's active students, as below.
+  - **Public**: anyone with the survey's **public link** can answer without
+    an account. The link is an unguessable token (at least 128 bits) in the
+    path (`/s/{token}`), shown with a copy button and a QR code; the
+    professor can **regenerate** it (the old link stops at once) and
+    **pause** it (the survey stays open for students and refuses the public
+    link). A public survey is a different respondent kind, not a weaker
+    student check: its responses are stored with no account, **always
+    anonymous** (identity columns do not exist, so the export cannot contain
+    them), and the form says so before the first question.
+  - **Both** (public link plus the class's signed-in students): a signed-in
+    student's answer is identified or anonymous per the survey's setting,
+    a public answer is anonymous; the results show the two counts
+    separately and the export has a `source` column (`class` or `public`).
+  - Public surveys are **opt-in by the org** (an admin setting, default off,
+    so an organisation can forbid collecting data from the public) and are
+    refused for a class whose org turned it off (`409 public_surveys_off`).
+    Turning the org setting off pauses every public link.
+  - **Abuse and privacy controls for a public survey**: a **response cap**
+    (required, at most 5,000) after which the link answers "closed"; a
+    closing date strongly suggested (default: 30 days after opening); a rate
+    limit per IP and per link on the page and on the submit call; a hidden
+    honeypot field and a minimum fill time; an optional **proof-of-work or
+    CAPTCHA challenge** (decide the provider in SV-T01s; default: the
+    proof-of-work, no third-party script, since the product avoids external
+    trackers); **one response per device** as a soft rule (a cookie and a
+    hash, not a guarantee, stated to the professor); no IP address, user
+    agent or fingerprint stored with the response (the rate limiter keeps
+    short-lived counters only); file-upload questions are **not allowed**
+    on a public survey (the file pipeline needs an account), and neither is
+    a question asking for the institutional ID; free text is escaped and
+    never rendered as HTML; the public pages send `noindex`, no analytics,
+    and the strict Content-Security-Policy of the app.
+  - A public respondent sees only the survey (title, description, pages,
+    thanks screen with an optional redirect-free message), never the class,
+    the org's members or any other data; the public routes are the only
+    unauthenticated survey routes, are in `authz.Registry` as public, return
+    the same `404` for an unknown, paused, closed or full link, and are
+    bounded in size (answers body at most 256 KB).
+- **Respondents** (sign-in mode): the class's active students. Options: **one response per
   student** (default) or several (a cap); **anonymous** (the response keeps no
   link to the student: only "has answered" is stored separately, so the
   professor can see who answered but not what) or **identified**; edit after
@@ -71,7 +115,7 @@ started**. Local until the owner says so (same as Presentations).
   with the response count. In-app, existing categories, no new email template.
 - Duplicate a survey, and **templates** (a few built-in ones: course
   evaluation, mid-term feedback, exit ticket) in fr and ar.
-- Limits: 200 surveys per class, 20 pages, 200 questions, 100 options per
+- Limits: 200 surveys per class, 5,000 responses for a public survey, 20 pages, 200 questions, 100 options per
   question, 2,000 responses per survey (the class size cap), 10,000 characters
   per text answer, 20 files per response.
 
@@ -83,12 +127,11 @@ started**. Local until the owner says so (same as Presentations).
   identity.
 
 ### Export (the core of the request)
-- Formats: **CSV** (delimiter, quote, encoding UTF-8 with or without BOM, line
-  ending), **XLSX** (one sheet for responses, optional sheets for the data
-  dictionary and the cleaning log), **PDF** (a readable report: summary plus
-  responses, or one page per respondent), **JSON** (records) and **JSON
-  Lines**, **TSV**, **Markdown table**, and **SPSS-friendly CSV with a codebook**
-  (values + labels). Parquet and native SPSS/Stata files are deferred.
+- Formats (**only three**, owner decision 2026-12-07): **CSV** (delimiter,
+  quote, encoding UTF-8 with or without BOM, line ending), **XLSX** (one sheet
+  for responses, optional sheets for the data dictionary and the cleaning
+  log) and **JSON** (an array of records, or JSON Lines as an option of the
+  same format). No PDF, TSV, Markdown, SPSS or Parquet export.
 - **Layout**: **wide** (one row per response, one column per question) or
   **long** (one row per response-question pair); multiple-choice and Likert
   grid answers are shown either joined in one cell (separator chosen) or
@@ -146,10 +189,9 @@ started**. Local until the owner says so (same as Presentations).
   audited with ids and counts only (format, rows, columns, recipe id), never
   values; exports are streamed or generated on request and not stored (no
   file kept on the server).
-- Large or slow exports (PDF with many pages) run as a job through the
-  existing jobs queue with a progress state and a signed, short-lived
-  download, if a direct response would exceed the request budget (decide in
-  SV-T05s).
+- Exports of the three formats are generated in the request, bounded (2,000
+  responses), so no job queue is needed; if a measured export exceeds the
+  request budget, decide in SV-T05s whether to stream it.
 
 ### Data rights
 - A student's export holds their own answers; deleting a student deletes or
@@ -165,28 +207,35 @@ started**. Local until the owner says so (same as Presentations).
 - **May a student see the aggregate results after the closing date?**
   Default: no.
 - **Calculated fields, piping an earlier answer into a later question's text,
-  quotas, randomised blocks, multi-language per question, branching loops
-  and a public link for people outside the class?** Default: deferred.
-- **Native file formats** (Parquet, SPSS `.sav`, Stata `.dta`)? Default:
-  deferred; CSV with a codebook covers them.
-- **Library choice** for XLSX and PDF writing: the repository has no
-  spreadsheet or PDF library in `backend/go.mod`; decide in SV-T05s between a
-  small vetted dependency and the standard library (the gradebook export's
-  current approach).
+  quotas, randomised blocks, multi-language per question and branching
+  loops?** Default: deferred. (The public link is no longer deferred: it is
+  in scope, see Access mode.)
+- **Public surveys: CAPTCHA provider, or proof-of-work only?** Default:
+  proof-of-work, no third-party script. **May a public survey collect an
+  optional email or name as an ordinary text answer?** Default: yes, as a
+  normal question the respondent may skip, stored with the answer (the
+  professor's responsibility, with a warning in the builder); no account
+  or student link is made.
+- **Other formats** (PDF, Parquet, SPSS, Stata)? Decided: out of scope, only
+  CSV, XLSX and JSON.
+- **Library choice** for XLSX writing: the repository has no spreadsheet
+  library in `backend/go.mod`; decide in SV-T05s between a small vetted
+  dependency and the standard library (the gradebook export's current
+  approach). No PDF library is needed.
 
 ## Tasks (one at a time, one concern each; each server task Opus + Opus reviewer)
 - **SV-T01s** (server): data model (surveys, pages, questions, options,
   logic, responses, answers, drafts, recipes), spec
   `docs/specs/surveys.md`, migration (next free), RLS and ownership, the
-  professor's CRUD, open/close, duplicate, templates, and the **answer
+  professor's CRUD, open/close, duplicate, templates, the **access mode** (sign-in, public, both: the public token, regenerate and pause, the org setting, caps and rate limits, the unauthenticated public routes) and the **answer
   validation engine** (per type, bounded patterns), the student's list, read
   and save (draft) and submit routes, `authz.Registry`, audit, notifications.
 - **SV-T02s** (server): results (summaries, filters, response list), data
   rights (export, deletion, merge, purge), reminders and the closing job.
-- **SV-T03** (screens, professor): the tab, the **form builder** (pages,
+- **SV-T03** (screens, professor): the tab, the access mode control (public link with copy, QR, regenerate, pause, cap and closing date, the anonymity warning), the **form builder** (pages,
   question palette, per-question settings and validation, logic editor,
   preview as a student, templates), open/close.
-- **SV-T04** (screens, student): the survey list and the form (all types,
+- **SV-T04** (screens, student and public): the survey list and the form, also served at the public link `/s/{token}` (no shell, no account, noindex, the anonymity notice, the thanks screen) (all types,
   inline validation mirroring the server, draft save, submit, edit if
   allowed, phone layout).
 - **SV-T05s** (server): the **export engine**: layouts, formats, column
@@ -201,8 +250,8 @@ started**. Local until the owner says so (same as Presentations).
 - **SV-T07** (results screens): summaries, charts (the dataviz rules), table
   and single-response view.
 - **SV-T08** (e2e journey + release note): professor builds a survey, a
-  student answers with validation errors then succeeds, results, exports in
-  CSV, XLSX and PDF with renamed columns, a missing-data rule, a string
+  student answers with validation errors then succeeds, a public respondent answers with no account (and a paused, regenerated or full link refuses), results, exports in
+  CSV, XLSX and JSON with renamed columns, a missing-data rule, a string
   replacement and a one-hot column checked in the file; cross-student and
   anonymity checks.
 
