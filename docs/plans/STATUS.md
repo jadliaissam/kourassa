@@ -182,6 +182,18 @@ Reference: Design canvas https://claude.ai/artifact/ACzJ3BvbpJFcnBMkNqzC6U, snap
 | PR-T03 | Screens: student tab | todo |
 | PR-T04 | E2E journey, release note | todo |
 
+## Surveys — "Enquêtes" with a configurable export (plan `docs/plans/SURVEYS.md`, owner request 2026-12-07)
+| ID | Task | Status |
+|---|---|---|
+| SV-T01s | Server: surveys, pages, questions, logic, responses, validation engine, student routes | todo (planned; the owner decides when it starts) |
+| SV-T02s | Server: results, data rights, reminders and closing job | todo |
+| SV-T03 | Screens: professor form builder | todo |
+| SV-T04 | Screens: student form | todo |
+| SV-T05s | Server: export engine (formats, column control, missing-data rules, cleaning and transformations incl. one-hot and string replacement, recipes) | todo |
+| SV-T06 | Screens: export studio | todo |
+| SV-T07 | Screens: results and charts | todo |
+| SV-T08 | E2E journey, release note | todo |
+
 ## M4–M13 (post-pilot)
 M10 planned (`docs/plans/M10.md`, above); M11 done (v1.8, local); M12–M13 not started (M4, M5, M7, M8, M9, M10 above). Coarse task lists in ROADMAP.md section 4b; each milestone gets `M<n>.md` before it starts.
 
