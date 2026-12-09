@@ -69,6 +69,12 @@ func TestMemberDeleteCoversEveryReference(t *testing.T) {
 		"class_members>presentation_marks.member_id":                          cascade,
 		"class_members>presentation_resources.member_id":                      cascade,
 		"presentation_assignees>presentation_marks.member_id+presentation_id": cascade,
+		// SV-T01s: a survey's identified responses (their answers with them),
+		// respondents and drafts.
+		"class_members>survey_responses.member_id":              cascade,
+		"class_members>survey_respondents.member_id":            cascade,
+		"class_members>survey_drafts.member_id":                 cascade,
+		"survey_responses>survey_answers.response_id+survey_id": cascade,
 		// Below the membership's records.
 		"attendance_records>absence_justifications.member_id+session_id": deleted,
 		"attempts>ai_suggestions.attempt_id":                             cascade,

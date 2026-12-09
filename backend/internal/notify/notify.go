@@ -170,6 +170,11 @@ const (
 	// presentation, presentation_title, status, member}: the student by
 	// member id only (as JoinRequested), never the motif.
 	PresentationStatusChanged = "presentation.status_changed"
+
+	// SurveyOpened: a survey opened to the student (signed-in or both, the
+	// groups it targets), once (SV-T01s). {class, class_title, survey,
+	// survey_title}. Bell only: no email category.
+	SurveyOpened = "survey.opened"
 )
 
 const (
