@@ -1,9 +1,10 @@
 # Surveys ("Enquêtes") (server)
 
-Task SV-T01s. Owner decisions and the derived rules are in
+Tasks SV-T01s and SV-T02s. Owner decisions and the derived rules are in
 `docs/plans/SURVEYS.md`; this spec covers the server side of the survey,
-its form, its access modes and the answers. Results and data rights are
-SV-T02s, the export engine SV-T05s, the screens SV-T03 and SV-T04.
+its form, its access modes and the answers (SV-T01s), and the results, the
+data rights and the timed steps (SV-T02s). The export engine is SV-T05s,
+the screens SV-T03, SV-T04 and SV-T07.
 
 ## 1. Data (migration 00171, additive)
 
@@ -28,10 +29,15 @@ cascades from the class.
 
 `survey_responses`, `survey_respondents` and `survey_drafts` reference
 `class_members` (CASCADE), never an account: the merge moves them with the
-membership, the member delete cascades, the student purge keeps them with
-the "former" member (SV-T02s adds the data-rights steps: export, scrub).
-No table references a file (the file question comes with SV-T02s, with the
-cleanup, member-delete and purge functions it needs).
+membership, the member delete cascades, the student purge keeps the
+identified responses and respondent counts with the "former" member and
+deletes the drafts (§5 Data rights). No table references a file (the file
+question stays deferred, §8).
+
+Migration 00172 (SV-T02s, additive): `app_due_surveys(now, limit)`
+(SECURITY DEFINER, ids only) lists the timed steps due across orgs (§6);
+two partial indexes on `surveys` (`closes_at` of open surveys, `opens_at`
+of open surveys not told yet); `app_purge_student` gains the drafts step.
 
 `app_public_survey(token)` (SECURITY DEFINER) returns the survey, org and
 class ids of a link that answers: the token matches, the access is `public`
@@ -78,6 +84,22 @@ with the window), `public_link` (null for `signin`: `{token, path: /s/{token},
 paused, cap, proof_of_work, answering}`), `public_allowed`, `locked` (has
 responses), `counts` `{class, public, drafts, questions}` and, for a single
 survey, `form` (the body of `PUT …/form`, rules naming keys).
+
+### Results (SV-T02s)
+
+Professor routes (`classes.Owned`: reads, allowed on a read-only class and
+under impersonation). Another professor or org 404; a student or the
+admin 403. Filters, the same on each: `source` (`class`, `public`),
+`group` (a group of the class: identified responses of its members),
+`from`, `to` (`YYYY-MM-DD`, the org's days, inclusive). Errors: 400
+`invalid_filter`, `unknown_group`.
+
+| Route | Answer, rules |
+|---|---|
+| `GET …/{sid}/results` | `{results: {survey_id, anonymous, access, state, timezone, filters, min_anonymous, counts, questions}}`. `counts` `{responses, class, public, anonymous, withheld, targeted, respondents, rate}`: `responses` are those the summaries read, `withheld` the anonymous ones left out (§5 Anonymity), `targeted` the class's active students the survey targets, `respondents` those of them who answered, `rate` the share (null for a `public` survey or no target). `questions` in the form's order, statements left out: `{key, type, label, answered}` plus, by type, `options` `[{value, label, count, percent}]` (single and multiple choice, yes/no as `yes`/`no`, a rating's given values) with `other` (the "Other" count) and `texts` (the latest "other" texts); `rows` `[{value, label, answered, options}]` (Likert); `numbers` `{count, mean, median, min, max}` (number, slider, rating; min and max exact); `range` `{min, max}` (date, time, date-time); `ranking` `[{value, label, mean_position, first}]`; `texts` (the text types: the 20 latest, newest first, each cut to 500 characters). Percentages are of the question's (or row's) answers, one decimal. A fixed number of statements whatever the survey's size |
+| `GET …/{sid}/responses` | `{responses, counts, min_anonymous, limit, offset}`: the filtered responses newest first (`limit` 1–100, default 50; `offset` ≤ 7,000), each `{id, source, member, submitted_at, updated_at, answers}` (answers by key, as the student's read writes them). `member` `{id, name}` for an identified response, null for an anonymous one |
+| `GET …/{sid}/responses/{rid}` | `{response}`. 404 for a response not the survey's, and for an anonymous one while the survey has fewer than `MinAnonymousResults` anonymous responses |
+| `GET …/{sid}/respondents` | `{respondents: [{member_id, name, status, submitted_count}], answered}`: the targeted active students and anyone who answered, with how often (an anonymous survey too: who answered, never what) |
 
 ### Student
 
@@ -262,6 +284,32 @@ one row per grid row.
 - **Public opt-in.** The admin's org switch (§2). The link's check is done
   at each request (`app_public_survey`), so switching off stops every link
   at once.
+- **Anonymity of the results (SV-T02s).** An anonymous response (an
+  anonymous survey's class response, every public response) has no member,
+  so no result, list or export can name its author; a group filter matches
+  identified responses only. `MinAnonymousResults` = **5**: when a filtered
+  set holds fewer than 5 anonymous responses, they are left out of the
+  summaries, the response list and the single response (counted as
+  `withheld`), so a professor who knows who answered (the respondents
+  list) cannot read one or two students' answers. Residual risk (stated,
+  not closed): a professor who reads the results before and after one known
+  student answers, or compares two date filters, can still single out an
+  answer once 5 are shown; anonymous times kept to the UTC day limit the
+  second.
+- **Data rights (SV-T02s).** The student's export (`internal/datarights`)
+  adds `survey_answers.csv` (her identified responses, one row per answer:
+  class, survey, response, times, question key and label, grid row, value,
+  other), `survey_participation.csv` (the surveys she answered and how
+  often, anonymous ones too: whether, never what) and `survey_drafts.csv`
+  (her drafts, anonymous surveys' too: a draft is always hers, as JSON).
+  An anonymous response is never in it (nothing links it to her). The
+  member delete cascades her identified responses, respondent rows and
+  drafts; the anonymous responses stay (no member). The student purge
+  deletes her drafts and keeps her identified responses and respondent
+  rows with the "former" member (like grades). The merge moves them with
+  the membership; two memberships of one class are a `merge_conflict`
+  already, so responses never conflict. The class purge and the survey
+  delete cascade everything.
 - **Locks.** A submit and an edit lock the survey row (`FOR UPDATE`): the
   caps and the respondent count hold; a draft save takes a shared lock
   (`FOR SHARE`), so drafts do not wait on each other but wait on a submit.
@@ -283,11 +331,16 @@ survey, survey_title}`.
 
 | Kind | To | When |
 |---|---|---|
-| `survey.opened` | the targeted active students (active accounts) | the first opening that takes effect at once (`opens_at` null or past) of a `signin` or `both` survey; marked by `open_notified_at` |
+| `survey.opened` | the targeted active students (active accounts) | the first opening that takes effect at once (`opens_at` null or past) of a `signin` or `both` survey; marked by `open_notified_at`. A later `opens_at`: the sweeper tells them when it comes (SV-T02s) |
+| `survey.reminder` | the targeted active students who have not answered | `reminder_hours` before `closes_at`, once (`reminded_at`); a new closing date or delay in the settings sends it again. Payload plus `closes_at` |
+| `survey.closed` | the class's professor | the closing date passed: the sweeper closes the survey (`status` closed, `closed_at`, `close_notified_at`) and tells the counts, payload plus `responses`, `class_responses`, `public_responses`. Audited `survey.closed` `{class, reason: due, responses}` (system). A close by hand tells nobody |
 
-The scheduled opening, the reminder (`reminder_hours`) and the professor's
-closing notice with the response count are SV-T02s's job (the columns
-`open_notified_at`, `reminded_at`, `close_notified_at` are ready).
+The sweeper's task `surveys.run_due` (every minute, `surveys.DueEvery`)
+reads `app_due_surveys` (at most 200 steps a kind a run) and runs each step
+in its own transaction under the survey's lock, checking it is still due:
+a step is marked on the row it locks, so runs that repeat or overlap do it
+once. Opening and reminder notices only for a class and org not archived,
+never for a `public` survey.
 
 ## 7. Tests
 
@@ -308,7 +361,14 @@ are unit tests; `surveys_test.go` runs on the database):
   off), the honeypot, the minimum time, the one-use token, the
   proof-of-work, the device and the rate limits;
 - the admin switch; the bounded reads (the lists and a form read in a fixed
-  number of statements whatever their size: `TestSurveyBoundedReads`).
+  number of statements whatever their size: `TestSurveyBoundedReads`);
+- SV-T02s (`results_test.go`): the summaries per type, the filters, the
+  response list, a single response, the respondents and the isolation
+  (`TestSurveyResults`); the anonymity floor, no member in an anonymous
+  list, the group filter (`TestSurveyResultsAnonymity`); the opening
+  notice, the reminder and the closing job, each once over repeated runs
+  (`TestSurveyJobs`); the export, the merge, the member delete and the
+  purge (`TestSurveyDataRights`).
 
 Elsewhere: RLS (`TestCrossTenant` in `internal/db`: `surveys`,
 `survey_responses`), the member-delete, purge and merge FK maps
@@ -317,10 +377,12 @@ the server's route list (`internal/server`).
 
 ## 8. Deferred
 
-- The file-upload question and its data-rights functions (SV-T02s).
-- Results, the professor's response list, data rights, the scheduled
-  notifications and the closing job (SV-T02s); the export engine and
-  recipes' routes (SV-T05s); screens (SV-T03, SV-T04).
+- The file-upload question and its data-rights functions (file cleanup,
+  member delete, purge): not trivial, left for a task of its own.
+- A word list of the text answers (the summaries give the latest texts);
+  the export engine and recipes' routes (SV-T05s); screens (SV-T03,
+  SV-T04, SV-T07).
+- The member-delete preview's counts do not list survey responses.
 - Calculated fields, piping, quotas, randomised blocks, skip-to-page,
   multi-language questions (plan's defaults).
 - The public limits are per process (one API instance).

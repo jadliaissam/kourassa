@@ -98,6 +98,13 @@ type Export struct {
 	// marks.
 	Presentations     []Presentation     `json:"presentations"`
 	PresentationMarks []PresentationMark `json:"presentation_marks"`
+	// Surveys (SV-T02s): the answers of her identified responses, the
+	// surveys she answered (anonymous ones too: whether, never what) and
+	// her drafts (anonymous surveys' too). An anonymous response keeps no
+	// link to her, so it is not here.
+	SurveyAnswers       []SurveyAnswer        `json:"survey_answers"`
+	SurveyParticipation []SurveyParticipation `json:"survey_participation"`
+	SurveyDrafts        []SurveyDraft         `json:"survey_drafts"`
 	// PhD supervision (M13-T06a): her records, their stages, yearly reports,
 	// publications and conferences, and the comments she wrote.
 	PhdRecords       []PhdRecord       `json:"phd_records"`
@@ -484,6 +491,38 @@ type PresentationMark struct {
 	Value        float64   `json:"value"`
 	MaxPoints    float64   `json:"max_points"`
 	PublishedAt  time.Time `json:"published_at"`
+}
+
+// SurveyAnswer is one answer of one of her identified survey responses
+// (a grid: one per row, Item the row).
+type SurveyAnswer struct {
+	Class       string    `json:"class"`
+	Survey      string    `json:"survey"`
+	Response    uuid.UUID `json:"response"`
+	SubmittedAt time.Time `json:"submitted_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+	Question    string    `json:"question"` // the key
+	Label       string    `json:"label"`
+	Item        string    `json:"item"`
+	Value       string    `json:"value"`
+	Other       string    `json:"other"`
+}
+
+// SurveyParticipation is a survey she answered and how often.
+type SurveyParticipation struct {
+	Class     string `json:"class"`
+	Survey    string `json:"survey"`
+	Anonymous bool   `json:"anonymous"`
+	Responses int16  `json:"responses"`
+}
+
+// SurveyDraft is a draft she saved (the checked answers by key).
+type SurveyDraft struct {
+	Class     string          `json:"class"`
+	Survey    string          `json:"survey"`
+	Anonymous bool            `json:"anonymous"`
+	UpdatedAt time.Time       `json:"updated_at"`
+	Answers   json.RawMessage `json:"answers"`
 }
 
 // PhdRecord is a PhD record the student is linked to (M13-T06a): the
@@ -987,6 +1026,42 @@ func (s *Service) collect(ctx context.Context, tx pgx.Tx, account, org uuid.UUID
 		out.PresentationMarks = append(out.PresentationMarks, PresentationMark{x.ClassTitle, x.PresentationTitle, x.Category, x.Value, x.MaxPoints, x.PublishedAt})
 	}
 
+	// Surveys (SV-T02s).
+	sas, err := q.ExportSurveyAnswers(ctx, dbq.ExportSurveyAnswersParams{OrgID: org, AccountID: account, Lim: lim})
+	if err != nil {
+		return out, err
+	}
+	if cut("survey_answers", len(sas)) {
+		sas = sas[:rowLimit]
+	}
+	out.SurveyAnswers = make([]SurveyAnswer, 0, len(sas))
+	for _, x := range sas {
+		out.SurveyAnswers = append(out.SurveyAnswers, SurveyAnswer{x.ClassTitle, x.SurveyTitle, x.ResponseID, x.SubmittedAt, x.UpdatedAt,
+			x.Key, x.Label, x.Item, x.Value, x.Other})
+	}
+	sps, err := q.ExportSurveyParticipation(ctx, dbq.ExportSurveyParticipationParams{OrgID: org, AccountID: account, Lim: lim})
+	if err != nil {
+		return out, err
+	}
+	if cut("survey_participation", len(sps)) {
+		sps = sps[:rowLimit]
+	}
+	out.SurveyParticipation = make([]SurveyParticipation, 0, len(sps))
+	for _, x := range sps {
+		out.SurveyParticipation = append(out.SurveyParticipation, SurveyParticipation{x.ClassTitle, x.SurveyTitle, x.Anonymous, x.SubmittedCount})
+	}
+	sds, err := q.ExportSurveyDrafts(ctx, dbq.ExportSurveyDraftsParams{OrgID: org, AccountID: account, Lim: lim})
+	if err != nil {
+		return out, err
+	}
+	if cut("survey_drafts", len(sds)) {
+		sds = sds[:rowLimit]
+	}
+	out.SurveyDrafts = make([]SurveyDraft, 0, len(sds))
+	for _, x := range sds {
+		out.SurveyDrafts = append(out.SurveyDrafts, SurveyDraft{x.ClassTitle, x.SurveyTitle, x.Anonymous, x.UpdatedAt, json.RawMessage(x.Answers)})
+	}
+
 	// PhD supervision (M13-T06a): her records (student_id) and what hangs
 	// on them; only the comments she wrote.
 	phs, err := q.ExportPhdRecords(ctx, dbq.ExportPhdRecordsParams{OrgID: org, AccountID: account, Lim: lim})
@@ -1414,6 +1489,28 @@ func writeZip(w io.Writer, e Export) error {
 		rows = append(rows, []string{cell(x.Class), cell(x.Presentation), cell(x.Category), num(&x.Value), num(&x.MaxPoints), at(&x.PublishedAt)})
 	}
 	if err := table("presentation_marks.csv", []string{"class", "presentation", "category", "value", "max_points", "published_at"}, rows); err != nil {
+		return err
+	}
+	rows = make([][]string, 0, len(e.SurveyAnswers))
+	for _, x := range e.SurveyAnswers {
+		rows = append(rows, []string{cell(x.Class), cell(x.Survey), x.Response.String(), at(&x.SubmittedAt), at(&x.UpdatedAt), x.Question, cell(x.Label),
+			x.Item, cell(x.Value), cell(x.Other)})
+	}
+	if err := table("survey_answers.csv", []string{"class", "survey", "response", "submitted_at", "updated_at", "question", "label", "item", "value", "other"}, rows); err != nil {
+		return err
+	}
+	rows = make([][]string, 0, len(e.SurveyParticipation))
+	for _, x := range e.SurveyParticipation {
+		rows = append(rows, []string{cell(x.Class), cell(x.Survey), strconv.FormatBool(x.Anonymous), strconv.Itoa(int(x.Responses))})
+	}
+	if err := table("survey_participation.csv", []string{"class", "survey", "anonymous", "responses"}, rows); err != nil {
+		return err
+	}
+	rows = make([][]string, 0, len(e.SurveyDrafts))
+	for _, x := range e.SurveyDrafts {
+		rows = append(rows, []string{cell(x.Class), cell(x.Survey), strconv.FormatBool(x.Anonymous), at(&x.UpdatedAt), cell(string(x.Answers))})
+	}
+	if err := table("survey_drafts.csv", []string{"class", "survey", "anonymous", "updated_at", "answers"}, rows); err != nil {
 		return err
 	}
 	rows = make([][]string, 0, len(e.PhdRecords))

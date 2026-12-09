@@ -318,9 +318,9 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 		// member (the motif of her presentations scrubbed); the resources
 		// she uploaded go with their files.
 		"presentation_assignees.member_id": kept, "presentation_marks.member_id": kept, "presentation_resources.member_id": deleted,
-		// SV-T01s: her survey responses, respondent counts and drafts stay with
-		// the "former" member (SV-T02s adds the data-rights steps).
-		"survey_responses.member_id": kept, "survey_respondents.member_id": kept, "survey_drafts.member_id": kept,
+		// SV-T01s, SV-T02s: her identified survey responses and respondent
+		// counts stay with the "former" member; her drafts are deleted.
+		"survey_responses.member_id": kept, "survey_respondents.member_id": kept, "survey_drafts.member_id": deleted,
 		"absence_justifications.member_id": deleted,
 		// Badges (M11-T02a) and the professor's risk snoozes with their notes
 		// (M11-T03a): deleted from the "former" member (M11-T04a, 00119).

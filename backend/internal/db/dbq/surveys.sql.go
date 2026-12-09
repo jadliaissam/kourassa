@@ -61,6 +61,26 @@ func (q *Queries) AddSurveyDevice(ctx context.Context, arg AddSurveyDeviceParams
 	return result.RowsAffected(), nil
 }
 
+const closeDueSurvey = `-- name: CloseDueSurvey :execrows
+UPDATE surveys SET status = 'closed', closed_at = $1::timestamptz, close_notified_at = $1::timestamptz, updated_at = now()
+WHERE id = $2 AND org_id = $3 AND status = 'open' AND closes_at <= $1::timestamptz
+`
+
+type CloseDueSurveyParams struct {
+	Now   time.Time
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+// The closing date passed: closed once (nothing when closed meanwhile).
+func (q *Queries) CloseDueSurvey(ctx context.Context, arg CloseDueSurveyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, closeDueSurvey, arg.Now, arg.ID, arg.OrgID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const closeSurvey = `-- name: CloseSurvey :exec
 UPDATE surveys SET status = 'closed', closed_at = now(), updated_at = now()
 WHERE id = $1 AND class_id = $2 AND org_id = $3
@@ -75,6 +95,23 @@ type CloseSurveyParams struct {
 func (q *Queries) CloseSurvey(ctx context.Context, arg CloseSurveyParams) error {
 	_, err := q.db.Exec(ctx, closeSurvey, arg.ID, arg.ClassID, arg.OrgID)
 	return err
+}
+
+const countAnonymousResponses = `-- name: CountAnonymousResponses :one
+SELECT count(*) FROM survey_responses WHERE survey_id = $1 AND org_id = $2 AND member_id IS NULL
+`
+
+type CountAnonymousResponsesParams struct {
+	SurveyID uuid.UUID
+	OrgID    uuid.UUID
+}
+
+// The anonymous responses of a survey (the single response's threshold).
+func (q *Queries) CountAnonymousResponses(ctx context.Context, arg CountAnonymousResponsesParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countAnonymousResponses, arg.SurveyID, arg.OrgID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const countClassGroupsIn = `-- name: CountClassGroupsIn :one
@@ -296,6 +333,51 @@ func (q *Queries) DeleteSurveyForm(ctx context.Context, arg DeleteSurveyFormPara
 	return err
 }
 
+const dueSurveys = `-- name: DueSurveys :many
+
+SELECT d.id::uuid AS id, d.org_id::uuid AS org_id, d.class_id::uuid AS class_id, d.kind::text AS kind
+FROM app_due_surveys($1::timestamptz, $2::integer) AS d (id, org_id, class_id, kind)
+`
+
+type DueSurveysParams struct {
+	Now time.Time
+	Lim int32
+}
+
+type DueSurveysRow struct {
+	ID      uuid.UUID
+	OrgID   uuid.UUID
+	ClassID uuid.UUID
+	Kind    string
+}
+
+// ---- The timed steps (SV-T02s): the sweeper's ----
+// scope-exempt: the sweeper's lookup across orgs (a definer returning ids only).
+func (q *Queries) DueSurveys(ctx context.Context, arg DueSurveysParams) ([]DueSurveysRow, error) {
+	rows, err := q.db.Query(ctx, dueSurveys, arg.Now, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DueSurveysRow
+	for rows.Next() {
+		var i DueSurveysRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrgID,
+			&i.ClassID,
+			&i.Kind,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const insertSurveyAnswers = `-- name: InsertSurveyAnswers :exec
 INSERT INTO survey_answers (response_id, question_id, item, survey_id, org_id, class_id, value_text, value_number, value_date,
   value_time, value_datetime, value_bool, value_choices, value_other)
@@ -503,6 +585,64 @@ func (q *Queries) ListSurveys(ctx context.Context, arg ListSurveysParams) ([]Lis
 	return items, nil
 }
 
+const lockDueSurvey = `-- name: LockDueSurvey :one
+SELECT s.id, s.org_id, s.class_id, s.title, s.description, s.thanks_message, s.status, s.opens_at, s.closes_at, s.anonymous, s.max_responses, s.allow_edit, s.allow_draft, s.group_ids, s.reminder_hours, s.access, s.public_token, s.public_paused, s.public_cap, s.public_pow, s.template, s.opened_at, s.closed_at, s.open_notified_at, s.reminded_at, s.close_notified_at, s.created_at, s.updated_at, c.title AS class_title, c.owner_id
+FROM surveys s
+JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
+WHERE s.id = $1 AND s.org_id = $2
+FOR UPDATE OF s
+`
+
+type LockDueSurveyParams struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+type LockDueSurveyRow struct {
+	Survey     Survey
+	ClassTitle string
+	OwnerID    uuid.UUID
+}
+
+// A due survey locked for its step, with its class's title and owner.
+func (q *Queries) LockDueSurvey(ctx context.Context, arg LockDueSurveyParams) (LockDueSurveyRow, error) {
+	row := q.db.QueryRow(ctx, lockDueSurvey, arg.ID, arg.OrgID)
+	var i LockDueSurveyRow
+	err := row.Scan(
+		&i.Survey.ID,
+		&i.Survey.OrgID,
+		&i.Survey.ClassID,
+		&i.Survey.Title,
+		&i.Survey.Description,
+		&i.Survey.ThanksMessage,
+		&i.Survey.Status,
+		&i.Survey.OpensAt,
+		&i.Survey.ClosesAt,
+		&i.Survey.Anonymous,
+		&i.Survey.MaxResponses,
+		&i.Survey.AllowEdit,
+		&i.Survey.AllowDraft,
+		&i.Survey.GroupIds,
+		&i.Survey.ReminderHours,
+		&i.Survey.Access,
+		&i.Survey.PublicToken,
+		&i.Survey.PublicPaused,
+		&i.Survey.PublicCap,
+		&i.Survey.PublicPow,
+		&i.Survey.Template,
+		&i.Survey.OpenedAt,
+		&i.Survey.ClosedAt,
+		&i.Survey.OpenNotifiedAt,
+		&i.Survey.RemindedAt,
+		&i.Survey.CloseNotifiedAt,
+		&i.Survey.CreatedAt,
+		&i.Survey.UpdatedAt,
+		&i.ClassTitle,
+		&i.OwnerID,
+	)
+	return i, err
+}
+
 const lockMyResponse = `-- name: LockMyResponse :one
 SELECT id FROM survey_responses
 WHERE id = $1 AND survey_id = $2 AND member_id = $3 AND org_id = $4
@@ -619,6 +759,36 @@ func (q *Queries) LockSurvey(ctx context.Context, arg LockSurveyParams) (Survey,
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const markSurveyOpenNotified = `-- name: MarkSurveyOpenNotified :exec
+UPDATE surveys SET open_notified_at = $1::timestamptz WHERE id = $2 AND org_id = $3 AND open_notified_at IS NULL
+`
+
+type MarkSurveyOpenNotifiedParams struct {
+	Now   time.Time
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+func (q *Queries) MarkSurveyOpenNotified(ctx context.Context, arg MarkSurveyOpenNotifiedParams) error {
+	_, err := q.db.Exec(ctx, markSurveyOpenNotified, arg.Now, arg.ID, arg.OrgID)
+	return err
+}
+
+const markSurveyReminded = `-- name: MarkSurveyReminded :exec
+UPDATE surveys SET reminded_at = $1::timestamptz WHERE id = $2 AND org_id = $3 AND reminded_at IS NULL
+`
+
+type MarkSurveyRemindedParams struct {
+	Now   time.Time
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+func (q *Queries) MarkSurveyReminded(ctx context.Context, arg MarkSurveyRemindedParams) error {
+	_, err := q.db.Exec(ctx, markSurveyReminded, arg.Now, arg.ID, arg.OrgID)
+	return err
 }
 
 const myDraft = `-- name: MyDraft :one
@@ -1422,6 +1592,665 @@ func (q *Queries) SurveyQuestions(ctx context.Context, arg SurveyQuestionsParams
 	return items, nil
 }
 
+const surveyReminderAccounts = `-- name: SurveyReminderAccounts :many
+SELECT m.account_id
+FROM class_members m
+JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id
+WHERE m.class_id = $1 AND m.org_id = $2 AND m.status = 'active' AND a.status = 'active'
+  AND (cardinality($3::uuid[]) = 0 OR EXISTS (
+    SELECT 1 FROM member_groups g WHERE g.member_id = m.id AND g.org_id = m.org_id AND g.group_id = ANY ($3::uuid[])))
+  AND NOT EXISTS (SELECT 1 FROM survey_respondents x WHERE x.survey_id = $4 AND x.member_id = m.id AND x.org_id = m.org_id)
+ORDER BY m.account_id
+LIMIT 2000
+`
+
+type SurveyReminderAccountsParams struct {
+	ClassID  uuid.UUID
+	OrgID    uuid.UUID
+	GroupIds []uuid.UUID
+	SurveyID uuid.UUID
+}
+
+// The accounts the reminder goes to: SurveyTargetAccounts less the members
+// who answered.
+func (q *Queries) SurveyReminderAccounts(ctx context.Context, arg SurveyReminderAccountsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, surveyReminderAccounts,
+		arg.ClassID,
+		arg.OrgID,
+		arg.GroupIds,
+		arg.SurveyID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var account_id uuid.UUID
+		if err := rows.Scan(&account_id); err != nil {
+			return nil, err
+		}
+		items = append(items, account_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const surveyRespondentList = `-- name: SurveyRespondentList :many
+SELECT m.id AS member_id, app_name(acc.display_name, acc.display_name_ar) AS display_name, m.status, coalesce(x.submitted_count, 0)::smallint AS submitted_count
+FROM class_members m
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+LEFT JOIN survey_respondents x ON x.survey_id = $1 AND x.member_id = m.id AND x.org_id = m.org_id
+WHERE m.class_id = $2 AND m.org_id = $3
+  AND (x.member_id IS NOT NULL OR (m.status = 'active' AND (cardinality($4::uuid[]) = 0 OR EXISTS (
+    SELECT 1 FROM member_groups g WHERE g.member_id = m.id AND g.org_id = m.org_id AND g.group_id = ANY ($4::uuid[])))))
+ORDER BY app_name(acc.display_name, acc.display_name_ar), m.id
+LIMIT 2000
+`
+
+type SurveyRespondentListParams struct {
+	SurveyID uuid.UUID
+	ClassID  uuid.UUID
+	OrgID    uuid.UUID
+	GroupIds []uuid.UUID
+}
+
+type SurveyRespondentListRow struct {
+	MemberID       uuid.UUID
+	DisplayName    string
+	Status         string
+	SubmittedCount int16
+}
+
+// Who answered (never what): the targeted active members and anyone who
+// answered, with how often.
+func (q *Queries) SurveyRespondentList(ctx context.Context, arg SurveyRespondentListParams) ([]SurveyRespondentListRow, error) {
+	rows, err := q.db.Query(ctx, surveyRespondentList,
+		arg.SurveyID,
+		arg.ClassID,
+		arg.OrgID,
+		arg.GroupIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SurveyRespondentListRow
+	for rows.Next() {
+		var i SurveyRespondentListRow
+		if err := rows.Scan(
+			&i.MemberID,
+			&i.DisplayName,
+			&i.Status,
+			&i.SubmittedCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const surveyResponseOne = `-- name: SurveyResponseOne :one
+SELECT r.id, r.source, r.member_id, r.submitted_at, r.updated_at,
+       coalesce(app_name(acc.display_name, acc.display_name_ar), '')::text AS display_name
+FROM survey_responses r
+LEFT JOIN class_members m ON m.id = r.member_id AND m.org_id = r.org_id
+LEFT JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+WHERE r.id = $1 AND r.survey_id = $2 AND r.org_id = $3
+`
+
+type SurveyResponseOneParams struct {
+	ID       uuid.UUID
+	SurveyID uuid.UUID
+	OrgID    uuid.UUID
+}
+
+type SurveyResponseOneRow struct {
+	ID          uuid.UUID
+	Source      string
+	MemberID    *uuid.UUID
+	SubmittedAt time.Time
+	UpdatedAt   time.Time
+	DisplayName string
+}
+
+func (q *Queries) SurveyResponseOne(ctx context.Context, arg SurveyResponseOneParams) (SurveyResponseOneRow, error) {
+	row := q.db.QueryRow(ctx, surveyResponseOne, arg.ID, arg.SurveyID, arg.OrgID)
+	var i SurveyResponseOneRow
+	err := row.Scan(
+		&i.ID,
+		&i.Source,
+		&i.MemberID,
+		&i.SubmittedAt,
+		&i.UpdatedAt,
+		&i.DisplayName,
+	)
+	return i, err
+}
+
+const surveyResponsesPage = `-- name: SurveyResponsesPage :many
+SELECT r.id, r.source, r.member_id, r.submitted_at, r.updated_at,
+       coalesce(app_name(acc.display_name, acc.display_name_ar), '')::text AS display_name
+FROM survey_responses r
+LEFT JOIN class_members m ON m.id = r.member_id AND m.org_id = r.org_id
+LEFT JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+WHERE r.survey_id = $1 AND r.org_id = $2
+  AND ($3::text = '' OR r.source = $3::text)
+  AND ($4::timestamptz IS NULL OR r.submitted_at >= $4::timestamptz)
+  AND ($5::timestamptz IS NULL OR r.submitted_at < $5::timestamptz)
+  AND ($6::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM member_groups g WHERE g.member_id = r.member_id AND g.org_id = r.org_id AND g.group_id = $6::uuid))
+  AND ($7::boolean OR r.member_id IS NOT NULL)
+ORDER BY r.submitted_at DESC, r.id
+LIMIT $9 OFFSET $8
+`
+
+type SurveyResponsesPageParams struct {
+	SurveyID uuid.UUID
+	OrgID    uuid.UUID
+	Source   string
+	FromAt   *time.Time
+	ToAt     *time.Time
+	GroupID  *uuid.UUID
+	Anon     bool
+	Off      int32
+	Lim      int32
+}
+
+type SurveyResponsesPageRow struct {
+	ID          uuid.UUID
+	Source      string
+	MemberID    *uuid.UUID
+	SubmittedAt time.Time
+	UpdatedAt   time.Time
+	DisplayName string
+}
+
+// A page of the filtered responses, newest first; the student's name for an
+// identified one only.
+func (q *Queries) SurveyResponsesPage(ctx context.Context, arg SurveyResponsesPageParams) ([]SurveyResponsesPageRow, error) {
+	rows, err := q.db.Query(ctx, surveyResponsesPage,
+		arg.SurveyID,
+		arg.OrgID,
+		arg.Source,
+		arg.FromAt,
+		arg.ToAt,
+		arg.GroupID,
+		arg.Anon,
+		arg.Off,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SurveyResponsesPageRow
+	for rows.Next() {
+		var i SurveyResponsesPageRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Source,
+			&i.MemberID,
+			&i.SubmittedAt,
+			&i.UpdatedAt,
+			&i.DisplayName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const surveyResultAnswered = `-- name: SurveyResultAnswered :many
+SELECT a.question_id, count(DISTINCT a.response_id) AS answered
+FROM survey_answers a
+JOIN survey_responses r ON r.id = a.response_id AND r.survey_id = a.survey_id AND r.org_id = a.org_id
+WHERE a.survey_id = $1 AND a.org_id = $2 AND r.survey_id = $1 AND r.org_id = $2
+  AND ($3::text = '' OR r.source = $3::text)
+  AND ($4::timestamptz IS NULL OR r.submitted_at >= $4::timestamptz)
+  AND ($5::timestamptz IS NULL OR r.submitted_at < $5::timestamptz)
+  AND ($6::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM member_groups g WHERE g.member_id = r.member_id AND g.org_id = r.org_id AND g.group_id = $6::uuid))
+  AND ($7::boolean OR r.member_id IS NOT NULL)
+GROUP BY a.question_id
+LIMIT 200
+`
+
+type SurveyResultAnsweredParams struct {
+	SurveyID uuid.UUID
+	OrgID    uuid.UUID
+	Source   string
+	FromAt   *time.Time
+	ToAt     *time.Time
+	GroupID  *uuid.UUID
+	Anon     bool
+}
+
+type SurveyResultAnsweredRow struct {
+	QuestionID uuid.UUID
+	Answered   int64
+}
+
+// Per question: the responses that answered it (a grid counts once).
+func (q *Queries) SurveyResultAnswered(ctx context.Context, arg SurveyResultAnsweredParams) ([]SurveyResultAnsweredRow, error) {
+	rows, err := q.db.Query(ctx, surveyResultAnswered,
+		arg.SurveyID,
+		arg.OrgID,
+		arg.Source,
+		arg.FromAt,
+		arg.ToAt,
+		arg.GroupID,
+		arg.Anon,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SurveyResultAnsweredRow
+	for rows.Next() {
+		var i SurveyResultAnsweredRow
+		if err := rows.Scan(&i.QuestionID, &i.Answered); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const surveyResultChoices = `-- name: SurveyResultChoices :many
+SELECT a.question_id, a.item, (a.value_choices[g.i])::text AS value, count(*) AS n, sum(g.i)::bigint AS pos_sum,
+       count(*) FILTER (WHERE g.i = 1) AS firsts
+FROM survey_answers a
+JOIN survey_responses r ON r.id = a.response_id AND r.survey_id = a.survey_id AND r.org_id = a.org_id
+CROSS JOIN LATERAL generate_subscripts(a.value_choices, 1) AS g (i)
+WHERE a.survey_id = $1 AND a.org_id = $2 AND r.survey_id = $1 AND r.org_id = $2
+  AND ($3::text = '' OR r.source = $3::text)
+  AND ($4::timestamptz IS NULL OR r.submitted_at >= $4::timestamptz)
+  AND ($5::timestamptz IS NULL OR r.submitted_at < $5::timestamptz)
+  AND ($6::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM member_groups g WHERE g.member_id = r.member_id AND g.org_id = r.org_id AND g.group_id = $6::uuid))
+  AND ($7::boolean OR r.member_id IS NOT NULL)
+GROUP BY a.question_id, a.item, a.value_choices[g.i]
+ORDER BY a.question_id, a.item, a.value_choices[g.i]
+LIMIT 30000
+`
+
+type SurveyResultChoicesParams struct {
+	SurveyID uuid.UUID
+	OrgID    uuid.UUID
+	Source   string
+	FromAt   *time.Time
+	ToAt     *time.Time
+	GroupID  *uuid.UUID
+	Anon     bool
+}
+
+type SurveyResultChoicesRow struct {
+	QuestionID uuid.UUID
+	Item       string
+	Value      string
+	N          int64
+	PosSum     int64
+	Firsts     int64
+}
+
+// Per question, grid row and chosen value: how often, the sum of its
+// positions (a ranking's mean place) and how often first.
+func (q *Queries) SurveyResultChoices(ctx context.Context, arg SurveyResultChoicesParams) ([]SurveyResultChoicesRow, error) {
+	rows, err := q.db.Query(ctx, surveyResultChoices,
+		arg.SurveyID,
+		arg.OrgID,
+		arg.Source,
+		arg.FromAt,
+		arg.ToAt,
+		arg.GroupID,
+		arg.Anon,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SurveyResultChoicesRow
+	for rows.Next() {
+		var i SurveyResultChoicesRow
+		if err := rows.Scan(
+			&i.QuestionID,
+			&i.Item,
+			&i.Value,
+			&i.N,
+			&i.PosSum,
+			&i.Firsts,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const surveyResultCounts = `-- name: SurveyResultCounts :one
+
+SELECT count(*) AS total, count(*) FILTER (WHERE r.member_id IS NULL) AS anonymous,
+       count(*) FILTER (WHERE r.source = 'class') AS class, count(*) FILTER (WHERE r.source = 'public') AS public
+FROM survey_responses r
+WHERE r.survey_id = $1 AND r.org_id = $2
+  AND ($3::text = '' OR r.source = $3::text)
+  AND ($4::timestamptz IS NULL OR r.submitted_at >= $4::timestamptz)
+  AND ($5::timestamptz IS NULL OR r.submitted_at < $5::timestamptz)
+  AND ($6::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM member_groups g WHERE g.member_id = r.member_id AND g.org_id = r.org_id AND g.group_id = $6::uuid))
+`
+
+type SurveyResultCountsParams struct {
+	SurveyID uuid.UUID
+	OrgID    uuid.UUID
+	Source   string
+	FromAt   *time.Time
+	ToAt     *time.Time
+	GroupID  *uuid.UUID
+}
+
+type SurveyResultCountsRow struct {
+	Total     int64
+	Anonymous int64
+	Class     int64
+	Public    int64
+}
+
+// ---- Results (SV-T02s): the professor's, on the class checked with classes.Owned ----
+// Every results query reads the same filtered set of responses: the survey's,
+// of one source (or both), inside [from_at, to_at), of one group's members
+// (identified responses only: an anonymous one has no member), and without
+// the anonymous ones unless anon (fewer than MinAnonymousResults of them).
+// The filtered set's counts, anonymous ones included.
+func (q *Queries) SurveyResultCounts(ctx context.Context, arg SurveyResultCountsParams) (SurveyResultCountsRow, error) {
+	row := q.db.QueryRow(ctx, surveyResultCounts,
+		arg.SurveyID,
+		arg.OrgID,
+		arg.Source,
+		arg.FromAt,
+		arg.ToAt,
+		arg.GroupID,
+	)
+	var i SurveyResultCountsRow
+	err := row.Scan(
+		&i.Total,
+		&i.Anonymous,
+		&i.Class,
+		&i.Public,
+	)
+	return i, err
+}
+
+const surveyResultNumberCounts = `-- name: SurveyResultNumberCounts :many
+SELECT a.question_id, a.value_number::text AS value, count(*) AS n
+FROM survey_answers a
+JOIN survey_responses r ON r.id = a.response_id AND r.survey_id = a.survey_id AND r.org_id = a.org_id
+WHERE a.survey_id = $1 AND a.org_id = $2 AND r.survey_id = $1 AND r.org_id = $2
+  AND ($3::text = '' OR r.source = $3::text)
+  AND ($4::timestamptz IS NULL OR r.submitted_at >= $4::timestamptz)
+  AND ($5::timestamptz IS NULL OR r.submitted_at < $5::timestamptz)
+  AND ($6::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM member_groups g WHERE g.member_id = r.member_id AND g.org_id = r.org_id AND g.group_id = $6::uuid))
+  AND ($7::boolean OR r.member_id IS NOT NULL)
+  AND a.question_id = ANY ($8::uuid[]) AND a.value_number IS NOT NULL
+GROUP BY a.question_id, a.value_number
+ORDER BY a.question_id, a.value_number
+LIMIT 4000
+`
+
+type SurveyResultNumberCountsParams struct {
+	SurveyID    uuid.UUID
+	OrgID       uuid.UUID
+	Source      string
+	FromAt      *time.Time
+	ToAt        *time.Time
+	GroupID     *uuid.UUID
+	Anon        bool
+	QuestionIds []uuid.UUID
+}
+
+type SurveyResultNumberCountsRow struct {
+	QuestionID uuid.UUID
+	Value      string
+	N          int64
+}
+
+// Per rating question (question_ids): how often each value was given.
+func (q *Queries) SurveyResultNumberCounts(ctx context.Context, arg SurveyResultNumberCountsParams) ([]SurveyResultNumberCountsRow, error) {
+	rows, err := q.db.Query(ctx, surveyResultNumberCounts,
+		arg.SurveyID,
+		arg.OrgID,
+		arg.Source,
+		arg.FromAt,
+		arg.ToAt,
+		arg.GroupID,
+		arg.Anon,
+		arg.QuestionIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SurveyResultNumberCountsRow
+	for rows.Next() {
+		var i SurveyResultNumberCountsRow
+		if err := rows.Scan(&i.QuestionID, &i.Value, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const surveyResultReach = `-- name: SurveyResultReach :one
+SELECT count(*) AS targeted,
+       count(*) FILTER (WHERE EXISTS (SELECT 1 FROM survey_respondents x
+                                      WHERE x.survey_id = $1 AND x.member_id = m.id AND x.org_id = m.org_id)) AS answered
+FROM class_members m
+WHERE m.class_id = $2 AND m.org_id = $3 AND m.status = 'active'
+  AND (cardinality($4::uuid[]) = 0 OR EXISTS (
+    SELECT 1 FROM member_groups g WHERE g.member_id = m.id AND g.org_id = m.org_id AND g.group_id = ANY ($4::uuid[])))
+`
+
+type SurveyResultReachParams struct {
+	SurveyID uuid.UUID
+	ClassID  uuid.UUID
+	OrgID    uuid.UUID
+	GroupIds []uuid.UUID
+}
+
+type SurveyResultReachRow struct {
+	Targeted int64
+	Answered int64
+}
+
+// The class's active members the survey targets, and how many of them answered.
+func (q *Queries) SurveyResultReach(ctx context.Context, arg SurveyResultReachParams) (SurveyResultReachRow, error) {
+	row := q.db.QueryRow(ctx, surveyResultReach,
+		arg.SurveyID,
+		arg.ClassID,
+		arg.OrgID,
+		arg.GroupIds,
+	)
+	var i SurveyResultReachRow
+	err := row.Scan(&i.Targeted, &i.Answered)
+	return i, err
+}
+
+const surveyResultStats = `-- name: SurveyResultStats :many
+SELECT a.question_id, a.item, count(*) AS answered, count(a.value_other) AS others,
+       count(*) FILTER (WHERE a.value_bool) AS yes, count(*) FILTER (WHERE NOT a.value_bool) AS no,
+       count(a.value_number) AS numbers,
+       coalesce(avg(a.value_number)::float8, 0)::float8 AS mean,
+       coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY a.value_number::float8), 0)::float8 AS median,
+       coalesce(min(a.value_number)::text, to_char(min(a.value_date), 'YYYY-MM-DD'), to_char(min(a.value_time), 'HH24:MI'),
+                to_char(min(a.value_datetime), 'YYYY-MM-DD"T"HH24:MI'), '')::text AS min_value,
+       coalesce(max(a.value_number)::text, to_char(max(a.value_date), 'YYYY-MM-DD'), to_char(max(a.value_time), 'HH24:MI'),
+                to_char(max(a.value_datetime), 'YYYY-MM-DD"T"HH24:MI'), '')::text AS max_value
+FROM survey_answers a
+JOIN survey_responses r ON r.id = a.response_id AND r.survey_id = a.survey_id AND r.org_id = a.org_id
+WHERE a.survey_id = $1 AND a.org_id = $2 AND r.survey_id = $1 AND r.org_id = $2
+  AND ($3::text = '' OR r.source = $3::text)
+  AND ($4::timestamptz IS NULL OR r.submitted_at >= $4::timestamptz)
+  AND ($5::timestamptz IS NULL OR r.submitted_at < $5::timestamptz)
+  AND ($6::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM member_groups g WHERE g.member_id = r.member_id AND g.org_id = r.org_id AND g.group_id = $6::uuid))
+  AND ($7::boolean OR r.member_id IS NOT NULL)
+GROUP BY a.question_id, a.item
+ORDER BY a.question_id, a.item
+LIMIT 20000
+`
+
+type SurveyResultStatsParams struct {
+	SurveyID uuid.UUID
+	OrgID    uuid.UUID
+	Source   string
+	FromAt   *time.Time
+	ToAt     *time.Time
+	GroupID  *uuid.UUID
+	Anon     bool
+}
+
+type SurveyResultStatsRow struct {
+	QuestionID uuid.UUID
+	Item       string
+	Answered   int64
+	Others     int64
+	Yes        int64
+	No         int64
+	Numbers    int64
+	Mean       float64
+	Median     float64
+	MinValue   string
+	MaxValue   string
+}
+
+// Per question and grid row: the answers, the "other" texts, yes and no, and
+// the numbers' and dates' statistics (min and max as text, numbers exact).
+func (q *Queries) SurveyResultStats(ctx context.Context, arg SurveyResultStatsParams) ([]SurveyResultStatsRow, error) {
+	rows, err := q.db.Query(ctx, surveyResultStats,
+		arg.SurveyID,
+		arg.OrgID,
+		arg.Source,
+		arg.FromAt,
+		arg.ToAt,
+		arg.GroupID,
+		arg.Anon,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SurveyResultStatsRow
+	for rows.Next() {
+		var i SurveyResultStatsRow
+		if err := rows.Scan(
+			&i.QuestionID,
+			&i.Item,
+			&i.Answered,
+			&i.Others,
+			&i.Yes,
+			&i.No,
+			&i.Numbers,
+			&i.Mean,
+			&i.Median,
+			&i.MinValue,
+			&i.MaxValue,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const surveyResultTexts = `-- name: SurveyResultTexts :many
+SELECT x.question_id, x.text FROM (
+  SELECT a.question_id, left(coalesce(a.value_text, a.value_other), 500)::text AS text,
+         row_number() OVER (PARTITION BY a.question_id ORDER BY r.submitted_at DESC, r.id) AS rn
+  FROM survey_answers a
+JOIN survey_responses r ON r.id = a.response_id AND r.survey_id = a.survey_id AND r.org_id = a.org_id
+  WHERE a.survey_id = $1 AND a.org_id = $2 AND r.survey_id = $1 AND r.org_id = $2
+  AND ($3::text = '' OR r.source = $3::text)
+  AND ($4::timestamptz IS NULL OR r.submitted_at >= $4::timestamptz)
+  AND ($5::timestamptz IS NULL OR r.submitted_at < $5::timestamptz)
+  AND ($6::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM member_groups g WHERE g.member_id = r.member_id AND g.org_id = r.org_id AND g.group_id = $6::uuid))
+  AND ($7::boolean OR r.member_id IS NOT NULL)
+    AND (a.value_text IS NOT NULL OR a.value_other IS NOT NULL)
+) x
+WHERE x.rn <= 20
+ORDER BY x.question_id, x.rn
+LIMIT 4000
+`
+
+type SurveyResultTextsParams struct {
+	SurveyID uuid.UUID
+	OrgID    uuid.UUID
+	Source   string
+	FromAt   *time.Time
+	ToAt     *time.Time
+	GroupID  *uuid.UUID
+	Anon     bool
+}
+
+type SurveyResultTextsRow struct {
+	QuestionID uuid.UUID
+	Text       string
+}
+
+// Per question, the latest texts (and "other" texts), cut to 500 characters.
+func (q *Queries) SurveyResultTexts(ctx context.Context, arg SurveyResultTextsParams) ([]SurveyResultTextsRow, error) {
+	rows, err := q.db.Query(ctx, surveyResultTexts,
+		arg.SurveyID,
+		arg.OrgID,
+		arg.Source,
+		arg.FromAt,
+		arg.ToAt,
+		arg.GroupID,
+		arg.Anon,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SurveyResultTextsRow
+	for rows.Next() {
+		var i SurveyResultTextsRow
+		if err := rows.Scan(&i.QuestionID, &i.Text); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const surveyTargetAccounts = `-- name: SurveyTargetAccounts :many
 SELECT m.account_id
 FROM class_members m
@@ -1548,7 +2377,11 @@ const updateSurveySettings = `-- name: UpdateSurveySettings :exec
 UPDATE surveys
 SET title = $1, description = $2, thanks_message = $3, opens_at = $4,
     closes_at = $5, anonymous = $6, max_responses = $7, allow_edit = $8,
-    allow_draft = $9, group_ids = $10::uuid[], reminder_hours = $11, updated_at = now()
+    allow_draft = $9, group_ids = $10::uuid[], reminder_hours = $11,
+    -- A new closing date or reminder delay: the reminder goes again (SV-T02s).
+    reminded_at = CASE WHEN closes_at IS DISTINCT FROM $5 OR reminder_hours IS DISTINCT FROM $11
+                       THEN NULL ELSE reminded_at END,
+    updated_at = now()
 WHERE id = $12 AND class_id = $13 AND org_id = $14
 `
 

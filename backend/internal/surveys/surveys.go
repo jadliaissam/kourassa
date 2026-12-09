@@ -144,6 +144,11 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("POST "+base+"/{sid}/open", authz.Professor, s.run(authz.Update, s.open))
 	reg.Handle("POST "+base+"/{sid}/close", authz.Professor, s.run(authz.Update, s.close))
 	reg.Handle("POST "+base+"/{sid}/duplicate", authz.Professor, s.run(authz.Create, s.duplicate))
+	// Results (SV-T02s).
+	reg.Handle("GET "+base+"/{sid}/results", authz.Professor, s.run(authz.Read, s.results))
+	reg.Handle("GET "+base+"/{sid}/responses", authz.Professor, s.run(authz.Read, s.responses))
+	reg.Handle("GET "+base+"/{sid}/responses/{rid}", authz.Professor, s.run(authz.Read, s.response))
+	reg.Handle("GET "+base+"/{sid}/respondents", authz.Professor, s.run(authz.Read, s.respondents))
 
 	me := "/app/me/classes/{id}/surveys"
 	reg.Handle("GET "+me, authz.Student, s.run(authz.Read, s.mine))

@@ -495,7 +495,10 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"GET /app/me/classes/{id}/surveys": authz.Student, "GET /app/me/classes/{id}/surveys/{sid}": authz.Student,
 		"PUT /app/me/classes/{id}/surveys/{sid}/draft": authz.Student, "POST /app/me/classes/{id}/surveys/{sid}/responses": authz.Student,
 		"PUT /app/me/classes/{id}/surveys/{sid}/responses/{rid}": authz.Student,
-		"GET /public/surveys/{token}":                            authz.Public, "POST /public/surveys/{token}/responses": authz.Public,
+		// SV-T02s: results.
+		"GET /app/classes/{id}/surveys/{sid}/results": authz.Professor, "GET /app/classes/{id}/surveys/{sid}/responses": authz.Professor,
+		"GET /app/classes/{id}/surveys/{sid}/responses/{rid}": authz.Professor, "GET /app/classes/{id}/surveys/{sid}/respondents": authz.Professor,
+		"GET /public/surveys/{token}": authz.Public, "POST /public/surveys/{token}/responses": authz.Public,
 		"GET /app/classes/{id}/timetable/slots": authz.Professor, "POST /app/classes/{id}/timetable/slots": authz.Professor,
 		"PUT /app/classes/{id}/timetable/slots/{slotId}": authz.Professor, "DELETE /app/classes/{id}/timetable/slots/{slotId}": authz.Professor,
 		"PUT /app/classes/{id}/chat-settings": authz.Professor, "GET /app/classes/{id}/chat": authz.Academic,
