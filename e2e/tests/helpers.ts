@@ -156,7 +156,7 @@ export async function joinAs(browser: Browser, code: string, name: string, email
  * Opens a tab of the student's class page: the tabs from 768px; on a phone the
  * section bar, or its "Plus" sheet. Waits for a tab that appears live.
  */
-export async function openClassTab(page: Page, tab: 'overview' | 'discussion' | 'course' | 'quizzes' | 'assignments' | 'labs' | 'attendance' | 'grades') {
+export async function openClassTab(page: Page, tab: 'overview' | 'discussion' | 'course' | 'quizzes' | 'assignments' | 'labs' | 'presentations' | 'attendance' | 'grades') {
   const direct = page.getByTestId(`student-class-tabs-tab-${tab}`).or(page.getByTestId(`student-class-section-nav-item-${tab}`))
   const more = page.getByTestId('student-class-section-nav-item-more')
   await expect(direct.or(more).first()).toBeVisible()
