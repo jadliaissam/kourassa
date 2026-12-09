@@ -316,6 +316,12 @@ func TestSurveyJobs(t *testing.T) {
 	if told(w.StudentA.ID, notify.SurveyReminder) != 2 {
 		t.Errorf("reminder after a new closing date: %d", told(w.StudentA.ID, notify.SurveyReminder))
 	}
+	// A new delay alone, the same closing date: again.
+	survey(t, f.do("PUT", base, fmt.Sprintf(`{"title":"Avis","closes_at":%q,"reminder_hours":12}`, closes), w.ProfA), http.StatusOK)
+	run()
+	if told(w.StudentA.ID, notify.SurveyReminder) != 3 {
+		t.Errorf("reminder after a new delay: %d", told(w.StudentA.ID, notify.SurveyReminder))
+	}
 
 	// The closing date passes: closed, the professor told the count, once.
 	before := audits(t, f, "survey.closed")
@@ -365,6 +371,12 @@ func TestSurveyDataRights(t *testing.T) {
 	mine(t, f.do("POST", meOf(idBase)+"/responses", `{"answers":{"name":"Amina"}}`, w.StudentAC), http.StatusCreated)
 	mine(t, f.do("POST", meOf(anBase)+"/responses", `{"answers":{"name":"Secret"}}`, w.StudentAC), http.StatusCreated)
 	mine(t, f.do("PUT", meOf(drBase)+"/draft", `{"answers":{"name":"Brouillon"}}`, w.StudentAC), http.StatusOK)
+	// An identified response with an "other" text and a number, for the purge.
+	otBase := f.newSurvey(t, class, "")
+	survey(t, f.do("PUT", otBase+"/form", `{"pages":[{"questions":[{"key":"n","type":"number","label":"N"},
+		{"key":"c","type":"single_choice","label":"C","settings":{"allow_other":true},"options":[{"value":"a","label":"A"}]}]}]}`, w.ProfA), http.StatusOK)
+	f.open(t, otBase)
+	mine(t, f.do("POST", meOf(otBase)+"/responses", `{"answers":{"n":7,"c":{"other":"Mon adresse"}}}`, w.StudentAC), http.StatusCreated)
 
 	dr := datarights.New(f.api, datarights.Config{})
 	export := func(account uuid.UUID) (datarights.Export, string) {
@@ -377,10 +389,10 @@ func TestSurveyDataRights(t *testing.T) {
 		return e, buf.String()
 	}
 	e, zip := export(w.StudentA.ID)
-	if len(e.SurveyAnswers) != 1 || e.SurveyAnswers[0].Value != "Amina" || e.SurveyAnswers[0].Question != "name" {
+	if len(e.SurveyAnswers) != 3 || e.SurveyAnswers[0].Value != "Amina" || e.SurveyAnswers[0].Question != "name" || e.SurveyAnswers[2].Other != "Mon adresse" {
 		t.Errorf("export answers: %+v", e.SurveyAnswers)
 	}
-	if len(e.SurveyParticipation) != 2 || e.SurveyParticipation[0].Responses != 1 {
+	if len(e.SurveyParticipation) != 3 || e.SurveyParticipation[0].Responses != 1 {
 		t.Errorf("export participation: %+v", e.SurveyParticipation)
 	}
 	if len(e.SurveyDrafts) != 1 || !e.SurveyDrafts[0].Anonymous || !strings.Contains(string(e.SurveyDrafts[0].Answers), "Brouillon") {
@@ -434,11 +446,23 @@ func TestSurveyDataRights(t *testing.T) {
 	if n := f.count(t, `SELECT count(*) FROM survey_drafts WHERE member_id = $1`, memberA); n != 0 {
 		t.Errorf("drafts after the purge: %d", n)
 	}
-	if n := f.count(t, `SELECT count(*) FROM survey_responses r JOIN class_members m ON m.id = r.member_id WHERE r.member_id = $1 AND m.account_id = $2`, memberA, *former); n != 1 {
+	if n := f.count(t, `SELECT count(*) FROM survey_responses r JOIN class_members m ON m.id = r.member_id WHERE r.member_id = $1 AND m.account_id = $2`, memberA, *former); n != 2 {
 		t.Errorf("identified response after the purge: %d", n)
 	}
-	if n := f.count(t, `SELECT count(*) FROM survey_respondents WHERE member_id = $1`, memberA); n != 2 {
+	if n := f.count(t, `SELECT count(*) FROM survey_respondents WHERE member_id = $1`, memberA); n != 3 {
 		t.Errorf("respondents after the purge: %d", n)
+	}
+	// Her free texts are cleared, the rows and the other values kept.
+	if n := f.count(t, `SELECT count(*) FROM survey_answers a JOIN survey_responses r ON r.id = a.response_id
+		WHERE r.member_id = $1 AND (a.value_text <> '' OR a.value_other <> '')`, memberA); n != 0 {
+		t.Errorf("free texts after the purge: %d", n)
+	}
+	if n := f.count(t, `SELECT count(*) FROM survey_answers a JOIN survey_responses r ON r.id = a.response_id
+		WHERE r.member_id = $1 AND (a.value_number = 7 OR a.value_other = '' OR a.value_text = '')`, memberA); n != 3 {
+		t.Errorf("answer rows after the purge: %d", n)
+	}
+	if n := f.count(t, `SELECT count(*) FROM survey_answers WHERE value_text = 'Secret' OR value_text = 'SecretX'`); n != 2 {
+		t.Errorf("anonymous answers after the purge: %d", n)
 	}
 }
 
@@ -482,4 +506,49 @@ func TestSurveyResultTypes(t *testing.T) {
 		len(many.Texts) != 1 || many.Texts[0] != "Autre" {
 		t.Errorf("multiple: %+v", many)
 	}
+}
+
+// TestSurveyResultsFilterFloor (SV-T02s): a filter that leaves out one to
+// four anonymous responses withholds the filtered set's anonymous ones, so
+// the difference with the whole results shows no answer (a both survey).
+func TestSurveyResultsFilterFloor(t *testing.T) {
+	f := newFixture(t, surveys.Config{})
+	w := f.w
+	class, _ := f.class(t, "L3 Info")
+	f.exec(t, `UPDATE orgs SET public_surveys_enabled = true WHERE id = $1`, w.A.Org.ID)
+	base := f.newSurvey(t, class, `{"anonymous":true}`)
+	survey(t, f.do("PUT", base+"/access", `{"access":"both","public_cap":100}`, w.ProfA), http.StatusOK)
+	f.open(t, base)
+	sid := base[strings.LastIndex(base, "/")+1:]
+	cookies := []*http.Cookie{w.StudentAC}
+	for range 4 {
+		_, _, c := f.student(t, class, "active")
+		cookies = append(cookies, c)
+	}
+	for i, c := range cookies {
+		mine(t, f.do("POST", meOf(base)+"/responses", fmt.Sprintf(`{"answers":{"name":"Classe%d"}}`, i), c), http.StatusCreated)
+	}
+	// Two public responses (as the public submit stores them).
+	for i := range 2 {
+		rid := uuid.New()
+		f.exec(t, `INSERT INTO survey_responses (id, survey_id, org_id, class_id, source, submitted_at, updated_at)
+			VALUES ($1, $2, $3, $4, 'public', date_trunc('day', now()), date_trunc('day', now()))`, rid, sid, w.A.Org.ID, class)
+		f.exec(t, `INSERT INTO survey_answers (response_id, question_id, survey_id, org_id, class_id, value_text)
+			SELECT $1, q.id, q.survey_id, q.org_id, q.class_id, $2 FROM survey_questions q WHERE q.survey_id = $3 AND q.key = 'name'`,
+			rid, fmt.Sprintf("Public%d", i), sid)
+	}
+	check := func(query string, shown, withheld int64) {
+		t.Helper()
+		r := results(t, f.do("GET", base+"/results"+query, "", w.ProfA))
+		if r.Counts.Responses != shown || r.Counts.Withheld != withheld || question(t, r, "name").Answered != shown {
+			t.Errorf("%q: %+v", query, r.Counts)
+		}
+		if l := responses(t, f.do("GET", base+"/responses"+query, "", w.ProfA)); int64(len(l.Responses)) != shown {
+			t.Errorf("%q list: %d", query, len(l.Responses))
+		}
+	}
+	check("", 7, 0)
+	check("?from="+today(), 7, 0)
+	check("?source=class", 0, 5) // five shown, but two left out: their difference is the public answers
+	check("?source=public", 0, 2)
 }

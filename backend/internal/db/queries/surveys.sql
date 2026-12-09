@@ -363,7 +363,8 @@ GROUP BY a.question_id
 LIMIT 200;
 
 -- Per question, grid row and chosen value: how often, the sum of its
--- positions (a ranking's mean place) and how often first.
+-- positions (a ranking's mean place) and how often first. lim is the form's
+-- bound (choiceBound): every declared value of every question and grid row.
 -- name: SurveyResultChoices :many
 SELECT a.question_id, a.item, (a.value_choices[g.i])::text AS value, count(*) AS n, sum(g.i)::bigint AS pos_sum,
        count(*) FILTER (WHERE g.i = 1) AS firsts
@@ -379,7 +380,7 @@ WHERE a.survey_id = @survey_id AND a.org_id = @org_id AND r.survey_id = @survey_
   AND (@anon::boolean OR r.member_id IS NOT NULL)
 GROUP BY a.question_id, a.item, a.value_choices[g.i]
 ORDER BY a.question_id, a.item, a.value_choices[g.i]
-LIMIT 30000;
+LIMIT @lim;
 
 -- Per rating question (question_ids): how often each value was given.
 -- name: SurveyResultNumberCounts :many

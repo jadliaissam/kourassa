@@ -38,6 +38,8 @@ Migration 00172 (SV-T02s, additive): `app_due_surveys(now, limit)`
 (SECURITY DEFINER, ids only) lists the timed steps due across orgs (§6);
 two partial indexes on `surveys` (`closes_at` of open surveys, `opens_at`
 of open surveys not told yet); `app_purge_student` gains the drafts step.
+Migration 00173 (additive): `app_purge_student` also clears her free texts
+(§5 Data rights).
 
 `app_public_survey(token)` (SECURITY DEFINER) returns the survey, org and
 class ids of a link that answers: the token matches, the access is `public`
@@ -291,7 +293,12 @@ one row per grid row.
   set holds fewer than 5 anonymous responses, they are left out of the
   summaries, the response list and the single response (counted as
   `withheld`), so a professor who knows who answered (the respondents
-  list) cannot read one or two students' answers. Residual risk (stated,
+  list) cannot read one or two students' answers. With a filter
+  (`source`, `group`, `from`, `to`), the survey's anonymous responses the
+  filter leaves out must also be none or at least 5, else the filtered
+  set's anonymous responses are withheld too: the difference between the
+  whole and the filtered results never shows one to four answers. Residual
+  risk (stated,
   not closed): a professor who reads the results before and after one known
   student answers, or compares two date filters, can still single out an
   answer once 5 are shown; anonymous times kept to the UTC day limit the
@@ -306,7 +313,10 @@ one row per grid row.
   member delete cascades her identified responses, respondent rows and
   drafts; the anonymous responses stay (no member). The student purge
   deletes her drafts and keeps her identified responses and respondent
-  rows with the "former" member (like grades). The merge moves them with
+  rows with the "former" member (like grades), their free texts cleared
+  (set to empty, 00173): the text of a short or long text, email, phone or
+  institutional-ID question and every "other" text; the rows stay, so the
+  results' counts hold. The merge moves them with
   the membership; two memberships of one class are a `merge_conflict`
   already, so responses never conflict. The class purge and the survey
   delete cascade everything.
@@ -365,7 +375,9 @@ are unit tests; `surveys_test.go` runs on the database):
 - SV-T02s (`results_test.go`): the summaries per type, the filters, the
   response list, a single response, the respondents and the isolation
   (`TestSurveyResults`); the anonymity floor, no member in an anonymous
-  list, the group filter (`TestSurveyResultsAnonymity`); the opening
+  list, the group filter (`TestSurveyResultsAnonymity`); the floor on
+  what a filter leaves out, on a `both` survey (`TestSurveyResultsFilterFloor`);
+  the choice query's bound (`TestChoiceBound`); the opening
   notice, the reminder and the closing job, each once over repeated runs
   (`TestSurveyJobs`); the export, the merge, the member delete and the
   purge (`TestSurveyDataRights`).

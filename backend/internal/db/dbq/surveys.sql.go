@@ -1885,7 +1885,7 @@ WHERE a.survey_id = $1 AND a.org_id = $2 AND r.survey_id = $1 AND r.org_id = $2
   AND ($7::boolean OR r.member_id IS NOT NULL)
 GROUP BY a.question_id, a.item, a.value_choices[g.i]
 ORDER BY a.question_id, a.item, a.value_choices[g.i]
-LIMIT 30000
+LIMIT $8
 `
 
 type SurveyResultChoicesParams struct {
@@ -1896,6 +1896,7 @@ type SurveyResultChoicesParams struct {
 	ToAt     *time.Time
 	GroupID  *uuid.UUID
 	Anon     bool
+	Lim      int32
 }
 
 type SurveyResultChoicesRow struct {
@@ -1908,7 +1909,8 @@ type SurveyResultChoicesRow struct {
 }
 
 // Per question, grid row and chosen value: how often, the sum of its
-// positions (a ranking's mean place) and how often first.
+// positions (a ranking's mean place) and how often first. lim is the form's
+// bound (choiceBound): every declared value of every question and grid row.
 func (q *Queries) SurveyResultChoices(ctx context.Context, arg SurveyResultChoicesParams) ([]SurveyResultChoicesRow, error) {
 	rows, err := q.db.Query(ctx, surveyResultChoices,
 		arg.SurveyID,
@@ -1918,6 +1920,7 @@ func (q *Queries) SurveyResultChoices(ctx context.Context, arg SurveyResultChoic
 		arg.ToAt,
 		arg.GroupID,
 		arg.Anon,
+		arg.Lim,
 	)
 	if err != nil {
 		return nil, err

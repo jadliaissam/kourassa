@@ -1493,8 +1493,8 @@ func writeZip(w io.Writer, e Export) error {
 	}
 	rows = make([][]string, 0, len(e.SurveyAnswers))
 	for _, x := range e.SurveyAnswers {
-		rows = append(rows, []string{cell(x.Class), cell(x.Survey), x.Response.String(), at(&x.SubmittedAt), at(&x.UpdatedAt), x.Question, cell(x.Label),
-			x.Item, cell(x.Value), cell(x.Other)})
+		rows = append(rows, []string{cell(x.Class), cell(x.Survey), x.Response.String(), at(&x.SubmittedAt), at(&x.UpdatedAt), cell(x.Question), cell(x.Label),
+			cell(x.Item), cell(x.Value), cell(x.Other)})
 	}
 	if err := table("survey_answers.csv", []string{"class", "survey", "response", "submitted_at", "updated_at", "question", "label", "item", "value", "other"}, rows); err != nil {
 		return err

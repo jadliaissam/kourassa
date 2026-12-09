@@ -243,7 +243,10 @@ func parseFilters(ctx context.Context, r *http.Request, q *dbq.Queries, c dbq.Cl
 }
 
 // counts reads the filtered set's counts and decides whether its anonymous
-// responses show (at least MinAnonymousResults of them).
+// responses show: at least MinAnonymousResults of them and, when a filter
+// is set, none or at least MinAnonymousResults of the survey's anonymous
+// responses left out by it (else the difference between the filtered and
+// the whole results would show one or a few answers).
 func (f *filter) counts(ctx context.Context, q *dbq.Queries, sv dbq.Survey) (ResultCounts, error) {
 	x, err := q.SurveyResultCounts(ctx, dbq.SurveyResultCountsParams{SurveyID: sv.ID, OrgID: sv.OrgID, Source: f.Source,
 		FromAt: f.from, ToAt: f.to, GroupID: f.Group})
@@ -251,6 +254,15 @@ func (f *filter) counts(ctx context.Context, q *dbq.Queries, sv dbq.Survey) (Res
 		return ResultCounts{}, err
 	}
 	f.anon = x.Anonymous >= MinAnonymousResults
+	if f.anon && (f.Source != "" || f.Group != nil || f.from != nil || f.to != nil) {
+		all, err := q.CountAnonymousResponses(ctx, dbq.CountAnonymousResponsesParams{SurveyID: sv.ID, OrgID: sv.OrgID})
+		if err != nil {
+			return ResultCounts{}, err
+		}
+		if left := all - x.Anonymous; left > 0 && left < MinAnonymousResults {
+			f.anon = false
+		}
+	}
 	out := ResultCounts{Responses: x.Total, Class: x.Class, Public: x.Public, Anonymous: x.Anonymous}
 	if !f.anon {
 		out.Withheld = x.Anonymous
@@ -333,7 +345,7 @@ func summarise(ctx context.Context, q *dbq.Queries, sv dbq.Survey, cf *compiled,
 		return nil, err
 	}
 	choices, err := q.SurveyResultChoices(ctx, dbq.SurveyResultChoicesParams{SurveyID: sv.ID, OrgID: sv.OrgID, Source: f.Source,
-		FromAt: f.from, ToAt: f.to, GroupID: f.Group, Anon: f.anon})
+		FromAt: f.from, ToAt: f.to, GroupID: f.Group, Anon: f.anon, Lim: choiceBound(cf)})
 	if err != nil {
 		return nil, err
 	}
@@ -455,6 +467,21 @@ func summarise(ctx context.Context, q *dbq.Queries, sv dbq.Survey, cf *compiled,
 		out = append(out, res)
 	}
 	return out, nil
+}
+
+// choiceBound is the most rows SurveyResultChoices can return for the
+// form: one per declared option of each question, per grid row for a
+// grid (only declared values are stored), so its LIMIT never cuts.
+func choiceBound(cf *compiled) int32 {
+	n := 1
+	for _, cq := range cf.questions {
+		rows := 1
+		if cq.q.Type == Likert {
+			rows = max(len(cq.q.Rows), 1)
+		}
+		n += rows * len(cq.q.Options)
+	}
+	return int32(n)
 }
 
 func isText(t string) bool {
