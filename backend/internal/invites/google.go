@@ -42,8 +42,8 @@ func (s *Service) AcceptWithGoogle(ctx context.Context, token string, id auth.Go
 	case !auth.SameEmail(first.Link.Email, id.Email):
 		return refuse(auth.GoogleEmailMismatch)
 	}
-	acct, err := s.accept(ctx, token, first.OrgID, newProfessor{google: &id, displayName: googleName(id.Name, first.Link.Email),
-		displayNameAr: names.ArabicIfValid(id.Name)})
+	acct, err := s.accept(ctx, token, first.OrgID, newProfessor{google: &id, names: names.Stored{
+		Latin: googleName(id.Name, first.Link.Email), Arabic: names.ArabicIfValid(id.Name)}})
 	var he *httpx.Error
 	if errors.As(err, &he) && he.Code == "not_found" {
 		// The invite went away under the lock: a link code for the web.

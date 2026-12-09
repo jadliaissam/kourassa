@@ -6,6 +6,9 @@ import { useState, type FormEvent } from 'react'
 import { FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
 import { saveProfessorNames } from '../auth/account-api'
+import { hasNameErrors, nameErrors } from '../auth/name-errors'
+import { NameFields } from '../auth/NameFields'
+import { namePartsGuessed, namePartsOf, type NameParts } from '../auth/name-parts'
 import { meQuery, type Account } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import { LOCALES, type MessageKey } from '../i18n/messages'
@@ -14,7 +17,6 @@ import { Avatar } from '../ui/Avatar'
 import { Button } from '../ui/Button'
 import { cn } from '../ui/cn'
 import { Icon, type IconName } from '../ui/Icon'
-import { Input } from '../ui/Input'
 import { ProgressBar } from '../ui/ProgressBar'
 import { SegmentedControl } from '../ui/SegmentedControl'
 import { useToast } from '../ui/toast-context'
@@ -140,22 +142,23 @@ export function ProfileSection({ me }: { me: Account }) {
   const qc = useQueryClient()
   const zone = useTimeZone()
   const professor = me.kind === 'professor'
-  const [name, setName] = useState(me.display_name)
-  const [nameAr, setNameAr] = useState(me.display_name_ar ?? '')
+  const [names, setNames] = useState<NameParts>(() => namePartsOf(me))
   const [invalid, setInvalid] = useState(false)
-  const trimmed = name.trim()
+  const stored = namePartsOf(me)
+  const guessed = namePartsGuessed(me)
+  const unchanged = !guessed && (Object.keys(stored) as (keyof NameParts)[]).every((k) => names[k].trim() === stored[k])
   const save = useMutation({
-    mutationFn: () => saveProfessorNames({ display_name: trimmed, display_name_ar: nameAr.trim() }),
+    mutationFn: () => saveProfessorNames(names),
     onSuccess: (account) => {
       qc.setQueryData(meQuery.queryKey, account)
-      setName(account.display_name)
-      setNameAr(account.display_name_ar ?? '')
+      setNames(namePartsOf(account))
       toast.push({ kind: 'success', message: t('account.profile.saved') })
     },
   })
+  const fieldErrors = nameErrors(save.error)
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (trimmed === '') return setInvalid(true)
+    if (names.first.trim() === '' || names.last.trim() === '') return setInvalid(true)
     setInvalid(false)
     if (!save.isPending) save.mutate()
   }
@@ -183,39 +186,24 @@ export function ProfileSection({ me }: { me: Account }) {
             className="flex min-w-0 flex-[1_1_260px] flex-wrap items-end gap-2"
           >
             <div data-testid="account-profile-name-wrap" className="min-w-40 basis-full">
-              <Input
-                testId="account-profile-name"
-                label={t('account.profile.name')}
-                autoComplete="name"
-                maxLength={100}
-                error={invalid ? t('account.profile.nameRequired') : undefined}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </div>
-            <div data-testid="account-profile-name-ar-wrap" className="min-w-40 basis-full">
-              <Input
-                testId="account-profile-name-ar"
-                label={t('account.profile.nameAr')}
-                hint={t('account.profile.nameArHint')}
-                lang="ar"
-                dir="rtl"
-                maxLength={100}
-                value={nameAr}
-                onChange={(e) => setNameAr(e.target.value)}
-              />
+              <NameFields testId="account-profile-name" value={names} onChange={setNames} errors={fieldErrors} guessed={guessed} />
+              {invalid && (
+                <p data-testid="account-profile-name-required" role="alert" className="mt-1 text-body-sm text-danger-fg">
+                  {t('account.profile.nameRequired')}
+                </p>
+              )}
             </div>
             <Button
               testId="account-profile-name-save"
               type="submit"
               variant="secondary"
               loading={save.isPending}
-              disabled={trimmed === me.display_name && nameAr.trim() === (me.display_name_ar ?? '')}
+              disabled={unchanged}
               className="max-md:min-h-11"
             >
               {t('account.profile.save')}
             </Button>
-            {save.error && (
+            {save.error && !hasNameErrors(fieldErrors) && (
               <div
                 data-testid="account-profile-name-error-wrap"
                 className="basis-full"

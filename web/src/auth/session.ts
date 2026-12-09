@@ -15,6 +15,11 @@ export interface Account {
   display_name: string
   /** The Arabic-script name; null or absent: none (NAMES.md decision 1). */
   display_name_ar?: string | null
+  /** The name parts (NM-T01s); null or absent: none stored (an account from before them). */
+  first_name?: string | null
+  last_name?: string | null
+  first_name_ar?: string | null
+  last_name_ar?: string | null
   locale: 'fr' | 'ar'
   theme: 'system' | 'light' | 'dark'
   active_org_id: string | null

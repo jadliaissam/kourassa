@@ -204,6 +204,12 @@ describe('the professor: views, filters, grouping, aside', () => {
   const twin: CalendarItem = { ...QUIZ, id: 'q2', class_id: 'k2', class_title: 'L3 Réseaux' }
 
   test('week view: seven days, its own window; agenda view; the aside counts', async () => {
+    // Today before the first week's end, so the week view starts on the week of Dec 1.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-01T20:00:00Z'))
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
     const api = backend(PROF, '/app/calendar', [QUIZ, SESSION])
     const { container } = renderApp('/workspace/org-a/calendar?month=2026-12')
     await screen.findByTestId('calendar-grid-quiz-q1-single')

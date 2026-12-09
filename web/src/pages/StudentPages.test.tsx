@@ -32,19 +32,21 @@ test('an anonymous visitor on a join link sees the class and can create an accou
   fireEvent.click(screen.getByTestId('join-signup'))
   await screen.findByTestId('signup-form')
   // Autofill (forms/autofill-sign-up-form, M8-T08): the email is the password manager's username.
-  expect(screen.getByTestId('signup-name')).toHaveAttribute('autocomplete', 'name')
+  expect(screen.getByTestId('signup-name-first')).toHaveAttribute('autocomplete', 'given-name')
+  expect(screen.getByTestId('signup-name-last')).toHaveAttribute('autocomplete', 'family-name')
   expect(screen.getByTestId('signup-email')).toHaveAttribute('autocomplete', 'username')
   expect(screen.getByTestId('signup-email')).toHaveAttribute('type', 'email')
   expect(screen.getByTestId('signup-email')).toHaveAttribute('spellcheck', 'false')
   expect(screen.getByTestId('signup-password')).toHaveAttribute('autocomplete', 'new-password')
   expect(screen.getByTestId('signup-password-toggle')).toBeInTheDocument()
-  fireEvent.change(screen.getByTestId('signup-name'), { target: { value: ' Amina Benali ' } })
+  fireEvent.change(screen.getByTestId('signup-name-first'), { target: { value: ' Amina ' } })
+  fireEvent.change(screen.getByTestId('signup-name-last'), { target: { value: ' Benali ' } })
   fireEvent.change(screen.getByTestId('signup-email'), { target: { value: 'amina@etu.test' } })
   fireEvent.change(screen.getByTestId('signup-password'), { target: { value: 'a long password' } })
   fireEvent.click(screen.getByTestId('signup-submit'))
   expect(await screen.findByTestId('verify-form')).toBeInTheDocument()
   expect(JSON.parse(String(calls('POST /public/students/signup')[0]![1]!.body))).toEqual({
-    code: 'ABCD2345', name: 'Amina Benali', email: 'amina@etu.test', password: 'a long password', locale: 'fr',
+    code: 'ABCD2345', first_name: 'Amina', last_name: 'Benali', email: 'amina@etu.test', password: 'a long password', locale: 'fr',
   })
   expect(screen.getByTestId('verify-subtitle')).toHaveTextContent('amina@etu.test')
 
@@ -66,7 +68,8 @@ test('signup errors: a taken address, an invalid code', async () => {
     },
   })
   const { unmount } = renderApp('/signup?code=ABCD2345')
-  fireEvent.change(await screen.findByTestId('signup-name'), { target: { value: 'A' } })
+  fireEvent.change(await screen.findByTestId('signup-name-first'), { target: { value: 'A' } })
+  fireEvent.change(screen.getByTestId('signup-name-last'), { target: { value: 'B' } })
   fireEvent.change(screen.getByTestId('signup-email'), { target: { value: 'a@etu.test' } })
   fireEvent.change(screen.getByTestId('signup-password'), { target: { value: 'a long password' } })
   fireEvent.click(screen.getByTestId('signup-submit'))
@@ -183,13 +186,17 @@ test('signup: the Arabic name is optional (left out when empty)', async () => {
     },
   })
   renderApp('/signup?code=ABCD2345')
-  fireEvent.change(await screen.findByTestId('signup-name'), { target: { value: 'Amina Benali' } })
-  expect(screen.getByTestId('signup-name-ar')).not.toBeRequired()
+  fireEvent.change(await screen.findByTestId('signup-name-first'), { target: { value: 'Amina' } })
+  fireEvent.change(screen.getByTestId('signup-name-last'), { target: { value: 'Benali' } })
+  expect(screen.getByTestId('signup-name-first')).toBeRequired()
+  expect(screen.getByTestId('signup-name-ar-first')).not.toBeRequired()
+  expect(screen.getByTestId('signup-name-ar-last')).not.toBeRequired()
   fireEvent.change(screen.getByTestId('signup-email'), { target: { value: 'a@etu.test' } })
   fireEvent.change(screen.getByTestId('signup-password'), { target: { value: 'a long password' } })
   fireEvent.click(screen.getByTestId('signup-submit'))
   await waitFor(() => expect(bodies).toHaveLength(1))
-  expect(bodies[0]).not.toHaveProperty('name_ar')
+  expect(bodies[0]).not.toHaveProperty('first_name_ar')
+  expect(bodies[0]).not.toHaveProperty('last_name_ar')
 })
 
 test('signup: per-script name errors show under their field', async () => {
@@ -197,19 +204,21 @@ test('signup: per-script name errors show under their field', async () => {
     account: null,
     routes: {
       'POST /public/classes/lookup': () => json(200, { class: CLASS }),
-      'POST /public/students/signup': (init) => (JSON.parse(String(init!.body)).name_ar ? apiError(400, 'name_ar_not_arabic') : apiError(400, 'name_not_latin')),
+      'POST /public/students/signup': (init) => (JSON.parse(String(init!.body)).first_name_ar ? apiError(400, 'first_name_ar_not_arabic') : apiError(400, 'last_name_not_latin')),
     },
   })
   renderApp('/signup?code=ABCD2345')
-  fireEvent.change(await screen.findByTestId('signup-name'), { target: { value: 'أمينة' } })
+  fireEvent.change(await screen.findByTestId('signup-name-first'), { target: { value: 'Amina' } })
+  fireEvent.change(screen.getByTestId('signup-name-last'), { target: { value: 'بنعلي' } })
   fireEvent.change(screen.getByTestId('signup-email'), { target: { value: 'a@etu.test' } })
   fireEvent.change(screen.getByTestId('signup-password'), { target: { value: 'a long password' } })
   fireEvent.click(screen.getByTestId('signup-submit'))
-  expect(await screen.findByTestId('signup-name-error')).toHaveTextContent('lettres latines')
+  expect(await screen.findByTestId('signup-name-last-error')).toHaveTextContent('lettres latines')
   expect(screen.queryByTestId('signup-error')).not.toBeInTheDocument()
-  fireEvent.change(screen.getByTestId('signup-name'), { target: { value: 'Amina' } })
-  fireEvent.change(screen.getByTestId('signup-name-ar'), { target: { value: 'Amina' } })
+  fireEvent.change(screen.getByTestId('signup-name-last'), { target: { value: 'Benali' } })
+  fireEvent.change(screen.getByTestId('signup-name-ar-first'), { target: { value: 'Amina' } })
+  fireEvent.change(screen.getByTestId('signup-name-ar-last'), { target: { value: 'Benali' } })
   fireEvent.click(screen.getByTestId('signup-submit'))
-  expect(await screen.findByTestId('signup-name-ar-error')).toHaveTextContent('lettres arabes')
-  expect(JSON.parse(String(calls('POST /public/students/signup').at(-1)![1]!.body)).name_ar).toBe('Amina')
+  expect(await screen.findByTestId('signup-name-ar-first-error')).toHaveTextContent('lettres arabes')
+  expect(JSON.parse(String(calls('POST /public/students/signup').at(-1)![1]!.body))).toMatchObject({ first_name_ar: 'Amina', last_name_ar: 'Benali' })
 })

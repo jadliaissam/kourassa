@@ -114,7 +114,7 @@ func (q *Queries) ExportAbsenceAlerts(ctx context.Context, arg ExportAbsenceAler
 
 const exportAccount = `-- name: ExportAccount :one
 
-SELECT a.email, a.email_verified_at, a.display_name, a.display_name_ar, a.locale, a.theme, a.phone, a.photo_file_id, a.created_at, a.last_seen_at,
+SELECT a.email, a.email_verified_at, a.display_name, a.display_name_ar, a.first_name, a.last_name, a.first_name_ar, a.last_name_ar, a.locale, a.theme, a.phone, a.photo_file_id, a.created_at, a.last_seen_at,
        o.name AS org_name, o.timezone AS org_timezone,
        p.institutional_id, p.institutional_id_confirmed_at, p.institutional_email, p.institutional_email_verified_at
 FROM accounts a
@@ -133,6 +133,10 @@ type ExportAccountRow struct {
 	EmailVerifiedAt              *time.Time
 	DisplayName                  string
 	DisplayNameAr                *string
+	FirstName                    *string
+	LastName                     *string
+	FirstNameAr                  *string
+	LastNameAr                   *string
 	Locale                       string
 	Theme                        string
 	Phone                        *string
@@ -158,6 +162,10 @@ func (q *Queries) ExportAccount(ctx context.Context, arg ExportAccountParams) (E
 		&i.EmailVerifiedAt,
 		&i.DisplayName,
 		&i.DisplayNameAr,
+		&i.FirstName,
+		&i.LastName,
+		&i.FirstNameAr,
+		&i.LastNameAr,
 		&i.Locale,
 		&i.Theme,
 		&i.Phone,

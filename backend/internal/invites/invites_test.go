@@ -695,6 +695,63 @@ func TestNewAccountTakesTheInviteLanguage(t *testing.T) {
 	}
 }
 
+// TestAcceptNameParts (NM-T01s): a new professor gives the four parts (the
+// Arabic pair optional, both or neither); per-part errors; the account
+// stores the parts and the composed full names; /app/me carries them.
+func TestAcceptNameParts(t *testing.T) {
+	const arF, arL = "نادية", "العلوي"
+	f := newFixture(t)
+	f.admin("POST", path(f.world.A.Org.ID), `{"email":"parts@univ.test"}`)
+	tok := f.token(t)
+	accept := func(kv ...string) *httptest.ResponseRecorder {
+		body := map[string]string{"token": tok, "password": "long-enough-pw"}
+		for i := 0; i+1 < len(kv); i += 2 {
+			body[kv[i]] = kv[i+1]
+		}
+		b, _ := json.Marshal(body)
+		return f.as(nil, "POST", "/public/invites/accept", string(b))
+	}
+	for _, c := range []struct {
+		kv   []string
+		code string
+	}{
+		{[]string{"first_name", " ", "last_name", "Alaoui"}, "invalid_first_name"},
+		{[]string{"first_name", "Nadia", "last_name", "Alaoui 2"}, "last_name_not_latin"},
+		{[]string{"first_name", "Nadia", "last_name", "Alaoui", "first_name_ar", arF}, "invalid_last_name_ar"},
+		{[]string{"first_name", "Nadia", "last_name", "Alaoui", "first_name_ar", arF, "last_name_ar", "Alaoui"}, "last_name_ar_not_arabic"},
+		// Parts sent: the single display_name does not stand in for them.
+		{[]string{"display_name", "Nadia Alaoui", "first_name", "Nadia"}, "invalid_last_name"},
+	} {
+		if rec := accept(c.kv...); errCode(rec) != c.code {
+			t.Errorf("%v: %d %s, want %s", c.kv, rec.Code, rec.Body, c.code)
+		}
+	}
+	rec := accept("first_name", "Nadia", "last_name", " Alaoui", "first_name_ar", arF, "last_name_ar", arL)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("accept: %d %s", rec.Code, rec.Body)
+	}
+	m := decodeAs[struct {
+		Account struct {
+			DisplayName   string  `json:"display_name"`
+			DisplayNameAr *string `json:"display_name_ar"`
+			FirstName     *string `json:"first_name"`
+			LastName      *string `json:"last_name"`
+			FirstNameAr   *string `json:"first_name_ar"`
+			LastNameAr    *string `json:"last_name_ar"`
+		}
+	}](t, f.as(sessionCookie(t, rec), "GET", "/app/me", ""))
+	a := m.Account
+	if a.DisplayName != "Nadia Alaoui" || a.DisplayNameAr == nil || *a.DisplayNameAr != arF+" "+arL || a.FirstName == nil || *a.FirstName != "Nadia" ||
+		a.LastName == nil || *a.LastName != "Alaoui" || a.FirstNameAr == nil || *a.FirstNameAr != arF || a.LastNameAr == nil || *a.LastNameAr != arL {
+		t.Errorf("me %+v", a)
+	}
+	var first, last string
+	if err := f.owner.QueryRow(context.Background(), `SELECT first_name, last_name FROM accounts WHERE email = 'parts@univ.test'`).Scan(&first, &last); err != nil ||
+		first != "Nadia" || last != "Alaoui" {
+		t.Errorf("stored: %q %q %v", first, last, err)
+	}
+}
+
 // TestAcceptNames (N-T01s): a new professor gives the Latin name and an
 // optional Arabic one; each script's errors; /app/me carries both.
 func TestAcceptNames(t *testing.T) {

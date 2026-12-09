@@ -20,6 +20,10 @@ const STUDENT: Account = { ...PROFESSOR, id: 's1', kind: 'student', email: 'amin
 const EMPTY: Profile = {
   display_name: 'Amina Benali',
   display_name_ar: null,
+  first_name: 'Amina',
+  last_name: 'Benali',
+  first_name_ar: null,
+  last_name_ar: null,
   name_review: false,
   email: 'amina@gmail.test',
   phone: null,
@@ -48,8 +52,18 @@ function backend(start: Partial<Profile> = {}) {
       'PUT /app/me/profile': (init) => {
         const b = body(init)
         if (b.phone === 'x') return apiError(400, 'invalid_phone')
-        if (b.display_name === 'أمينة' && !p.name_review) return apiError(400, 'name_not_latin')
-        return set({ display_name: b.display_name!.trim(), display_name_ar: b.display_name_ar || null, name_review: false, phone: b.phone || null })
+        if (b.first_name === 'أمينة') return apiError(400, 'first_name_not_latin')
+        const ar = b.first_name_ar ? `${b.first_name_ar} ${b.last_name_ar}` : null
+        return set({
+          display_name: `${b.first_name} ${b.last_name}`,
+          display_name_ar: ar,
+          first_name: b.first_name!,
+          last_name: b.last_name!,
+          first_name_ar: b.first_name_ar || null,
+          last_name_ar: b.last_name_ar || null,
+          name_review: false,
+          phone: b.phone || null,
+        })
       },
       'POST /app/files': () =>
         json(201, {
@@ -82,7 +96,9 @@ function backend(start: Partial<Profile> = {}) {
 test('name, phone and photo', async () => {
   const { calls, profile } = backend()
   const { container } = renderApp('/account')
-  expect(await screen.findByTestId('profile-name')).toHaveValue('Amina Benali')
+  expect(await screen.findByTestId('profile-name-first')).toHaveValue('Amina')
+  expect(screen.getByTestId('profile-name-last')).toHaveValue('Benali')
+  expect(screen.queryByTestId('profile-name-guessed')).not.toBeInTheDocument()
   expect(screen.getByTestId('profile-photo-initials')).toHaveTextContent('AB')
   // The profile sits above the devices, in the student shell.
   expect(screen.getByTestId('account-devices')).toBeInTheDocument()
@@ -96,10 +112,10 @@ test('name, phone and photo', async () => {
   fireEvent.click(screen.getByTestId('profile-contact-save'))
   expect(await screen.findByTestId('profile-contact-error')).toHaveTextContent('Numéro invalide')
   fireEvent.change(screen.getByTestId('profile-phone'), { target: { value: '+212 612 34 56 78' } })
-  fireEvent.change(screen.getByTestId('profile-name'), { target: { value: 'Amina B. ' } })
+  fireEvent.change(screen.getByTestId('profile-name-last'), { target: { value: 'B. ' } })
   fireEvent.click(screen.getByTestId('profile-contact-save'))
   await waitFor(() => expect(profile().phone).toBe('+212 612 34 56 78'))
-  expect(screen.getByTestId('profile-name')).toHaveValue('Amina B.')
+  expect(screen.getByTestId('profile-name-last')).toHaveValue('B.')
 
   // A photo: resized, signed, sent to the bucket, then set.
   const pdf = new File(['%PDF'], 'cv.pdf', { type: 'application/pdf' })
@@ -158,18 +174,20 @@ test('the institutional email: a code, a wrong one, then verified; cancelling a 
 })
 
 test('both names: an empty Arabic field is sent to clear it', async () => {
-  const { calls } = backend({ display_name_ar: 'أمينة بنعلي' })
+  const { calls } = backend({ display_name_ar: 'أمينة بنعلي', first_name_ar: 'أمينة', last_name_ar: 'بنعلي' })
   renderApp('/account')
-  expect(await screen.findByTestId('profile-name-ar')).toHaveValue('أمينة بنعلي')
+  expect(await screen.findByTestId('profile-name-ar-first')).toHaveValue('أمينة')
+  expect(screen.getByTestId('profile-name-ar-last')).toHaveValue('بنعلي')
   expect(screen.queryByTestId('profile-name-review')).not.toBeInTheDocument()
-  fireEvent.change(screen.getByTestId('profile-name-ar'), { target: { value: '' } })
+  fireEvent.change(screen.getByTestId('profile-name-ar-first'), { target: { value: '' } })
+  fireEvent.change(screen.getByTestId('profile-name-ar-last'), { target: { value: '' } })
   fireEvent.click(screen.getByTestId('profile-contact-save'))
   await waitFor(() => expect(calls('PUT /app/me/profile')).toHaveLength(1))
-  expect(body(calls('PUT /app/me/profile')[0]![1])).toMatchObject({ display_name: 'Amina Benali', display_name_ar: '' })
+  expect(body(calls('PUT /app/me/profile')[0]![1])).toMatchObject({ first_name: 'Amina', last_name: 'Benali', first_name_ar: '', last_name_ar: '' })
 })
 
 test('the name review prompt asks for the Latin name when it holds Arabic letters', async () => {
-  backend({ display_name: 'أمينة', display_name_ar: 'أمينة', name_review: true })
+  backend({ display_name: 'أمينة', display_name_ar: 'أمينة', first_name: null, last_name: null, name_review: true })
   renderApp('/account')
   expect(await screen.findByTestId('profile-name-review')).toHaveTextContent('lettres latines')
 })
@@ -177,8 +195,20 @@ test('the name review prompt asks for the Latin name when it holds Arabic letter
 test('a script error from the server shows under the Latin field, not as a general error', async () => {
   backend()
   renderApp('/account')
-  fireEvent.change(await screen.findByTestId('profile-name'), { target: { value: 'أمينة' } })
+  fireEvent.change(await screen.findByTestId('profile-name-first'), { target: { value: 'أمينة' } })
   fireEvent.click(screen.getByTestId('profile-contact-save'))
-  expect(await screen.findByTestId('profile-name-error')).toHaveTextContent('lettres latines')
+  expect(await screen.findByTestId('profile-name-first-error')).toHaveTextContent('lettres latines')
   expect(screen.queryByTestId('profile-contact-error')).not.toBeInTheDocument()
+})
+
+test('an account without parts gets a guessed split to check, and saving sends the parts', async () => {
+  const { calls } = backend({ display_name: 'Amina El Benali', first_name: null, last_name: null })
+  renderApp('/account')
+  expect(await screen.findByTestId('profile-name-first')).toHaveValue('Amina El')
+  expect(screen.getByTestId('profile-name-last')).toHaveValue('Benali')
+  expect(screen.getByTestId('profile-name-guessed')).toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('profile-contact-save'))
+  await waitFor(() => expect(calls('PUT /app/me/profile')).toHaveLength(1))
+  expect(body(calls('PUT /app/me/profile')[0]![1])).toMatchObject({ first_name: 'Amina El', last_name: 'Benali' })
+  await waitFor(() => expect(screen.queryByTestId('profile-name-guessed')).not.toBeInTheDocument())
 })

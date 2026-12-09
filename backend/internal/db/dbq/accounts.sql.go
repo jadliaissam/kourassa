@@ -56,7 +56,7 @@ func (q *Queries) ClaimUnverifiedAccount(ctx context.Context, arg ClaimUnverifie
 const createAccount = `-- name: CreateAccount :one
 INSERT INTO accounts (id, kind, org_id, email, display_name)
 VALUES ($1, $2, $3, $4, $5)
-RETURNING id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar
+RETURNING id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar, first_name, last_name, first_name_ar, last_name_ar
 `
 
 type CreateAccountParams struct {
@@ -97,15 +97,21 @@ func (q *Queries) CreateAccount(ctx context.Context, arg CreateAccountParams) (A
 		&i.PinnedClassSections,
 		&i.DeletionSource,
 		&i.DisplayNameAr,
+		&i.FirstName,
+		&i.LastName,
+		&i.FirstNameAr,
+		&i.LastNameAr,
 	)
 	return i, err
 }
 
 const createPasswordAccount = `-- name: CreatePasswordAccount :one
-INSERT INTO accounts (id, kind, org_id, email, email_verified_at, password_hash, display_name, display_name_ar, locale)
+INSERT INTO accounts (id, kind, org_id, email, email_verified_at, password_hash, display_name, display_name_ar, locale,
+                      first_name, last_name, first_name_ar, last_name_ar)
 VALUES ($1, $2, $3, $4, $5, $6, $7,
-        $8, coalesce($9::text, 'fr'))
-RETURNING id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar
+        $8, coalesce($9::text, 'fr'),
+        $10, $11, $12, $13)
+RETURNING id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar, first_name, last_name, first_name_ar, last_name_ar
 `
 
 type CreatePasswordAccountParams struct {
@@ -118,9 +124,14 @@ type CreatePasswordAccountParams struct {
 	DisplayName     string
 	DisplayNameAr   *string
 	Locale          *string
+	FirstName       *string
+	LastName        *string
+	FirstNameAr     *string
+	LastNameAr      *string
 }
 
 // locale NULL keeps the column default (fr).
+// The name parts (NM-T01s) are NULL when the client sent the full names only.
 func (q *Queries) CreatePasswordAccount(ctx context.Context, arg CreatePasswordAccountParams) (Account, error) {
 	row := q.db.QueryRow(ctx, createPasswordAccount,
 		arg.ID,
@@ -132,6 +143,10 @@ func (q *Queries) CreatePasswordAccount(ctx context.Context, arg CreatePasswordA
 		arg.DisplayName,
 		arg.DisplayNameAr,
 		arg.Locale,
+		arg.FirstName,
+		arg.LastName,
+		arg.FirstNameAr,
+		arg.LastNameAr,
 	)
 	var i Account
 	err := row.Scan(
@@ -155,6 +170,10 @@ func (q *Queries) CreatePasswordAccount(ctx context.Context, arg CreatePasswordA
 		&i.PinnedClassSections,
 		&i.DeletionSource,
 		&i.DisplayNameAr,
+		&i.FirstName,
+		&i.LastName,
+		&i.FirstNameAr,
+		&i.LastNameAr,
 	)
 	return i, err
 }
@@ -174,7 +193,7 @@ func (q *Queries) DropUnverifiedAccountGoogle(ctx context.Context, id uuid.UUID)
 }
 
 const getAccount = `-- name: GetAccount :one
-SELECT id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar FROM accounts WHERE id = $1
+SELECT id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar, first_name, last_name, first_name_ar, last_name_ar FROM accounts WHERE id = $1
 `
 
 // scope-exempt: by primary key; RLS limits it to the scope (global rows, the scoped org, the account itself)
@@ -202,12 +221,16 @@ func (q *Queries) GetAccount(ctx context.Context, id uuid.UUID) (Account, error)
 		&i.PinnedClassSections,
 		&i.DeletionSource,
 		&i.DisplayNameAr,
+		&i.FirstName,
+		&i.LastName,
+		&i.FirstNameAr,
+		&i.LastNameAr,
 	)
 	return i, err
 }
 
 const getGlobalAccountByEmail = `-- name: GetGlobalAccountByEmail :one
-SELECT id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar FROM accounts WHERE org_id IS NULL AND lower(email) = lower($1)
+SELECT id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar, first_name, last_name, first_name_ar, last_name_ar FROM accounts WHERE org_id IS NULL AND lower(email) = lower($1)
 `
 
 // Professors and platform admins (org_id NULL). RLS lets these rows through
@@ -236,12 +259,16 @@ func (q *Queries) GetGlobalAccountByEmail(ctx context.Context, email string) (Ac
 		&i.PinnedClassSections,
 		&i.DeletionSource,
 		&i.DisplayNameAr,
+		&i.FirstName,
+		&i.LastName,
+		&i.FirstNameAr,
+		&i.LastNameAr,
 	)
 	return i, err
 }
 
 const getGlobalAccountByGoogleSub = `-- name: GetGlobalAccountByGoogleSub :one
-SELECT id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar FROM accounts WHERE org_id IS NULL AND google_sub = $1::text
+SELECT id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar, first_name, last_name, first_name_ar, last_name_ar FROM accounts WHERE org_id IS NULL AND google_sub = $1::text
 `
 
 func (q *Queries) GetGlobalAccountByGoogleSub(ctx context.Context, googleSub string) (Account, error) {
@@ -268,6 +295,10 @@ func (q *Queries) GetGlobalAccountByGoogleSub(ctx context.Context, googleSub str
 		&i.PinnedClassSections,
 		&i.DeletionSource,
 		&i.DisplayNameAr,
+		&i.FirstName,
+		&i.LastName,
+		&i.FirstNameAr,
+		&i.LastNameAr,
 	)
 	return i, err
 }
@@ -394,29 +425,55 @@ func (q *Queries) SetFirstAccountPassword(ctx context.Context, arg SetFirstAccou
 }
 
 const setProfessorNames = `-- name: SetProfessorNames :one
-UPDATE accounts SET display_name = $1, display_name_ar = $2
-WHERE id = $3 AND kind = 'professor' AND org_id IS NULL
-RETURNING display_name, display_name_ar
+UPDATE accounts SET display_name = $1, display_name_ar = $2,
+       first_name = $3, last_name = $4,
+       first_name_ar = $5, last_name_ar = $6
+WHERE id = $7 AND kind = 'professor' AND org_id IS NULL
+RETURNING display_name, display_name_ar, first_name, last_name, first_name_ar, last_name_ar
 `
 
 type SetProfessorNamesParams struct {
 	DisplayName   string
 	DisplayNameAr *string
+	FirstName     *string
+	LastName      *string
+	FirstNameAr   *string
+	LastNameAr    *string
 	ID            uuid.UUID
 }
 
 type SetProfessorNamesRow struct {
 	DisplayName   string
 	DisplayNameAr *string
+	FirstName     *string
+	LastName      *string
+	FirstNameAr   *string
+	LastNameAr    *string
 }
 
 // A professor's own names (UX12-T07s; docs/plans/NAMES.md decision 3): the
-// Latin-script name and the optional Arabic-script one. Global accounts only.
+// Latin-script name and the optional Arabic-script one, with their parts
+// (NM-T01s; NULL when unset). Global accounts only.
 // scope-exempt: by primary key; RLS (account_update) limits it to the account itself or the platform admin
 func (q *Queries) SetProfessorNames(ctx context.Context, arg SetProfessorNamesParams) (SetProfessorNamesRow, error) {
-	row := q.db.QueryRow(ctx, setProfessorNames, arg.DisplayName, arg.DisplayNameAr, arg.ID)
+	row := q.db.QueryRow(ctx, setProfessorNames,
+		arg.DisplayName,
+		arg.DisplayNameAr,
+		arg.FirstName,
+		arg.LastName,
+		arg.FirstNameAr,
+		arg.LastNameAr,
+		arg.ID,
+	)
 	var i SetProfessorNamesRow
-	err := row.Scan(&i.DisplayName, &i.DisplayNameAr)
+	err := row.Scan(
+		&i.DisplayName,
+		&i.DisplayNameAr,
+		&i.FirstName,
+		&i.LastName,
+		&i.FirstNameAr,
+		&i.LastNameAr,
+	)
 	return i, err
 }
 

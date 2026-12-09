@@ -556,12 +556,17 @@ type acceptBody struct {
 	DisplayName   string `json:"display_name"`
 	DisplayNameAr string `json:"display_name_ar"`
 	Password      string `json:"password"`
+	// The name parts (NM-T01s); without them display_name and
+	// display_name_ar are used.
+	names.Parts
 }
 
-// HandleAccept answers POST /public/invites/accept {token, display_name?,
-// display_name_ar?, password?}. A new account's names follow package names
-// (400 invalid_display_name, name_not_latin, invalid_name_ar,
-// name_ar_not_arabic). A new address gets a professor account (its email counts as
+// HandleAccept answers POST /public/invites/accept {token, first_name?,
+// last_name?, first_name_ar?, last_name_ar?, password?} (an older client:
+// display_name?, display_name_ar? instead of the parts). A new account's
+// names follow package names (400 invalid_first_name, first_name_not_latin
+// and the other part codes; from the single fields invalid_display_name,
+// name_not_latin, invalid_name_ar, name_ar_not_arabic). A new address gets a professor account (its email counts as
 // verified: the link reached it) and is signed in with the invite's org
 // active; an existing professor gets the membership (a disabled one is
 // re-activated) and signs in as usual. Rate-limited like the lookup.
@@ -586,18 +591,14 @@ func (s *Service) HandleAccept(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var hash string
-	var name string
-	var nameAr *string
+	var nm names.Stored
 	if !first.Link.HasAccount {
 		var nerr *httpx.Error
-		if name, nerr = names.Latin(in.DisplayName); nerr != nil {
-			if nerr.Code == names.CodeInvalid {
+		if nm, nerr = names.New(in.Parts, in.DisplayName, in.DisplayNameAr); nerr != nil {
+			if nerr.Code == names.CodeInvalid && !in.Parts.Given() {
 				// The invite page's code for an empty or too long name.
 				return httpx.BadRequest("invalid_display_name", "a name of 1 to 200 characters is required")
 			}
-			return nerr
-		}
-		if nameAr, nerr = names.Arabic(in.DisplayNameAr); nerr != nil {
 			return nerr
 		}
 		// Hashed outside the transaction: argon2id is slow on purpose.
@@ -609,7 +610,7 @@ func (s *Service) HandleAccept(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 
-	acct, err := s.accept(ctx, in.Token, first.OrgID, newProfessor{hash: hash, displayName: name, displayNameAr: nameAr})
+	acct, err := s.accept(ctx, in.Token, first.OrgID, newProfessor{hash: hash, names: nm})
 	if err != nil {
 		return err
 	}
@@ -632,13 +633,11 @@ func (s *Service) HandleAccept(w http.ResponseWriter, r *http.Request) error {
 }
 
 // newProfessor is what the acceptor chose or proved: a password hash for a
-// new address, or a verified Google identity; displayName and displayNameAr
-// name a new account.
+// new address, or a verified Google identity; names name a new account.
 type newProfessor struct {
-	hash          string
-	google        *auth.GoogleIdentity
-	displayName   string
-	displayNameAr *string
+	hash   string
+	google *auth.GoogleIdentity
+	names  names.Stored
 }
 
 // accept is the acceptance transaction, for a password and for Google: it
@@ -688,7 +687,8 @@ func (s *Service) accept(ctx context.Context, token string, org uuid.UUID, p new
 			now := s.now()
 			acct, err = q.CreatePasswordAccount(ctx, dbq.CreatePasswordAccountParams{
 				ID: db.NewID(), Kind: db.RoleProfessor, Email: inv.Email, EmailVerifiedAt: &now,
-				PasswordHash: hash, DisplayName: p.displayName, DisplayNameAr: p.displayNameAr, Locale: &inv.Locale,
+				PasswordHash: hash, DisplayName: p.names.Latin, DisplayNameAr: p.names.Arabic, Locale: &inv.Locale,
+				FirstName: p.names.First, LastName: p.names.Last, FirstNameAr: p.names.FirstAr, LastNameAr: p.names.LastAr,
 			})
 			var pe *pgconn.PgError
 			if errors.As(err, &pe) && pe.Code == "23505" {

@@ -21,7 +21,8 @@ test('the professor sets the comment language; the students see no AI notice', a
   const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
   const prof = await (await browser.newContext()).newPage()
   await prof.goto(`/invite#${await invite(page, orgId, `ai-class-${stamp}@e2e.test`)}`)
-  await prof.getByTestId('invite-name').fill('Test IA Classe')
+  await prof.getByTestId('invite-name-first').fill('Test IA')
+  await prof.getByTestId('invite-name-last').fill('Classe')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-to-courses')).toBeVisible()

@@ -527,4 +527,88 @@ func TestSignupNames(t *testing.T) {
 	if rec := post(b); json.Unmarshal(rec.Body.Bytes(), &v) != nil || rec.Code != http.StatusCreated || v.Account.DisplayNameAr != nil {
 		t.Errorf("no Arabic name: %d %s", rec.Code, rec.Body)
 	}
+	// The older single fields leave the parts null.
+	var p partsView
+	if rec := f.req(sessionCookie(rec), "GET", "/app/me", ""); json.Unmarshal(rec.Body.Bytes(), &p) != nil || p.Account.FirstName != nil || p.Account.FirstNameAr != nil {
+		t.Errorf("single fields: parts %s", rec.Body)
+	}
+}
+
+// partsView is an account answer's names with their parts (NM-T01s).
+type partsView struct {
+	Account struct {
+		DisplayName   string  `json:"display_name"`
+		DisplayNameAr *string `json:"display_name_ar"`
+		FirstName     *string `json:"first_name"`
+		LastName      *string `json:"last_name"`
+		FirstNameAr   *string `json:"first_name_ar"`
+		LastNameAr    *string `json:"last_name_ar"`
+	} `json:"account"`
+}
+
+func (v partsView) String() string {
+	d := func(p *string) string {
+		if p == nil {
+			return "<nil>"
+		}
+		return *p
+	}
+	a := v.Account
+	return strings.Join([]string{a.DisplayName, d(a.DisplayNameAr), d(a.FirstName), d(a.LastName), d(a.FirstNameAr), d(a.LastNameAr)}, "|")
+}
+
+// TestSignupNameParts (NM-T01s): the signup takes the four parts, stores
+// them with the composed full names, answers with them (signup, /app/me,
+// login); the Arabic pair is optional but both or neither; per-part errors.
+func TestSignupNameParts(t *testing.T) {
+	const arF, arL = "أمينة", "بنعلي"
+	f := newStudentFixture(t)
+	post := func(email string, kv ...string) *httptest.ResponseRecorder {
+		body := map[string]string{"code": "ABCD2345", "email": email, "password": "a long password", "locale": "fr"}
+		for i := 0; i+1 < len(kv); i += 2 {
+			body[kv[i]] = kv[i+1]
+		}
+		b, _ := json.Marshal(body)
+		return f.req(nil, "POST", "/public/students/signup", string(b))
+	}
+	for _, c := range []struct {
+		kv   []string
+		want string
+	}{
+		{[]string{"first_name", "Amina"}, "invalid_last_name"},
+		{[]string{"first_name", "Amina 2", "last_name", "Benali"}, "first_name_not_latin"},
+		{[]string{"first_name", "Amina", "last_name", arL}, "last_name_not_latin"},
+		{[]string{"first_name", "Amina", "last_name", "Benali", "first_name_ar", arF}, "invalid_last_name_ar"},
+		{[]string{"first_name", "Amina", "last_name", "Benali", "last_name_ar", arL}, "invalid_first_name_ar"},
+		{[]string{"first_name", "Amina", "last_name", "Benali", "first_name_ar", "Amina", "last_name_ar", arL}, "first_name_ar_not_arabic"},
+		{[]string{"first_name", strings.Repeat("a", 101), "last_name", "Benali"}, "invalid_first_name"},
+		// Parts sent: the single name is ignored, so a missing part still fails.
+		{[]string{"name", "Amina Benali", "last_name", "Benali"}, "invalid_first_name"},
+	} {
+		if rec := post("parts-err@etu.test", c.kv...); code0(rec) != c.want {
+			t.Errorf("%v: %d %s, want %s", c.kv, rec.Code, rec.Body, c.want)
+		}
+	}
+	want := "Amina Benali|" + arF + " " + arL + "|Amina|Benali|" + arF + "|" + arL
+	check := func(what string, rec *httptest.ResponseRecorder) {
+		t.Helper()
+		var v partsView
+		if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil || v.String() != want {
+			t.Errorf("%s: %d %s", what, rec.Code, rec.Body)
+		}
+	}
+	rec := post("parts@etu.test", "first_name", " Amina ", "last_name", "Benali", "first_name_ar", arF, "last_name_ar", arL)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("signup: %d %s", rec.Code, rec.Body)
+	}
+	check("signup", rec)
+	check("me", f.req(sessionCookie(rec), "GET", "/app/me", ""))
+	check("login", f.req(nil, "POST", "/app/auth/login", `{"email":"parts@etu.test","password":"a long password"}`))
+
+	// Latin parts only: no Arabic name.
+	var v partsView
+	rec = post("parts-latin@etu.test", "first_name", "Badr", "last_name", "Alaoui", "first_name_ar", "", "last_name_ar", "")
+	if json.Unmarshal(rec.Body.Bytes(), &v) != nil || rec.Code != http.StatusCreated || v.String() != "Badr Alaoui|<nil>|Badr|Alaoui|<nil>|<nil>" {
+		t.Errorf("latin only: %d %s", rec.Code, rec.Body)
+	}
 }

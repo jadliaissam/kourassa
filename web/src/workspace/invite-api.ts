@@ -1,5 +1,6 @@
 // The invite link page (backend: internal/invites, public routes).
 import { api } from '../api/client'
+import { namePartsBody, type NameParts } from '../auth/name-parts'
 
 export interface InviteLink {
   org_name: string
@@ -19,5 +20,6 @@ export interface AcceptResult {
 
 export const lookupInvite = (token: string) => api.post<{ invite: InviteLink }>('/public/invites/lookup', { token }).then((r) => r.invite)
 
-export const acceptInvite = (token: string, displayName: string, displayNameAr: string, password: string) =>
-  api.post<AcceptResult>('/public/invites/accept', { token, display_name: displayName, ...(displayNameAr && { display_name_ar: displayNameAr }), password })
+/** `names` is null for an address that already has an account (it keeps its names). */
+export const acceptInvite = (token: string, names: NameParts | null, password: string) =>
+  api.post<AcceptResult>('/public/invites/accept', { token, ...(names && namePartsBody(names, true)), password })

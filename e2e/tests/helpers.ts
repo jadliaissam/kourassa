@@ -139,7 +139,8 @@ export async function joinAs(browser: Browser, code: string, name: string, email
   const s = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage()
   await s.goto(`/join?code=${code}`)
   await s.getByTestId('join-signup').click()
-  await s.getByTestId('signup-name').fill(name)
+  await s.getByTestId('signup-name-first').fill(name.split(' ').slice(0, -1).join(' ') || name)
+  await s.getByTestId('signup-name-last').fill(name.split(' ').slice(-1)[0]!)
   await s.getByTestId('signup-email').fill(email)
   await s.getByTestId('signup-password').fill('e2e-student-password')
   await s.getByTestId('signup-submit').click()
@@ -155,7 +156,7 @@ export async function joinAs(browser: Browser, code: string, name: string, email
  * Opens a tab of the student's class page: the tabs from 768px; on a phone the
  * section bar, or its "Plus" sheet. Waits for a tab that appears live.
  */
-export async function openClassTab(page: Page, tab: 'overview' | 'discussion' | 'course' | 'quizzes' | 'assignments' | 'labs' | 'attendance' | 'grades') {
+export async function openClassTab(page: Page, tab: 'overview' | 'discussion' | 'course' | 'quizzes' | 'assignments' | 'labs' | 'presentations' | 'attendance' | 'grades') {
   const direct = page.getByTestId(`student-class-tabs-tab-${tab}`).or(page.getByTestId(`student-class-section-nav-item-${tab}`))
   const more = page.getByTestId('student-class-section-nav-item-more')
   await expect(direct.or(more).first()).toBeVisible()

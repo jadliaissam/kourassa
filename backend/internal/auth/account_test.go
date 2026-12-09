@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -244,6 +245,74 @@ func TestPinnedSections(t *testing.T) {
 		t.Errorf("student: %d", rec.Code)
 	}
 	if rec := f.req(f.world.ImpersonatingA, "PUT", "/app/me/pinned-sections", ok); rec.Code != http.StatusForbidden {
+		t.Errorf("impersonation: %d", rec.Code)
+	}
+}
+
+// TestProfessorNameParts (NM-T01s): PUT /app/me/name takes the four parts,
+// composes the full names, answers with the parts; a pair not sent is kept;
+// the Arabic pair is cleared with "" for both; an older client's
+// display_name that changes the full name drops the Latin parts; the audit
+// names the changed columns only.
+func TestProfessorNameParts(t *testing.T) {
+	const arF, arL = "نادية", "بناني"
+	f := newResetFixture(t)
+	put := func(body string) (partsView, *httptest.ResponseRecorder) {
+		t.Helper()
+		var v partsView
+		rec := f.req(f.world.ProfA, "PUT", "/app/me/name", body)
+		_ = json.Unmarshal(rec.Body.Bytes(), &v)
+		return v, rec
+	}
+	lastAudit := func() string {
+		t.Helper()
+		var meta string
+		if err := f.owner.QueryRow(context.Background(), `SELECT meta::text FROM audit_log WHERE action = 'auth.name_changed' AND actor_id = $1
+			ORDER BY at DESC, id DESC LIMIT 1`, f.world.A.Professor.ID).Scan(&meta); err != nil {
+			t.Fatal(err)
+		}
+		return meta
+	}
+	v, rec := put(`{"first_name":" Nadia ","last_name":"Bennani","first_name_ar":"` + arF + `","last_name_ar":"` + arL + `"}`)
+	if rec.Code != http.StatusOK || v.String() != "Nadia Bennani|"+arF+" "+arL+"|Nadia|Bennani|"+arF+"|"+arL {
+		t.Fatalf("set: %d %s", rec.Code, rec.Body)
+	}
+	if m := lastAudit(); strings.Contains(m, "Nadia") || !strings.Contains(m, "first_name_ar") {
+		t.Errorf("audit: %s", m)
+	}
+	var me partsView
+	_ = json.Unmarshal(f.req(f.world.ProfA, "GET", "/app/me", "").Body.Bytes(), &me)
+	if me.String() != v.String() {
+		t.Errorf("me: %s", me)
+	}
+	// The Latin pair only: the Arabic one is kept.
+	if v, rec = put(`{"first_name":"Nadia","last_name":"El Idrissi"}`); v.String() != "Nadia El Idrissi|"+arF+" "+arL+"|Nadia|El Idrissi|"+arF+"|"+arL {
+		t.Errorf("latin pair: %d %s", rec.Code, rec.Body)
+	}
+	// "" for both Arabic parts clears the Arabic name.
+	if v, rec = put(`{"first_name_ar":"","last_name_ar":""}`); v.String() != "Nadia El Idrissi|<nil>|Nadia|El Idrissi|<nil>|<nil>" {
+		t.Errorf("clear: %d %s", rec.Code, rec.Body)
+	}
+	for body, code := range map[string]string{
+		`{"first_name":"Nadia"}`:                                 "invalid_last_name",
+		`{"first_name_ar":"` + arF + `"}`:                        "invalid_last_name_ar",
+		`{"first_name":"Nadia","last_name":"` + arL + `"}`:       "last_name_not_latin",
+		`{"first_name_ar":"Nadia","last_name_ar":"` + arL + `"}`: "first_name_ar_not_arabic",
+		`{"first_name":3,"last_name":"Bennani"}`:                 "",
+	} {
+		if _, rec := put(body); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), code) {
+			t.Errorf("%s: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+	// An older client changes the full name: the Latin parts go.
+	if v, rec = put(`{"display_name":"Nadia Bennani"}`); v.String() != "Nadia Bennani|<nil>|<nil>|<nil>|<nil>|<nil>" {
+		t.Errorf("single field: %d %s", rec.Code, rec.Body)
+	}
+	if m := lastAudit(); m != `{"fields": ["display_name", "first_name", "last_name"]}` {
+		t.Errorf("single field's audit: %s", m)
+	}
+	// Under impersonation the save is refused.
+	if rec := f.req(f.world.ImpersonatingA, "PUT", "/app/me/name", `{"first_name":"A","last_name":"B"}`); rec.Code != http.StatusForbidden {
 		t.Errorf("impersonation: %d", rec.Code)
 	}
 }

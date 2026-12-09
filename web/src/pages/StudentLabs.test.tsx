@@ -5,6 +5,15 @@ import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 
+// The fixtures' lab closes on 2026-12-08: pin today to the server_time below.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-12-01T10:00:00Z'))
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
 // A student's labs (M4-T02a): the class page's "TP" card, a lab's page with
 // its instructions, documents and exercises, a closed lab, a lab not shown;
 // a live lab (M4-T03) and the presence rule.

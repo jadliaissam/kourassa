@@ -48,7 +48,8 @@ async function world(page: Page, browser: Browser, slug = 'e2e-m9'): Promise<Wor
   const professor = async (name: string) => {
     const prof = await (await browser.newContext()).newPage()
     await prof.goto(`/invite#${await invite(page, orgId, `m9-prof-${unique()}@e2e.test`)}`)
-    await prof.getByTestId('invite-name').fill(name)
+    await prof.getByTestId('invite-name-first').fill(name.split(' ').slice(0, -1).join(' ') || name)
+    await prof.getByTestId('invite-name-last').fill(name.split(' ').slice(-1)[0]!)
     await prof.getByTestId('invite-password').fill('e2e-prof-password')
     await prof.getByTestId('invite-submit').click()
     await expect(prof.getByTestId('classes-to-courses')).toBeVisible()

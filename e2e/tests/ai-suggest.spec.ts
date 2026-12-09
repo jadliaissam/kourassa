@@ -27,7 +27,8 @@ test('a professor asks for a suggestion, applies it, and the usual save stores t
 
   const prof = await (await browser.newContext()).newPage()
   await prof.goto(`/invite#${await invite(page, orgId, `ai-sug-${unique()}@e2e.test`)}`)
-  await prof.getByTestId('invite-name').fill('Test IA Correction')
+  await prof.getByTestId('invite-name-first').fill('Test IA')
+  await prof.getByTestId('invite-name-last').fill('Correction')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-to-courses')).toBeVisible()
