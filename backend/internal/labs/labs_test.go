@@ -223,9 +223,13 @@ func TestLabAuthoring(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec = f.do("PUT", one, `{"title":"TP Index B-arbre","body_md":"# Consignes\n\nCréez un index.","opens_at":"2026-12-01T08:00","closes_at":"2026-12-08T18:00"}`, w.ProfA)
+	// Dates relative to today: the lab opens below, so its due date must stay ahead.
+	y := time.Now().In(casa).AddDate(0, 0, -1)
+	opens := time.Date(y.Year(), y.Month(), y.Day(), 8, 0, 0, 0, casa)
+	closes := opens.AddDate(0, 0, 30).Add(10 * time.Hour)
+	rec = f.do("PUT", one, fmt.Sprintf(`{"title":"TP Index B-arbre","body_md":"# Consignes\n\nCréez un index.","opens_at":%q,"closes_at":%q}`, opens.Format("2006-01-02T15:04"), closes.Format("2006-01-02T15:04")), w.ProfA)
 	got := lab(t, rec)
-	if rec.Code != http.StatusOK || got.Title != "TP Index B-arbre" || got.BodyMD == "" || got.OpensAt == nil || !got.OpensAt.Equal(time.Date(2026, 12, 1, 8, 0, 0, 0, casa)) || got.ClosesAt == nil {
+	if rec.Code != http.StatusOK || got.Title != "TP Index B-arbre" || got.BodyMD == "" || got.OpensAt == nil || !got.OpensAt.Equal(opens) || got.ClosesAt == nil {
 		t.Fatalf("update: %d %s", rec.Code, rec.Body)
 	}
 	for name, body := range map[string]string{
