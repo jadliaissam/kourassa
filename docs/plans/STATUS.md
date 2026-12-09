@@ -188,7 +188,7 @@ Reference: Design canvas https://claude.ai/artifact/ACzJ3BvbpJFcnBMkNqzC6U, snap
 ## Surveys — "Enquêtes" with a configurable export (plan `docs/plans/SURVEYS.md`, owner request 2026-12-07)
 | ID | Task | Status |
 |---|---|---|
-| SV-T01s | Server: surveys, pages, questions, logic, responses, validation engine, student routes | todo (planned; the owner decides when it starts) |
+| SV-T01s | Server: surveys, pages, questions, logic, responses, validation engine, student routes | doing (branch `sv-t01s`, started 2026-12-09 at the owner's word; migration `00171` reserved) |
 | SV-T02s | Server: results, data rights, reminders and closing job | todo |
 | SV-T03 | Screens: professor form builder | todo |
 | SV-T04 | Screens: student form | todo |
