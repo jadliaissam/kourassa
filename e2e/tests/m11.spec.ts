@@ -49,7 +49,8 @@ test('M11 journey: points, leaderboard, flags, badge, member removal', async ({ 
   const profPassword = 'e2e-prof-password'
   const prof = await (await browser.newContext()).newPage()
   await prof.goto(`/invite#${await invite(page, orgId, `m11-prof-${stamp()}@e2e.test`)}`)
-  await prof.getByTestId('invite-name').fill('Test Onze Prof')
+  await prof.getByTestId('invite-name-first').fill('Test Onze')
+  await prof.getByTestId('invite-name-last').fill('Prof')
   await prof.getByTestId('invite-password').fill(profPassword)
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-to-courses')).toBeVisible()

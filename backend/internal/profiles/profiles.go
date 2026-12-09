@@ -92,8 +92,14 @@ type Profile struct {
 	// DisplayName is the Latin-script name, DisplayNameAr the Arabic-script
 	// one (nil when unset). NameReview: the Latin field holds Arabic letters
 	// (a name from before both fields), so the page asks for the Latin name.
-	DisplayName              string     `json:"display_name"`
-	DisplayNameAr            *string    `json:"display_name_ar"`
+	DisplayName   string  `json:"display_name"`
+	DisplayNameAr *string `json:"display_name_ar"`
+	// The name parts (NM-T01s), null when unset (an older account: the web
+	// proposes a split of the full names for the student to confirm).
+	FirstName                *string    `json:"first_name"`
+	LastName                 *string    `json:"last_name"`
+	FirstNameAr              *string    `json:"first_name_ar"`
+	LastNameAr               *string    `json:"last_name_ar"`
 	NameReview               bool       `json:"name_review"`
 	Email                    string     `json:"email"`
 	Phone                    *string    `json:"phone"`
@@ -123,12 +129,21 @@ func (s *Service) run(act authz.Action, h handler) httpx.HandlerFunc {
 	}
 }
 
+// storedOf are the profile's names as stored; readers drop the parts that no
+// longer compose their full name (names.Stored.Checked).
+func storedOf(p dbq.GetStudentProfileRow) names.Stored {
+	return names.Stored{Latin: p.DisplayName, Arabic: p.DisplayNameAr, First: p.FirstName, Last: p.LastName,
+		FirstAr: p.FirstNameAr, LastAr: p.LastNameAr}
+}
+
 func load(ctx context.Context, q *dbq.Queries, a auth.Actor) (Profile, error) {
 	p, err := q.GetStudentProfile(ctx, dbq.GetStudentProfileParams{AccountID: a.AccountID, OrgID: &a.ActiveOrgID})
 	if err != nil {
 		return Profile{}, err
 	}
-	out := Profile{DisplayName: p.DisplayName, DisplayNameAr: p.DisplayNameAr, NameReview: names.HasArabicLetter(p.DisplayName), Email: p.Email, Phone: p.Phone, PhotoFileID: p.PhotoFileID,
+	n := storedOf(p).Checked()
+	out := Profile{DisplayName: p.DisplayName, DisplayNameAr: p.DisplayNameAr, FirstName: n.First, LastName: n.Last,
+		FirstNameAr: n.FirstAr, LastNameAr: n.LastAr, NameReview: names.HasArabicLetter(p.DisplayName), Email: p.Email, Phone: p.Phone, PhotoFileID: p.PhotoFileID,
 		InstitutionalID: p.InstitutionalID, InstitutionalIDConfirmed: p.InstitutionalIDConfirmedAt != nil,
 		InstitutionalEmail: p.InstitutionalEmail, Timezone: p.OrgTimezone}
 	if p.PendingEmail != "" {
@@ -154,9 +169,14 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, a auth.Actor, tx p
 	return reply(w, r.Context(), dbq.New(tx), a, http.StatusOK)
 }
 
-// setContact answers PUT /app/me/profile {display_name, display_name_ar?,
-// phone}: 200 {profile}; 400 invalid_name, name_not_latin, invalid_name_ar,
-// name_ar_not_arabic (package names), invalid_phone. display_name is checked
+// setContact answers PUT /app/me/profile {first_name?, last_name?,
+// first_name_ar?, last_name_ar?, phone} or, from an older client,
+// {display_name, display_name_ar?, phone}: 200 {profile}; 400 the part codes
+// (invalid_first_name, first_name_not_latin, ...) or invalid_name,
+// name_not_latin, invalid_name_ar, name_ar_not_arabic (package names),
+// invalid_phone. With parts, a pair none of whose keys is sent is kept, the
+// Latin pair needs both, the Arabic pair is both or neither ("" or null for
+// both clears it); the full names are composed from them. display_name is checked
 // only when it differs from the stored one, so an older name (Arabic letters
 // in the Latin field) does not block a phone change. display_name_ar absent
 // keeps the stored one; "" or null clears it. An empty phone removes it. The
@@ -167,6 +187,7 @@ func (s *Service) setContact(w http.ResponseWriter, r *http.Request, a auth.Acto
 		// Raw, to tell an absent field (kept) from "" or null (cleared).
 		DisplayNameAr json.RawMessage `json:"display_name_ar"`
 		Phone         string          `json:"phone"`
+		names.Parts
 	}
 	if err := httpx.DecodeJSON(w, r, &in); err != nil {
 		return err
@@ -177,26 +198,10 @@ func (s *Service) setContact(w http.ResponseWriter, r *http.Request, a auth.Acto
 	if err != nil {
 		return err
 	}
-	name := before.DisplayName
-	if in.DisplayName != before.DisplayName {
-		var nerr *httpx.Error
-		if name, nerr = names.Latin(in.DisplayName); nerr != nil {
-			return nerr
-		}
-	}
-	nameAr := before.DisplayNameAr
-	if len(in.DisplayNameAr) > 0 {
-		var raw *string
-		if err := json.Unmarshal(in.DisplayNameAr, &raw); err != nil {
-			return httpx.BadRequest(names.CodeInvalidAr, "display_name_ar is a string or null")
-		}
-		nameAr = nil
-		if raw != nil {
-			var nerr *httpx.Error
-			if nameAr, nerr = names.Arabic(*raw); nerr != nil {
-				return nerr
-			}
-		}
+	nb := storedOf(before)
+	after, nerr := names.Save(in.Parts, in.DisplayName, in.DisplayNameAr, nb)
+	if nerr != nil {
+		return nerr
 	}
 	var phone *string
 	if p := strings.TrimSpace(in.Phone); p != "" {
@@ -205,16 +210,11 @@ func (s *Service) setContact(w http.ResponseWriter, r *http.Request, a auth.Acto
 		}
 		phone = &p
 	}
-	if _, err := q.SetStudentContact(ctx, dbq.SetStudentContactParams{DisplayName: name, DisplayNameAr: nameAr, Phone: phone, ID: a.AccountID, OrgID: &a.ActiveOrgID}); err != nil {
+	if _, err := q.SetStudentContact(ctx, dbq.SetStudentContactParams{DisplayName: after.Latin, DisplayNameAr: after.Arabic, Phone: phone,
+		FirstName: after.First, LastName: after.Last, FirstNameAr: after.FirstAr, LastNameAr: after.LastAr, ID: a.AccountID, OrgID: &a.ActiveOrgID}); err != nil {
 		return err
 	}
-	changed := []string{}
-	if before.DisplayName != name {
-		changed = append(changed, "display_name")
-	}
-	if !sameID(before.DisplayNameAr, nameAr) {
-		changed = append(changed, "display_name_ar")
-	}
+	changed := names.Changed(nb, after)
 	if !sameID(before.Phone, phone) {
 		changed = append(changed, "phone")
 	}

@@ -24,6 +24,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/files"
+	"github.com/jadliaissam/kourassa/backend/internal/names"
 	"github.com/jadliaissam/kourassa/backend/internal/rubrics"
 )
 
@@ -110,11 +111,16 @@ type Export struct {
 
 // Account is the student's account and profile.
 type Account struct {
-	Organization                 string     `json:"organization"`
-	Email                        string     `json:"email"`
-	EmailVerifiedAt              *time.Time `json:"email_verified_at"`
-	DisplayName                  string     `json:"display_name"`
-	DisplayNameAr                *string    `json:"display_name_ar"`
+	Organization    string     `json:"organization"`
+	Email           string     `json:"email"`
+	EmailVerifiedAt *time.Time `json:"email_verified_at"`
+	DisplayName     string     `json:"display_name"`
+	DisplayNameAr   *string    `json:"display_name_ar"`
+	// The name parts (NM-T01s), null when unset.
+	FirstName                    *string    `json:"first_name"`
+	LastName                     *string    `json:"last_name"`
+	FirstNameAr                  *string    `json:"first_name_ar"`
+	LastNameAr                   *string    `json:"last_name_ar"`
 	Locale                       string     `json:"locale"`
 	Theme                        string     `json:"theme"`
 	Phone                        *string    `json:"phone"`
@@ -589,9 +595,15 @@ func (s *Service) collect(ctx context.Context, tx pgx.Tx, account, org uuid.UUID
 	if err != nil {
 		return out, err
 	}
-	out.Account = Account{acc.OrgName, acc.Email, acc.EmailVerifiedAt, acc.DisplayName, acc.DisplayNameAr, acc.Locale, acc.Theme, acc.Phone,
+	out.Account = Account{acc.OrgName, acc.Email, acc.EmailVerifiedAt, acc.DisplayName, acc.DisplayNameAr,
+		nil, nil, nil, nil, acc.Locale, acc.Theme, acc.Phone,
 		acc.PhotoFileID != nil, acc.CreatedAt, acc.LastSeenAt, acc.InstitutionalID, acc.InstitutionalIDConfirmedAt,
 		acc.InstitutionalEmail, acc.InstitutionalEmailVerifiedAt, false, nil}
+	// The parts as the API answers them: a pair that no longer composes its
+	// full name (a row an older binary changed) is null.
+	n := names.Stored{Latin: acc.DisplayName, Arabic: acc.DisplayNameAr, First: acc.FirstName, Last: acc.LastName,
+		FirstAr: acc.FirstNameAr, LastAr: acc.LastNameAr}.Checked()
+	out.Account.FirstName, out.Account.LastName, out.Account.FirstNameAr, out.Account.LastNameAr = n.First, n.Last, n.FirstAr, n.LastAr
 	feedAt, err := q.GetCalendarFeed(ctx, account)
 	switch {
 	case err == nil:
@@ -1171,7 +1183,8 @@ func writeZip(w io.Writer, e Export) error {
 	ac := e.Account
 	if err := table("account.csv", []string{"field", "value"}, [][]string{
 		{"organization", cell(ac.Organization)}, {"email", cell(ac.Email)}, {"email_verified_at", at(ac.EmailVerifiedAt)},
-		{"display_name", cell(ac.DisplayName)}, {"display_name_ar", str(ac.DisplayNameAr)}, {"locale", ac.Locale}, {"theme", ac.Theme}, {"phone", str(ac.Phone)},
+		{"display_name", cell(ac.DisplayName)}, {"display_name_ar", str(ac.DisplayNameAr)},
+		{"first_name", str(ac.FirstName)}, {"last_name", str(ac.LastName)}, {"first_name_ar", str(ac.FirstNameAr)}, {"last_name_ar", str(ac.LastNameAr)}, {"locale", ac.Locale}, {"theme", ac.Theme}, {"phone", str(ac.Phone)},
 		{"has_photo", strconv.FormatBool(ac.HasPhoto)}, {"created_at", at(&ac.CreatedAt)}, {"last_seen_at", at(ac.LastSeenAt)},
 		{"institutional_id", str(ac.InstitutionalID)}, {"institutional_id_confirmed_at", at(ac.InstitutionalIDConfirmedAt)},
 		{"institutional_email", str(ac.InstitutionalEmail)}, {"institutional_email_verified_at", at(ac.InstitutionalEmailVerifiedAt)},

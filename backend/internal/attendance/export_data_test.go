@@ -31,8 +31,15 @@ func TestStudentExport(t *testing.T) {
 	amina, aminaID := f.namedStudent(t, class, td1, "active", "=Amina")
 	_, badrID := f.namedStudent(t, class, td1, "active", "Badr-Secret")
 	// Both names are personal data (N-T01s); Badr's Arabic one stays out.
-	if _, err := f.owner.Exec(ctx, `UPDATE accounts a SET display_name_ar = CASE WHEN m.id = $1 THEN 'أمينة' ELSE 'بدر سري' END
+	if _, err := f.owner.Exec(ctx, `UPDATE accounts a SET display_name_ar = CASE WHEN m.id = $1 THEN 'أمينة بنعلي' ELSE 'بدر سري' END
 		FROM class_members m WHERE m.account_id = a.id AND m.id IN ($1, $2)`, aminaID, badrID); err != nil {
+		t.Fatal(err)
+	}
+	// The name parts too (NM-T01s): the Arabic pair composes the full name;
+	// the Latin pair does not (a row an older binary changed), so it is
+	// exported as null, as the API answers it.
+	if _, err := f.owner.Exec(ctx, `UPDATE accounts a SET first_name = '=Amina', last_name = 'Benali', first_name_ar = 'أمينة', last_name_ar = 'بنعلي'
+		FROM class_members m WHERE m.account_id = a.id AND m.id = $1`, aminaID); err != nil {
 		t.Fatal(err)
 	}
 	s1 := f.start(t, class, fmt.Sprintf(`{"group_id":%q}`, td1))
@@ -293,7 +300,17 @@ func TestStudentExport(t *testing.T) {
 	if !strings.Contains(files["account.csv"], "display_name,'=Amina") {
 		t.Errorf("formula not neutralized: %q", files["account.csv"])
 	}
-	if e.Account.DisplayNameAr == nil || *e.Account.DisplayNameAr != "أمينة" || !strings.Contains(files["account.csv"], "display_name_ar,أمينة") {
+	if e.Account.DisplayNameAr == nil || *e.Account.DisplayNameAr != "أمينة بنعلي" || !strings.Contains(files["account.csv"], "display_name_ar,أمينة") {
 		t.Errorf("Arabic name: %v %q", e.Account.DisplayNameAr, files["account.csv"])
+	}
+	if a := e.Account; a.FirstName != nil || a.LastName != nil || a.FirstNameAr == nil || *a.FirstNameAr != "أمينة" ||
+		a.LastNameAr == nil || *a.LastNameAr != "بنعلي" {
+		t.Errorf("name parts: %+v", a)
+	}
+	csv := strings.ReplaceAll(files["account.csv"], "\r\n", "\n")
+	for _, want := range []string{"\nfirst_name,\n", "\nlast_name,\n", "first_name_ar,أمينة", "last_name_ar,بنعلي"} {
+		if !strings.Contains(csv, want) {
+			t.Errorf("account.csv lacks %q: %q", want, files["account.csv"])
+		}
 	}
 }

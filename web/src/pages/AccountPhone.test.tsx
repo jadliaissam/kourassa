@@ -14,7 +14,7 @@ test('the phone lists the sections; a row opens one, the back button returns', a
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
   fireEvent.click(screen.getByTestId('account-phone-row-profil'))
-  expect(await screen.findByTestId('account-profile-name')).toBeInTheDocument()
+  expect(await screen.findByTestId('account-profile-name-first')).toBeInTheDocument()
   expect(screen.getByTestId('account-phone-header-title')).toHaveTextContent('Profil')
   fireEvent.click(screen.getByTestId('account-phone-header-back'))
   expect(await screen.findByTestId('account-phone-list')).toBeInTheDocument()

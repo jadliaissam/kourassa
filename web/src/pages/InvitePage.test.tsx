@@ -50,10 +50,12 @@ test('a new professor sets a name and password and lands in the org, signed in',
   expect(screen.getByTestId('invite-username')).toHaveAttribute('autocomplete', 'username')
   expect(screen.getByTestId('invite-username')).toHaveValue('new@univ.test')
   expect(screen.getByTestId('invite-username')).not.toBeVisible()
-  expect(screen.getByTestId('invite-name')).toHaveAttribute('autocomplete', 'name')
+  expect(screen.getByTestId('invite-name-first')).toHaveAttribute('autocomplete', 'given-name')
+  expect(screen.getByTestId('invite-name-last')).toHaveAttribute('autocomplete', 'family-name')
   expect(screen.getByTestId('invite-password')).toHaveAttribute('autocomplete', 'new-password')
 
-  fireEvent.change(screen.getByTestId('invite-name'), { target: { value: ' Nouvelle Prof ' } })
+  fireEvent.change(screen.getByTestId('invite-name-first'), { target: { value: ' Nouvelle ' } })
+  fireEvent.change(screen.getByTestId('invite-name-last'), { target: { value: ' Prof ' } })
   fireEvent.change(screen.getByTestId('invite-password'), { target: { value: 'short' } })
   fireEvent.click(screen.getByTestId('invite-submit'))
   expect(await screen.findByTestId('invite-password-error')).toHaveTextContent('au moins 10')
@@ -63,7 +65,7 @@ test('a new professor sets a name and password and lands in the org, signed in',
 
   expect(await screen.findByTestId('classes-empty')).toBeInTheDocument()
   expect(app.router.state.location.pathname).toBe('/workspace/org-a')
-  expect(bodies.at(-1)).toEqual({ token: 'tok-123', display_name: 'Nouvelle Prof', password: 'long-enough-pw' })
+  expect(bodies.at(-1)).toEqual({ token: 'tok-123', first_name: 'Nouvelle', last_name: 'Prof', password: 'long-enough-pw' })
 })
 
 test('an existing professor joins, then signs in and comes back to the org', async () => {
@@ -207,26 +209,29 @@ describe('workspace and org switcher', () => {
 test('invite: the Arabic name is optional and sent when given', async () => {
   const { bodies } = inviteBackend(() => json(200, { invite: link() }), { signsIn: { ...PROFESSOR, email: 'new@univ.test', active_org_id: 'org-a' } })
   renderApp('/invite#tok-123')
-  fireEvent.change(await screen.findByTestId('invite-name'), { target: { value: 'Nouvelle Prof' } })
-  expect(screen.getByTestId('invite-name-ar')).not.toBeRequired()
-  fireEvent.change(screen.getByTestId('invite-name-ar'), { target: { value: 'أستاذة جديدة' } })
+  fireEvent.change(await screen.findByTestId('invite-name-first'), { target: { value: 'Nouvelle' } })
+  fireEvent.change(screen.getByTestId('invite-name-last'), { target: { value: 'Prof' } })
+  expect(screen.getByTestId('invite-name-ar-first')).not.toBeRequired()
+  fireEvent.change(screen.getByTestId('invite-name-ar-first'), { target: { value: 'أستاذة' } })
+  fireEvent.change(screen.getByTestId('invite-name-ar-last'), { target: { value: 'جديدة' } })
   fireEvent.change(screen.getByTestId('invite-password'), { target: { value: 'long-enough-pw' } })
   fireEvent.click(screen.getByTestId('invite-submit'))
   await waitFor(() => expect(bodies).toHaveLength(1))
-  expect(bodies[0]).toMatchObject({ display_name: 'Nouvelle Prof', display_name_ar: 'أستاذة جديدة' })
+  expect(bodies[0]).toMatchObject({ first_name: 'Nouvelle', last_name: 'Prof', first_name_ar: 'أستاذة', last_name_ar: 'جديدة' })
 })
 
 test('invite: a Latin name with the wrong script is refused under its field', async () => {
   fakeApi({
     routes: {
       'POST /public/invites/lookup': () => json(200, { invite: link() }),
-      'POST /public/invites/accept': () => apiError(400, 'name_not_latin'),
+      'POST /public/invites/accept': () => apiError(400, 'first_name_not_latin'),
     },
   })
   renderApp('/invite#tok-123')
-  fireEvent.change(await screen.findByTestId('invite-name'), { target: { value: 'أستاذة' } })
+  fireEvent.change(await screen.findByTestId('invite-name-first'), { target: { value: 'أستاذة' } })
+  fireEvent.change(screen.getByTestId('invite-name-last'), { target: { value: 'Prof' } })
   fireEvent.change(screen.getByTestId('invite-password'), { target: { value: 'long-enough-pw' } })
   fireEvent.click(screen.getByTestId('invite-submit'))
-  expect(await screen.findByTestId('invite-name-error')).toHaveTextContent('lettres latines')
+  expect(await screen.findByTestId('invite-name-first-error')).toHaveTextContent('lettres latines')
   expect(screen.queryByTestId('invite-accept-error')).not.toBeInTheDocument()
 })

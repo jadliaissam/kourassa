@@ -8,7 +8,8 @@ import GoogleSignIn from '../auth/GoogleSignIn'
 import { homePath, meQuery, safeReturnTo } from '../auth/session'
 import { joinClass } from '../auth/student-classes-api'
 import { joinClassQuery, resendCode, signup, verifyCode, verifyLink, type JoinClass } from '../auth/student-api'
-import { nameErrors } from '../auth/name-errors'
+import { hasNameErrors, nameErrors } from '../auth/name-errors'
+import { EMPTY_NAME_PARTS, namePartsBody, type NameParts } from '../auth/name-parts'
 import { NameFields } from '../auth/NameFields'
 import { useI18n } from '../i18n/i18n-context'
 import type { MessageKey } from '../i18n/messages'
@@ -215,16 +216,15 @@ export function SignupPage() {
   const navigate = useNavigate()
   const qc = useQueryClient()
   const cls = useQuery({ ...joinClassQuery(code ?? ''), enabled: Boolean(code) })
-  const [name, setName] = useState('')
-  const [nameAr, setNameAr] = useState('')
+  const [names, setNames] = useState<NameParts>(EMPTY_NAME_PARTS)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const create = useMutation({
-    mutationFn: () => signup(qc, { code: code!, name: name.trim(), ...(nameAr.trim() && { name_ar: nameAr.trim() }), email: email.trim(), password, locale }),
+    mutationFn: () => signup(qc, { code: code!, ...namePartsBody(names, true), email: email.trim(), password, locale }),
     onSuccess: () => void navigate({ to: '/verify-email', search: { returnTo: `/join?code=${code}` }, replace: true }),
   })
   const fieldErrors = nameErrors(create.error)
-  const nameFailed = Boolean(fieldErrors.latin || fieldErrors.arabic)
+  const nameFailed = hasNameErrors(fieldErrors)
   const err = create.error && !nameFailed ? ((isApiError(create.error) && SIGNUP_ERRORS[create.error.code]) || errorMessageKey(create.error)) : null
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -247,7 +247,7 @@ export function SignupPage() {
         <>
           <ClassCard testId="signup-class" code={code} cls={cls.data} />
           <form data-testid="signup-form" onSubmit={submit} className="flex flex-col gap-4">
-            <NameFields testId="signup-name" latin={name} arabic={nameAr} onLatin={setName} onArabic={setNameAr} errors={fieldErrors} />
+            <NameFields testId="signup-name" value={names} onChange={setNames} errors={fieldErrors} />
             <Input
               testId="signup-email"
               label={t('login.email')}

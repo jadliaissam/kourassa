@@ -225,10 +225,13 @@ type signupBody struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
 	Locale   string `json:"locale"`
+	// The name parts (NM-T01s); without them name and name_ar are used.
+	names.Parts
 }
 
-// HandleSignup answers POST /public/students/signup {code, name, name_ar?,
-// email, password, locale}: a student account in the org of the class the code
+// HandleSignup answers POST /public/students/signup {code, first_name,
+// last_name, first_name_ar?, last_name_ar?, email, password, locale} (or,
+// from an older client, {name, name_ar?} instead of the parts): a student account in the org of the class the code
 // opens, unverified, signed in, with the verification email queued. 201
 // {account}. An address that already has an account, of any kind in any org:
 // 409 email_taken (log in, or use another address).
@@ -243,11 +246,7 @@ func (s *Service) HandleSignup(w http.ResponseWriter, r *http.Request) error {
 	}
 	// The Latin-script name is required, the Arabic-script one optional
 	// (docs/plans/NAMES.md decision 4).
-	name, nerr := names.Latin(in.Name)
-	if nerr != nil {
-		return nerr
-	}
-	nameAr, nerr := names.Arabic(in.NameAr)
+	nm, nerr := names.New(in.Parts, in.Name, in.NameAr)
 	if nerr != nil {
 		return nerr
 	}
@@ -273,7 +272,8 @@ func (s *Service) HandleSignup(w http.ResponseWriter, r *http.Request) error {
 		q := dbq.New(tx)
 		var err error
 		acct, err = q.CreatePasswordAccount(ctx, dbq.CreatePasswordAccountParams{ID: db.NewID(), Kind: db.RoleStudent, OrgID: &class.OrgID,
-			Email: in.Email, PasswordHash: &hash, DisplayName: name, DisplayNameAr: nameAr, Locale: &locale})
+			Email: in.Email, PasswordHash: &hash, DisplayName: nm.Latin, DisplayNameAr: nm.Arabic, Locale: &locale,
+			FirstName: nm.First, LastName: nm.Last, FirstNameAr: nm.FirstAr, LastNameAr: nm.LastAr})
 		// The unique indexes on the address decide (a race too): this scope
 		// cannot see other orgs' accounts to ask first.
 		var pe *pgconn.PgError

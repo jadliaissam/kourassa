@@ -25,7 +25,8 @@ test('a professor sees their AI usage; the admin sets the org budget', async ({ 
 
   const prof = await (await browser.newContext()).newPage()
   await prof.goto(`/invite#${await invite(page, orgId, `ai-usage-${unique()}@e2e.test`)}`)
-  await prof.getByTestId('invite-name').fill('Test IA Usage')
+  await prof.getByTestId('invite-name-first').fill('Test IA')
+  await prof.getByTestId('invite-name-last').fill('Usage')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-to-courses')).toBeVisible()

@@ -29,7 +29,8 @@ test('M12 journey: project, milestones, meetings, reports, feedback, chat', asyn
 
   const prof = await (await browser.newContext()).newPage()
   await prof.goto(`/invite#${await invite(page, orgId, `m12-prof-${stamp()}@e2e.test`)}`)
-  await prof.getByTestId('invite-name').fill('Test Douze Prof')
+  await prof.getByTestId('invite-name-first').fill('Test Douze')
+  await prof.getByTestId('invite-name-last').fill('Prof')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-to-courses')).toBeVisible()

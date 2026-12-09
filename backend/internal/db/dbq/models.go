@@ -66,6 +66,10 @@ type Account struct {
 	PinnedClassSections []string
 	DeletionSource      *string
 	DisplayNameAr       *string
+	FirstName           *string
+	LastName            *string
+	FirstNameAr         *string
+	LastNameAr          *string
 }
 
 type AiGeneration struct {

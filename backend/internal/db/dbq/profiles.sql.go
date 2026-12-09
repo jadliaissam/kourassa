@@ -86,7 +86,7 @@ func (q *Queries) GetStudentPhotoForUpdate(ctx context.Context, arg GetStudentPh
 
 const getStudentProfile = `-- name: GetStudentProfile :one
 
-SELECT a.id, a.display_name, a.display_name_ar, a.phone, a.photo_file_id, a.email,
+SELECT a.id, a.display_name, a.display_name_ar, a.first_name, a.last_name, a.first_name_ar, a.last_name_ar, a.phone, a.photo_file_id, a.email,
        p.institutional_id, p.institutional_id_confirmed_at, p.institutional_email, p.institutional_email_verified_at,
        coalesce((SELECT c.email FROM institutional_email_codes c
                  WHERE c.account_id = a.id AND c.org_id = a.org_id AND c.used_at IS NULL AND c.expires_at > now() AND c.attempts < 5
@@ -109,6 +109,10 @@ type GetStudentProfileRow struct {
 	ID                           uuid.UUID
 	DisplayName                  string
 	DisplayNameAr                *string
+	FirstName                    *string
+	LastName                     *string
+	FirstNameAr                  *string
+	LastNameAr                   *string
 	Phone                        *string
 	PhotoFileID                  *uuid.UUID
 	Email                        string
@@ -133,6 +137,10 @@ func (q *Queries) GetStudentProfile(ctx context.Context, arg GetStudentProfilePa
 		&i.ID,
 		&i.DisplayName,
 		&i.DisplayNameAr,
+		&i.FirstName,
+		&i.LastName,
+		&i.FirstNameAr,
+		&i.LastNameAr,
 		&i.Phone,
 		&i.PhotoFileID,
 		&i.Email,
@@ -315,15 +323,21 @@ func (q *Queries) SetInstitutionalID(ctx context.Context, arg SetInstitutionalID
 }
 
 const setStudentContact = `-- name: SetStudentContact :one
-UPDATE accounts SET display_name = $1, display_name_ar = $2, phone = $3
-WHERE id = $4 AND org_id = $5
-RETURNING id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar
+UPDATE accounts SET display_name = $1, display_name_ar = $2, phone = $3,
+       first_name = $4, last_name = $5,
+       first_name_ar = $6, last_name_ar = $7
+WHERE id = $8 AND org_id = $9
+RETURNING id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar, first_name, last_name, first_name_ar, last_name_ar
 `
 
 type SetStudentContactParams struct {
 	DisplayName   string
 	DisplayNameAr *string
 	Phone         *string
+	FirstName     *string
+	LastName      *string
+	FirstNameAr   *string
+	LastNameAr    *string
 	ID            uuid.UUID
 	OrgID         *uuid.UUID
 }
@@ -333,6 +347,10 @@ func (q *Queries) SetStudentContact(ctx context.Context, arg SetStudentContactPa
 		arg.DisplayName,
 		arg.DisplayNameAr,
 		arg.Phone,
+		arg.FirstName,
+		arg.LastName,
+		arg.FirstNameAr,
+		arg.LastNameAr,
 		arg.ID,
 		arg.OrgID,
 	)
@@ -358,6 +376,10 @@ func (q *Queries) SetStudentContact(ctx context.Context, arg SetStudentContactPa
 		&i.PinnedClassSections,
 		&i.DeletionSource,
 		&i.DisplayNameAr,
+		&i.FirstName,
+		&i.LastName,
+		&i.FirstNameAr,
+		&i.LastNameAr,
 	)
 	return i, err
 }

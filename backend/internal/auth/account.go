@@ -246,6 +246,7 @@ func (s *Service) HandleProfessorNames(w http.ResponseWriter, r *http.Request) e
 		DisplayName string `json:"display_name"`
 		// Raw, to tell an absent field (kept) from "" or null (cleared).
 		DisplayNameAr json.RawMessage `json:"display_name_ar"`
+		names.Parts
 	}
 	if err := httpx.DecodeJSON(w, r, &in); err != nil {
 		return err
@@ -253,47 +254,27 @@ func (s *Service) HandleProfessorNames(w http.ResponseWriter, r *http.Request) e
 	ctx := r.Context()
 	err := db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
 		q := dbq.New(tx)
-		before, err := q.GetAccount(ctx, a.AccountID)
+		acct, err := q.GetAccount(ctx, a.AccountID)
 		if err != nil {
 			return err
 		}
-		name := before.DisplayName
-		if in.DisplayName != before.DisplayName {
-			var nerr *httpx.Error
-			if name, nerr = names.Latin(in.DisplayName); nerr != nil {
-				return nerr
-			}
+		before := storedOf(acct)
+		after, nerr := names.Save(in.Parts, in.DisplayName, in.DisplayNameAr, before)
+		if nerr != nil {
+			return nerr
 		}
-		nameAr := before.DisplayNameAr
-		if len(in.DisplayNameAr) > 0 {
-			var raw *string
-			if err := json.Unmarshal(in.DisplayNameAr, &raw); err != nil {
-				return httpx.BadRequest(names.CodeInvalidAr, "display_name_ar is a string or null")
-			}
-			nameAr = nil
-			if raw != nil {
-				var nerr *httpx.Error
-				if nameAr, nerr = names.Arabic(*raw); nerr != nil {
-					return nerr
-				}
-			}
-		}
-		changed := []string{}
-		if name != before.DisplayName {
-			changed = append(changed, "display_name")
-		}
-		if !sameName(nameAr, before.DisplayNameAr) {
-			changed = append(changed, "display_name_ar")
-		}
-		a.DisplayName, a.DisplayNameAr = before.DisplayName, before.DisplayNameAr
+		changed := names.Changed(before, after)
+		setActorNames(&a, before)
 		if len(changed) == 0 {
 			return nil
 		}
-		row, err := q.SetProfessorNames(ctx, dbq.SetProfessorNamesParams{DisplayName: name, DisplayNameAr: nameAr, ID: a.AccountID})
+		row, err := q.SetProfessorNames(ctx, dbq.SetProfessorNamesParams{DisplayName: after.Latin, DisplayNameAr: after.Arabic,
+			FirstName: after.First, LastName: after.Last, FirstNameAr: after.FirstAr, LastNameAr: after.LastAr, ID: a.AccountID})
 		if err != nil {
 			return err
 		}
-		a.DisplayName, a.DisplayNameAr = row.DisplayName, row.DisplayNameAr
+		setActorNames(&a, names.Stored{Latin: row.DisplayName, Arabic: row.DisplayNameAr, First: row.FirstName, Last: row.LastName,
+			FirstAr: row.FirstNameAr, LastAr: row.LastNameAr})
 		return insertAudit(ctx, q, &a.AccountID, "auth.name_changed", &a.AccountID, map[string]any{"fields": changed})
 	})
 	if err != nil {
@@ -303,4 +284,15 @@ func (s *Service) HandleProfessorNames(w http.ResponseWriter, r *http.Request) e
 	return s.writeAccount(w, ctx, http.StatusOK, a)
 }
 
-func sameName(a, b *string) bool { return (a == nil && b == nil) || (a != nil && b != nil && *a == *b) }
+// storedOf are an account's names as stored; readers drop the parts that no
+// longer compose their full name (names.Stored.Checked).
+func storedOf(a dbq.Account) names.Stored {
+	return names.Stored{Latin: a.DisplayName, Arabic: a.DisplayNameAr, First: a.FirstName, Last: a.LastName,
+		FirstAr: a.FirstNameAr, LastAr: a.LastNameAr}
+}
+
+func setActorNames(a *Actor, n names.Stored) {
+	n = n.Checked()
+	a.DisplayName, a.DisplayNameAr = n.Latin, n.Arabic
+	a.FirstName, a.LastName, a.FirstNameAr, a.LastNameAr = n.First, n.Last, n.FirstAr, n.LastAr
+}
