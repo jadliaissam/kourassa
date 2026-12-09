@@ -175,6 +175,15 @@ const (
 	// groups it targets), once (SV-T01s). {class, class_title, survey,
 	// survey_title}. Bell only: no email category.
 	SurveyOpened = "survey.opened"
+	// SurveyReminder: a survey closes within its reminder_hours and the
+	// student has not answered it, once (SV-T02s). {class, class_title,
+	// survey, survey_title, closes_at}. Bell only: no email category.
+	SurveyReminder = "survey.reminder"
+	// SurveyClosed: the professor's survey reached its closing date and was
+	// closed (SV-T02s). {class, class_title, survey, survey_title,
+	// responses, class_responses, public_responses}: counts only. Bell only:
+	// no email category.
+	SurveyClosed = "survey.closed"
 )
 
 const (

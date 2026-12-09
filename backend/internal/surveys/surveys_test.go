@@ -42,6 +42,9 @@ type fixture struct {
 	skew *time.Duration
 	// queries counts the statements the survey service sends.
 	queries *testdb.QueryCounter
+	// svc runs the timed steps (SV-T02s); api is the request pool.
+	svc *surveys.Service
+	api *pgxpool.Pool
 }
 
 const powBits = 8
@@ -57,12 +60,13 @@ func newFixture(t *testing.T, cfg surveys.Config) fixture {
 		cfg.PowBits = powBits
 	}
 	counted, queries := testdb.Counting(t, api)
-	f := fixture{h: mux, owner: owner, w: authztest.NewWorld(t, authn, owner), mu: &sync.Mutex{}, skew: new(time.Duration), queries: queries}
-	surveys.New(counted, cfg).WithClock(func() time.Time {
+	f := fixture{h: mux, owner: owner, w: authztest.NewWorld(t, authn, owner), mu: &sync.Mutex{}, skew: new(time.Duration), queries: queries, api: api}
+	f.svc = surveys.New(counted, cfg).WithClock(func() time.Time {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		return time.Now().Add(*f.skew)
-	}).Routes(reg)
+	})
+	f.svc.Routes(reg)
 	orgs.New(api, files.New(api, nil, files.Limits{})).Routes(reg)
 	f.exec(t, `UPDATE orgs SET timezone = 'Europe/Paris'`)
 	return f

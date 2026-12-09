@@ -698,3 +698,16 @@ func TestFormRoundTrip(t *testing.T) {
 		t.Error("required is not structure")
 	}
 }
+
+// choiceBound (SV-T02s): one row per declared option, per grid row for a
+// grid; the results' choice query is never cut.
+func TestChoiceBound(t *testing.T) {
+	c := compile(t, `{"pages":[{"questions":[
+		{"key":"g","type":"likert","label":"G","rows":[{"value":"r1","label":"R1"},{"value":"r2","label":"R2"},{"value":"r3","label":"R3"}],
+		 "options":[{"value":"1","label":"1"},{"value":"2","label":"2"}]},
+		{"key":"s","type":"single_choice","label":"S","options":[{"value":"a","label":"A"},{"value":"b","label":"B"},{"value":"c","label":"C"},{"value":"d","label":"D"}]},
+		{"key":"t","type":"short_text","label":"T"}]}]}`)
+	if got := choiceBound(c); got != 1+3*2+4 {
+		t.Errorf("choiceBound: %d", got)
+	}
+}

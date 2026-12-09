@@ -562,3 +562,43 @@ JOIN presentations p ON p.id = mk.presentation_id AND p.org_id = mk.org_id AND p
 WHERE m.org_id = @org_id AND m.account_id = @account_id
 ORDER BY c.title, p.title, p.id, pc.position, pc.id
 LIMIT @lim;
+
+-- Surveys (SV-T02s): her identified responses, one row per answer (an
+-- anonymous response keeps no link to her, so it cannot be in her export).
+-- name: ExportSurveyAnswers :many
+SELECT c.title AS class_title, s.title AS survey_title, r.id AS response_id, r.submitted_at, r.updated_at, q.key, q.label, a.item,
+       coalesce(a.value_text, a.value_number::text, to_char(a.value_date, 'YYYY-MM-DD'), to_char(a.value_time, 'HH24:MI'),
+                to_char(a.value_datetime, 'YYYY-MM-DD"T"HH24:MI'), a.value_bool::text, array_to_string(a.value_choices, ', '), '')::text AS value,
+       coalesce(a.value_other, '')::text AS other
+FROM class_members m
+JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id
+JOIN survey_responses r ON r.member_id = m.id AND r.org_id = m.org_id
+JOIN surveys s ON s.id = r.survey_id AND s.org_id = r.org_id
+JOIN survey_answers a ON a.response_id = r.id AND a.org_id = r.org_id
+JOIN survey_questions q ON q.id = a.question_id AND q.org_id = a.org_id
+WHERE m.org_id = @org_id AND m.account_id = @account_id
+ORDER BY r.submitted_at, r.id, q.position, a.item
+LIMIT @lim;
+
+-- The surveys she answered and how often, anonymous ones included (whether
+-- she answered is hers; what she answered there is not linked to her).
+-- name: ExportSurveyParticipation :many
+SELECT c.title AS class_title, s.title AS survey_title, s.anonymous, x.submitted_count
+FROM class_members m
+JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id
+JOIN survey_respondents x ON x.member_id = m.id AND x.org_id = m.org_id
+JOIN surveys s ON s.id = x.survey_id AND s.org_id = x.org_id
+WHERE m.org_id = @org_id AND m.account_id = @account_id
+ORDER BY c.title, s.title, s.id
+LIMIT @lim;
+
+-- Her saved drafts, anonymous surveys' included (a draft is always hers).
+-- name: ExportSurveyDrafts :many
+SELECT c.title AS class_title, s.title AS survey_title, s.anonymous, d.updated_at, d.answers
+FROM class_members m
+JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id
+JOIN survey_drafts d ON d.member_id = m.id AND d.org_id = m.org_id
+JOIN surveys s ON s.id = d.survey_id AND s.org_id = d.org_id
+WHERE m.org_id = @org_id AND m.account_id = @account_id
+ORDER BY c.title, s.title, s.id
+LIMIT @lim;

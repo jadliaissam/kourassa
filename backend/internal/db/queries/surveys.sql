@@ -34,7 +34,11 @@ FOR UPDATE;
 UPDATE surveys
 SET title = @title, description = @description, thanks_message = @thanks_message, opens_at = sqlc.narg(opens_at),
     closes_at = sqlc.narg(closes_at), anonymous = @anonymous, max_responses = @max_responses, allow_edit = @allow_edit,
-    allow_draft = @allow_draft, group_ids = @group_ids::uuid[], reminder_hours = sqlc.narg(reminder_hours), updated_at = now()
+    allow_draft = @allow_draft, group_ids = @group_ids::uuid[], reminder_hours = sqlc.narg(reminder_hours),
+    -- A new closing date or reminder delay: the reminder goes again (SV-T02s).
+    reminded_at = CASE WHEN closes_at IS DISTINCT FROM sqlc.narg(closes_at) OR reminder_hours IS DISTINCT FROM sqlc.narg(reminder_hours)
+                       THEN NULL ELSE reminded_at END,
+    updated_at = now()
 WHERE id = @id AND class_id = @class_id AND org_id = @org_id;
 
 -- name: DeleteSurvey :execrows
@@ -299,3 +303,210 @@ SELECT * FROM surveys WHERE id = @id AND org_id = @org_id FOR UPDATE;
 INSERT INTO survey_public_devices (survey_id, device_hash, org_id, class_id)
 VALUES (@survey_id, @device_hash, @org_id, @class_id)
 ON CONFLICT DO NOTHING;
+
+-- ---- Results (SV-T02s): the professor's, on the class checked with classes.Owned ----
+-- Every results query reads the same filtered set of responses: the survey's,
+-- of one source (or both), inside [from_at, to_at), of one group's members
+-- (identified responses only: an anonymous one has no member), and without
+-- the anonymous ones unless anon (fewer than MinAnonymousResults of them).
+
+-- The filtered set's counts, anonymous ones included.
+-- name: SurveyResultCounts :one
+SELECT count(*) AS total, count(*) FILTER (WHERE r.member_id IS NULL) AS anonymous,
+       count(*) FILTER (WHERE r.source = 'class') AS class, count(*) FILTER (WHERE r.source = 'public') AS public
+FROM survey_responses r
+WHERE r.survey_id = @survey_id AND r.org_id = @org_id
+  AND (@source::text = '' OR r.source = @source::text)
+  AND (sqlc.narg(from_at)::timestamptz IS NULL OR r.submitted_at >= sqlc.narg(from_at)::timestamptz)
+  AND (sqlc.narg(to_at)::timestamptz IS NULL OR r.submitted_at < sqlc.narg(to_at)::timestamptz)
+  AND (sqlc.narg(group_id)::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM member_groups g WHERE g.member_id = r.member_id AND g.org_id = r.org_id AND g.group_id = sqlc.narg(group_id)::uuid));
+
+-- Per question and grid row: the answers, the "other" texts, yes and no, and
+-- the numbers' and dates' statistics (min and max as text, numbers exact).
+-- name: SurveyResultStats :many
+SELECT a.question_id, a.item, count(*) AS answered, count(a.value_other) AS others,
+       count(*) FILTER (WHERE a.value_bool) AS yes, count(*) FILTER (WHERE NOT a.value_bool) AS no,
+       count(a.value_number) AS numbers,
+       coalesce(avg(a.value_number)::float8, 0)::float8 AS mean,
+       coalesce(percentile_cont(0.5) WITHIN GROUP (ORDER BY a.value_number::float8), 0)::float8 AS median,
+       coalesce(min(a.value_number)::text, to_char(min(a.value_date), 'YYYY-MM-DD'), to_char(min(a.value_time), 'HH24:MI'),
+                to_char(min(a.value_datetime), 'YYYY-MM-DD"T"HH24:MI'), '')::text AS min_value,
+       coalesce(max(a.value_number)::text, to_char(max(a.value_date), 'YYYY-MM-DD'), to_char(max(a.value_time), 'HH24:MI'),
+                to_char(max(a.value_datetime), 'YYYY-MM-DD"T"HH24:MI'), '')::text AS max_value
+FROM survey_answers a
+JOIN survey_responses r ON r.id = a.response_id AND r.survey_id = a.survey_id AND r.org_id = a.org_id
+WHERE a.survey_id = @survey_id AND a.org_id = @org_id AND r.survey_id = @survey_id AND r.org_id = @org_id
+  AND (@source::text = '' OR r.source = @source::text)
+  AND (sqlc.narg(from_at)::timestamptz IS NULL OR r.submitted_at >= sqlc.narg(from_at)::timestamptz)
+  AND (sqlc.narg(to_at)::timestamptz IS NULL OR r.submitted_at < sqlc.narg(to_at)::timestamptz)
+  AND (sqlc.narg(group_id)::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM member_groups g WHERE g.member_id = r.member_id AND g.org_id = r.org_id AND g.group_id = sqlc.narg(group_id)::uuid))
+  AND (@anon::boolean OR r.member_id IS NOT NULL)
+GROUP BY a.question_id, a.item
+ORDER BY a.question_id, a.item
+LIMIT 20000;
+
+-- Per question: the responses that answered it (a grid counts once).
+-- name: SurveyResultAnswered :many
+SELECT a.question_id, count(DISTINCT a.response_id) AS answered
+FROM survey_answers a
+JOIN survey_responses r ON r.id = a.response_id AND r.survey_id = a.survey_id AND r.org_id = a.org_id
+WHERE a.survey_id = @survey_id AND a.org_id = @org_id AND r.survey_id = @survey_id AND r.org_id = @org_id
+  AND (@source::text = '' OR r.source = @source::text)
+  AND (sqlc.narg(from_at)::timestamptz IS NULL OR r.submitted_at >= sqlc.narg(from_at)::timestamptz)
+  AND (sqlc.narg(to_at)::timestamptz IS NULL OR r.submitted_at < sqlc.narg(to_at)::timestamptz)
+  AND (sqlc.narg(group_id)::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM member_groups g WHERE g.member_id = r.member_id AND g.org_id = r.org_id AND g.group_id = sqlc.narg(group_id)::uuid))
+  AND (@anon::boolean OR r.member_id IS NOT NULL)
+GROUP BY a.question_id
+LIMIT 200;
+
+-- Per question, grid row and chosen value: how often, the sum of its
+-- positions (a ranking's mean place) and how often first. lim is the form's
+-- bound (choiceBound): every declared value of every question and grid row.
+-- name: SurveyResultChoices :many
+SELECT a.question_id, a.item, (a.value_choices[g.i])::text AS value, count(*) AS n, sum(g.i)::bigint AS pos_sum,
+       count(*) FILTER (WHERE g.i = 1) AS firsts
+FROM survey_answers a
+JOIN survey_responses r ON r.id = a.response_id AND r.survey_id = a.survey_id AND r.org_id = a.org_id
+CROSS JOIN LATERAL generate_subscripts(a.value_choices, 1) AS g (i)
+WHERE a.survey_id = @survey_id AND a.org_id = @org_id AND r.survey_id = @survey_id AND r.org_id = @org_id
+  AND (@source::text = '' OR r.source = @source::text)
+  AND (sqlc.narg(from_at)::timestamptz IS NULL OR r.submitted_at >= sqlc.narg(from_at)::timestamptz)
+  AND (sqlc.narg(to_at)::timestamptz IS NULL OR r.submitted_at < sqlc.narg(to_at)::timestamptz)
+  AND (sqlc.narg(group_id)::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM member_groups g WHERE g.member_id = r.member_id AND g.org_id = r.org_id AND g.group_id = sqlc.narg(group_id)::uuid))
+  AND (@anon::boolean OR r.member_id IS NOT NULL)
+GROUP BY a.question_id, a.item, a.value_choices[g.i]
+ORDER BY a.question_id, a.item, a.value_choices[g.i]
+LIMIT @lim;
+
+-- Per rating question (question_ids): how often each value was given.
+-- name: SurveyResultNumberCounts :many
+SELECT a.question_id, a.value_number::text AS value, count(*) AS n
+FROM survey_answers a
+JOIN survey_responses r ON r.id = a.response_id AND r.survey_id = a.survey_id AND r.org_id = a.org_id
+WHERE a.survey_id = @survey_id AND a.org_id = @org_id AND r.survey_id = @survey_id AND r.org_id = @org_id
+  AND (@source::text = '' OR r.source = @source::text)
+  AND (sqlc.narg(from_at)::timestamptz IS NULL OR r.submitted_at >= sqlc.narg(from_at)::timestamptz)
+  AND (sqlc.narg(to_at)::timestamptz IS NULL OR r.submitted_at < sqlc.narg(to_at)::timestamptz)
+  AND (sqlc.narg(group_id)::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM member_groups g WHERE g.member_id = r.member_id AND g.org_id = r.org_id AND g.group_id = sqlc.narg(group_id)::uuid))
+  AND (@anon::boolean OR r.member_id IS NOT NULL)
+  AND a.question_id = ANY (@question_ids::uuid[]) AND a.value_number IS NOT NULL
+GROUP BY a.question_id, a.value_number
+ORDER BY a.question_id, a.value_number
+LIMIT 4000;
+
+-- Per question, the latest texts (and "other" texts), cut to 500 characters.
+-- name: SurveyResultTexts :many
+SELECT x.question_id, x.text FROM (
+  SELECT a.question_id, left(coalesce(a.value_text, a.value_other), 500)::text AS text,
+         row_number() OVER (PARTITION BY a.question_id ORDER BY r.submitted_at DESC, r.id) AS rn
+  FROM survey_answers a
+JOIN survey_responses r ON r.id = a.response_id AND r.survey_id = a.survey_id AND r.org_id = a.org_id
+  WHERE a.survey_id = @survey_id AND a.org_id = @org_id AND r.survey_id = @survey_id AND r.org_id = @org_id
+  AND (@source::text = '' OR r.source = @source::text)
+  AND (sqlc.narg(from_at)::timestamptz IS NULL OR r.submitted_at >= sqlc.narg(from_at)::timestamptz)
+  AND (sqlc.narg(to_at)::timestamptz IS NULL OR r.submitted_at < sqlc.narg(to_at)::timestamptz)
+  AND (sqlc.narg(group_id)::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM member_groups g WHERE g.member_id = r.member_id AND g.org_id = r.org_id AND g.group_id = sqlc.narg(group_id)::uuid))
+  AND (@anon::boolean OR r.member_id IS NOT NULL)
+    AND (a.value_text IS NOT NULL OR a.value_other IS NOT NULL)
+) x
+WHERE x.rn <= 20
+ORDER BY x.question_id, x.rn
+LIMIT 4000;
+
+-- The class's active members the survey targets, and how many of them answered.
+-- name: SurveyResultReach :one
+SELECT count(*) AS targeted,
+       count(*) FILTER (WHERE EXISTS (SELECT 1 FROM survey_respondents x
+                                      WHERE x.survey_id = @survey_id AND x.member_id = m.id AND x.org_id = m.org_id)) AS answered
+FROM class_members m
+WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active'
+  AND (cardinality(@group_ids::uuid[]) = 0 OR EXISTS (
+    SELECT 1 FROM member_groups g WHERE g.member_id = m.id AND g.org_id = m.org_id AND g.group_id = ANY (@group_ids::uuid[])));
+
+-- A page of the filtered responses, newest first; the student's name for an
+-- identified one only.
+-- name: SurveyResponsesPage :many
+SELECT r.id, r.source, r.member_id, r.submitted_at, r.updated_at,
+       coalesce(app_name(acc.display_name, acc.display_name_ar), '')::text AS display_name
+FROM survey_responses r
+LEFT JOIN class_members m ON m.id = r.member_id AND m.org_id = r.org_id
+LEFT JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+WHERE r.survey_id = @survey_id AND r.org_id = @org_id
+  AND (@source::text = '' OR r.source = @source::text)
+  AND (sqlc.narg(from_at)::timestamptz IS NULL OR r.submitted_at >= sqlc.narg(from_at)::timestamptz)
+  AND (sqlc.narg(to_at)::timestamptz IS NULL OR r.submitted_at < sqlc.narg(to_at)::timestamptz)
+  AND (sqlc.narg(group_id)::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM member_groups g WHERE g.member_id = r.member_id AND g.org_id = r.org_id AND g.group_id = sqlc.narg(group_id)::uuid))
+  AND (@anon::boolean OR r.member_id IS NOT NULL)
+ORDER BY r.submitted_at DESC, r.id
+LIMIT @lim OFFSET @off;
+
+-- name: SurveyResponseOne :one
+SELECT r.id, r.source, r.member_id, r.submitted_at, r.updated_at,
+       coalesce(app_name(acc.display_name, acc.display_name_ar), '')::text AS display_name
+FROM survey_responses r
+LEFT JOIN class_members m ON m.id = r.member_id AND m.org_id = r.org_id
+LEFT JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+WHERE r.id = @id AND r.survey_id = @survey_id AND r.org_id = @org_id;
+
+-- The anonymous responses of a survey (the single response's threshold).
+-- name: CountAnonymousResponses :one
+SELECT count(*) FROM survey_responses WHERE survey_id = @survey_id AND org_id = @org_id AND member_id IS NULL;
+
+-- Who answered (never what): the targeted active members and anyone who
+-- answered, with how often.
+-- name: SurveyRespondentList :many
+SELECT m.id AS member_id, app_name(acc.display_name, acc.display_name_ar) AS display_name, m.status, coalesce(x.submitted_count, 0)::smallint AS submitted_count
+FROM class_members m
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+LEFT JOIN survey_respondents x ON x.survey_id = @survey_id AND x.member_id = m.id AND x.org_id = m.org_id
+WHERE m.class_id = @class_id AND m.org_id = @org_id
+  AND (x.member_id IS NOT NULL OR (m.status = 'active' AND (cardinality(@group_ids::uuid[]) = 0 OR EXISTS (
+    SELECT 1 FROM member_groups g WHERE g.member_id = m.id AND g.org_id = m.org_id AND g.group_id = ANY (@group_ids::uuid[])))))
+ORDER BY app_name(acc.display_name, acc.display_name_ar), m.id
+LIMIT 2000;
+
+-- ---- The timed steps (SV-T02s): the sweeper's ----
+
+-- name: DueSurveys :many
+-- scope-exempt: the sweeper's lookup across orgs (a definer returning ids only).
+SELECT d.id::uuid AS id, d.org_id::uuid AS org_id, d.class_id::uuid AS class_id, d.kind::text AS kind
+FROM app_due_surveys(@now::timestamptz, @lim::integer) AS d (id, org_id, class_id, kind);
+
+-- A due survey locked for its step, with its class's title and owner.
+-- name: LockDueSurvey :one
+SELECT sqlc.embed(s), c.title AS class_title, c.owner_id
+FROM surveys s
+JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
+WHERE s.id = @id AND s.org_id = @org_id
+FOR UPDATE OF s;
+
+-- The closing date passed: closed once (nothing when closed meanwhile).
+-- name: CloseDueSurvey :execrows
+UPDATE surveys SET status = 'closed', closed_at = @now::timestamptz, close_notified_at = @now::timestamptz, updated_at = now()
+WHERE id = @id AND org_id = @org_id AND status = 'open' AND closes_at <= @now::timestamptz;
+
+-- name: MarkSurveyOpenNotified :exec
+UPDATE surveys SET open_notified_at = @now::timestamptz WHERE id = @id AND org_id = @org_id AND open_notified_at IS NULL;
+
+-- name: MarkSurveyReminded :exec
+UPDATE surveys SET reminded_at = @now::timestamptz WHERE id = @id AND org_id = @org_id AND reminded_at IS NULL;
+
+-- The accounts the reminder goes to: SurveyTargetAccounts less the members
+-- who answered.
+-- name: SurveyReminderAccounts :many
+SELECT m.account_id
+FROM class_members m
+JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id
+WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active' AND a.status = 'active'
+  AND (cardinality(@group_ids::uuid[]) = 0 OR EXISTS (
+    SELECT 1 FROM member_groups g WHERE g.member_id = m.id AND g.org_id = m.org_id AND g.group_id = ANY (@group_ids::uuid[])))
+  AND NOT EXISTS (SELECT 1 FROM survey_respondents x WHERE x.survey_id = @survey_id AND x.member_id = m.id AND x.org_id = m.org_id)
+ORDER BY m.account_id
+LIMIT 2000;
