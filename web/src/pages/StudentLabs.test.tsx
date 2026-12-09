@@ -10,7 +10,9 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-12-01T10:00:00Z'))
 })
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 // A student's labs (M4-T02a): the class page's "TP" card, a lab's page with
 // its instructions, documents and exercises, a closed lab, a lab not shown;
