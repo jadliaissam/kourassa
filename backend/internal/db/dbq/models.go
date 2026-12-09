@@ -1075,18 +1075,19 @@ type OfficeHourClass struct {
 }
 
 type Org struct {
-	ID                uuid.UUID
-	Name              string
-	Slug              string
-	Timezone          string
-	LocaleDefault     string
-	LogoFileID        *uuid.UUID
-	UploadMaxBytes    *int64
-	UploadTypes       []string
-	GradeEmailEnabled bool
-	ArchivedAt        *time.Time
-	CreatedAt         time.Time
-	BannerFileID      *uuid.UUID
+	ID                   uuid.UUID
+	Name                 string
+	Slug                 string
+	Timezone             string
+	LocaleDefault        string
+	LogoFileID           *uuid.UUID
+	UploadMaxBytes       *int64
+	UploadTypes          []string
+	GradeEmailEnabled    bool
+	ArchivedAt           *time.Time
+	CreatedAt            time.Time
+	BannerFileID         *uuid.UUID
+	PublicSurveysEnabled bool
 }
 
 type OrgAiBudget struct {
@@ -1524,6 +1525,152 @@ type StudentReminder struct {
 	SentBy       uuid.UUID
 	SentAt       time.Time
 	AssessmentID *uuid.UUID
+}
+
+type Survey struct {
+	ID              uuid.UUID
+	OrgID           uuid.UUID
+	ClassID         uuid.UUID
+	Title           string
+	Description     string
+	ThanksMessage   string
+	Status          string
+	OpensAt         *time.Time
+	ClosesAt        *time.Time
+	Anonymous       bool
+	MaxResponses    int16
+	AllowEdit       bool
+	AllowDraft      bool
+	GroupIds        []uuid.UUID
+	ReminderHours   *int16
+	Access          string
+	PublicToken     *string
+	PublicPaused    bool
+	PublicCap       *int32
+	PublicPow       bool
+	Template        *string
+	OpenedAt        *time.Time
+	ClosedAt        *time.Time
+	OpenNotifiedAt  *time.Time
+	RemindedAt      *time.Time
+	CloseNotifiedAt *time.Time
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+type SurveyAnswer struct {
+	ResponseID    uuid.UUID
+	QuestionID    uuid.UUID
+	Item          string
+	SurveyID      uuid.UUID
+	OrgID         uuid.UUID
+	ClassID       uuid.UUID
+	ValueText     *string
+	ValueNumber   pgtype.Numeric
+	ValueDate     *time.Time
+	ValueTime     pgtype.Time
+	ValueDatetime pgtype.Timestamp
+	ValueBool     *bool
+	ValueChoices  []string
+	ValueOther    *string
+}
+
+type SurveyDraft struct {
+	SurveyID  uuid.UUID
+	MemberID  uuid.UUID
+	OrgID     uuid.UUID
+	ClassID   uuid.UUID
+	Answers   []byte
+	UpdatedAt time.Time
+}
+
+type SurveyLogic struct {
+	ID         uuid.UUID
+	SurveyID   uuid.UUID
+	OrgID      uuid.UUID
+	ClassID    uuid.UUID
+	QuestionID *uuid.UUID
+	PageID     *uuid.UUID
+	Action     string
+	Condition  []byte
+}
+
+type SurveyOption struct {
+	ID         uuid.UUID
+	QuestionID uuid.UUID
+	SurveyID   uuid.UUID
+	OrgID      uuid.UUID
+	ClassID    uuid.UUID
+	Kind       string
+	Position   int16
+	Value      string
+	Label      string
+	Exclusive  bool
+}
+
+type SurveyPage struct {
+	ID          uuid.UUID
+	SurveyID    uuid.UUID
+	OrgID       uuid.UUID
+	ClassID     uuid.UUID
+	Position    int16
+	Title       string
+	Description string
+}
+
+type SurveyPublicDevice struct {
+	SurveyID   uuid.UUID
+	DeviceHash []byte
+	OrgID      uuid.UUID
+	ClassID    uuid.UUID
+}
+
+type SurveyQuestion struct {
+	ID              uuid.UUID
+	SurveyID        uuid.UUID
+	PageID          uuid.UUID
+	OrgID           uuid.UUID
+	ClassID         uuid.UUID
+	Position        int16
+	Key             string
+	Type            string
+	Label           string
+	Help            string
+	Placeholder     string
+	Required        bool
+	DefaultValue    *string
+	InstitutionalID bool
+	Settings        []byte
+}
+
+type SurveyRecipe struct {
+	ID        uuid.UUID
+	SurveyID  uuid.UUID
+	OrgID     uuid.UUID
+	ClassID   uuid.UUID
+	Name      string
+	Recipe    []byte
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+type SurveyRespondent struct {
+	SurveyID       uuid.UUID
+	MemberID       uuid.UUID
+	OrgID          uuid.UUID
+	ClassID        uuid.UUID
+	SubmittedCount int16
+}
+
+type SurveyResponse struct {
+	ID          uuid.UUID
+	SurveyID    uuid.UUID
+	OrgID       uuid.UUID
+	ClassID     uuid.UUID
+	Source      string
+	MemberID    *uuid.UUID
+	SubmittedAt time.Time
+	UpdatedAt   time.Time
 }
 
 type TimetableSkip struct {

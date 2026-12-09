@@ -318,6 +318,9 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 		// member (the motif of her presentations scrubbed); the resources
 		// she uploaded go with their files.
 		"presentation_assignees.member_id": kept, "presentation_marks.member_id": kept, "presentation_resources.member_id": deleted,
+		// SV-T01s: her survey responses, respondent counts and drafts stay with
+		// the "former" member (SV-T02s adds the data-rights steps).
+		"survey_responses.member_id": kept, "survey_respondents.member_id": kept, "survey_drafts.member_id": kept,
 		"absence_justifications.member_id": deleted,
 		// Badges (M11-T02a) and the professor's risk snoozes with their notes
 		// (M11-T03a): deleted from the "former" member (M11-T04a, 00119).
@@ -363,7 +366,7 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 		"rubrics.owner_id": notStudent, "sessions.impersonator_id": notStudent,
 		"student_data_requests.requested_by": notStudent, "student_data_requests.decided_by": notStudent, // DR-T01s: the professor, the admin
 		"audit_log.actor_id": history, "audit_log.target_id": history,
-		"ai_generations.item_ids": notAccount, "ai_generations.example_ids": notAccount, "grade_publications.assessment_ids": notAccount, "roster_entries.group_ids": notAccount,
+		"ai_generations.item_ids": notAccount, "ai_generations.example_ids": notAccount, "grade_publications.assessment_ids": notAccount, "roster_entries.group_ids": notAccount, "surveys.group_ids": notAccount,
 	}
 	// A not_student FK that does not fail on a deleted account: allowed only
 	// for these (the merge's list, each a professor's or the admin's row).

@@ -65,6 +65,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("PUT /app/admin/orgs/{id}", authz.Platform, s.HandleUpdate)
 	reg.Handle("POST /app/admin/orgs/{id}/archive", authz.Platform, s.handleSetArchived(true))
 	reg.Handle("POST /app/admin/orgs/{id}/unarchive", authz.Platform, s.handleSetArchived(false))
+	reg.Handle("PUT /app/admin/orgs/{id}/public-surveys", authz.Platform, s.handleSetPublicSurveys)
 	reg.Handle("PUT /app/admin/orgs/{id}/logo", authz.Platform, s.handleSetMedia(files.SlotLogo))
 	reg.Handle("DELETE /app/admin/orgs/{id}/logo", authz.Platform, s.handleRemoveMedia(files.SlotLogo))
 	// The banner (MD-T01s), the logo's rules.
@@ -82,6 +83,9 @@ type View struct {
 	UploadMaxBytes    *int64    `json:"upload_max_bytes"`
 	UploadTypes       []string  `json:"upload_types"`
 	GradeEmailEnabled bool      `json:"grade_email_enabled"`
+	// PublicSurveysEnabled: the org allows surveys answered through a
+	// public link, with no account (SV-T01s; default off).
+	PublicSurveysEnabled bool `json:"public_surveys_enabled"`
 	// LogoFileID is the logo, served by GET /app/files/{id}; null: none.
 	LogoFileID *uuid.UUID `json:"logo_file_id"`
 	// BannerFileID is the banner (MD-T01s); null: none.
@@ -98,7 +102,8 @@ func (s *Service) viewOf(o dbq.Org) View {
 	return View{
 		ID: o.ID, Name: o.Name, Slug: o.Slug, Timezone: o.Timezone, LocaleDefault: o.LocaleDefault,
 		UploadMaxBytes: o.UploadMaxBytes, UploadTypes: o.UploadTypes, GradeEmailEnabled: o.GradeEmailEnabled,
-		LogoFileID: o.LogoFileID, BannerFileID: o.BannerFileID,
+		PublicSurveysEnabled: o.PublicSurveysEnabled,
+		LogoFileID:           o.LogoFileID, BannerFileID: o.BannerFileID,
 		LogoURL: s.files.OrgMediaURL(o.ID, o.LogoFileID), BannerURL: s.files.OrgMediaURL(o.ID, o.BannerFileID),
 		ArchivedAt: o.ArchivedAt, CreatedAt: o.CreatedAt,
 	}
@@ -381,6 +386,47 @@ func (s *Service) HandleUpdate(w http.ResponseWriter, r *http.Request) error {
 			return slugTaken(err)
 		}
 		return audit.Org(r.Context(), q, a, id, "org.updated", "org", id, map[string]any{"fields": fields})
+	})
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]View{"org": s.viewOf(org)})
+}
+
+// handleSetPublicSurveys answers PUT /app/admin/orgs/{id}/public-surveys
+// {enabled}: {org}. Off, every public survey link of the org answers 404
+// (they resume when it is turned back on, unless their professor paused
+// them) and no survey can be made public. Audited
+// org.public_surveys_changed {enabled}; idempotent.
+func (s *Service) handleSetPublicSurveys(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	var in struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		return err
+	}
+	if in.Enabled == nil {
+		return invalid("enabled", "enabled: true or false")
+	}
+	a := actor(r)
+	var org dbq.Org
+	err = s.inTx(r.Context(), a, authz.Update, func(q *dbq.Queries) error {
+		before, err := q.GetOrgForUpdate(r.Context(), id)
+		if err != nil {
+			return notFoundIfNoRows(err)
+		}
+		if before.PublicSurveysEnabled == *in.Enabled {
+			org = before
+			return nil
+		}
+		if org, err = q.SetOrgPublicSurveys(r.Context(), dbq.SetOrgPublicSurveysParams{ID: id, Enabled: *in.Enabled}); err != nil {
+			return err
+		}
+		return audit.Org(r.Context(), q, a, id, "org.public_surveys_changed", "org", id, map[string]any{"enabled": *in.Enabled})
 	})
 	if err != nil {
 		return err
