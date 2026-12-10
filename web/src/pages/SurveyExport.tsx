@@ -40,13 +40,14 @@ import {
   type ColumnConfig,
   type ExportConfig,
   type ExportPreview,
-  type ExportSource,
   type FormatConfig,
   type FormatType,
   type Recipe,
   type RowOp,
 } from '../workspace/surveys-export-api'
 import type { Survey } from '../workspace/surveys-api'
+import { NO_FILTERS, type ResultFilters } from '../workspace/surveys-results-api'
+import { SurveyFilters } from './SurveyFilters'
 import { MissingEditor, OneHotDialog, PipelineEditor, RowOpsEditor, type SourceOption } from './SurveyExportOps'
 
 interface Props {
@@ -91,7 +92,7 @@ export function SurveyExport({ classId, s, readOnly, onBack }: Props) {
   const [listed, setListed] = useState<ColumnConfig[] | null>(null)
   const [rows, setRows] = useState<RowOp[]>([])
   const [format, setFormat] = useState<FormatConfig>({ type: 'csv' })
-  const [source, setSource] = useState<ExportSource>('')
+  const [filters, setFilters] = useState<ResultFilters>(NO_FILTERS)
   const [recipe, setRecipe] = useState<Recipe | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
   const [copying, setCopying] = useState(false)
@@ -100,8 +101,8 @@ export function SurveyExport({ classId, s, readOnly, onBack }: Props) {
 
   // The columns the layout offers.
   const catalog = useQuery({
-    queryKey: ['classes', 'survey', classId, s.id, 'export-catalog', layout, multi, source] as const,
-    queryFn: ({ signal }) => previewExport(classId, s.id, { layout, multi, columns: [], format: { type: 'csv' } }, source, signal),
+    queryKey: ['classes', 'survey', classId, s.id, 'export-catalog', layout, multi, filters] as const,
+    queryFn: ({ signal }) => previewExport(classId, s.id, { layout, multi, columns: [], format: { type: 'csv' } }, filters, signal),
     retry: false,
   })
   const available = catalog.data?.available
@@ -110,8 +111,8 @@ export function SurveyExport({ classId, s, readOnly, onBack }: Props) {
   const config = useMemo(() => cleanConfig({ layout, multi, separator, columns, rows, format }), [layout, multi, separator, columns, rows, format])
   const wanted = useDebounced(config, 400)
   const preview = useQuery({
-    queryKey: ['classes', 'survey', classId, s.id, 'export-preview', wanted, source] as const,
-    queryFn: ({ signal }) => previewExport(classId, s.id, wanted, source, signal),
+    queryKey: ['classes', 'survey', classId, s.id, 'export-preview', wanted, filters] as const,
+    queryFn: ({ signal }) => previewExport(classId, s.id, wanted, filters, signal),
     enabled: available !== undefined,
     placeholderData: keepPreviousData,
     retry: false,
@@ -143,7 +144,7 @@ export function SurveyExport({ classId, s, readOnly, onBack }: Props) {
   }
 
   const download = useMutation({
-    mutationFn: () => downloadExport(classId, s.id, config, source),
+    mutationFn: () => downloadExport(classId, s.id, config, filters),
     onSuccess: (name) =>
       toast.push({
         kind: 'success',
@@ -234,19 +235,7 @@ export function SurveyExport({ classId, s, readOnly, onBack }: Props) {
                 onChange={(e) => setSeparator(e.target.value)}
               />
             </div>
-            {s.access !== 'signin' && (
-              <Select
-                testId="export-source"
-                label={t('surveys.export.source.label')}
-                value={source}
-                onChange={(e) => setSource(e.target.value as ExportSource)}
-                options={[
-                  { value: '', label: t('surveys.export.source.all') },
-                  { value: 'class', label: t('surveys.export.source.class') },
-                  { value: 'public', label: t('surveys.export.source.public') },
-                ]}
-              />
-            )}
+            <SurveyFilters testId="export-filters" classId={classId} access={s.access} value={filters} onChange={setFilters} />
           </section>
 
           {/* Columns */}

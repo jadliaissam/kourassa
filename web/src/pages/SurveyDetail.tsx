@@ -1,7 +1,7 @@
 // A survey's detail, the professor's side (SV-T03): its state with open and
 // close, duplicate and delete, its settings (a dialog), the access mode
-// (SurveyAccess) and the form builder (SurveyBuilder). Nothing here reads a
-// result (SV-T07).
+// (SurveyAccess), the form builder (SurveyBuilder), and the results
+// (SurveyResults, SV-T07) with the export studio behind them.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
 import { ConfirmModal, FormError } from '../admin/period-ui'
@@ -36,6 +36,7 @@ import {
 import { SurveyAccess } from './SurveyAccess'
 import { SurveyBuilder } from './SurveyBuilder'
 import { SurveyExport } from './SurveyExport'
+import { SurveyResults } from './SurveyResults'
 import { STATE_TONE, allQuestions, inputOf, toDraft } from './survey-form'
 
 interface Props {
@@ -54,7 +55,9 @@ export function SurveyDetail({ classId, surveyId, readOnly, onBack }: Props) {
   const [editing, setEditing] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [dirty, setDirty] = useState(false)
-  const [exporting, setExporting] = useState(false)
+  const [view, setView] = useState<'detail' | 'results' | 'export'>('detail')
+  // Where the export studio goes back to: the screen that opened it.
+  const [exportFrom, setExportFrom] = useState<'detail' | 'results'>('detail')
   const s = q.data
   const toggle = useMutation({
     mutationFn: (open: boolean) => (open ? openSurvey(qc, classId, surveyId) : closeSurvey(qc, classId, surveyId)),
@@ -99,7 +102,14 @@ export function SurveyDetail({ classId, surveyId, readOnly, onBack }: Props) {
       </div>
     )
   }
-  if (exporting) return <SurveyExport classId={classId} s={s} readOnly={readOnly} onBack={() => setExporting(false)} />
+  if (view === 'export') return <SurveyExport classId={classId} s={s} readOnly={readOnly} onBack={() => setView(exportFrom)} />
+  if (view === 'results') {
+    const toExport = () => {
+      setExportFrom('results')
+      setView('export')
+    }
+    return <SurveyResults classId={classId} s={s} onBack={() => setView('detail')} onExport={toExport} />
+  }
   const isOpen = s.status === 'open'
   const questions = s.counts.questions
   return (
@@ -126,7 +136,19 @@ export function SurveyDetail({ classId, surveyId, readOnly, onBack }: Props) {
           )}
         </div>
         <div data-testid="survey-actions" className="flex flex-wrap gap-2 max-md:w-full">
-          <Button testId="survey-export" variant="secondary" icon="download" className="max-md:flex-1" onClick={() => setExporting(true)}>
+          <Button testId="survey-results" variant="secondary" icon="stats" className="max-md:flex-1" onClick={() => setView('results')}>
+            {t('surveys.results.open')}
+          </Button>
+          <Button
+            testId="survey-export"
+            variant="secondary"
+            icon="download"
+            className="max-md:flex-1"
+            onClick={() => {
+              setExportFrom('detail')
+              setView('export')
+            }}
+          >
             {t('surveys.export.open')}
           </Button>
           {!readOnly && (
