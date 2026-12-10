@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { cn } from './cn'
 import { Icon, type IconName } from './Icon'
 import { isPlainClick } from './plain-click'
@@ -52,12 +52,20 @@ export function MobileBottomNav({ testId, label, items, activeId, onNavigate, va
       root.style.removeProperty('--bottom-bar-height')
     }
   }, [app])
+  // Many items (the professor bar has seven) scroll sideways instead of clipping their
+  // labels, and the active one is kept in view.
+  const navRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const el = navRef.current?.querySelector<HTMLElement>('[aria-current="page"]')
+    if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ inline: 'center', block: 'nearest' })
+  }, [activeId])
   return (
     <nav
+      ref={navRef}
       data-testid={testId}
       aria-label={label}
       className={cn(
-        'z-20 grid auto-cols-fr grid-flow-col border-border bg-surface',
+        'z-20 grid auto-cols-[minmax(4.25rem,1fr)] grid-flow-col overflow-x-auto border-border bg-surface',
         app ? 'sticky bottom-0 border-t px-2 pt-1.5 pb-[max(1.375rem,env(safe-area-inset-bottom))]' : 'sticky top-[var(--banner-h,0px)] border-y px-1',
       )}
     >
