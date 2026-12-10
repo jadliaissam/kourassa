@@ -47,6 +47,9 @@ once after any change to CapRover, the proxy chain or the nginx template:
 
 ## If a proxy such as Cloudflare is put in front
 
+**Status (2026-12-10): production IS behind Cloudflare** (`Server: cloudflare` in the responses), and its published IPv4/IPv6 ranges are already trusted in `web/nginx/default.conf.template` (`set_real_ip_from`), so the edge and API limits key on the visitor, not on the Cloudflare address. Refresh that list from https://www.cloudflare.com/ips/ when Cloudflare changes it.
+
+
 The web nginx would then see the proxy's addresses as the client, and every
 visitor would share one rate-limit bucket. Before switching:
 
