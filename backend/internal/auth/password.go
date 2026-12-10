@@ -15,11 +15,12 @@ import (
 	"golang.org/x/crypto/argon2"
 )
 
-// argon2id parameters for new hashes (OWASP: m >= 19 MiB; this is 64 MiB).
+// argon2id parameters for new hashes (OWASP minimum: m = 19 MiB, t = 2, p = 1).
+// Older, heavier hashes (64 MiB) are replaced at the next sign-in (upgradeHash).
 // Verify reads the parameters from the stored hash, so they can be raised
 // later without invalidating existing passwords.
 const (
-	defaultArgonMemoryKiB = 64 * 1024
+	defaultArgonMemoryKiB = 19 * 1024
 	argonTime             = 2
 	argonThreads          = 1
 	argonSaltLen          = 16
@@ -115,6 +116,13 @@ func (h *Hasher) Verify(ctx context.Context, password, encoded string) (bool, er
 	defer release()
 	key := argon2.IDKey([]byte(password), p.salt, p.time, p.memory, p.threads, uint32(len(p.key)))
 	return subtle.ConstantTimeCompare(key, p.key) == 1, nil
+}
+
+// NeedsRehash reports whether a stored hash uses other parameters than the
+// current ones, so a successful sign-in can replace it.
+func NeedsRehash(encoded string) bool {
+	p, err := parseHash(encoded)
+	return err == nil && (p.memory != argonMemoryKiB || p.time != argonTime || uint32(p.threads) != argonThreads)
 }
 
 // VerifyDummy spends the same time as a real verification and always reports a

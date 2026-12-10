@@ -107,7 +107,7 @@ func TestLimiter(t *testing.T) {
 }
 
 func TestDefaultParameters(t *testing.T) {
-	if defaultArgonMemoryKiB != 64*1024 || argonTime != 2 || argonThreads != 1 {
+	if defaultArgonMemoryKiB != 19*1024 || argonTime != 2 || argonThreads != 1 {
 		t.Fatal("argon2id parameters changed; update the docs and re-check the VPS memory budget")
 	}
 }
