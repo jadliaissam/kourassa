@@ -1,10 +1,10 @@
 # Surveys ("Enquêtes") (server)
 
-Tasks SV-T01s and SV-T02s. Owner decisions and the derived rules are in
+Tasks SV-T01s, SV-T02s and SV-T05s. Owner decisions and the derived rules are in
 `docs/plans/SURVEYS.md`; this spec covers the server side of the survey,
 its form, its access modes and the answers (SV-T01s), and the results, the
-data rights and the timed steps (SV-T02s). The export engine is SV-T05s,
-the screens SV-T03, SV-T04 and SV-T07.
+data rights and the timed steps (SV-T02s), and the export engine and its
+recipes (SV-T05s, §9). The screens are SV-T03, SV-T04, SV-T06 and SV-T07.
 
 ## 1. Data (migration 00171, additive)
 
@@ -25,7 +25,7 @@ cascades from the class.
 | `survey_respondents` | (survey, member) PK, `submitted_count` 1–20: who answered a class survey and how often, never what |
 | `survey_drafts` | (survey, member) PK, `answers` jsonb (the checked answers by key, ≤ 300 KB), `updated_at` |
 | `survey_public_devices` | (survey, `device_hash`) PK: SHA-256 of the survey id and the device cookie; no link to a response |
-| `survey_recipes` | `name` (1–100, UNIQUE per survey), `recipe` jsonb (≤ 64 KB): the export recipes of SV-T05s (no route yet) |
+| `survey_recipes` | `name` (1–100, UNIQUE per survey), `recipe` jsonb (≤ 64 KB): the export recipes (§9) |
 
 `survey_responses`, `survey_respondents` and `survey_drafts` reference
 `class_members` (CASCADE), never an account: the merge moves them with the
@@ -102,6 +102,26 @@ admin 403. Filters, the same on each: `source` (`class`, `public`),
 | `GET …/{sid}/responses` | `{responses, counts, min_anonymous, limit, offset}`: the filtered responses newest first (`limit` 1–100, default 50; `offset` ≤ 7,000), each `{id, source, member, submitted_at, updated_at, answers}` (answers by key, as the student's read writes them). `member` `{id, name}` for an identified response, null for an anonymous one |
 | `GET …/{sid}/responses/{rid}` | `{response}`. 404 for a response not the survey's, and for an anonymous one while the survey has fewer than `MinAnonymousResults` anonymous responses |
 | `GET …/{sid}/respondents` | `{respondents: [{member_id, name, status, submitted_count}], answered}`: the targeted active students and anyone who answered, with how often (an anonymous survey too: who answered, never what) |
+
+### Export (SV-T05s)
+
+Professor routes, the class's owner (§9 for the engine). Another professor
+or org 404; a student or the admin 403. The export and the preview read
+with `classes.Owned` (a read-only class exports); both are POSTs (the
+configuration is a body, at most 64 KB), so refused under impersonation
+(403 `read_only_impersonation`). The recipe writes need `classes.Locked`
+(409 `class_read_only`). The export and the preview take the results'
+filters in the query (`source`, `group`, `from`, `to`).
+
+| Route | Answer, rules |
+|---|---|
+| `POST …/{sid}/export` | Body `{config}` or `{recipe_id}` (a recipe of this survey; neither: the defaults). The file: `text/csv; charset=utf-8`, `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`, `application/json` or `application/x-ndjson`, as an attachment named `{class}_{semester}_enquete_{time}.{csv,xlsx,json,jsonl}`. Audited `survey.exported` `{class, format, layout, rows, columns, withheld, recipe}`. Errors: 400 `invalid_recipe` (the message names the path), `unknown_column`, `identity_on_anonymous`, `duplicate_column_name`, `too_many_columns`, `invalid_filter`, `unknown_group`; 404 an unknown `recipe_id`; 409 `too_many_responses` (> 2,000 in the filtered set), `export_too_large`; 503 `export_timeout` |
+| `POST …/{sid}/export/preview` | The same body and checks: `{preview: {columns: [{name, source, type}], rows (the first 20, typed: number, boolean, text or null), total_rows, dictionary, log, counts, min_anonymous, available: [{id, label, kind, question, identity, default}], config}}` (`config` with its defaults set). Not audited |
+| `GET …/{sid}/export/recipes` | `{recipes: [{id, name, config, created_at, updated_at}]}` by name (at most 100) |
+| `POST …/{sid}/export/recipes` | Body `{name, config}` or `{name, from}` (`from`: a recipe of any survey whose class the caller owns in the org, copied). 201 `{recipe}`. The configuration is checked against this survey's columns (a copy whose keys do not match: 400 `unknown_column`). Name 1–100 (trimmed), UNIQUE per survey (409 `recipe_name_taken`); at most 50 per survey (409 `too_many_recipes`); 64 KB stored. 404 an unknown or another professor's `from`. Audited `survey.recipe_created` `{class, survey, from}` |
+| `PUT …/{sid}/export/recipes/{rid}` | Body `{name, config}`, both replaced, checked as a create. `{recipe}`. 404 a recipe not this survey's. Audited `survey.recipe_updated` |
+| `DELETE …/{sid}/export/recipes/{rid}` | 204. Audited `survey.recipe_deleted` |
+| `GET /app/surveys/export-recipes` | `{recipes: [{id, name, survey_id, survey_title, class_id, class_title, updated_at}]}`: the caller's recipes across the classes they own in the active org, newest first (at most 200), to copy one onto another survey |
 
 ### Student
 
@@ -331,8 +351,11 @@ one row per grid row.
   questions, wording_only}`, `survey.access_changed` `{from, to}`,
   `survey.public_link_regenerated`, `survey.public_link_paused` `{paused}`,
   `survey.opened`, `survey.closed`, `survey.duplicated` `{class, from}`,
-  `org.public_surveys_changed` `{enabled}`. Responses are not audited (an
-  anonymous response must not be tied to its author by the log).
+  `org.public_surveys_changed` `{enabled}`; the export's (§9)
+  `survey.exported`, `survey.recipe_created`, `survey.recipe_updated`,
+  `survey.recipe_deleted`. Responses are not audited (an anonymous response
+  must not be tied to its author by the log); an export's audit holds ids
+  and counts, never a value.
 
 ## 6. Notifications
 
@@ -381,9 +404,20 @@ are unit tests; `surveys_test.go` runs on the database):
   notice, the reminder and the closing job, each once over repeated runs
   (`TestSurveyJobs`); the export, the merge, the member delete and the
   purge (`TestSurveyDataRights`).
+- SV-T05s: the engine (unit, `export_internal_test.go`): every pipeline
+  operation with its edge cases and refused parameters, the missing rules,
+  the output types, one-hot, the row operations, the date patterns, the
+  three formats, formula injection, the size cap, the time budget, the
+  plan's checks and the column bound; on the database (`export_test.go`):
+  the formats and layouts, the column control, a missing rule, a
+  replacement and one-hot in the file, the identity columns, the filters,
+  the preview, the audit and the isolation (`TestSurveyExport`); the
+  anonymity floor, no identity, the day-only times
+  (`TestSurveyExportAnonymity`); the response bound
+  (`TestSurveyExportBounds`); the recipes (`TestSurveyExportRecipes`).
 
 Elsewhere: RLS (`TestCrossTenant` in `internal/db`: `surveys`,
-`survey_responses`), the member-delete, purge and merge FK maps
+`survey_responses`, `survey_recipes`), the member-delete, purge and merge FK maps
 (`internal/classes`, `internal/attendance`, `internal/studentmerge`), and
 the server's route list (`internal/server`).
 
@@ -392,9 +426,173 @@ the server's route list (`internal/server`).
 - The file-upload question and its data-rights functions (file cleanup,
   member delete, purge): not trivial, left for a task of its own.
 - A word list of the text answers (the summaries give the latest texts);
-  the export engine and recipes' routes (SV-T05s); screens (SV-T03,
-  SV-T04, SV-T07).
+  screens (SV-T06 the export studio, SV-T07 the results).
+- Export metadata not stored by the responses: a response's duration, its
+  language and a survey version (a new version is a duplicate: its id).
+  A localized header row (fr, ar) and sheet names: the headers are the
+  keys or the professor's names.
 - The member-delete preview's counts do not list survey responses.
 - Calculated fields, piping, quotas, randomised blocks, skip-to-page,
   multi-language questions (plan's defaults).
 - The public limits are per process (one API instance).
+
+## 9. The export engine (SV-T05s)
+
+`internal/surveys/export.go` (the routes, the columns, the plan),
+`exportops.go` (the operations), `exportwrite.go` (the formats),
+`recipes.go`. The export is generated in the request from the stored
+responses (never from data the web sends), then sent; nothing is kept on
+the server. A configuration (a recipe's body, `ExportConfig`):
+
+```
+{layout, multi, separator,
+ columns: [{source, include, name, type, date_format, zone, missing, pipeline, onehot}],
+ rows: [{op, ...}],
+ format: {type, delimiter, quote, quote_all, bom, line_ending, decimal_comma, dictionary, log, lines}}
+```
+
+Unknown fields are refused (400 `bad_request`); a stored recipe is read
+strictly too.
+
+- **Library decision.** The standard library only, as the gradebook
+  export: `encoding/csv` is not used for writing (its quoting is fixed),
+  a small writer handles the delimiter, the quote character and quoting
+  every field; JSON with `encoding/json`; XLSX with the repository's
+  streaming writer `internal/xlsx` (`archive/zip`), which gains several
+  sheets (`NewBook` names them up front, so the package parts, with
+  `[Content_Types].xml` first, still lead the file as in the other
+  exports) for the dictionary and the log. No new
+  dependency in `go.mod`; `golang.org/x/text` (already there) removes the
+  accents.
+- **Columns.** `available` lists them. Metadata: `_response_id`,
+  `_source`, `_submitted_at`, `_updated_at` (the org's zone, RFC 3339; an
+  anonymous response's day only, as stored), and on an identified survey
+  only the identity columns `_student_name`, `_student_id` (the confirmed
+  institutional ID) and `_groups` (the group names); a public response
+  has none. **Wide** (default): one column per question, named by its
+  key; a choice's "other" text in `{key}.other`; `multi`: `joined`
+  (default: a multiple choice's values, a ranking's order, a grid's
+  `row=column` pairs, in one cell joined by `separator`, default `; `) or
+  `expanded` (`{key}.{option}` 0/1 for a multiple choice, `{key}.{row}`
+  for a grid, `{key}.{item}` the place for a ranking). **Long**: the
+  metadata plus `question` (the key), `label` (not by default), `item` (a
+  grid's row, a ranked item), `value`, `other`: one row per response and
+  question (per grid row; expanded: per chosen value or ranked item). A
+  header defaults to the column's id with `_` for `.` (`{column}_{value}`)
+  and without the metadata's leading `_`. `columns` absent: every column
+  but the identity ones and `_updated_at`, in order; given: those listed,
+  in that order (`include: false` keeps a column for a row step and
+  leaves it out of the file). A name is 1–100 characters; two equal
+  names: 400 `duplicate_column_name`.
+- **Per column, in order:** the pipeline, the output type, the missing
+  rule, one-hot.
+  - **Pipeline** (at most 20 steps; a list is joined by the first text
+    step): text `trim`, `collapse_whitespace`, `upper`, `lower`, `title`,
+    `remove_accents`, `remove_punctuation`, `remove_digits`, `truncate`
+    `{length}`, `pad` `{length ≤ 1,000, char, side left|right}`,
+    `regex_extract` `{pattern, group, ignore_case}` (no match: missing),
+    `replace` `{rules: [{from, to, regex, ignore_case, first}]}` (1–50,
+    in order; literal or RE2 with `$1` groups; every occurrence unless
+    `first`; a pattern matching the empty text is refused), `lookup`
+    `{pairs: [{from, to}] | csv, ignore_case}` (literal replacements in
+    one pass, the longest `from` first, so a result is never replaced
+    again: `a→b, b→c` turns `a` into `b`; the first of two equal `from`
+    wins; the CSV is two columns, comma or semicolon, a `from,to` header
+    skipped; ≤ 1,000 pairs); numbers `round` `{decimals 0–10}`,
+    `floor`, `ceil`, `abs`, `clamp` `{min, max}`, `scale` `{method:
+    minmax|zscore}` (a constant column gives 0), `unit` `{multiply, add}`,
+    `bin` `{edges | bins, labels}` (`[a, b)`, the last closed; outside:
+    missing), `to_number` `{decimal: dot|comma}` (spaces and thousands
+    marks dropped; not a number: missing); categories `label_encode` (the
+    declared options' order, then the others sorted, from 0; a multiple
+    choice or a ranking is encoded by its joined text, one code per
+    combination),
+    `ordinal` `{pairs: value → number}` (unmapped: missing), `map`
+    `{pairs | csv, ignore_case, default: keep|blank|value, value}`,
+    `group_rare` `{min_count ≥ 2, label}`; dates `parse_date` `{format}`,
+    `format_date` `{format}`, `extract` `{part: year|month|day|weekday
+    (ISO, Monday 1)|hour|minute}`, `diff` `{column | date, unit:
+    days|hours|minutes}` (this minus the other column's stored value or
+    the date); booleans `bool_map` `{true, false}` (`true yes y 1 oui vrai
+    نعم`, `false no n 0 non faux لا`); identity `anonymize` `{mode:
+    pseudonym|drop}` (identity columns only; the pseudonym `P-` and an
+    HMAC-SHA-256 of the member under a key random per export: stable in
+    one file, never across two). A number step leaves a non-number as it
+    is (logged `skipped`). Date patterns use `yyyy yy MM dd HH mm ss` and
+    punctuation, no other letter or digit (≤ 50); a day that does not
+    exist is refused. A result is cut to 32,767 characters (a
+    spreadsheet cell).
+  - **Type**: `text`, `integer`, `decimal`, `date` (`date_format` `iso`
+    or a pattern, `zone` for the response times), `boolean`; none: a
+    number or yes/no column whose every value still reads as one keeps
+    it, else text (a text of digits stays text). A value that does not
+    convert becomes missing (logged `invalid_{type}`).
+  - **Missing** `{empty: spaces|exact, tokens, action, value, order_by,
+    flag}`: missing is null, empty (or only spaces, the default) or one
+    of the tokens (≤ 20, trimmed, any case). Actions: `blank` (default),
+    `placeholder` (written as is, even in a typed column), `mean`,
+    `median`, `min`, `max` (of the numbers; rounded in an integer
+    column), `mode` (ties: the smallest), `ffill`, `bfill` (in
+    `order_by`'s order, else the rows'), `drop_row`; `flag` adds
+    `{name}_is_missing` (1/0).
+  - **One-hot** `{prefix, separator, drop_first, min_count, other_label,
+    missing_column}`: one 0/1 integer column per category
+    (`{prefix}{separator}{value}`, default the column's name and `_`; the
+    declared options first, then the others sorted; a list counts each
+    value, so a multiple choice gives one column per option and its
+    "other"), categories seen fewer than `min_count` times in one
+    `other_label` column (default `_other`), an optional
+    `{prefix}{separator}_missing` column; a category with the name of
+    either is refused (400 `invalid_recipe`: set `other_label`). A one-hot
+    column keeps its values as they are (no output type).
+- **Rows**, after the columns (at most 10 steps, naming columns by id,
+  derived ones too): `dedupe` `{columns, keep: first|last}`, `filter`
+  `{conditions (1–20): [{column, op: eq|ne|lt|lte|gt|gte|contains|
+  not_contains|empty|not_empty, value}], combine: and|or}` (numbers
+  compared as numbers), `sort` `{by: [{column, desc}]}` (1–5, nulls
+  last), `sample` `{n}` (the first n). The rows start oldest first.
+- **Formats.** CSV: delimiter `,` (default), `;` or `|`; quote `"` or
+  `'`; quoting when needed or every field; UTF-8 with or without the BOM;
+  CRLF (default) or LF; numbers with a dot or a comma. XLSX: the
+  `responses` sheet, optional `dictionary` (name, source, label, type,
+  steps) and `log` (column, step, count) sheets; numbers as numbers.
+  JSON: an array of records (keys the names, in order; numbers, booleans,
+  texts, null) or JSON Lines.
+- **Formula injection.** In CSV and XLSX (headers, cells, the dictionary
+  and the log) a text starting with `=`, `+`, `-`, `@` (judged on the
+  trimmed text; their full-width forms too), a tab or a carriage return
+  is prefixed with `'`, as the gradebook export does. A number written as
+  a number needs none; JSON is left as is.
+- **Bounds.** 2,000 responses in the filtered set (409
+  `too_many_responses`: narrow with the filters); 200 columns in the file
+  after every expansion (400 `too_many_columns`); a table of 1,000,000
+  cells and a file of 32 MiB (409 `export_too_large`), the one-hot and flag
+  columns counted before they are made (a column left out of the file
+  still counts in the cells); the steps may add at most 64 MiB to the
+  table, and a replacement stops a cell past 128 KB before cutting it
+  (409 `export_too_large`); 20 seconds (503 `export_timeout`, checked
+  between steps and every 1,024 cells inside one); a body of 64 KB; 500
+  `columns` entries, the per-step bounds above. Patterns are RE2, ≤ 200
+  characters and 2,000 instructions (the form's bounds), so linear time.
+  The answers are read in one statement whose LIMIT is the responses
+  times the read questions' rows. Measured within the budget, so no
+  streaming: the file is built in memory (bounded) and sent once whole,
+  which also lets an error answer as JSON.
+- **Anonymity.** An anonymous survey has no identity column (asking for
+  one, or naming one in a step: 400 `identity_on_anonymous`); a public
+  response has none on any survey. The anonymous responses of the
+  filtered set follow the results' floor (§5): fewer than
+  `MinAnonymousResults`, or a filter leaving one to four out, and they
+  are left out (`counts.withheld`). Response ids are random and anonymous
+  times (an anonymous survey's class responses and every public
+  response) are kept to the UTC day, so no column ties a response to its
+  author; the audit holds counts only. The row steps (`filter`,
+  `sample`, `dedupe`) and `drop_row` run on the set that passed the
+  floor and can leave fewer than five anonymous rows in the file: this
+  is accepted, as each of those rows is already readable one by one in
+  the response list and the single response once the floor is met, so a
+  smaller file shows nothing the professor could not already read; the
+  floor guards the set the request reads, not the file's rows.
+- **Recipes** (`survey_recipes`, 00171): `{name, config}` per survey, at
+  most 50; reusable on another survey whose columns exist (checked at the
+  copy and at each export: 400 `unknown_column`).

@@ -510,3 +510,76 @@ WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active' AND 
   AND NOT EXISTS (SELECT 1 FROM survey_respondents x WHERE x.survey_id = @survey_id AND x.member_id = m.id AND x.org_id = m.org_id)
 ORDER BY m.account_id
 LIMIT 2000;
+
+-- ---- The export (SV-T05s): the professor's, on the class checked with classes.Owned ----
+
+-- The answers of the given responses to the given questions; lim is the
+-- most rows they can have (responses times the questions' rows), so the
+-- LIMIT never cuts.
+-- name: SurveyExportAnswers :many
+SELECT response_id, question_id, item, value_text, coalesce(value_number::text, '')::text AS value_number,
+       coalesce(to_char(value_date, 'YYYY-MM-DD'), '')::text AS value_date, coalesce(to_char(value_time, 'HH24:MI'), '')::text AS value_time,
+       coalesce(to_char(value_datetime, 'YYYY-MM-DD"T"HH24:MI'), '')::text AS value_datetime,
+       value_bool, value_choices, value_other
+FROM survey_answers
+WHERE response_id = ANY (@response_ids::uuid[]) AND question_id = ANY (@question_ids::uuid[]) AND survey_id = @survey_id AND org_id = @org_id
+ORDER BY response_id, question_id, item
+LIMIT @lim;
+
+-- The identity columns of an identified export: the member's confirmed
+-- institutional ID and group names (members of the class only).
+-- name: SurveyExportMembers :many
+SELECT m.id AS member_id,
+       (SELECT p.institutional_id FROM student_profiles p
+        WHERE p.account_id = m.account_id AND p.org_id = m.org_id AND p.institutional_id_confirmed_at IS NOT NULL) AS institutional_id,
+       coalesce((SELECT string_agg(g.name, ', ' ORDER BY g.kind, g.name) FROM member_groups mg
+                 JOIN class_groups g ON g.id = mg.group_id AND g.org_id = mg.org_id
+                 WHERE mg.member_id = m.id AND mg.org_id = m.org_id), '')::text AS group_names
+FROM class_members m
+WHERE m.id = ANY (@member_ids::uuid[]) AND m.class_id = @class_id AND m.org_id = @org_id
+LIMIT 2000;
+
+-- name: ListSurveyRecipes :many
+SELECT id, name, recipe, created_at, updated_at FROM survey_recipes
+WHERE survey_id = @survey_id AND org_id = @org_id
+ORDER BY name, id
+LIMIT 100;
+
+-- name: GetSurveyRecipe :one
+SELECT id, name, recipe, created_at, updated_at FROM survey_recipes
+WHERE id = @id AND survey_id = @survey_id AND org_id = @org_id;
+
+-- The survey row is locked by the caller: the count and the name hold.
+-- name: CountSurveyRecipes :one
+SELECT count(*) AS n, count(*) FILTER (WHERE name = @name::text AND id <> @except_id::uuid) AS taken
+FROM survey_recipes WHERE survey_id = @survey_id AND org_id = @org_id;
+
+-- name: CreateSurveyRecipe :one
+INSERT INTO survey_recipes (id, survey_id, org_id, class_id, name, recipe)
+VALUES (@id, @survey_id, @org_id, @class_id, @name, @recipe)
+RETURNING id, name, recipe, created_at, updated_at;
+
+-- name: UpdateSurveyRecipe :one
+UPDATE survey_recipes SET name = @name, recipe = @recipe, updated_at = now()
+WHERE id = @id AND survey_id = @survey_id AND org_id = @org_id
+RETURNING id, name, recipe, created_at, updated_at;
+
+-- name: DeleteSurveyRecipe :execrows
+DELETE FROM survey_recipes WHERE id = @id AND survey_id = @survey_id AND org_id = @org_id;
+
+-- A recipe of any survey of a class the caller owns in the org (to reuse
+-- on another survey).
+-- name: OwnedSurveyRecipe :one
+SELECT r.id, r.name, r.recipe FROM survey_recipes r
+JOIN classes c ON c.id = r.class_id AND c.org_id = r.org_id
+WHERE r.id = @id AND r.org_id = @org_id AND c.owner_id = @owner_id;
+
+-- The caller's recipes across the classes they own in the org, newest first.
+-- name: MySurveyRecipes :many
+SELECT r.id, r.name, r.survey_id, s.title AS survey_title, r.class_id, c.title AS class_title, r.updated_at
+FROM survey_recipes r
+JOIN surveys s ON s.id = r.survey_id AND s.org_id = r.org_id
+JOIN classes c ON c.id = r.class_id AND c.org_id = r.org_id
+WHERE r.org_id = @org_id AND c.owner_id = @owner_id
+ORDER BY r.updated_at DESC, r.id
+LIMIT 200;

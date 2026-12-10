@@ -204,6 +204,28 @@ func (s *Service) HashPassword(ctx context.Context, password string) (string, er
 	return s.hasher.Hash(ctx, password)
 }
 
+// upgradeHash replaces a hash made with older argon2id parameters by one with
+// the current parameters, after a successful sign-in (the password was just
+// verified). Best effort: a failure is logged and the sign-in goes on, and a
+// password changed meanwhile wins (the update checks the old hash).
+func (s *Service) upgradeHash(ctx context.Context, id uuid.UUID, kind, old, password string) {
+	if !NeedsRehash(old) {
+		return
+	}
+	fresh, err := s.hasher.Hash(ctx, password)
+	if err != nil {
+		slog.WarnContext(ctx, "password hash upgrade failed", "account", id, "err", err)
+		return
+	}
+	err = db.InTx(ctx, s.pool, db.Scope{AccountID: id, Role: kind}, func(tx pgx.Tx) error {
+		_, err := dbq.New(tx).ChangeAccountPassword(ctx, dbq.ChangeAccountPasswordParams{ID: id, NewHash: &fresh, OldHash: &old})
+		return err
+	})
+	if err != nil {
+		slog.WarnContext(ctx, "password hash upgrade failed", "account", id, "err", err)
+	}
+}
+
 // hashToken is SHA-256: the token is 256 random bits, so no slow hash or salt
 // is needed, and the lookup stays an indexed equality.
 func hashToken(token string) []byte {
@@ -266,6 +288,7 @@ func (s *Service) Login(ctx context.Context, email, password string, c Client) (
 		return Session{}, Actor{}, ErrInvalidCredentials
 	}
 
+	s.upgradeHash(ctx, acct.ID, acct.Kind, *acct.PasswordHash, password)
 	sess, a, err := s.StartSession(ctx, *acct, c)
 	if errors.Is(err, ErrAccountInactive) {
 		s.auditLoginFailure(ctx, acct, "inactive")
