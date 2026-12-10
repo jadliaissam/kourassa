@@ -1649,6 +1649,7 @@
   "errors.generic": "حدث خطأ. أعد المحاولة.",
   "errors.network": "تعذر الاتصال. تحقق من الشبكة وأعد المحاولة.",
   "errors.rateLimited": "محاولات كثيرة. أعد المحاولة بعد دقيقة.",
+  "errors.rateLimitedIn": "طلبات كثيرة. أعد المحاولة بعد {seconds} ثانية.",
   "errors.readOnlyImpersonation": "للقراءة فقط: لا يمكن تعديل أي شيء أثناء التصفح.",
   "feedback.adminDescription": "الملاحظات المرسلة من التطبيق، من الأحدث إلى الأقدم.",
   "feedback.adminTitle": "ملاحظات الأساتذة",

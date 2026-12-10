@@ -84,6 +84,39 @@ type Config struct {
 	// (SURVEY_PUBLIC_SUBMIT_PER_IP_MIN, SURVEY_PUBLIC_SUBMIT_PER_LINK_MIN):
 	// answers sent through a public survey link, likewise.
 	SurveySubmitPerIPMin, SurveySubmitPerLinkMin int
+	// SurveySubmitGlobalPerLinkMin (SURVEY_PUBLIC_SUBMIT_GLOBAL_PER_LINK_MIN):
+	// answers per minute through the public link of a global survey (no
+	// class), tighter than a class survey's (SG-T02h).
+	SurveySubmitGlobalPerLinkMin int
+	// SurveyMissPerIPMin (SURVEY_PUBLIC_MISS_PER_IP_MIN): unknown, closed or
+	// malformed public survey tokens a client IP may try per minute before
+	// every public survey request from it is refused (anti-enumeration).
+	SurveyMissPerIPMin int
+	// SurveyPublicRatePerSec, SurveyPublicBurst, SurveyPublicMaxInFlight
+	// (SURVEY_PUBLIC_RATE_PER_SEC, SURVEY_PUBLIC_BURST,
+	// SURVEY_PUBLIC_MAX_INFLIGHT): the per-process ceiling of all public
+	// survey requests together; past it 503 rate_limited (SG-T02h).
+	SurveyPublicRatePerSec, SurveyPublicBurst, SurveyPublicMaxInFlight int
+	// PublicRatePerSec, PublicBurst, PublicMaxInFlight (PUBLIC_RATE_PER_SEC,
+	// PUBLIC_BURST, PUBLIC_MAX_INFLIGHT): the same ceiling for every other
+	// unauthenticated route (sign-in, sign-up, reset, lookups, feeds).
+	PublicRatePerSec, PublicBurst, PublicMaxInFlight int
+	// LoginEmailFailures, LoginEmailWindow (LOGIN_EMAIL_FAILURES,
+	// LOGIN_EMAIL_WINDOW): failed sign-ins against one email address, from
+	// any number of IPs, before the address is refused for the rest of the
+	// window; counted alike for known and unknown addresses (SG-T02h).
+	LoginEmailFailures int
+	LoginEmailWindow   time.Duration
+	// LoginFailureDelayMaxMS (LOGIN_FAILURE_DELAY_MAX_MS): the longest
+	// progressive delay of a failed sign-in answer, in ms (0: none).
+	LoginFailureDelayMaxMS int
+	// EmailRequestPerHour (EMAIL_REQUEST_PER_HOUR): forgot-password and
+	// sign-up requests per email address per hour, from any IP.
+	EmailRequestPerHour int
+	// RateLimitMaxKeys (RATE_LIMIT_MAX_KEYS): keys (IPs, links, addresses)
+	// each in-memory limiter keeps at most; the least recently seen is
+	// evicted past it.
+	RateLimitMaxKeys int
 	// ContactMaxPerDay (CONTACT_MAX_PER_DAY): contact emails sent per day
 	// (Africa/Casablanca) at most, all visitors together.
 	ContactMaxPerDay  int
@@ -185,7 +218,7 @@ func Default() Config {
 	return Config{
 		Port: 8080, Revision: DefaultRevision, DBMaxConns: 10,
 		SessionTTL: 168 * time.Hour, AdminSessionTTL: 12 * time.Hour,
-		CookieSecure: true, LoginRatePerMin: 10, ResetRatePerMin: 5, CheckinWrongRatePerMin: 5, FeedbackRatePerHour: 10, ContactRatePerHour: 3, CalendarFeedRatePerHour: 60, CalendarFeedIPRatePerHour: 300, ChatSendRate: 20, ReportRatePerMin: 30, InviteLookupRatePerMin: 30, SurveyReadPerIPMin: 60, SurveyReadPerLinkMin: 600, SurveySubmitPerIPMin: 10, SurveySubmitPerLinkMin: 120, ContactMaxPerDay: 100, Argon2Concurrency: 2, AIMonthlyRequests: 300, AIRatePerMinute: 10,
+		CookieSecure: true, LoginRatePerMin: 10, ResetRatePerMin: 5, CheckinWrongRatePerMin: 5, FeedbackRatePerHour: 10, ContactRatePerHour: 3, CalendarFeedRatePerHour: 60, CalendarFeedIPRatePerHour: 300, ChatSendRate: 20, ReportRatePerMin: 30, InviteLookupRatePerMin: 30, SurveyReadPerIPMin: 60, SurveyReadPerLinkMin: 600, SurveySubmitPerIPMin: 10, SurveySubmitPerLinkMin: 120, SurveySubmitGlobalPerLinkMin: 60, SurveyMissPerIPMin: 20, SurveyPublicRatePerSec: 50, SurveyPublicBurst: 100, SurveyPublicMaxInFlight: 32, PublicRatePerSec: 50, PublicBurst: 200, PublicMaxInFlight: 64, LoginEmailFailures: 10, LoginEmailWindow: 15 * time.Minute, LoginFailureDelayMaxMS: 2000, EmailRequestPerHour: 5, RateLimitMaxKeys: 100000, ContactMaxPerDay: 100, Argon2Concurrency: 2, AIMonthlyRequests: 300, AIRatePerMinute: 10,
 		Mailer: MailerLog, SMTPPort: 587,
 		PublicBaseURL: "http://localhost:5173",
 		S3Region:      "auto", UploadMaxBytes: 25 << 20, UploadTypes: DefaultUploadTypes, VideoProviders: []string{"youtube", "vimeo", "drive"},
@@ -256,6 +289,19 @@ func (l *loader) config() (Config, error) {
 	c.SurveyReadPerLinkMin = l.intRange("SURVEY_PUBLIC_READ_PER_LINK_MIN", c.SurveyReadPerLinkMin, 1, 100000)
 	c.SurveySubmitPerIPMin = l.intRange("SURVEY_PUBLIC_SUBMIT_PER_IP_MIN", c.SurveySubmitPerIPMin, 1, 10000)
 	c.SurveySubmitPerLinkMin = l.intRange("SURVEY_PUBLIC_SUBMIT_PER_LINK_MIN", c.SurveySubmitPerLinkMin, 1, 100000)
+	c.SurveySubmitGlobalPerLinkMin = l.intRange("SURVEY_PUBLIC_SUBMIT_GLOBAL_PER_LINK_MIN", c.SurveySubmitGlobalPerLinkMin, 1, 100000)
+	c.SurveyMissPerIPMin = l.intRange("SURVEY_PUBLIC_MISS_PER_IP_MIN", c.SurveyMissPerIPMin, 1, 10000)
+	c.SurveyPublicRatePerSec = l.intRange("SURVEY_PUBLIC_RATE_PER_SEC", c.SurveyPublicRatePerSec, 1, 100000)
+	c.SurveyPublicBurst = l.intRange("SURVEY_PUBLIC_BURST", c.SurveyPublicBurst, 1, 100000)
+	c.SurveyPublicMaxInFlight = l.intRange("SURVEY_PUBLIC_MAX_INFLIGHT", c.SurveyPublicMaxInFlight, 1, 10000)
+	c.PublicRatePerSec = l.intRange("PUBLIC_RATE_PER_SEC", c.PublicRatePerSec, 1, 100000)
+	c.PublicBurst = l.intRange("PUBLIC_BURST", c.PublicBurst, 1, 100000)
+	c.PublicMaxInFlight = l.intRange("PUBLIC_MAX_INFLIGHT", c.PublicMaxInFlight, 1, 10000)
+	c.LoginEmailFailures = l.intRange("LOGIN_EMAIL_FAILURES", c.LoginEmailFailures, 1, 10000)
+	c.LoginEmailWindow = l.duration("LOGIN_EMAIL_WINDOW", c.LoginEmailWindow)
+	c.LoginFailureDelayMaxMS = l.intRange("LOGIN_FAILURE_DELAY_MAX_MS", c.LoginFailureDelayMaxMS, 0, 10000)
+	c.EmailRequestPerHour = l.intRange("EMAIL_REQUEST_PER_HOUR", c.EmailRequestPerHour, 1, 10000)
+	c.RateLimitMaxKeys = l.intRange("RATE_LIMIT_MAX_KEYS", c.RateLimitMaxKeys, 1000, 10000000)
 	c.SeedAdminEmail = l.str("SEED_ADMIN_EMAIL", c.SeedAdminEmail)
 	c.SeedAdminPassword = l.str("SEED_ADMIN_PASSWORD", c.SeedAdminPassword)
 	if (c.SeedAdminEmail == "") != (c.SeedAdminPassword == "") {

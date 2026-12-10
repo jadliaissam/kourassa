@@ -3,9 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
-	"math"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -147,8 +145,7 @@ func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) error {
 		key = LimitKey(ip)
 	}
 	if ok, retry := s.limiter.Allow(key); !ok {
-		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(retry.Seconds()))))
-		return httpx.TooManyRequests()
+		return httpx.RateLimited(retry)
 	}
 	var in struct {
 		Email    string `json:"email"`
@@ -164,8 +161,16 @@ func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) error {
 	if haveIP {
 		c.IP = &ip
 	}
+	// Many IPs against one address: its failures are counted on their own,
+	// alike for a known and an unknown address (SG-T02h).
+	ek := s.emails.emailKey("login", in.Email)
+	if blocked, retry := s.emails.loginFails.Blocked(ek); blocked {
+		return httpx.RateLimited(retry)
+	}
 	sess, actor, err := s.Login(r.Context(), in.Email, in.Password, c)
 	if errors.Is(err, ErrInvalidCredentials) {
+		s.emails.loginFails.Allow(ek)
+		sleep(r.Context(), s.emails.failureDelay(s.emails.loginFails.Count(ek)))
 		return &httpx.Error{Status: http.StatusUnauthorized, Code: "invalid_credentials", Message: "wrong email or password"}
 	}
 	if err != nil {

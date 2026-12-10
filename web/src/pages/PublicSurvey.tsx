@@ -9,7 +9,7 @@ import { useParams } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
-import { errorMessageKey } from '../api/messages'
+import { errorMessage } from '../api/messages'
 import { Preferences } from '../app/Preferences'
 import { PUBLIC_SURVEY_ERRORS, publicSurveyQuery, submitPublic } from '../auth/public-survey-api'
 import { useI18n } from '../i18n/i18n-context'
@@ -97,7 +97,7 @@ export function PublicSurveyPage() {
               {t('surveys.public.goneTitle')}
             </h1>
             <p data-testid="public-survey-gone-text" className="text-body text-fg-secondary">
-              {q.isError && !gone ? t(errorMessageKey(q.error, PUBLIC_SURVEY_ERRORS)) : t('surveys.public.gone')}
+              {q.isError && !gone ? errorMessage(t, q.error, PUBLIC_SURVEY_ERRORS) : t('surveys.public.gone')}
             </p>
           </div>
         ) : thanks !== null ? (

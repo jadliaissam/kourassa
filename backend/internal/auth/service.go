@@ -143,6 +143,8 @@ type Service struct {
 	google             *googleProvider
 	googleStartLimiter *Limiter
 	googleInvites      GoogleInvites
+	// emails throttles per email address (sign-in failures, email requests).
+	emails emailThrottle
 }
 
 // MediaSigner signs the URL of an org's image (an org's or a class's slot)
@@ -172,6 +174,7 @@ func New(cfg config.Config, pool *pgxpool.Pool) *Service {
 		reauthFails:   NewLimiter(MaxReauthFailures-1, ReauthFailureWindow),
 
 		googleStartLimiter: NewLimiter(cfg.LoginRatePerMin, time.Minute),
+		emails:             newEmailThrottle(cfg.LoginEmailFailures, cfg.LoginEmailWindow, cfg.EmailRequestPerHour, cfg.LoginFailureDelayMaxMS),
 	}
 	if cfg.GoogleEnabled() {
 		s.google = newGoogle(cfg, func() time.Time { return s.now() })

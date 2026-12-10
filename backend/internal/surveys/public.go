@@ -24,7 +24,6 @@ import (
 	"math/bits"
 	"net/http"
 	"regexp"
-	"strconv"
 	"sync"
 	"time"
 
@@ -58,6 +57,9 @@ type publicGuard struct {
 	now                  func() time.Time
 	readIP, readLink     *auth.Limiter
 	submitIP, submitLink *auth.Limiter
+	// submitGlobal: the tighter per-link submit rate of a global survey;
+	// missIP: the tokens per client IP that found no live link.
+	submitGlobal, missIP *auth.Limiter
 
 	mu     sync.Mutex
 	nonces map[string]time.Time // used form nonces, until their token expires
@@ -68,13 +70,45 @@ func newPublicGuard(cfg Config) *publicGuard {
 	return &publicGuard{cfg: cfg, now: time.Now,
 		readIP: auth.NewLimiter(cfg.ReadPerIPMin, time.Minute), readLink: auth.NewLimiter(cfg.ReadPerLinkMin, time.Minute),
 		submitIP: auth.NewLimiter(cfg.SubmitPerIPMin, time.Minute), submitLink: auth.NewLimiter(cfg.SubmitPerLinkMin, time.Minute),
+		submitGlobal: auth.NewLimiter(cfg.SubmitGlobalPerLinkMin, time.Minute), missIP: auth.NewLimiter(cfg.MissPerIPMin, time.Minute),
 		nonces: map[string]time.Time{}}
 }
 
-func limited(w http.ResponseWriter, l *auth.Limiter, key string) error {
+func limited(l *auth.Limiter, key string) error {
 	if ok, retry := l.Allow(key); !ok {
-		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(retry.Seconds()))))
-		return httpx.TooManyRequests()
+		return httpx.RateLimited(retry)
+	}
+	return nil
+}
+
+// enter applies, before any database work, the per-IP limit l and the
+// refusal of a client IP past its unknown-token budget. The same 429 answers
+// whatever the token, so it tells nothing about which tokens exist.
+func (g *publicGuard) enter(l *auth.Limiter, ip string) error {
+	if blocked, retry := g.missIP.Blocked(ip); blocked {
+		return httpx.RateLimited(retry)
+	}
+	return limited(l, ip)
+}
+
+// lookupCounted is Service.lookup that counts a token finding no live link
+// against the client IP's budget.
+func (s *Service) lookupCounted(r *http.Request, ip string) (link, error) {
+	l, err := s.lookup(r)
+	if errors.Is(err, errNoLink) {
+		s.public.missIP.Allow(ip)
+	}
+	return l, err
+}
+
+// linkLimited applies the per-link submit limits: every link's, and the
+// tighter one of a global survey.
+func (g *publicGuard) linkLimited(l link) error {
+	if err := limited(g.submitLink, l.survey.String()); err != nil {
+		return err
+	}
+	if l.class == nil {
+		return limited(g.submitGlobal, l.survey.String())
 	}
 	return nil
 }
@@ -139,7 +173,7 @@ func (g *publicGuard) checkForm(token string, survey uuid.UUID) (release func(),
 		return nil, errReused
 	}
 	if len(g.nonces) >= maxNonces {
-		return nil, httpx.TooManyRequests()
+		return nil, httpx.RateLimited(time.Minute)
 	}
 	g.nonces[key] = issued.Add(formTTL)
 	return func() {
@@ -261,14 +295,15 @@ func full(ctx context.Context, q *dbq.Queries, sv dbq.Survey) (bool, error) {
 func (s *Service) publicRead(w http.ResponseWriter, r *http.Request) error {
 	publicHeaders(w)
 	g := s.public
-	if err := limited(w, g.readIP, s.ipKey(r)); err != nil {
+	ip := s.ipKey(r)
+	if err := g.enter(g.readIP, ip); err != nil {
 		return err
 	}
-	l, err := s.lookup(r)
+	l, err := s.lookupCounted(r, ip)
 	if err != nil {
 		return err
 	}
-	if err := limited(w, g.readLink, l.survey.String()); err != nil {
+	if err := limited(g.readLink, l.survey.String()); err != nil {
 		return err
 	}
 	ctx := r.Context()
@@ -327,18 +362,19 @@ type publicInput struct {
 func (s *Service) publicSubmit(w http.ResponseWriter, r *http.Request) error {
 	publicHeaders(w)
 	g := s.public
-	if err := limited(w, g.submitIP, s.ipKey(r)); err != nil {
+	ip := s.ipKey(r)
+	if err := g.enter(g.submitIP, ip); err != nil {
 		return err
 	}
 	var in publicInput
 	if err := httpx.DecodeJSONLimit(w, r, &in, answersLimit); err != nil {
 		return err
 	}
-	l, err := s.lookup(r)
+	l, err := s.lookupCounted(r, ip)
 	if err != nil {
 		return err
 	}
-	if err := limited(w, g.submitLink, l.survey.String()); err != nil {
+	if err := g.linkLimited(l); err != nil {
 		return err
 	}
 	ctx := r.Context()

@@ -86,6 +86,10 @@ func (s *Service) HandleForgot(w http.ResponseWriter, r *http.Request) error {
 	if email == "" || len(email) > maxEmailLen {
 		return httpx.BadRequest("invalid_email", "an email address is required")
 	}
+	// Per address, from any IP, alike whether it has an account (SG-T02h).
+	if ok, retry := s.emails.requests.Allow(s.emails.emailKey("email", email)); !ok {
+		return httpx.RateLimited(retry)
+	}
 	ctx := r.Context()
 	start := time.Now()
 	err := db.InTx(ctx, s.pool, db.Scope{}, func(tx pgx.Tx) error {

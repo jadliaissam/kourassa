@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -23,6 +24,9 @@ type Error struct {
 	Status        int
 	Code, Message string
 	Line          int
+	// RetryAfter, when set, is sent as Retry-After. A 429 or 503 always
+	// carries one (a default when neither the error nor the handler set it).
+	RetryAfter time.Duration
 }
 
 func (e *Error) Error() string { return e.Code + ": " + e.Message }
@@ -103,6 +107,9 @@ func Handle(h HandlerFunc) http.Handler {
 		default:
 			slog.ErrorContext(r.Context(), "handler error", "method", r.Method, "path", r.Pattern, "err", err)
 			he = &Error{Status: http.StatusInternalServerError, Code: "internal", Message: "internal error"}
+		}
+		if he.Status == http.StatusTooManyRequests || he.Status == http.StatusServiceUnavailable {
+			retryHeader(w, he)
 		}
 		var b errBody
 		b.Error.Code, b.Error.Message, b.Error.Line = he.Code, he.Message, he.Line

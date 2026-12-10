@@ -23,6 +23,9 @@ type Route struct {
 	// NullOrigin accepts `Origin: null` on this public route (the browser's
 	// report uploads may carry an opaque origin, M8-T09).
 	NullOrigin bool
+	// Ungated keeps a public route out of the per-process public gates
+	// (health checks, logout): SG-T02h.
+	Ungated bool
 }
 
 // Pattern is the net/http mux pattern, "METHOD /path".
@@ -36,6 +39,17 @@ type Option func(*Route)
 // refused.
 func AllowNullOrigin() Option { return func(r *Route) { r.NullOrigin = true } }
 
+// Ungated keeps a public route out of the public gates: the health and
+// revision checks the deploy polls, and logout, which ends a session.
+func Ungated() Option { return func(r *Route) { r.Ungated = true } }
+
+// PublicGates are the per-process ceilings of the unauthenticated routes
+// (SG-T02h): Surveys for the public survey links (/public/surveys/...),
+// Other for every other public route. A nil gate lets everything through.
+type PublicGates struct {
+	Surveys, Other *httpx.Gate
+}
+
 // AllowDuringImpersonation puts a mutating route on the write allow-list.
 func AllowDuringImpersonation() Option { return func(r *Route) { r.ImpersonationWrite = true } }
 
@@ -48,6 +62,21 @@ type Registry struct {
 	mux    *http.ServeMux
 	authn  *auth.Service
 	routes []Route
+	gates  PublicGates
+}
+
+// SetPublicGates puts the public routes behind gates (before serving).
+func (g *Registry) SetPublicGates(p PublicGates) { g.gates = p }
+
+// gate is the public gate rt is behind, nil for none.
+func (g *Registry) gate(rt Route) *httpx.Gate {
+	if rt.Access != Public || rt.Ungated {
+		return nil
+	}
+	if strings.HasPrefix(rt.Path, "/public/surveys/") {
+		return g.gates.Surveys
+	}
+	return g.gates.Other
 }
 
 // NewRegistry returns a Registry registering on mux. authn may be nil only if
@@ -72,11 +101,22 @@ func (g *Registry) Handle(pattern string, access Access, h httpx.HandlerFunc, op
 	if rt.NullOrigin && access != Public {
 		panic(fmt.Sprintf("authz: %s: AllowNullOrigin only applies to public routes", pattern))
 	}
+	if rt.Ungated && access != Public {
+		panic(fmt.Sprintf("authz: %s: Ungated only applies to public routes", pattern))
+	}
 	if access != Public && g.authn == nil {
 		panic(fmt.Sprintf("authz: %s needs authentication but the registry has none", pattern))
 	}
 	g.routes = append(g.routes, rt)
-	g.mux.Handle(pattern, httpx.Handle(g.wrap(rt, h)))
+	inner := g.wrap(rt, h)
+	if rt.Access == Public && !rt.Ungated {
+		// The gate is read per request: SetPublicGates may come after.
+		wrapped := inner
+		inner = func(w http.ResponseWriter, r *http.Request) error {
+			return g.gate(rt).Wrap(wrapped)(w, r)
+		}
+	}
+	g.mux.Handle(pattern, httpx.Handle(inner))
 }
 
 func (g *Registry) wrap(rt Route, h httpx.HandlerFunc) httpx.HandlerFunc {

@@ -255,6 +255,10 @@ func (s *Service) HandleSignup(w http.ResponseWriter, r *http.Request) error {
 	if a, err := mail.ParseAddress(in.Email); err != nil || a.Address != in.Email || len(in.Email) > maxEmailLen {
 		return httpx.BadRequest("invalid_email", "a valid email address is required")
 	}
+	// Per address, from any IP (SG-T02h): the sign-up sends it a code.
+	if ok, retry := s.emails.requests.Allow(s.emails.emailKey("email", in.Email)); !ok {
+		return httpx.RateLimited(retry)
+	}
 	if err := ValidatePassword(in.Password); err != nil {
 		return httpx.BadRequest("weak_password", err.Error())
 	}
