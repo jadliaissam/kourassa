@@ -110,7 +110,8 @@ export interface PublicLink {
 
 export interface Survey {
   id: string
-  class_id: string
+  /** Null for a global survey. */
+  class_id: string | null
   title: string
   description: string
   thanks_message: string
@@ -161,27 +162,38 @@ export interface SurveyInput {
   reminder_hours: number | null
 }
 
-const root = (classId: string) => `/app/classes/${encodeURIComponent(classId)}/surveys`
-const one = (classId: string, id: string) => `${root(classId)}/${encodeURIComponent(id)}`
+/** Where a survey lives: in a class, or at the professor's level (global, anonymous by construction). */
+export type SurveyScope = { kind: 'class'; classId: string } | { kind: 'global' }
 
-export const surveysKey = (classId: string) => ['classes', 'surveys', classId] as const
-export const surveyKey = (classId: string, id: string) => ['classes', 'survey', classId, id] as const
+export const classScope = (classId: string): SurveyScope => ({ kind: 'class', classId })
+export const GLOBAL_SCOPE: SurveyScope = { kind: 'global' }
+
+/** The route base of a scope's surveys (the global base has no class). */
+export const surveysBase = (scope: SurveyScope) => (scope.kind === 'class' ? `/app/classes/${encodeURIComponent(scope.classId)}/surveys` : '/app/global-surveys')
+/** The query-key prefix of a scope. */
+export const scopeKey = (scope: SurveyScope) => (scope.kind === 'class' ? (['classes', 'survey', scope.classId] as const) : (['global', 'survey'] as const))
+
+const root = surveysBase
+const one = (scope: SurveyScope, id: string) => `${root(scope)}/${encodeURIComponent(id)}`
+
+export const surveysKey = (scope: SurveyScope) => (scope.kind === 'class' ? (['classes', 'surveys', scope.classId] as const) : (['global', 'surveys'] as const))
+export const surveyKey = (scope: SurveyScope, id: string) => [...scopeKey(scope), id] as const
 
 export interface SurveyList {
   surveys: Survey[]
   public_allowed: boolean
 }
 
-export const surveysQuery = (classId: string) =>
+export const surveysQuery = (scope: SurveyScope) =>
   queryOptions({
-    queryKey: surveysKey(classId),
-    queryFn: ({ signal }) => api.get<SurveyList>(root(classId), { signal }),
+    queryKey: surveysKey(scope),
+    queryFn: ({ signal }) => api.get<SurveyList>(root(scope), { signal }),
   })
 
-export const surveyQuery = (classId: string, id: string) =>
+export const surveyQuery = (scope: SurveyScope, id: string) =>
   queryOptions({
-    queryKey: surveyKey(classId, id),
-    queryFn: async ({ signal }) => (await api.get<{ survey: Survey }>(one(classId, id), { signal })).survey,
+    queryKey: surveyKey(scope, id),
+    queryFn: async ({ signal }) => (await api.get<{ survey: Survey }>(one(scope, id), { signal })).survey,
   })
 
 export const templatesQuery = (locale: string) =>
@@ -192,44 +204,44 @@ export const templatesQuery = (locale: string) =>
   })
 
 /** Puts a write's answer in the detail (keeping the form when the answer has none) and refreshes the list. */
-function stored(qc: QueryClient, classId: string, s: Survey): Survey {
-  qc.setQueryData<Survey>(surveyKey(classId, s.id), (old) => ({ ...s, form: s.form ?? old?.form }))
-  void qc.invalidateQueries({ queryKey: surveysKey(classId) })
-  if (!s.form) void qc.invalidateQueries({ queryKey: surveyKey(classId, s.id) })
+function stored(qc: QueryClient, scope: SurveyScope, s: Survey): Survey {
+  qc.setQueryData<Survey>(surveyKey(scope, s.id), (old) => ({ ...s, form: s.form ?? old?.form }))
+  void qc.invalidateQueries({ queryKey: surveysKey(scope) })
+  if (!s.form) void qc.invalidateQueries({ queryKey: surveyKey(scope, s.id) })
   return s
 }
 
-const answered = async (qc: QueryClient, classId: string, req: Promise<{ survey: Survey }>) => stored(qc, classId, (await req).survey)
+const answered = async (qc: QueryClient, scope: SurveyScope, req: Promise<{ survey: Survey }>) => stored(qc, scope, (await req).survey)
 
 export interface CreateInput extends SurveyInput {
   template?: string
   locale?: string
 }
 
-export const createSurvey = (qc: QueryClient, classId: string, input: CreateInput) => answered(qc, classId, api.post(root(classId), input))
+export const createSurvey = (qc: QueryClient, scope: SurveyScope, input: CreateInput) => answered(qc, scope, api.post(root(scope), input))
 
-export const updateSurvey = (qc: QueryClient, classId: string, id: string, input: SurveyInput) => answered(qc, classId, api.put(one(classId, id), input))
+export const updateSurvey = (qc: QueryClient, scope: SurveyScope, id: string, input: SurveyInput) => answered(qc, scope, api.put(one(scope, id), input))
 
-export async function deleteSurvey(qc: QueryClient, classId: string, id: string) {
-  await api.delete(one(classId, id))
-  qc.removeQueries({ queryKey: surveyKey(classId, id) })
-  await qc.invalidateQueries({ queryKey: surveysKey(classId) })
+export async function deleteSurvey(qc: QueryClient, scope: SurveyScope, id: string) {
+  await api.delete(one(scope, id))
+  qc.removeQueries({ queryKey: surveyKey(scope, id) })
+  await qc.invalidateQueries({ queryKey: surveysKey(scope) })
 }
 
-export const saveForm = (qc: QueryClient, classId: string, id: string, form: SurveyForm) => answered(qc, classId, api.put(`${one(classId, id)}/form`, form))
+export const saveForm = (qc: QueryClient, scope: SurveyScope, id: string, form: SurveyForm) => answered(qc, scope, api.put(`${one(scope, id)}/form`, form))
 
-export const setAccess = (qc: QueryClient, classId: string, id: string, access: SurveyAccess, publicCap: number | null, proofOfWork: boolean) =>
-  answered(qc, classId, api.put(`${one(classId, id)}/access`, { access, public_cap: publicCap, proof_of_work: proofOfWork }))
+export const setAccess = (qc: QueryClient, scope: SurveyScope, id: string, access: SurveyAccess, publicCap: number | null, proofOfWork: boolean) =>
+  answered(qc, scope, api.put(`${one(scope, id)}/access`, { access, public_cap: publicCap, proof_of_work: proofOfWork }))
 
-export const regenerateLink = (qc: QueryClient, classId: string, id: string) => answered(qc, classId, api.post(`${one(classId, id)}/public-link/token`))
+export const regenerateLink = (qc: QueryClient, scope: SurveyScope, id: string) => answered(qc, scope, api.post(`${one(scope, id)}/public-link/token`))
 
-export const setPaused = (qc: QueryClient, classId: string, id: string, paused: boolean) => answered(qc, classId, api.put(`${one(classId, id)}/public-link`, { paused }))
+export const setPaused = (qc: QueryClient, scope: SurveyScope, id: string, paused: boolean) => answered(qc, scope, api.put(`${one(scope, id)}/public-link`, { paused }))
 
-export const openSurvey = (qc: QueryClient, classId: string, id: string) => answered(qc, classId, api.post(`${one(classId, id)}/open`))
+export const openSurvey = (qc: QueryClient, scope: SurveyScope, id: string) => answered(qc, scope, api.post(`${one(scope, id)}/open`))
 
-export const closeSurvey = (qc: QueryClient, classId: string, id: string) => answered(qc, classId, api.post(`${one(classId, id)}/close`))
+export const closeSurvey = (qc: QueryClient, scope: SurveyScope, id: string) => answered(qc, scope, api.post(`${one(scope, id)}/close`))
 
-export const duplicateSurvey = (qc: QueryClient, classId: string, id: string) => answered(qc, classId, api.post(`${one(classId, id)}/duplicate`))
+export const duplicateSurvey = (qc: QueryClient, scope: SurveyScope, id: string) => answered(qc, scope, api.post(`${one(scope, id)}/duplicate`))
 
 /** The messages of the codes the server answers (docs/specs/surveys.md, §2). */
 export const SURVEY_ERRORS: Partial<Record<string, MessageKey>> = {

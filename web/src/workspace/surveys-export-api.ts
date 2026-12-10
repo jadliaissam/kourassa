@@ -6,6 +6,7 @@ import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { ApiError, NETWORK_ERROR, api } from '../api/client'
 import type { MessageKey } from '../i18n/messages'
 import { filterQuery, type ResultFilters } from './surveys-results-api'
+import { scopeKey, surveysBase, type SurveyScope } from './surveys-api'
 
 /** A dictionary key built from a server value (op names, options). */
 export const msg = (key: string) => key as MessageKey
@@ -205,23 +206,23 @@ export interface CopyableRecipe {
   name: string
   survey_id: string
   survey_title: string
-  class_id: string
-  class_title: string
+  class_id: string | null
+  class_title: string | null
   updated_at: string
 }
 
-const base = (classId: string, id: string) => `/app/classes/${encodeURIComponent(classId)}/surveys/${encodeURIComponent(id)}/export`
+const base = (scope: SurveyScope, id: string) => `${surveysBase(scope)}/${encodeURIComponent(id)}/export`
 const withSource = (url: string, filters: ResultFilters) => `${url}${filterQuery(filters)}`
 
-export const recipesKey = (classId: string, id: string) => ['classes', 'survey', classId, id, 'export-recipes'] as const
+export const recipesKey = (scope: SurveyScope, id: string) => [...scopeKey(scope), id, 'export-recipes'] as const
 export const copyableKey = ['surveys', 'export-recipes'] as const
 
-export const recipesQuery = (classId: string, id: string) =>
+export const recipesQuery = (scope: SurveyScope, id: string) =>
   queryOptions({
-    queryKey: recipesKey(classId, id),
+    queryKey: recipesKey(scope, id),
     queryFn: async ({ signal }) =>
       (
-        await api.get<{ recipes: Recipe[] }>(`${base(classId, id)}/recipes`, {
+        await api.get<{ recipes: Recipe[] }>(`${base(scope, id)}/recipes`, {
           signal,
         })
       ).recipes,
@@ -233,21 +234,21 @@ export const copyableQuery = () =>
     queryFn: async ({ signal }) => (await api.get<{ recipes: CopyableRecipe[] }>('/app/surveys/export-recipes', { signal })).recipes,
   })
 
-export const previewExport = (classId: string, id: string, config: ExportConfig | null, filters: ResultFilters, signal?: AbortSignal) =>
-  api.post<{ preview: ExportPreview }>(withSource(`${base(classId, id)}/preview`, filters), config ? { config } : {}, { signal }).then((r) => r.preview)
+export const previewExport = (scope: SurveyScope, id: string, config: ExportConfig | null, filters: ResultFilters, signal?: AbortSignal) =>
+  api.post<{ preview: ExportPreview }>(withSource(`${base(scope, id)}/preview`, filters), config ? { config } : {}, { signal }).then((r) => r.preview)
 
-export async function saveRecipe(qc: QueryClient, classId: string, id: string, body: { name: string; config: ExportConfig } | { name: string; from: string }, replaceId?: string): Promise<Recipe> {
+export async function saveRecipe(qc: QueryClient, scope: SurveyScope, id: string, body: { name: string; config: ExportConfig } | { name: string; from: string }, replaceId?: string): Promise<Recipe> {
   const r = replaceId
-    ? await api.put<{ recipe: Recipe }>(`${base(classId, id)}/recipes/${encodeURIComponent(replaceId)}`, body)
-    : await api.post<{ recipe: Recipe }>(`${base(classId, id)}/recipes`, body)
-  await qc.invalidateQueries({ queryKey: recipesKey(classId, id) })
+    ? await api.put<{ recipe: Recipe }>(`${base(scope, id)}/recipes/${encodeURIComponent(replaceId)}`, body)
+    : await api.post<{ recipe: Recipe }>(`${base(scope, id)}/recipes`, body)
+  await qc.invalidateQueries({ queryKey: recipesKey(scope, id) })
   void qc.invalidateQueries({ queryKey: copyableKey })
   return r.recipe
 }
 
-export async function deleteRecipe(qc: QueryClient, classId: string, id: string, recipeId: string) {
-  await api.delete(`${base(classId, id)}/recipes/${encodeURIComponent(recipeId)}`)
-  await qc.invalidateQueries({ queryKey: recipesKey(classId, id) })
+export async function deleteRecipe(qc: QueryClient, scope: SurveyScope, id: string, recipeId: string) {
+  await api.delete(`${base(scope, id)}/recipes/${encodeURIComponent(recipeId)}`)
+  await qc.invalidateQueries({ queryKey: recipesKey(scope, id) })
   void qc.invalidateQueries({ queryKey: copyableKey })
 }
 
@@ -267,10 +268,10 @@ export function fileNameOf(header: string | null, format: FormatType, lines: boo
 }
 
 /** Asks for the file and saves it; rejects with the ApiError the server answered. */
-export async function downloadExport(classId: string, id: string, config: ExportConfig, filters: ResultFilters): Promise<string> {
+export async function downloadExport(scope: SurveyScope, id: string, config: ExportConfig, filters: ResultFilters): Promise<string> {
   let res: Response
   try {
-    res = await fetch(withSource(base(classId, id), filters), {
+    res = await fetch(withSource(base(scope, id), filters), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: '*/*' },
       body: JSON.stringify({ config }),

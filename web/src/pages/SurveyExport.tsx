@@ -45,21 +45,22 @@ import {
   type Recipe,
   type RowOp,
 } from '../workspace/surveys-export-api'
-import type { Survey } from '../workspace/surveys-api'
+import { scopeKey, type Survey, type SurveyScope } from '../workspace/surveys-api'
+import { useSurveyT } from './survey-scope'
 import { NO_FILTERS, type ResultFilters } from '../workspace/surveys-results-api'
 import { SurveyFilters } from './SurveyFilters'
 import { MissingEditor, OneHotDialog, PipelineEditor, RowOpsEditor, type SourceOption } from './SurveyExportOps'
 
 interface Props {
-  classId: string
+  scope: SurveyScope
   s: Survey
   readOnly: boolean
   onBack: () => void
 }
 
 /** The text of a failed request: the translated code, then the server's detail where it names a path. */
-function useErrorText() {
-  const { t } = useI18n()
+function useErrorText(scope: SurveyScope) {
+  const t = useSurveyT(scope)
   return (err: unknown) => {
     const text = t(errorMessageKey(err, EXPORT_ERRORS))
     return isApiError(err) && DETAIL_CODES.has(err.code) && err.message ? `${text} (${err.message})` : text
@@ -82,10 +83,10 @@ function reconcile(available: AvailableColumn[], listed: ColumnConfig[] | null):
   return [...listed, ...available.filter((a) => !seen.has(a.id)).map((a): ColumnConfig => ({ source: a.id, include: false }))]
 }
 
-export function SurveyExport({ classId, s, readOnly, onBack }: Props) {
-  const { t } = useI18n()
+export function SurveyExport({ scope, s, readOnly, onBack }: Props) {
+  const t = useSurveyT(scope)
   const toast = useToast()
-  const errText = useErrorText()
+  const errText = useErrorText(scope)
   const [layout, setLayout] = useState<'wide' | 'long'>('wide')
   const [multi, setMulti] = useState<'joined' | 'expanded'>('joined')
   const [separator, setSeparator] = useState('')
@@ -101,8 +102,8 @@ export function SurveyExport({ classId, s, readOnly, onBack }: Props) {
 
   // The columns the layout offers.
   const catalog = useQuery({
-    queryKey: ['classes', 'survey', classId, s.id, 'export-catalog', layout, multi, filters] as const,
-    queryFn: ({ signal }) => previewExport(classId, s.id, { layout, multi, columns: [], format: { type: 'csv' } }, filters, signal),
+    queryKey: [...scopeKey(scope), s.id, 'export-catalog', layout, multi, filters] as const,
+    queryFn: ({ signal }) => previewExport(scope, s.id, { layout, multi, columns: [], format: { type: 'csv' } }, filters, signal),
     retry: false,
   })
   const available = catalog.data?.available
@@ -111,8 +112,8 @@ export function SurveyExport({ classId, s, readOnly, onBack }: Props) {
   const config = useMemo(() => cleanConfig({ layout, multi, separator, columns, rows, format }), [layout, multi, separator, columns, rows, format])
   const wanted = useDebounced(config, 400)
   const preview = useQuery({
-    queryKey: ['classes', 'survey', classId, s.id, 'export-preview', wanted, filters] as const,
-    queryFn: ({ signal }) => previewExport(classId, s.id, wanted, filters, signal),
+    queryKey: [...scopeKey(scope), s.id, 'export-preview', wanted, filters] as const,
+    queryFn: ({ signal }) => previewExport(scope, s.id, wanted, filters, signal),
     enabled: available !== undefined,
     placeholderData: keepPreviousData,
     retry: false,
@@ -144,7 +145,7 @@ export function SurveyExport({ classId, s, readOnly, onBack }: Props) {
   }
 
   const download = useMutation({
-    mutationFn: () => downloadExport(classId, s.id, config, filters),
+    mutationFn: () => downloadExport(scope, s.id, config, filters),
     onSuccess: (name) =>
       toast.push({
         kind: 'success',
@@ -235,7 +236,7 @@ export function SurveyExport({ classId, s, readOnly, onBack }: Props) {
                 onChange={(e) => setSeparator(e.target.value)}
               />
             </div>
-            <SurveyFilters testId="export-filters" classId={classId} access={s.access} value={filters} onChange={setFilters} />
+            <SurveyFilters testId="export-filters" scope={scope} access={s.access} value={filters} onChange={setFilters} />
           </section>
 
           {/* Columns */}
@@ -446,7 +447,7 @@ export function SurveyExport({ classId, s, readOnly, onBack }: Props) {
               {t('surveys.export.recipes.title')}
             </h3>
             <RecipePanel
-              classId={classId}
+              scope={scope}
               surveyId={s.id}
               readOnly={readOnly}
               config={config}
@@ -493,8 +494,8 @@ export function SurveyExport({ classId, s, readOnly, onBack }: Props) {
           onClose={() => setEditing(null)}
         />
       )}
-      {copying && <CopyDialog classId={classId} surveyId={s.id} onClose={() => setCopying(false)} onCopied={load} errText={errText} />}
-      <DeleteRecipe classId={classId} surveyId={s.id} recipe={deleting} onClose={() => setDeleting(null)} onDeleted={(id) => recipe?.id === id && setRecipe(null)} errText={errText} />
+      {copying && <CopyDialog scope={scope} surveyId={s.id} onClose={() => setCopying(false)} onCopied={load} errText={errText} />}
+      <DeleteRecipe scope={scope} surveyId={s.id} recipe={deleting} onClose={() => setDeleting(null)} onDeleted={(id) => recipe?.id === id && setRecipe(null)} errText={errText} />
     </div>
   )
 }
@@ -703,7 +704,7 @@ function ColumnDialog({
 // ---- Recipes ----
 
 function RecipePanel({
-  classId,
+  scope,
   surveyId,
   readOnly,
   config,
@@ -716,7 +717,7 @@ function RecipePanel({
   onCopy,
   errText,
 }: {
-  classId: string
+  scope: SurveyScope
   surveyId: string
   readOnly: boolean
   config: ExportConfig
@@ -729,13 +730,13 @@ function RecipePanel({
   onCopy: () => void
   errText: (e: unknown) => string
 }) {
-  const { t } = useI18n()
+  const t = useSurveyT(scope)
   const qc = useQueryClient()
   const toast = useToast()
-  const list = useQuery(recipesQuery(classId, surveyId))
+  const list = useQuery(recipesQuery(scope, surveyId))
   const trimmed = name.trim()
   const save = useMutation({
-    mutationFn: (replace: boolean) => saveRecipe(qc, classId, surveyId, { name: trimmed, config }, replace ? current?.id : undefined),
+    mutationFn: (replace: boolean) => saveRecipe(qc, scope, surveyId, { name: trimmed, config }, replace ? current?.id : undefined),
     onSuccess: (r, replace) => {
       onSaved(r)
       toast.push({
@@ -793,8 +794,8 @@ function RecipePanel({
   )
 }
 
-function CopyDialog({ classId, surveyId, onClose, onCopied, errText }: { classId: string; surveyId: string; onClose: () => void; onCopied: (r: Recipe) => void; errText: (e: unknown) => string }) {
-  const { t } = useI18n()
+function CopyDialog({ scope, surveyId, onClose, onCopied, errText }: { scope: SurveyScope; surveyId: string; onClose: () => void; onCopied: (r: Recipe) => void; errText: (e: unknown) => string }) {
+  const t = useSurveyT(scope)
   const qc = useQueryClient()
   const toast = useToast()
   const list = useQuery(copyableQuery())
@@ -804,7 +805,7 @@ function CopyDialog({ classId, surveyId, onClose, onCopied, errText }: { classId
   const [name, setName] = useState('')
   const copy = useMutation({
     mutationFn: () =>
-      saveRecipe(qc, classId, surveyId, {
+      saveRecipe(qc, scope, surveyId, {
         name: name.trim() || picked!.name,
         from,
       }),
@@ -860,7 +861,7 @@ function CopyDialog({ classId, surveyId, onClose, onCopied, errText }: { classId
               }}
               options={others.map((r) => ({
                 value: r.id,
-                label: `${r.name} - ${r.survey_title} (${r.class_title})`,
+                label: `${r.name} - ${r.survey_title}${r.class_title ? ` (${r.class_title})` : ''}`,
               }))}
             />
             <Input testId="export-copy-name" label={t('surveys.export.recipes.name')} dir="auto" maxLength={MAX_RECIPE_NAME} value={name} onChange={(e) => setName(e.target.value)} />
@@ -873,25 +874,25 @@ function CopyDialog({ classId, surveyId, onClose, onCopied, errText }: { classId
 }
 
 function DeleteRecipe({
-  classId,
+  scope,
   surveyId,
   recipe,
   onClose,
   onDeleted,
   errText,
 }: {
-  classId: string
+  scope: SurveyScope
   surveyId: string
   recipe: Recipe | null
   onClose: () => void
   onDeleted: (id: string) => void
   errText: (e: unknown) => string
 }) {
-  const { t } = useI18n()
+  const t = useSurveyT(scope)
   const qc = useQueryClient()
   const toast = useToast()
   const del = useMutation({
-    mutationFn: (r: Recipe) => deleteRecipe(qc, classId, surveyId, r.id),
+    mutationFn: (r: Recipe) => deleteRecipe(qc, scope, surveyId, r.id),
     onSuccess: (_, r) => {
       onDeleted(r.id)
       toast.push({
