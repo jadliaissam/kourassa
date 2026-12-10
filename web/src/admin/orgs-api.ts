@@ -15,6 +15,8 @@ export interface Org {
   /** File extensions without the dot; null: the server default. */
   upload_types: string[] | null
   grade_email_enabled: boolean
+  /** Public survey links (answered with no account) are allowed; off: every link answers 404. */
+  public_surveys_enabled: boolean
   /** The logo's file; null: none. */
   logo_file_id: string | null
   banner_file_id?: string | null
@@ -85,6 +87,11 @@ export async function updateOrg(queryClient: QueryClient, id: string, settings: 
 export async function setOrgArchived(queryClient: QueryClient, id: string, archived: boolean): Promise<Org> {
   const action = archived ? 'archive' : 'unarchive'
   return remember(queryClient, (await api.post<{ org: Org }>(`/app/admin/orgs/${encodeURIComponent(id)}/${action}`)).org)
+}
+
+/** Turns the org's public survey links on or off (platform admin; saved at once). */
+export async function setOrgPublicSurveys(queryClient: QueryClient, id: string, enabled: boolean): Promise<Org> {
+  return remember(queryClient, (await api.put<{ org: Org }>(`/app/admin/orgs/${encodeURIComponent(id)}/public-surveys`, { enabled })).org)
 }
 
 /** Makes an uploaded org_logo or org_banner file the org's logo or banner. */
