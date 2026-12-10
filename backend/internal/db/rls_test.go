@@ -561,6 +561,43 @@ func TestCrossTenant(t *testing.T) {
 			},
 		},
 		{
+			// A survey's export recipes (SV-T05s): org RLS, forced. The
+			// handle is the recipe's id.
+			Name: "survey_recipes",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				m, _, err := seedMember(ctx, q, b)
+				if err != nil {
+					return nil, err
+				}
+				sid := db.NewID()
+				if err := q.CreateSurvey(ctx, dbq.CreateSurveyParams{ID: sid, OrgID: b.Org.ID, ClassID: m.ClassID, Title: "Avis", MaxResponses: 1,
+					GroupIds: []uuid.UUID{}, Access: "signin", PublicPow: true}); err != nil {
+					return nil, err
+				}
+				x, err := q.CreateSurveyRecipe(ctx, dbq.CreateSurveyRecipeParams{ID: db.NewID(), SurveyID: sid, OrgID: b.Org.ID, ClassID: m.ClassID,
+					Name: "r", Recipe: []byte(`{}`)})
+				return x.ID, err
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM survey_recipes WHERE id = $1", h.(uuid.UUID)).Scan(&n)
+				return n > 0, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, "INSERT INTO survey_recipes (id, survey_id, org_id, class_id, name, recipe) VALUES ($1, $2, $3, $4, 'x', '{}')",
+					db.NewID(), db.NewID(), b.Org.ID, db.NewID())
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE survey_recipes SET name = 'hijack' WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM survey_recipes WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+		},
+		{
 			// A presentation's marks (PR-T01s): org RLS. The handle is the
 			// marked member.
 			Name: "presentation_marks",

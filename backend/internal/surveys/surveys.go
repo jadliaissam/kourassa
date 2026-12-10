@@ -149,6 +149,16 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET "+base+"/{sid}/responses", authz.Professor, s.run(authz.Read, s.responses))
 	reg.Handle("GET "+base+"/{sid}/responses/{rid}", authz.Professor, s.run(authz.Read, s.response))
 	reg.Handle("GET "+base+"/{sid}/respondents", authz.Professor, s.run(authz.Read, s.respondents))
+	// The export and its recipes (SV-T05s). The export is audited (a
+	// write); the preview reads in a read-only transaction. Both are
+	// POSTs (the configuration is a body), refused under impersonation.
+	reg.Handle("POST "+base+"/{sid}/export", authz.Professor, s.run(authz.Create, s.export))
+	reg.Handle("POST "+base+"/{sid}/export/preview", authz.Professor, s.run(authz.Read, s.exportPreview))
+	reg.Handle("GET "+base+"/{sid}/export/recipes", authz.Professor, s.run(authz.Read, s.listRecipes))
+	reg.Handle("POST "+base+"/{sid}/export/recipes", authz.Professor, s.run(authz.Create, s.createRecipe))
+	reg.Handle("PUT "+base+"/{sid}/export/recipes/{rid}", authz.Professor, s.run(authz.Update, s.updateRecipe))
+	reg.Handle("DELETE "+base+"/{sid}/export/recipes/{rid}", authz.Professor, s.run(authz.Delete, s.deleteRecipe))
+	reg.Handle("GET /app/surveys/export-recipes", authz.Professor, s.run(authz.Read, s.myRecipes))
 
 	me := "/app/me/classes/{id}/surveys"
 	reg.Handle("GET "+me, authz.Student, s.run(authz.Read, s.mine))
