@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -159,6 +160,17 @@ func TestExportReplace(t *testing.T) {
 	eq(t, "lookup pairs", apply(t, Op{Op: "lookup", Pairs: []Pair{{"oui", "1"}}, IgnoreCase: true}, "OUI", "non"), "1", "non")
 	refused(t, Op{Op: "lookup", CSV: "a,b,c\n"}, "invalid_recipe")
 	refused(t, Op{Op: "lookup"}, "invalid_recipe")
+	// One pass, the longest first: a replacement is never replaced again.
+	eq(t, "lookup one pass", apply(t, Op{Op: "lookup", Pairs: []Pair{{"a", "b"}, {"b", "c"}, {"ab", "X"}}}, "a b ab"), "b c X")
+	// Up to maxPairs pairs (more than the rules' bound).
+	many := make([]Pair, maxPairs)
+	for i := range many {
+		many[i] = Pair{From: fmt.Sprintf("k%04d", i), To: fmt.Sprintf("v%d", i)}
+	}
+	eq(t, "lookup many", apply(t, Op{Op: "lookup", Pairs: many}, "k0999", "k0000-k0500"), "v999", "v0-v500")
+	refused(t, Op{Op: "lookup", Pairs: append(many, Pair{"x", "y"})}, "invalid_recipe")
+	// A pattern matching the empty text is refused (it would grow every cell).
+	refused(t, Op{Op: "replace", Rules: []ReplaceRule{{From: "x*", To: "y", Regex: true}}}, "invalid_recipe")
 }
 
 func TestExportNumberOps(t *testing.T) {
@@ -195,6 +207,14 @@ func TestExportNumberOps(t *testing.T) {
 }
 
 func TestExportCategoryOps(t *testing.T) {
+	// A list is encoded as its joined text.
+	{
+		r := newRunner()
+		c := &xcol{id: "c", cats: []string{"x", "y"}, cells: []cell{{list: []string{"x", "y"}}, {list: []string{"y"}}, {list: []string{"x", "y"}}}}
+		fn, _ := compileOp("op", Op{Op: "label_encode"}, colInfo{})
+		_, _ = fn(r, newTable(c), c)
+		eq(t, "label list", textsOf(r, c), "0", "1", "0")
+	}
 	eq(t, "label", apply(t, Op{Op: "label_encode"}, "b", "a", "c", "a", null), "1", "0", "2", "0", null)
 	// Declared categories keep the form's order.
 	r := newRunner()
@@ -403,15 +423,25 @@ func TestExportTypes(t *testing.T) {
 	eq(t, "date pattern", textsOf(r, c), "07/12/2026 10:00", "07/12/2026 00:00")
 }
 
+// hot runs oneHot with no budget.
+func hot(t *testing.T, r *runner, c *xcol, o *OneHot) []*xcol {
+	t.Helper()
+	cols, err := oneHot(r, c, o, func(int) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cols
+}
+
 func TestExportOneHot(t *testing.T) {
 	r := newRunner()
 	c := &xcol{id: "fav", name: "fav", cats: []string{"a", "b", "c"}, include: true, cells: cellsOf("a", "b", null, "a")}
-	cols := oneHot(r, c, &OneHot{MissingColumn: true})
+	cols := hot(t, r, c, &OneHot{MissingColumn: true})
 	var names []string
 	for _, x := range cols {
 		names = append(names, x.name)
 	}
-	eq(t, "names", names, "fav_a", "fav_b", "fav_c", "fav_missing")
+	eq(t, "names", names, "fav_a", "fav_b", "fav_c", "fav__missing")
 	eq(t, "a", textsOf(r, cols[0]), "1", "0", "0", "1")
 	eq(t, "c (declared, unseen)", textsOf(r, cols[2]), "0", "0", "0", "0")
 	eq(t, "missing", textsOf(r, cols[3]), "0", "0", "1", "0")
@@ -421,22 +451,41 @@ func TestExportOneHot(t *testing.T) {
 	// Prefix, separator, drop first, other bucket under a count.
 	sep := "-"
 	c = &xcol{id: "x", name: "x", include: true, cells: cellsOf("u", "u", "v", "w", "u")}
-	cols = oneHot(r, c, &OneHot{Prefix: "q", Separator: &sep, MinCount: 2, OtherLabel: "rare", DropFirst: false})
+	cols = hot(t, r, c, &OneHot{Prefix: "q", Separator: &sep, MinCount: 2, OtherLabel: "rare", DropFirst: false})
 	names = nil
 	for _, x := range cols {
 		names = append(names, x.name)
 	}
 	eq(t, "bucket names", names, "q-u", "q-rare")
 	eq(t, "rare", textsOf(r, cols[1]), "0", "0", "1", "1", "0")
-	cols = oneHot(r, c, &OneHot{DropFirst: true})
+	cols = hot(t, r, c, &OneHot{DropFirst: true})
 	if len(cols) != 2 || cols[0].name != "x_v" {
 		t.Errorf("drop first: %d %s", len(cols), cols[0].name)
 	}
 	// A list (a multiple choice): one 1 per chosen value.
 	c = &xcol{id: "m", name: "m", include: true, cells: []cell{{list: []string{"a", "b"}}, {list: []string{}}}}
-	cols = oneHot(r, c, &OneHot{})
+	cols = hot(t, r, c, &OneHot{})
 	eq(t, "list a", textsOf(r, cols[0]), "1", "0")
 	eq(t, "list b", textsOf(r, cols[1]), "1", "0")
+	// A category named as the other bucket or the missing column: refused.
+	c = &xcol{id: "o", name: "o", include: true, cells: cellsOf("other", "other", "x")}
+	if _, err := oneHot(r, c, &OneHot{MinCount: 2, OtherLabel: "other"}, func(int) error { return nil }); err == nil {
+		t.Error("a category named other_label")
+	}
+	c = &xcol{id: "o", name: "o", include: true, cells: cellsOf("other", "_missing")}
+	cols = hot(t, r, c, &OneHot{MissingColumn: false})
+	if len(cols) != 2 || cols[0].name != "o__missing" || cols[1].name != "o_other" {
+		t.Errorf("a choice's other is a category: %s %s", cols[0].name, cols[1].name)
+	}
+	if _, err := oneHot(r, c, &OneHot{MissingColumn: true}, func(int) error { return nil }); err == nil {
+		t.Error("a category named as the missing column")
+	}
+	// The budget is asked before any column is made.
+	asked := 0
+	c = &xcol{id: "o", name: "o", include: true, cells: cellsOf("a", "b", "c")}
+	if _, err := oneHot(r, c, &OneHot{MissingColumn: true}, func(n int) error { asked = n; return errExportTimeout }); err == nil || asked != 4 {
+		t.Errorf("budget: %d %v", asked, err)
+	}
 }
 
 func TestExportRowOps(t *testing.T) {
@@ -605,7 +654,30 @@ func TestExportXLSX(t *testing.T) {
 }
 
 func TestExportTimeBudget(t *testing.T) {
+	// Inside a step: the clock is read every checkEvery cells.
+	vals := make([]string, 3*checkEvery)
+	for i := range vals {
+		vals[i] = "a"
+	}
 	r := newRunner()
+	r.deadline = time.Now().Add(-time.Second)
+	c := &xcol{id: "c", cells: cellsOf(vals...)}
+	fn, _ := compileOp("op", Op{Op: "upper"}, colInfo{})
+	if n, _ := fn(r, newTable(c), c); n != checkEvery-1 || !errors.Is(r.check(), error(errExportTimeout)) {
+		t.Errorf("stopped midway: %d %v", n, r.check())
+	}
+	// The growth budget.
+	r = newRunner()
+	r.grown = maxGrowth - 10
+	c = &xcol{id: "c", cells: cellsOf("a", "b")}
+	fn, _ = compileOp("op", Op{Op: "pad", Length: 20}, colInfo{})
+	_, _ = fn(r, newTable(c), c)
+	var he *httpx.Error
+	if !errors.As(r.check(), &he) || he.Code != "export_too_large" {
+		t.Errorf("growth: %v", r.check())
+	}
+
+	r = newRunner()
 	r.deadline = time.Now().Add(-time.Second)
 	tb := newTable(&xcol{id: "a", cells: cellsOf("x")})
 	if err := runRowOps(r, tb, []RowOp{{Op: "sample", N: 1}}); !errors.Is(err, error(errExportTimeout)) {
@@ -723,5 +795,28 @@ func TestExportTooManyColumns(t *testing.T) {
 	tb = newTable(&xcol{id: "name", kind: kindText, cells: cellsOf(vals[:MaxExportColumns]...)})
 	if out, err := runPlan(newRunner(), p, tb); err != nil || len(out.cols) != MaxExportColumns {
 		t.Errorf("at the bound: %v", err)
+	}
+	// A flag past the bound.
+	tb = newTable(&xcol{id: "name", kind: kindText, cells: cellsOf(vals[:MaxExportColumns]...)}, &xcol{id: "fav", kind: kindText, cells: cellsOf(vals[:MaxExportColumns]...)})
+	cfg = &ExportConfig{Columns: []ColumnConfig{{Source: "name", OneHot: &OneHot{}}, {Source: "fav", Missing: &MissingRule{Flag: true}}}}
+	if p, err = compilePlan(cfg, cat); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runPlan(newRunner(), p, tb); !errors.As(err, &he) || he.Code != "too_many_columns" {
+		t.Errorf("flag past the bound: %v", err)
+	}
+	// An excluded one-hot still counts in the table's cells.
+	big := make([]string, 1500)
+	for i := range big {
+		big[i] = fmt.Sprint(i)
+	}
+	f := false
+	cfg = &ExportConfig{Columns: []ColumnConfig{{Source: "name", Include: &f, OneHot: &OneHot{}}, {Source: "fav"}}}
+	if p, err = compilePlan(cfg, cat); err != nil {
+		t.Fatal(err)
+	}
+	tb = newTable(&xcol{id: "name", kind: kindText, cells: cellsOf(big...)}, &xcol{id: "fav", kind: kindText, cells: cellsOf(big...)})
+	if _, err := runPlan(newRunner(), p, tb); !errors.As(err, &he) || he.Code != "export_too_large" {
+		t.Errorf("cells: %v", err)
 	}
 }

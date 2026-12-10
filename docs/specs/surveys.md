@@ -459,7 +459,9 @@ strictly too.
   a small writer handles the delimiter, the quote character and quoting
   every field; JSON with `encoding/json`; XLSX with the repository's
   streaming writer `internal/xlsx` (`archive/zip`), which gains several
-  sheets (`NewBook`, `Sheet`) for the dictionary and the log. No new
+  sheets (`NewBook` names them up front, so the package parts, with
+  `[Content_Types].xml` first, still lead the file as in the other
+  exports) for the dictionary and the log. No new
   dependency in `go.mod`; `golang.org/x/text` (already there) removes the
   accents.
 - **Columns.** `available` lists them. Metadata: `_response_id`,
@@ -491,15 +493,20 @@ strictly too.
     `regex_extract` `{pattern, group, ignore_case}` (no match: missing),
     `replace` `{rules: [{from, to, regex, ignore_case, first}]}` (1–50,
     in order; literal or RE2 with `$1` groups; every occurrence unless
-    `first`), `lookup` `{pairs: [{from, to}] | csv, ignore_case}` (literal
-    replacements; the CSV is two columns, comma or semicolon, a `from,to`
-    header skipped; ≤ 1,000 pairs); numbers `round` `{decimals 0–10}`,
+    `first`; a pattern matching the empty text is refused), `lookup`
+    `{pairs: [{from, to}] | csv, ignore_case}` (literal replacements in
+    one pass, the longest `from` first, so a result is never replaced
+    again: `a→b, b→c` turns `a` into `b`; the first of two equal `from`
+    wins; the CSV is two columns, comma or semicolon, a `from,to` header
+    skipped; ≤ 1,000 pairs); numbers `round` `{decimals 0–10}`,
     `floor`, `ceil`, `abs`, `clamp` `{min, max}`, `scale` `{method:
     minmax|zscore}` (a constant column gives 0), `unit` `{multiply, add}`,
     `bin` `{edges | bins, labels}` (`[a, b)`, the last closed; outside:
     missing), `to_number` `{decimal: dot|comma}` (spaces and thousands
     marks dropped; not a number: missing); categories `label_encode` (the
-    declared options' order, then the others sorted, from 0),
+    declared options' order, then the others sorted, from 0; a multiple
+    choice or a ranking is encoded by its joined text, one code per
+    combination),
     `ordinal` `{pairs: value → number}` (unmapped: missing), `map`
     `{pairs | csv, ignore_case, default: keep|blank|value, value}`,
     `group_rare` `{min_count ≥ 2, label}`; dates `parse_date` `{format}`,
@@ -532,8 +539,12 @@ strictly too.
     missing_column}`: one 0/1 integer column per category
     (`{prefix}{separator}{value}`, default the column's name and `_`; the
     declared options first, then the others sorted; a list counts each
-    value), categories seen fewer than `min_count` times in one
-    `other_label` column, an optional `{prefix}_missing` column.
+    value, so a multiple choice gives one column per option and its
+    "other"), categories seen fewer than `min_count` times in one
+    `other_label` column (default `_other`), an optional
+    `{prefix}{separator}_missing` column; a category with the name of
+    either is refused (400 `invalid_recipe`: set `other_label`). A one-hot
+    column keeps its values as they are (no output type).
 - **Rows**, after the columns (at most 10 steps, naming columns by id,
   derived ones too): `dedupe` `{columns, keep: first|last}`, `filter`
   `{conditions (1–20): [{column, op: eq|ne|lt|lte|gt|gte|contains|
@@ -555,8 +566,12 @@ strictly too.
 - **Bounds.** 2,000 responses in the filtered set (409
   `too_many_responses`: narrow with the filters); 200 columns in the file
   after every expansion (400 `too_many_columns`); a table of 1,000,000
-  cells and a file of 32 MiB (409 `export_too_large`); 20 seconds (503
-  `export_timeout`, checked between steps); a body of 64 KB; 500
+  cells and a file of 32 MiB (409 `export_too_large`), the one-hot and flag
+  columns counted before they are made (a column left out of the file
+  still counts in the cells); the steps may add at most 64 MiB to the
+  table, and a replacement stops a cell past 128 KB before cutting it
+  (409 `export_too_large`); 20 seconds (503 `export_timeout`, checked
+  between steps and every 1,024 cells inside one); a body of 64 KB; 500
   `columns` entries, the per-step bounds above. Patterns are RE2, ≤ 200
   characters and 2,000 instructions (the form's bounds), so linear time.
   The answers are read in one statement whose LIMIT is the responses
@@ -569,8 +584,15 @@ strictly too.
   filtered set follow the results' floor (§5): fewer than
   `MinAnonymousResults`, or a filter leaving one to four out, and they
   are left out (`counts.withheld`). Response ids are random and anonymous
-  times kept to the day, so no column ties a response to its author; the
-  audit holds counts only.
+  times (an anonymous survey's class responses and every public
+  response) are kept to the UTC day, so no column ties a response to its
+  author; the audit holds counts only. The row steps (`filter`,
+  `sample`, `dedupe`) and `drop_row` run on the set that passed the
+  floor and can leave fewer than five anonymous rows in the file: this
+  is accepted, as each of those rows is already readable one by one in
+  the response list and the single response once the floor is met, so a
+  smaller file shows nothing the professor could not already read; the
+  floor guards the set the request reads, not the file's rows.
 - **Recipes** (`survey_recipes`, 00171): `{name, config}` per survey, at
   most 50; reusable on another survey whose columns exist (checked at the
   copy and at each export: 400 `unknown_column`).

@@ -313,16 +313,53 @@ type runner struct {
 	loc      *time.Location
 	log      []LogEntry
 	base     map[string][]cell // the stored values of the columns a diff names
+	// grown counts the bytes the steps added to the table; past
+	// maxGrowth the export stops (export_too_large).
+	grown int64
+	// err stops a step midway (the budget, the growth); check returns it.
+	err error
 }
+
+// maxGrowth bounds what the steps may add to the table, and checkEvery
+// how often a step looks at the clock.
+const (
+	maxGrowth  = 64 << 20
+	checkEvery = 1024
+)
 
 var errExportTimeout = &httpx.Error{Status: http.StatusServiceUnavailable, Code: "export_timeout",
 	Message: "the export took too long: narrow it with the filters or use fewer steps"}
 
 func (r *runner) check() error {
-	if r.now != nil && !r.deadline.IsZero() && r.now().After(r.deadline) {
-		return errExportTimeout
+	if r.err != nil {
+		return r.err
 	}
-	return nil
+	if r.now != nil && !r.deadline.IsZero() && r.now().After(r.deadline) {
+		r.err = errExportTimeout
+	}
+	return r.err
+}
+
+// step reports whether a step may go on at cell i: it checks the clock
+// every checkEvery cells and the growth.
+func (r *runner) step(i int) bool {
+	if r.err != nil {
+		return false
+	}
+	if i%checkEvery == checkEvery-1 {
+		return r.check() == nil
+	}
+	return true
+}
+
+// grow counts a cell's growth from old to v.
+func (r *runner) grow(old, v string) {
+	if d := len(v) - len(old); d > 0 {
+		r.grown += int64(d)
+		if r.grown > maxGrowth && r.err == nil {
+			r.err = tooLarge()
+		}
+	}
 }
 
 func (r *runner) note(col, step string, n int) {
@@ -374,6 +411,9 @@ func runes(s string) int { return utf8.RuneCountInString(s) }
 func mapText(r *runner, c *xcol, f func(string) (string, bool)) int {
 	n := 0
 	for i := range c.cells {
+		if !r.step(i) {
+			return n
+		}
 		x := &c.cells[i]
 		if x.null {
 			continue
@@ -386,6 +426,7 @@ func mapText(r *runner, c *xcol, f func(string) (string, bool)) int {
 			continue
 		}
 		v = cut(v, maxCellRunes)
+		r.grow(old, v)
 		*x = val(v)
 		if v != old {
 			n++
@@ -398,6 +439,9 @@ func mapText(r *runner, c *xcol, f func(string) (string, bool)) int {
 // left as they are (skipped).
 func mapNum(r *runner, c *xcol, f func(float64) (string, bool)) (changed, skipped int) {
 	for i := range c.cells {
+		if !r.step(i) {
+			return changed, skipped
+		}
 		x := &c.cells[i]
 		if x.null {
 			continue
@@ -414,6 +458,7 @@ func mapNum(r *runner, c *xcol, f func(float64) (string, bool)) (changed, skippe
 			changed++
 			continue
 		}
+		r.grow(old, s)
 		*x = val(s)
 		if s != old {
 			changed++
@@ -672,32 +717,90 @@ func compileRegex(p string, ignoreCase bool) (*regexp.Regexp, error) {
 	return regexp.Compile(p)
 }
 
-// replacer is one compiled replacement rule.
+// replacer is one compiled replacement rule, or a lookup table (to by
+// the matched text, in one pass).
 type replacer struct {
 	re      *regexp.Regexp
 	to      string
 	literal bool
 	first   bool
+	table   map[string]string
+	fold    bool
 }
 
+// maxCellBytes stops a replacement as soon as its result is past what a
+// cell keeps (it is then cut to maxCellRunes).
+const maxCellBytes = 4 * maxCellRunes
+
+// apply replaces the matches, building the result itself so it never
+// grows past maxCellBytes (no pattern matches the empty text, so each
+// match consumes at least one byte).
 func (x replacer) apply(s string) string {
+	n := -1
 	if x.first {
-		m := x.re.FindStringSubmatchIndex(s)
-		if m == nil {
-			return s
-		}
-		var dst []byte
-		if x.literal {
-			dst = []byte(x.to)
-		} else {
-			dst = x.re.ExpandString(nil, x.to, s, m)
-		}
-		return s[:m[0]] + string(dst) + s[m[1]:]
+		n = 1
 	}
-	if x.literal {
-		return x.re.ReplaceAllLiteralString(s, x.to)
+	ms := x.re.FindAllStringSubmatchIndex(s, n)
+	if ms == nil {
+		return s
 	}
-	return x.re.ReplaceAllString(s, x.to)
+	var b []byte
+	last := 0
+	for _, m := range ms {
+		b = append(b, s[last:m[0]]...)
+		switch {
+		case x.table != nil:
+			k := s[m[0]:m[1]]
+			if x.fold {
+				k = strings.ToLower(k)
+			}
+			b = append(b, x.table[k]...)
+		case x.literal:
+			b = append(b, x.to...)
+		default:
+			b = x.re.ExpandString(b, x.to, s, m)
+		}
+		last = m[1]
+		if len(b) > maxCellBytes {
+			return cut(string(b), maxCellRunes)
+		}
+	}
+	return string(append(b, s[last:]...))
+}
+
+// lookupReplacer replaces every "from" of a table with its "to" in one
+// pass, the longest first: a result is never replaced again (a -> b,
+// b -> c turns a into b).
+func lookupReplacer(path string, ps []Pair, ignoreCase bool) (replacer, error) {
+	table := map[string]string{}
+	var froms []string
+	for _, p := range ps {
+		if p.From == "" {
+			continue
+		}
+		k := p.From
+		if ignoreCase {
+			k = strings.ToLower(k)
+		}
+		if _, ok := table[k]; ok {
+			continue // the first pair wins
+		}
+		table[k] = p.To
+		froms = append(froms, regexp.QuoteMeta(p.From))
+	}
+	if len(froms) == 0 {
+		return replacer{}, recipeError(path+".pairs", "1 to %d pairs with a from", maxPairs)
+	}
+	sort.SliceStable(froms, func(i, j int) bool { return len(froms[i]) > len(froms[j]) })
+	pat := strings.Join(froms, "|")
+	if ignoreCase {
+		pat = "(?i)" + pat
+	}
+	re, err := regexp.Compile(pat)
+	if err != nil {
+		return replacer{}, recipeError(path+".pairs", "%v", err)
+	}
+	return replacer{re: re, table: table, fold: ignoreCase}, nil
 }
 
 func compileRules(path string, rules []ReplaceRule) ([]replacer, error) {
@@ -718,6 +821,9 @@ func compileRules(path string, rules []ReplaceRule) ([]replacer, error) {
 		var err error
 		if x.Regex {
 			re, err = compileRegex(pat, x.IgnoreCase)
+			if err == nil && re.MatchString("") {
+				err = fmt.Errorf("a pattern that matches the empty text")
+			}
 		} else {
 			if x.IgnoreCase {
 				pat = "(?i)" + pat
@@ -870,17 +976,11 @@ func compileOp(path string, o Op, ci colInfo) (opFn, error) {
 		if err != nil {
 			return nil, err
 		}
-		rules := make([]ReplaceRule, 0, len(ps))
-		for _, p := range ps {
-			if p.From != "" {
-				rules = append(rules, ReplaceRule{From: p.From, To: p.To, IgnoreCase: o.IgnoreCase})
-			}
-		}
-		rs, err := compileRules(path, rules)
+		x, err := lookupReplacer(path, ps, o.IgnoreCase)
 		if err != nil {
 			return nil, err
 		}
-		return replaceOp(rs), nil
+		return replaceOp([]replacer{x}), nil
 
 	case "round":
 		if o.Decimals < 0 || o.Decimals > 10 {
@@ -954,10 +1054,23 @@ func compileOp(path string, o Op, ci colInfo) (opFn, error) {
 
 	case "label_encode":
 		return func(r *runner, _ *table, c *xcol) (int, error) {
+			// A list (a multiple choice, a ranking) is encoded as its joined
+			// text: one code per combination, not per option.
+			lists := false
+			for i, x := range c.cells {
+				if x.list != nil {
+					c.cells[i], lists = val(x.text(r.sep)), true
+				}
+			}
+			cats := c.cats
+			if lists {
+				c.cats = nil
+			}
 			codes := map[string]int{}
 			for _, k := range categories(r, c) {
 				codes[k] = len(codes)
 			}
+			c.cats = cats
 			return mapText(r, c, func(s string) (string, bool) { return strconv.Itoa(codes[s]), false }), nil
 		}, nil
 	case "ordinal":
@@ -1134,9 +1247,6 @@ func replaceOp(rs []replacer) opFn {
 		return mapText(r, c, func(s string) (string, bool) {
 			for _, x := range rs {
 				s = x.apply(s)
-				if len(s) > 4*maxCellRunes {
-					s = cut(s, maxCellRunes)
-				}
 			}
 			return s, false
 		}), nil
@@ -1536,8 +1646,16 @@ func fillMissing(r *runner, t *table, c *xcol, m *MissingRule, mask []bool, drop
 	return flag, nil
 }
 
-// oneHot expands a column into its categories' 0/1 columns.
-func oneHot(r *runner, c *xcol, o *OneHot) []*xcol {
+// The default names of one-hot's "other" bucket and missing column: a
+// leading "_" keeps them apart from a choice's "other" value.
+const (
+	oneHotOther   = "_other"
+	oneHotMissing = "_missing"
+)
+
+// oneHot expands a column into its categories' 0/1 columns. budget is
+// asked for the new columns before any is made.
+func oneHot(r *runner, c *xcol, o *OneHot, budget func(n int) error) ([]*xcol, error) {
 	sep := "_"
 	if o.Separator != nil {
 		sep = *o.Separator
@@ -1548,7 +1666,7 @@ func oneHot(r *runner, c *xcol, o *OneHot) []*xcol {
 	}
 	other := o.OtherLabel
 	if other == "" {
-		other = "other"
+		other = oneHotOther
 	}
 	valuesOf := func(x cell) []string {
 		if x.null {
@@ -1584,7 +1702,19 @@ func oneHot(r *runner, c *xcol, o *OneHot) []*xcol {
 	if o.DropFirst && len(kept) > 0 {
 		kept = kept[1:]
 	}
-	out := make([]*xcol, 0, len(kept)+1)
+	for _, k := range kept {
+		if (rare && k == other) || (o.MissingColumn && k == oneHotMissing) {
+			return nil, recipeError("columns."+cut(c.id, 100)+".onehot", "the category %q has the name of the other or missing column: set other_label", cut(k, 100))
+		}
+	}
+	n := len(kept)
+	if o.MissingColumn {
+		n++
+	}
+	if err := budget(n); err != nil {
+		return nil, err
+	}
+	out := make([]*xcol, 0, n)
 	at := map[string]*xcol{}
 	for _, k := range kept {
 		name := k
@@ -1598,7 +1728,7 @@ func oneHot(r *runner, c *xcol, o *OneHot) []*xcol {
 	}
 	var miss *xcol
 	if o.MissingColumn {
-		miss = &xcol{id: c.id + "=missing", name: prefix + sep + "missing", label: c.label, kind: kindNumber, typ: outInteger, include: c.include,
+		miss = &xcol{id: c.id + "=" + oneHotMissing, name: prefix + sep + oneHotMissing, label: c.label, kind: kindNumber, typ: outInteger, include: c.include,
 			steps: append(slices.Clone(c.steps), "onehot"), cells: make([]cell, len(c.cells))}
 		out = append(out, miss)
 	}
@@ -1616,7 +1746,7 @@ func oneHot(r *runner, c *xcol, o *OneHot) []*xcol {
 			}
 		}
 	}
-	return out
+	return out, nil
 }
 
 // ---- Rows ----

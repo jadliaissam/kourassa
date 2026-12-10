@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/surveys"
 )
@@ -149,8 +150,25 @@ func TestSurveyExport(t *testing.T) {
 		t.Fatalf("xlsx: %d %s", rec.Code, rec.Body)
 	}
 	z, err := zip.NewReader(bytes.NewReader(rec.Body.Bytes()), int64(rec.Body.Len()))
-	if err != nil || len(z.File) != 7 {
+	if err != nil || len(z.File) != 7 || z.File[0].Name != "[Content_Types].xml" {
 		t.Fatalf("xlsx zip: %v", err)
+	}
+	// A reader's view: the workbook names three sheets, each a part with rows.
+	parts := map[string]string{}
+	for _, zf := range z.File {
+		rc, _ := zf.Open()
+		var b bytes.Buffer
+		_, _ = b.ReadFrom(rc)
+		parts[zf.Name] = b.String()
+	}
+	if wb := parts["xl/workbook.xml"]; strings.Count(wb, "<sheet ") != 3 || !strings.Contains(wb, `name="dictionary"`) {
+		t.Errorf("workbook: %s", wb)
+	}
+	for i, want := range []int{4, 9, 2} { // the dictionary: a header and the 8 columns
+		sheet := parts[fmt.Sprintf("xl/worksheets/sheet%d.xml", i+1)]
+		if n := strings.Count(sheet, "<row "); (i == 0 && n != want) || (i > 0 && n < want) {
+			t.Errorf("sheet %d: %d rows", i+1, n)
+		}
 	}
 
 	// Long and expanded.
@@ -223,6 +241,10 @@ func TestSurveyExport(t *testing.T) {
 	w.EnsureImpersonation(t)
 	want(t, f.do("POST", base+"/export", `{}`, w.ImpersonatingA), http.StatusForbidden, authz.CodeReadOnlyImpersonation)
 	want(t, f.do("POST", base+"/export/preview", `{}`, w.ImpersonatingA), http.StatusForbidden, authz.CodeReadOnlyImpersonation)
+	// Another professor of the same org: not found either (ownership).
+	_, colleague := f.colleague(t, "colleague-export")
+	want(t, f.do("POST", base+"/export", `{}`, colleague), http.StatusNotFound, "not_found")
+	want(t, f.do("POST", base+"/export/preview", `{}`, colleague), http.StatusNotFound, "not_found")
 	// Another survey of the class: its own responses only (none).
 	other := f.newSurvey(t, class, "")
 	if recs := readJSON(t, f.do("POST", other+"/export", `{"config":{"format":{"type":"json"}}}`, w.ProfA)); len(recs) != 0 {
@@ -232,6 +254,55 @@ func TestSurveyExport(t *testing.T) {
 	f.exec(t, `UPDATE classes SET archived_at = now() WHERE id = $1`, class)
 	if rec := f.do("POST", base+"/export", `{}`, w.ProfA); rec.Code != http.StatusOK {
 		t.Errorf("archived: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// colleague signs in another professor of org A (not the class's owner).
+func (f fixture) colleague(t *testing.T, token string) (uuid.UUID, *http.Cookie) {
+	t.Helper()
+	id := uuid.New()
+	f.exec(t, `INSERT INTO accounts (id, kind, email, display_name) VALUES ($1, 'professor', $2, 'Colleague')`, id, token+"@a.test")
+	f.exec(t, `INSERT INTO org_memberships (org_id, professor_id) VALUES ($1, $2)`, f.w.A.Org.ID, id)
+	f.exec(t, `INSERT INTO sessions (id, account_id, token_hash, expires_at, active_org_id) VALUES (gen_random_uuid(), $1, sha256($2::bytea), now() + interval '1 hour', $3)`,
+		id, token, f.w.A.Org.ID)
+	return id, &http.Cookie{Name: auth.CookieName, Value: token}
+}
+
+// TestSurveyExportOneHotList (SV-T05s): one-hot of a multiple choice in
+// the joined layout counts each chosen value.
+func TestSurveyExportOneHotList(t *testing.T) {
+	f := newFixture(t, surveys.Config{})
+	w := f.w
+	class, _ := f.class(t, "L3 Info")
+	sv := survey(t, f.do("POST", fmt.Sprintf("/app/classes/%s/surveys", class), `{"title":"Choix"}`, w.ProfA), http.StatusCreated)
+	base := fmt.Sprintf("/app/classes/%s/surveys/%s", class, sv.ID)
+	survey(t, f.do("PUT", base+"/form", `{"pages":[{"title":"P","questions":[{"key":"multi","type":"multiple_choice","label":"M",
+		"settings":{"allow_other":true},"options":[{"value":"x","label":"X"},{"value":"y","label":"Y"},{"value":"z","label":"Z"}]}]}]}`, w.ProfA), http.StatusOK)
+	f.open(t, base)
+	_, _, cB := f.student(t, class, "active")
+	_, _, cC := f.student(t, class, "active")
+	mine(t, f.do("POST", meOf(base)+"/responses", `{"answers":{"multi":["x","y"]}}`, w.StudentAC), http.StatusCreated)
+	mine(t, f.do("POST", meOf(base)+"/responses", `{"answers":{"multi":{"values":["z"],"other":"autre"}}}`, cB), http.StatusCreated)
+	mine(t, f.do("POST", meOf(base)+"/responses", `{"answers":{}}`, cC), http.StatusCreated)
+	recs := readJSON(t, f.do("POST", base+"/export", `{"config":{"columns":[{"source":"multi","onehot":{"missing_column":true}}],"format":{"type":"json"}}}`, w.ProfA))
+	type row = map[string]any
+	wantRows := []row{
+		{"multi_x": 1.0, "multi_y": 1.0, "multi_z": 0.0, "multi_other": 0.0, "multi__missing": 0.0},
+		{"multi_x": 0.0, "multi_y": 0.0, "multi_z": 1.0, "multi_other": 1.0, "multi__missing": 0.0},
+		{"multi_x": 0.0, "multi_y": 0.0, "multi_z": 0.0, "multi_other": 0.0, "multi__missing": 1.0},
+	}
+	if len(recs) != 3 {
+		t.Fatalf("rows: %+v", recs)
+	}
+	for i, wr := range wantRows {
+		if len(recs[i]) != len(wr) {
+			t.Errorf("row %d: %+v", i, recs[i])
+		}
+		for k, v := range wr {
+			if recs[i][k] != v {
+				t.Errorf("row %d %s: %v, want %v (%+v)", i, k, recs[i][k], v, recs[i])
+			}
+		}
 	}
 }
 
@@ -317,6 +388,12 @@ func TestSurveyExportBounds(t *testing.T) {
 		t.Errorf("narrowed: %d", len(recs))
 	}
 	f.exec(t, `DELETE FROM survey_responses WHERE id = (SELECT id FROM survey_responses WHERE survey_id = $1 LIMIT 1)`, sid)
+	// One-hot of the response id: past the columns, or (left out of the
+	// file) past the table's cells, refused before the columns are made.
+	want(t, f.do("POST", base+"/export", `{"config":{"columns":[{"source":"_response_id","onehot":{}}],"format":{}}}`, w.ProfA),
+		http.StatusBadRequest, "too_many_columns")
+	want(t, f.do("POST", base+"/export", `{"config":{"columns":[{"source":"_response_id","include":false,"onehot":{}},{"source":"name"}],"format":{}}}`, w.ProfA),
+		http.StatusConflict, "export_too_large")
 	if recs := readJSON(t, f.do("POST", base+"/export", `{"config":{"format":{"type":"json"}}}`, w.ProfA)); len(recs) != surveys.MaxExportResponses {
 		t.Errorf("at the bound: %d", len(recs))
 	}
@@ -391,6 +468,15 @@ func TestSurveyExportRecipes(t *testing.T) {
 	survey(t, f.do("PUT", diff+"/form", `{"pages":[{"title":"P","questions":[{"key":"other","type":"short_text","label":"X"}]}]}`, w.ProfA), http.StatusOK)
 	want(t, f.do("POST", diff+"/export/recipes", `{"name":"Copie","from":"`+r1.ID.String()+`"}`, w.ProfA), http.StatusBadRequest, "unknown_column")
 	want(t, f.do("POST", diff+"/export/recipes", `{"name":"Copie","from":"`+uuid.NewString()+`"}`, w.ProfA), http.StatusNotFound, "not_found")
+	// Another professor of the same org cannot copy it onto their own survey.
+	colID, colleague := f.colleague(t, "colleague-recipes")
+	theirs, _ := f.class(t, "Autre classe")
+	f.exec(t, `UPDATE classes SET owner_id = $2 WHERE id = $1`, theirs, colID)
+	sv2 := survey(t, f.do("POST", fmt.Sprintf("/app/classes/%s/surveys", theirs), `{"title":"Leur"}`, colleague), http.StatusCreated)
+	theirBase := fmt.Sprintf("/app/classes/%s/surveys/%s", theirs, sv2.ID)
+	survey(t, f.do("PUT", theirBase+"/form", testForm, colleague), http.StatusOK)
+	want(t, f.do("POST", theirBase+"/export/recipes", `{"name":"Vol","from":"`+r1.ID.String()+`"}`, colleague), http.StatusNotFound, "not_found")
+	want(t, f.do("GET", base+"/export/recipes", "", colleague), http.StatusNotFound, "not_found")
 	want(t, f.do("POST", diff+"/export/recipes", `{"name":"Copie","from":"`+r1.ID.String()+`","config":{"format":{}}}`, w.ProfA), http.StatusBadRequest, "invalid_recipe")
 
 	// The professor's recipes across surveys; another professor sees none.

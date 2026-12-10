@@ -299,8 +299,18 @@ func (o *output) writeJSON(w io.Writer, f FormatConfig) error {
 }
 
 func (o *output) writeXLSX(w io.Writer, f FormatConfig) error {
-	book := xlsx.NewBook(w)
-	sh, err := book.Sheet("responses")
+	names := []string{"responses"}
+	if f.Dictionary {
+		names = append(names, "dictionary")
+	}
+	if f.Log {
+		names = append(names, "log")
+	}
+	book, err := xlsx.NewBook(w, names...)
+	if err != nil {
+		return err
+	}
+	sh, err := book.Sheet()
 	if err != nil {
 		return err
 	}
@@ -333,7 +343,7 @@ func (o *output) writeXLSX(w io.Writer, f FormatConfig) error {
 		}
 	}
 	if f.Dictionary {
-		sh, err := book.Sheet("dictionary")
+		sh, err := book.Sheet()
 		if err != nil {
 			return err
 		}
@@ -347,7 +357,7 @@ func (o *output) writeXLSX(w io.Writer, f FormatConfig) error {
 		}
 	}
 	if f.Log {
-		sh, err := book.Sheet("log")
+		sh, err := book.Sheet()
 		if err != nil {
 			return err
 		}

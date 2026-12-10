@@ -8,6 +8,7 @@ import (
 	"archive/zip"
 	"bufio"
 	"encoding/xml"
+	"errors"
 	"io"
 	"strconv"
 )
@@ -62,21 +63,43 @@ func (w *byteWriter) Write(p []byte) (int, error) { *w.b = append(*w.b, p...); r
 // (SV-T05s: the survey export's responses, dictionary and log).
 type Book struct {
 	z      *zip.Writer
-	sheets []string
+	sheets []string // named up front
+	next   int
 	cur    *Sheet
 }
 
-// NewBook starts a workbook on out.
-func NewBook(out io.Writer) *Book { return &Book{z: zip.NewWriter(out)} }
+// NewBook starts a workbook on out whose sheets are named sheets (each at
+// most 31 characters, none of []:*?/\), in order. The package parts come
+// first in the file ([Content_Types].xml first), as before.
+func NewBook(out io.Writer, sheets ...string) (*Book, error) {
+	b := &Book{z: zip.NewWriter(out), sheets: sheets}
+	for _, part := range []struct{ name, body string }{
+		{"[Content_Types].xml", xlsxContentTypes(len(sheets))},
+		{"_rels/.rels", xlsxRels},
+		{"xl/workbook.xml", xlsxWorkbook(sheets)},
+		{"xl/_rels/workbook.xml.rels", xlsxWorkbookRels(len(sheets))},
+	} {
+		f, err := b.z.Create(part.name)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := io.WriteString(f, part.body); err != nil {
+			return nil, err
+		}
+	}
+	return b, nil
+}
 
-// Sheet ends the current sheet and starts the next one, named name (at
-// most 31 characters, none of []:*?/\).
-func (b *Book) Sheet(name string) (*Sheet, error) {
+// Sheet ends the current sheet and starts the next one named in NewBook.
+func (b *Book) Sheet() (*Sheet, error) {
 	if err := b.endSheet(); err != nil {
 		return nil, err
 	}
-	b.sheets = append(b.sheets, name)
-	f, err := b.z.Create("xl/worksheets/sheet" + strconv.Itoa(len(b.sheets)) + ".xml")
+	if b.next >= len(b.sheets) {
+		return nil, errors.New("xlsx: no sheet left")
+	}
+	b.next++
+	f, err := b.z.Create("xl/worksheets/sheet" + strconv.Itoa(b.next) + ".xml")
 	if err != nil {
 		return nil, err
 	}
@@ -98,24 +121,16 @@ func (b *Book) endSheet() error {
 	return x.w.Flush()
 }
 
-// Close ends the last sheet and finishes the file.
+// Close ends the last sheet and finishes the file; a sheet named and
+// never started is written empty.
 func (b *Book) Close() error {
+	for b.next < len(b.sheets) {
+		if _, err := b.Sheet(); err != nil {
+			return err
+		}
+	}
 	if err := b.endSheet(); err != nil {
 		return err
-	}
-	for _, part := range []struct{ name, body string }{
-		{"[Content_Types].xml", xlsxContentTypes(len(b.sheets))},
-		{"_rels/.rels", xlsxRels},
-		{"xl/workbook.xml", xlsxWorkbook(b.sheets)},
-		{"xl/_rels/workbook.xml.rels", xlsxWorkbookRels(len(b.sheets))},
-	} {
-		f, err := b.z.Create(part.name)
-		if err != nil {
-			return err
-		}
-		if _, err := io.WriteString(f, part.body); err != nil {
-			return err
-		}
 	}
 	return b.z.Close()
 }
@@ -129,7 +144,11 @@ type Sheet struct {
 
 // New starts a workbook of one sheet named sheetName on out.
 func New(out io.Writer, sheetName string) (*Sheet, error) {
-	return NewBook(out).Sheet(sheetName)
+	b, err := NewBook(out, sheetName)
+	if err != nil {
+		return nil, err
+	}
+	return b.Sheet()
 }
 
 // Cell is one cell: a number when Num is set (stored as a number, shown

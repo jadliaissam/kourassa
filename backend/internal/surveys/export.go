@@ -471,6 +471,27 @@ func runPlan(r *runner, p *exportPlan, t *table) (*output, error) {
 	}
 	drop := make([]bool, t.n)
 	var cols []*xcol
+	// The derived columns (one-hot, flags) are counted before they are
+	// made: the file's columns and the table's cells stay bounded.
+	total, included := len(t.cols), 0
+	// fresh: new columns (a column of the table is already counted in total).
+	budget := func(n int, include, fresh bool) error {
+		if include && included+n > MaxExportColumns {
+			return httpx.BadRequest("too_many_columns", fmt.Sprintf("more than %d columns", MaxExportColumns))
+		}
+		added := n
+		if !fresh {
+			added = 0
+		}
+		if (total+added)*max(t.n, 1) > maxExportCells {
+			return tooLarge()
+		}
+		total += added
+		if include {
+			included += n
+		}
+		return nil
+	}
 	for _, cp := range p.cols {
 		c := t.col(cp.src.ID)
 		c.name, c.include = cp.name, cp.include
@@ -487,10 +508,23 @@ func runPlan(r *runner, p *exportPlan, t *table) (*output, error) {
 		}
 		mask := missingMask(r, c, cp.cfg.Missing)
 		c.typ = cp.cfg.Type
-		if c.typ == "" {
-			c.typ = naturalType(r, c, mask)
+		if cp.cfg.OneHot != nil {
+			// One-hot reads the values themselves: a list keeps each value.
+			c.typ = outText
+		} else {
+			if c.typ == "" {
+				c.typ = naturalType(r, c, mask)
+			}
+			convert(r, c, mask, cp.pat, cp.zone)
+			if err := budget(1, c.include, false); err != nil {
+				return nil, err
+			}
 		}
-		convert(r, c, mask, cp.pat, cp.zone)
+		if m := cp.cfg.Missing; m != nil && m.Flag {
+			if err := budget(1, c.include, true); err != nil {
+				return nil, err
+			}
+		}
 		flag, err := fillMissing(r, t, c, cp.cfg.Missing, mask, drop)
 		if err != nil {
 			return nil, err
@@ -499,7 +533,11 @@ func runPlan(r *runner, p *exportPlan, t *table) (*output, error) {
 			c.steps = append(c.steps, "missing:"+m.Action)
 		}
 		if cp.cfg.OneHot != nil {
-			cols = append(cols, oneHot(r, c, cp.cfg.OneHot)...)
+			hot, err := oneHot(r, c, cp.cfg.OneHot, func(n int) error { return budget(n, c.include, true) })
+			if err != nil {
+				return nil, err
+			}
+			cols = append(cols, hot...)
 		} else {
 			cols = append(cols, c)
 		}
