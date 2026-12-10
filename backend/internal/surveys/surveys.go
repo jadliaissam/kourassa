@@ -132,32 +132,32 @@ func (s *Service) WithClock(now func() time.Time) *Service { s.now = now; s.publ
 func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET /app/surveys/templates", authz.Professor, s.run(authz.Read, s.templates))
 	base := "/app/classes/{id}/surveys"
-	reg.Handle("GET "+base, authz.Professor, s.run(authz.Read, s.list))
-	reg.Handle("POST "+base, authz.Professor, s.run(authz.Create, s.create))
-	reg.Handle("GET "+base+"/{sid}", authz.Professor, s.run(authz.Read, s.get))
-	reg.Handle("PUT "+base+"/{sid}", authz.Professor, s.run(authz.Update, s.update))
-	reg.Handle("DELETE "+base+"/{sid}", authz.Professor, s.run(authz.Delete, s.delete))
-	reg.Handle("PUT "+base+"/{sid}/form", authz.Professor, s.run(authz.Update, s.setForm))
-	reg.Handle("PUT "+base+"/{sid}/access", authz.Professor, s.run(authz.Update, s.setAccess))
-	reg.Handle("POST "+base+"/{sid}/public-link/token", authz.Professor, s.run(authz.Update, s.regenerate))
-	reg.Handle("PUT "+base+"/{sid}/public-link", authz.Professor, s.run(authz.Update, s.setPaused))
-	reg.Handle("POST "+base+"/{sid}/open", authz.Professor, s.run(authz.Update, s.open))
-	reg.Handle("POST "+base+"/{sid}/close", authz.Professor, s.run(authz.Update, s.close))
-	reg.Handle("POST "+base+"/{sid}/duplicate", authz.Professor, s.run(authz.Create, s.duplicate))
+	reg.Handle("GET "+base, authz.Professor, s.run(authz.Read, with(classOwner, s.list)))
+	reg.Handle("POST "+base, authz.Professor, s.run(authz.Create, with(classOwner, s.create)))
+	reg.Handle("GET "+base+"/{sid}", authz.Professor, s.run(authz.Read, with(classOwner, s.get)))
+	reg.Handle("PUT "+base+"/{sid}", authz.Professor, s.run(authz.Update, with(classOwner, s.update)))
+	reg.Handle("DELETE "+base+"/{sid}", authz.Professor, s.run(authz.Delete, with(classOwner, s.delete)))
+	reg.Handle("PUT "+base+"/{sid}/form", authz.Professor, s.run(authz.Update, with(classOwner, s.setForm)))
+	reg.Handle("PUT "+base+"/{sid}/access", authz.Professor, s.run(authz.Update, with(classOwner, s.setAccess)))
+	reg.Handle("POST "+base+"/{sid}/public-link/token", authz.Professor, s.run(authz.Update, with(classOwner, s.regenerate)))
+	reg.Handle("PUT "+base+"/{sid}/public-link", authz.Professor, s.run(authz.Update, with(classOwner, s.setPaused)))
+	reg.Handle("POST "+base+"/{sid}/open", authz.Professor, s.run(authz.Update, with(classOwner, s.open)))
+	reg.Handle("POST "+base+"/{sid}/close", authz.Professor, s.run(authz.Update, with(classOwner, s.close)))
+	reg.Handle("POST "+base+"/{sid}/duplicate", authz.Professor, s.run(authz.Create, with(classOwner, s.duplicate)))
 	// Results (SV-T02s).
-	reg.Handle("GET "+base+"/{sid}/results", authz.Professor, s.run(authz.Read, s.results))
-	reg.Handle("GET "+base+"/{sid}/responses", authz.Professor, s.run(authz.Read, s.responses))
-	reg.Handle("GET "+base+"/{sid}/responses/{rid}", authz.Professor, s.run(authz.Read, s.response))
-	reg.Handle("GET "+base+"/{sid}/respondents", authz.Professor, s.run(authz.Read, s.respondents))
+	reg.Handle("GET "+base+"/{sid}/results", authz.Professor, s.run(authz.Read, with(classOwner, s.results)))
+	reg.Handle("GET "+base+"/{sid}/responses", authz.Professor, s.run(authz.Read, with(classOwner, s.responses)))
+	reg.Handle("GET "+base+"/{sid}/responses/{rid}", authz.Professor, s.run(authz.Read, with(classOwner, s.response)))
+	reg.Handle("GET "+base+"/{sid}/respondents", authz.Professor, s.run(authz.Read, with(classOwner, s.respondents)))
 	// The export and its recipes (SV-T05s). The export is audited (a
 	// write); the preview reads in a read-only transaction. Both are
 	// POSTs (the configuration is a body), refused under impersonation.
-	reg.Handle("POST "+base+"/{sid}/export", authz.Professor, s.run(authz.Create, s.export))
-	reg.Handle("POST "+base+"/{sid}/export/preview", authz.Professor, s.run(authz.Read, s.exportPreview))
-	reg.Handle("GET "+base+"/{sid}/export/recipes", authz.Professor, s.run(authz.Read, s.listRecipes))
-	reg.Handle("POST "+base+"/{sid}/export/recipes", authz.Professor, s.run(authz.Create, s.createRecipe))
-	reg.Handle("PUT "+base+"/{sid}/export/recipes/{rid}", authz.Professor, s.run(authz.Update, s.updateRecipe))
-	reg.Handle("DELETE "+base+"/{sid}/export/recipes/{rid}", authz.Professor, s.run(authz.Delete, s.deleteRecipe))
+	reg.Handle("POST "+base+"/{sid}/export", authz.Professor, s.run(authz.Create, with(classOwner, s.export)))
+	reg.Handle("POST "+base+"/{sid}/export/preview", authz.Professor, s.run(authz.Read, with(classOwner, s.exportPreview)))
+	reg.Handle("GET "+base+"/{sid}/export/recipes", authz.Professor, s.run(authz.Read, with(classOwner, s.listRecipes)))
+	reg.Handle("POST "+base+"/{sid}/export/recipes", authz.Professor, s.run(authz.Create, with(classOwner, s.createRecipe)))
+	reg.Handle("PUT "+base+"/{sid}/export/recipes/{rid}", authz.Professor, s.run(authz.Update, with(classOwner, s.updateRecipe)))
+	reg.Handle("DELETE "+base+"/{sid}/export/recipes/{rid}", authz.Professor, s.run(authz.Delete, with(classOwner, s.deleteRecipe)))
 	reg.Handle("GET /app/surveys/export-recipes", authz.Professor, s.run(authz.Read, s.myRecipes))
 
 	me := "/app/me/classes/{id}/surveys"
@@ -462,7 +462,7 @@ func knownIDs(f *Form) map[uuid.UUID]bool {
 }
 
 // insertForm writes a checked form with its ids (four statements).
-func insertForm(ctx context.Context, q *dbq.Queries, org, class, survey uuid.UUID, c *compiled) error {
+func insertForm(ctx context.Context, q *dbq.Queries, org, survey uuid.UUID, c *compiled) error {
 	var pages []pageRow
 	var questions []questionRow
 	var options []optionRow
@@ -504,21 +504,21 @@ func insertForm(ctx context.Context, q *dbq.Queries, org, class, survey uuid.UUI
 		}
 		return b
 	}
-	if err := q.InsertSurveyPages(ctx, dbq.InsertSurveyPagesParams{SurveyID: survey, OrgID: org, ClassID: class, Rows: rows(pages)}); err != nil {
+	if err := q.InsertSurveyPages(ctx, dbq.InsertSurveyPagesParams{SurveyID: survey, OrgID: org, Rows: rows(pages)}); err != nil {
 		return err
 	}
 	if len(questions) > 0 {
-		if err := q.InsertSurveyQuestions(ctx, dbq.InsertSurveyQuestionsParams{SurveyID: survey, OrgID: org, ClassID: class, Rows: rows(questions)}); err != nil {
+		if err := q.InsertSurveyQuestions(ctx, dbq.InsertSurveyQuestionsParams{SurveyID: survey, OrgID: org, Rows: rows(questions)}); err != nil {
 			return err
 		}
 	}
 	if len(options) > 0 {
-		if err := q.InsertSurveyOptions(ctx, dbq.InsertSurveyOptionsParams{SurveyID: survey, OrgID: org, ClassID: class, Rows: rows(options)}); err != nil {
+		if err := q.InsertSurveyOptions(ctx, dbq.InsertSurveyOptionsParams{SurveyID: survey, OrgID: org, Rows: rows(options)}); err != nil {
 			return err
 		}
 	}
 	if len(rules) > 0 {
-		if err := q.InsertSurveyLogic(ctx, dbq.InsertSurveyLogicParams{SurveyID: survey, OrgID: org, ClassID: class, Rows: rows(rules)}); err != nil {
+		if err := q.InsertSurveyLogic(ctx, dbq.InsertSurveyLogicParams{SurveyID: survey, OrgID: org, Rows: rows(rules)}); err != nil {
 			return err
 		}
 	}
@@ -636,7 +636,7 @@ func updateWording(ctx context.Context, q *dbq.Queries, org, survey uuid.UUID, c
 
 // storeResponse writes a checked response and its answers.
 func storeResponse(ctx context.Context, q *dbq.Queries, sv dbq.Survey, id uuid.UUID, source string, member *uuid.UUID, vals []Value) error {
-	if err := q.CreateSurveyResponse(ctx, dbq.CreateSurveyResponseParams{ID: id, SurveyID: sv.ID, OrgID: sv.OrgID, ClassID: sv.ClassID,
+	if err := q.CreateSurveyResponse(ctx, dbq.CreateSurveyResponseParams{ID: id, SurveyID: sv.ID, OrgID: sv.OrgID,
 		Source: source, MemberID: member, DayOnly: member == nil}); err != nil {
 		return err
 	}
@@ -651,7 +651,7 @@ func insertAnswers(ctx context.Context, q *dbq.Queries, sv dbq.Survey, response 
 	if err != nil {
 		return err
 	}
-	return q.InsertSurveyAnswers(ctx, dbq.InsertSurveyAnswersParams{ResponseID: response, SurveyID: sv.ID, OrgID: sv.OrgID, ClassID: sv.ClassID, Rows: b})
+	return q.InsertSurveyAnswers(ctx, dbq.InsertSurveyAnswersParams{ResponseID: response, SurveyID: sv.ID, OrgID: sv.OrgID, Rows: b})
 }
 
 // answersOf rebuilds stored answers as the API writes them, by response.

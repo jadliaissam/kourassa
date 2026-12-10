@@ -172,42 +172,24 @@ type Respondent struct {
 	SubmittedCount int16     `json:"submitted_count"`
 }
 
-// ownedSurvey loads the caller's class (classes.Owned) and its survey of
-// the path, with its counts.
-func ownedSurvey(r *http.Request, a auth.Actor, q *dbq.Queries) (dbq.Class, dbq.ListSurveysRow, error) {
-	c, err := owned(r, a, q)
-	if err != nil {
-		return c, dbq.ListSurveysRow{}, err
-	}
-	sid, err := pathID(r, "sid")
-	if err != nil {
-		return c, dbq.ListSurveysRow{}, err
-	}
-	xs, err := q.ListSurveys(r.Context(), dbq.ListSurveysParams{ClassID: c.ID, OrgID: c.OrgID, ID: &sid})
-	if err != nil {
-		return c, dbq.ListSurveysRow{}, err
-	}
-	if len(xs) == 0 {
-		return c, dbq.ListSurveysRow{}, httpx.NotFound("not_found")
-	}
-	return c, xs[0], nil
-}
-
 // parseFilters reads the query's filters: source (class, public), group
 // (one of the class's), from and to (the org's days, inclusive). 400
 // invalid_filter, unknown_group.
-func parseFilters(ctx context.Context, r *http.Request, q *dbq.Queries, c dbq.Class, loc *time.Location) (filter, error) {
+func parseFilters(ctx context.Context, r *http.Request, q *dbq.Queries, c holder, loc *time.Location) (filter, error) {
 	v := r.URL.Query()
 	f := filter{Filters: Filters{Source: v.Get("source"), From: v.Get("from"), To: v.Get("to")}}
 	if f.Source != "" && f.Source != SourceClass && f.Source != SourcePublic {
 		return f, httpx.BadRequest("invalid_filter", "source: class or public")
 	}
 	if g := v.Get("group"); g != "" {
+		if c.global() {
+			return f, httpx.BadRequest("invalid_filter", "group: not on a global survey")
+		}
 		id, err := uuid.Parse(g)
 		if err != nil {
 			return f, httpx.BadRequest("invalid_filter", "group: a group id")
 		}
-		n, err := q.CountClassGroupsIn(ctx, dbq.CountClassGroupsInParams{ClassID: c.ID, OrgID: c.OrgID, Ids: []uuid.UUID{id}})
+		n, err := q.CountClassGroupsIn(ctx, dbq.CountClassGroupsInParams{ClassID: *c.ClassID, OrgID: c.OrgID, Ids: []uuid.UUID{id}})
 		if err != nil {
 			return f, err
 		}
@@ -283,8 +265,8 @@ func pct(n, of int64) float64 {
 // and percentages for choices, yes/no, grids and ratings; mean, median,
 // min and max for numbers; the range of dates; a ranking's mean places;
 // the latest texts. A fixed number of statements whatever the survey's size.
-func (s *Service) results(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
-	c, x, err := ownedSurvey(r, a, q)
+func (s *Service) results(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries, ow owner) error {
+	c, x, err := holderSurvey(r, a, q, ow)
 	if err != nil {
 		return err
 	}
@@ -302,11 +284,12 @@ func (s *Service) results(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 	if err != nil {
 		return err
 	}
-	reach, err := q.SurveyResultReach(ctx, dbq.SurveyResultReachParams{SurveyID: sv.ID, ClassID: c.ID, OrgID: c.OrgID, GroupIds: sv.GroupIds})
-	if err != nil {
-		return err
-	}
-	if sv.Access != AccessPublic {
+	// A global survey has no class to reach (and is public).
+	if sv.Access != AccessPublic && !c.global() {
+		reach, err := q.SurveyResultReach(ctx, dbq.SurveyResultReachParams{SurveyID: sv.ID, ClassID: *c.ClassID, OrgID: c.OrgID, GroupIds: sv.GroupIds})
+		if err != nil {
+			return err
+		}
 		counts.Targeted, counts.Respondents = reach.Targeted, reach.Answered
 		if reach.Targeted > 0 {
 			rate := math.Round(float64(reach.Answered)*1000/float64(reach.Targeted)) / 1000
@@ -524,8 +507,8 @@ func responseView(id uuid.UUID, source string, member *uuid.UUID, name string, s
 // {responses, counts, limit, offset}, newest first, with their answers by
 // key; the student's name for an identified response only. The anonymous
 // responses of a set with fewer than MinAnonymousResults are left out.
-func (s *Service) responses(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
-	c, x, err := ownedSurvey(r, a, q)
+func (s *Service) responses(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries, ow owner) error {
+	c, x, err := holderSurvey(r, a, q, ow)
 	if err != nil {
 		return err
 	}
@@ -578,8 +561,8 @@ func (s *Service) responses(w http.ResponseWriter, r *http.Request, a auth.Actor
 // response answers GET …/{sid}/responses/{rid}: {response}. 404 for a
 // response not the survey's, and for an anonymous one while the survey has
 // fewer than MinAnonymousResults anonymous responses.
-func (s *Service) response(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
-	c, x, err := ownedSurvey(r, a, q)
+func (s *Service) response(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries, ow owner) error {
+	c, x, err := holderSurvey(r, a, q, ow)
 	if err != nil {
 		return err
 	}
@@ -617,14 +600,17 @@ func (s *Service) response(w http.ResponseWriter, r *http.Request, a auth.Actor,
 // respondents answers GET …/{sid}/respondents: {respondents, targeted,
 // answered}: the targeted active students and anyone who answered, with
 // how often (an anonymous survey too: who answered, never what).
-func (s *Service) respondents(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
-	c, x, err := ownedSurvey(r, a, q)
+func (s *Service) respondents(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries, ow owner) error {
+	c, x, err := holderSurvey(r, a, q, ow)
 	if err != nil {
 		return err
 	}
 	ctx := r.Context()
 	sv := x.Survey
-	rows, err := q.SurveyRespondentList(ctx, dbq.SurveyRespondentListParams{SurveyID: sv.ID, ClassID: c.ID, OrgID: c.OrgID, GroupIds: sv.GroupIds})
+	if c.global() {
+		return httpx.NotFound("not_found") // no respondents without a class
+	}
+	rows, err := q.SurveyRespondentList(ctx, dbq.SurveyRespondentListParams{SurveyID: sv.ID, ClassID: *c.ClassID, OrgID: c.OrgID, GroupIds: sv.GroupIds})
 	if err != nil {
 		return err
 	}

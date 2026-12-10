@@ -4,7 +4,8 @@ package surveys
 // /app/classes/{id}/surveys, the class owned by the caller in the active
 // org (404 otherwise); writes lock the class (classes.Locked: 409
 // class_read_only when archived, its org archived or its owner inactive),
-// then the survey.
+// then the survey. Each handler takes the owner that resolves its holder
+// (holder.go): the class of the path, or the caller for a global survey.
 
 import (
 	"context"
@@ -18,7 +19,6 @@ import (
 
 	"github.com/jadliaissam/kourassa/backend/internal/audit"
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
-	"github.com/jadliaissam/kourassa/backend/internal/classes"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
@@ -59,12 +59,12 @@ type Counts struct {
 
 // Survey is a survey as the professor's routes answer it.
 type Survey struct {
-	ID            uuid.UUID `json:"id"`
-	ClassID       uuid.UUID `json:"class_id"`
-	Title         string    `json:"title"`
-	Description   string    `json:"description"`
-	ThanksMessage string    `json:"thanks_message"`
-	Status        string    `json:"status"`
+	ID            uuid.UUID  `json:"id"`
+	ClassID       *uuid.UUID `json:"class_id"`
+	Title         string     `json:"title"`
+	Description   string     `json:"description"`
+	ThanksMessage string     `json:"thanks_message"`
+	Status        string     `json:"status"`
 	// State is the status read with the dates: draft, scheduled (open,
 	// before opens_at), open, ended (open, after closes_at) or closed.
 	State         string      `json:"state"`
@@ -124,38 +124,10 @@ func (s *Service) view(x dbq.ListSurveysRow, o dbq.Org) Survey {
 	return out
 }
 
-// owned loads the caller's class of the path for a read.
-func owned(r *http.Request, a auth.Actor, q *dbq.Queries) (dbq.Class, error) {
-	id, err := pathID(r, "id")
-	if err != nil {
-		return dbq.Class{}, err
-	}
-	return classes.Owned(r.Context(), q, a, id)
-}
-
-// locked loads the caller's class of the path for a write, then the survey
-// of the path, both locked until the commit.
-func locked(r *http.Request, a auth.Actor, q *dbq.Queries) (dbq.Class, dbq.Survey, error) {
-	id, err := pathID(r, "id")
-	if err != nil {
-		return dbq.Class{}, dbq.Survey{}, err
-	}
-	c, err := classes.Locked(r.Context(), q, a, id)
-	if err != nil {
-		return c, dbq.Survey{}, err
-	}
-	sid, err := pathID(r, "sid")
-	if err != nil {
-		return c, dbq.Survey{}, err
-	}
-	sv, err := q.LockSurvey(r.Context(), dbq.LockSurveyParams{ID: sid, ClassID: c.ID, OrgID: c.OrgID})
-	return c, sv, noRows(err)
-}
-
 // answer writes the professor's view of one survey with its form.
-func (s *Service) answer(w http.ResponseWriter, r *http.Request, q *dbq.Queries, c dbq.Class, id uuid.UUID, status int) error {
+func (s *Service) answer(w http.ResponseWriter, r *http.Request, q *dbq.Queries, c holder, id uuid.UUID, status int) error {
 	ctx := r.Context()
-	xs, err := q.ListSurveys(ctx, dbq.ListSurveysParams{ClassID: c.ID, OrgID: c.OrgID, ID: &id})
+	xs, err := c.surveys(ctx, q, &id)
 	if err != nil {
 		return err
 	}
@@ -178,13 +150,13 @@ func (s *Service) answer(w http.ResponseWriter, r *http.Request, q *dbq.Queries,
 
 // list answers GET /app/classes/{id}/surveys: {surveys, public_allowed},
 // newest first, without their forms.
-func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
-	c, err := owned(r, a, q)
+func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries, ow owner) error {
+	c, err := ow.read(r, a, q)
 	if err != nil {
 		return err
 	}
 	ctx := r.Context()
-	xs, err := q.ListSurveys(ctx, dbq.ListSurveysParams{ClassID: c.ID, OrgID: c.OrgID})
+	xs, err := c.surveys(ctx, q, nil)
 	if err != nil {
 		return err
 	}
@@ -200,8 +172,8 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, q *
 }
 
 // get answers GET /app/classes/{id}/surveys/{sid}: {survey} with its form.
-func (s *Service) get(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
-	c, err := owned(r, a, q)
+func (s *Service) get(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries, ow owner) error {
+	c, err := ow.read(r, a, q)
 	if err != nil {
 		return err
 	}
@@ -242,7 +214,7 @@ type settings struct {
 
 // check validates a settings body: 400 invalid_survey with what is wrong,
 // 400 unknown_group for a group not of the class.
-func (in settingsInput) check(ctx context.Context, q *dbq.Queries, c dbq.Class, loc *time.Location) (settings, error) {
+func (in settingsInput) check(ctx context.Context, q *dbq.Queries, c holder, loc *time.Location) (settings, error) {
 	badIn := func(msg string) error { return httpx.BadRequest("invalid_survey", msg) }
 	var st settings
 	var ok bool
@@ -301,7 +273,10 @@ func (in settingsInput) check(ctx context.Context, q *dbq.Queries, c dbq.Class, 
 		return st, badIn("group_ids: at most 20")
 	}
 	if len(st.groups) > 0 {
-		n, err := q.CountClassGroupsIn(ctx, dbq.CountClassGroupsInParams{ClassID: c.ID, OrgID: c.OrgID, Ids: st.groups})
+		if c.global() {
+			return st, badIn("group_ids: not on a global survey")
+		}
+		n, err := q.CountClassGroupsIn(ctx, dbq.CountClassGroupsInParams{ClassID: *c.ClassID, OrgID: c.OrgID, Ids: st.groups})
 		if err != nil {
 			return st, err
 		}
@@ -328,17 +303,13 @@ func dedupe(ids []uuid.UUID) []uuid.UUID {
 // anonymous survey whose template asks for the institutional ID; 400
 // unknown_template. Audited
 // survey.created.
-func (s *Service) create(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+func (s *Service) create(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries, ow owner) error {
 	var in settingsInput
 	if err := httpx.DecodeJSONLimit(w, r, &in, bodyLimit); err != nil {
 		return err
 	}
-	cid, err := pathID(r, "id")
-	if err != nil {
-		return err
-	}
 	ctx := r.Context()
-	c, err := classes.Locked(ctx, q, a, cid)
+	c, err := ow.write(r, a, q)
 	if err != nil {
 		return err
 	}
@@ -365,7 +336,7 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	if err != nil {
 		return err
 	}
-	n, err := q.CountSurveys(ctx, dbq.CountSurveysParams{ClassID: c.ID, OrgID: c.OrgID})
+	n, err := c.count(ctx, q)
 	if err != nil {
 		return err
 	}
@@ -380,15 +351,15 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 		return err
 	}
 	id := db.NewID()
-	if err := q.CreateSurvey(ctx, dbq.CreateSurveyParams{ID: id, OrgID: c.OrgID, ClassID: c.ID, Title: st.title, Description: st.description,
+	if err := q.CreateSurvey(ctx, dbq.CreateSurveyParams{ID: id, OrgID: c.OrgID, ClassID: c.ClassID, OwnerID: c.globalOwner(), Title: st.title, Description: st.description,
 		ThanksMessage: st.thanks, OpensAt: st.opensAt, ClosesAt: st.closesAt, Anonymous: st.anonymous, MaxResponses: st.max, AllowEdit: st.edit,
 		AllowDraft: st.draft, GroupIds: st.groups, ReminderHours: st.reminder, Access: AccessSignin, PublicPow: true, Template: tpl}); err != nil {
 		return err
 	}
-	if err := insertForm(ctx, q, c.OrgID, c.ID, id, cf); err != nil {
+	if err := insertForm(ctx, q, c.OrgID, id, cf); err != nil {
 		return err
 	}
-	meta := map[string]any{"class": c.ID}
+	meta := map[string]any{"class": c.ClassID}
 	if tpl != nil {
 		meta["template"] = *tpl
 	}
@@ -438,7 +409,7 @@ func forbiddenQuestion(f *Form, anonymous bool, access string) error {
 // anonymity once answered, anonymous_forbidden_question for a survey made
 // anonymous while its form asks for the institutional ID (the survey row
 // is locked, so a concurrent form write waits). Audited survey.updated.
-func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries, ow owner) error {
 	var in settingsInput
 	if err := httpx.DecodeJSONLimit(w, r, &in, bodyLimit); err != nil {
 		return err
@@ -446,7 +417,7 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	if in.Template != "" || in.Locale != "" {
 		return httpx.BadRequest("invalid_survey", "template: only when creating")
 	}
-	c, sv, err := locked(r, a, q)
+	c, sv, err := locked(r, a, q, ow)
 	if err != nil {
 		return err
 	}
@@ -483,10 +454,10 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	}
 	if err := q.UpdateSurveySettings(ctx, dbq.UpdateSurveySettingsParams{Title: st.title, Description: st.description, ThanksMessage: st.thanks,
 		OpensAt: st.opensAt, ClosesAt: st.closesAt, Anonymous: st.anonymous, MaxResponses: st.max, AllowEdit: st.edit, AllowDraft: st.draft,
-		GroupIds: st.groups, ReminderHours: st.reminder, ID: sv.ID, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
+		GroupIds: st.groups, ReminderHours: st.reminder, ID: sv.ID, ClassID: c.ClassID, OrgID: c.OrgID}); err != nil {
 		return err
 	}
-	if err := audit.Org(ctx, q, a, c.OrgID, "survey.updated", "survey", sv.ID, map[string]any{"class": c.ID}); err != nil {
+	if err := audit.Org(ctx, q, a, c.OrgID, "survey.updated", "survey", sv.ID, map[string]any{"class": c.ClassID}); err != nil {
 		return err
 	}
 	return s.answer(w, r, q, c, sv.ID, http.StatusOK)
@@ -494,16 +465,16 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 
 // delete answers DELETE /app/classes/{id}/surveys/{sid}: 204; its form,
 // responses, drafts and recipes go with it. Audited survey.deleted.
-func (s *Service) delete(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
-	c, sv, err := locked(r, a, q)
+func (s *Service) delete(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries, ow owner) error {
+	c, sv, err := locked(r, a, q, ow)
 	if err != nil {
 		return err
 	}
 	ctx := r.Context()
-	if _, err := q.DeleteSurvey(ctx, dbq.DeleteSurveyParams{ID: sv.ID, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
+	if _, err := q.DeleteSurvey(ctx, dbq.DeleteSurveyParams{ID: sv.ID, ClassID: c.ClassID, OrgID: c.OrgID}); err != nil {
 		return err
 	}
-	if err := audit.Org(ctx, q, a, c.OrgID, "survey.deleted", "survey", sv.ID, map[string]any{"class": c.ID}); err != nil {
+	if err := audit.Org(ctx, q, a, c.OrgID, "survey.deleted", "survey", sv.ID, map[string]any{"class": c.ClassID}); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -516,12 +487,12 @@ func (s *Service) delete(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 // invalid_form; 409 public_forbidden_question for an institutional-ID
 // question on a public survey, anonymous_forbidden_question on an
 // anonymous one. Audited survey.form_changed.
-func (s *Service) setForm(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+func (s *Service) setForm(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries, ow owner) error {
 	var in Form
 	if err := httpx.DecodeJSONLimit(w, r, &in, formLimit); err != nil {
 		return err
 	}
-	c, sv, err := locked(r, a, q)
+	c, sv, err := locked(r, a, q, ow)
 	if err != nil {
 		return err
 	}
@@ -552,11 +523,11 @@ func (s *Service) setForm(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 		if err := q.DeleteSurveyForm(ctx, dbq.DeleteSurveyFormParams{SurveyID: sv.ID, OrgID: c.OrgID}); err != nil {
 			return err
 		}
-		if err := insertForm(ctx, q, c.OrgID, c.ID, sv.ID, cf); err != nil {
+		if err := insertForm(ctx, q, c.OrgID, sv.ID, cf); err != nil {
 			return err
 		}
 	}
-	if err := q.TouchSurvey(ctx, dbq.TouchSurveyParams{ID: sv.ID, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
+	if err := q.TouchSurvey(ctx, dbq.TouchSurveyParams{ID: sv.ID, ClassID: c.ClassID, OrgID: c.OrgID}); err != nil {
 		return err
 	}
 	if err := audit.Org(ctx, q, a, c.OrgID, "survey.form_changed", "survey", sv.ID,
@@ -580,7 +551,7 @@ type accessInput struct {
 // no responses (409 survey_has_responses); the cap and the proof-of-work
 // change any time. A survey made public gets a new token. Audited
 // survey.access_changed.
-func (s *Service) setAccess(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+func (s *Service) setAccess(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries, ow owner) error {
 	var in accessInput
 	if err := httpx.DecodeJSONLimit(w, r, &in, bodyLimit); err != nil {
 		return err
@@ -588,7 +559,7 @@ func (s *Service) setAccess(w http.ResponseWriter, r *http.Request, a auth.Actor
 	if !slices.Contains(accesses, in.Access) {
 		return httpx.BadRequest("invalid_access", "access: signin, public or both")
 	}
-	c, sv, err := locked(r, a, q)
+	c, sv, err := locked(r, a, q, ow)
 	if err != nil {
 		return err
 	}
@@ -603,7 +574,7 @@ func (s *Service) setAccess(w http.ResponseWriter, r *http.Request, a auth.Actor
 		}
 	}
 	// An omitted proof_of_work keeps the current setting.
-	p := dbq.SetSurveyAccessParams{Access: in.Access, PublicPow: sv.PublicPow, ID: sv.ID, ClassID: c.ID, OrgID: c.OrgID}
+	p := dbq.SetSurveyAccessParams{Access: in.Access, PublicPow: sv.PublicPow, ID: sv.ID, ClassID: c.ClassID, OrgID: c.OrgID}
 	if in.Access == AccessSignin {
 		if in.PublicCap != nil || in.ProofOfWork != nil {
 			return httpx.BadRequest("invalid_access", "public_cap, proof_of_work: only for a public survey")
@@ -655,8 +626,8 @@ func (s *Service) setAccess(w http.ResponseWriter, r *http.Request, a auth.Actor
 // regenerate answers POST …/{sid}/public-link/token: {survey} with a new
 // token; the old link stops at once. 409 not_public for a signin survey.
 // Audited survey.public_link_regenerated.
-func (s *Service) regenerate(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
-	c, sv, err := locked(r, a, q)
+func (s *Service) regenerate(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries, ow owner) error {
+	c, sv, err := locked(r, a, q, ow)
 	if err != nil {
 		return err
 	}
@@ -664,10 +635,10 @@ func (s *Service) regenerate(w http.ResponseWriter, r *http.Request, a auth.Acto
 		return httpx.Conflict("not_public", "the survey has no public link")
 	}
 	ctx := r.Context()
-	if err := q.SetSurveyToken(ctx, dbq.SetSurveyTokenParams{PublicToken: new(newToken()), ID: sv.ID, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
+	if err := q.SetSurveyToken(ctx, dbq.SetSurveyTokenParams{PublicToken: new(newToken()), ID: sv.ID, ClassID: c.ClassID, OrgID: c.OrgID}); err != nil {
 		return err
 	}
-	if err := audit.Org(ctx, q, a, c.OrgID, "survey.public_link_regenerated", "survey", sv.ID, map[string]any{"class": c.ID}); err != nil {
+	if err := audit.Org(ctx, q, a, c.OrgID, "survey.public_link_regenerated", "survey", sv.ID, map[string]any{"class": c.ClassID}); err != nil {
 		return err
 	}
 	return s.answer(w, r, q, c, sv.ID, http.StatusOK)
@@ -677,7 +648,7 @@ func (s *Service) regenerate(w http.ResponseWriter, r *http.Request, a auth.Acto
 // link answers 404; the signed-in students keep answering. Resuming needs
 // the org's opt-in (409 public_surveys_off). 409 not_public. Audited
 // survey.public_link_paused.
-func (s *Service) setPaused(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+func (s *Service) setPaused(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries, ow owner) error {
 	var in struct {
 		Paused *bool `json:"paused"`
 	}
@@ -687,7 +658,7 @@ func (s *Service) setPaused(w http.ResponseWriter, r *http.Request, a auth.Actor
 	if in.Paused == nil {
 		return httpx.BadRequest("invalid_access", "paused: true or false")
 	}
-	c, sv, err := locked(r, a, q)
+	c, sv, err := locked(r, a, q, ow)
 	if err != nil {
 		return err
 	}
@@ -705,7 +676,7 @@ func (s *Service) setPaused(w http.ResponseWriter, r *http.Request, a auth.Actor
 		}
 	}
 	if *in.Paused != sv.PublicPaused {
-		if err := q.SetSurveyPaused(ctx, dbq.SetSurveyPausedParams{PublicPaused: *in.Paused, ID: sv.ID, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
+		if err := q.SetSurveyPaused(ctx, dbq.SetSurveyPausedParams{PublicPaused: *in.Paused, ID: sv.ID, ClassID: c.ClassID, OrgID: c.OrgID}); err != nil {
 			return err
 		}
 		if err := audit.Org(ctx, q, a, c.OrgID, "survey.public_link_paused", "survey", sv.ID, map[string]any{"paused": *in.Paused}); err != nil {
@@ -724,8 +695,8 @@ func (s *Service) setPaused(w http.ResponseWriter, r *http.Request, a auth.Actor
 // days ahead. The first effective opening tells the targeted students
 // (survey.opened; a later opens_at is told by the scheduled job,
 // SV-T02s). Audited survey.opened.
-func (s *Service) open(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
-	c, sv, err := locked(r, a, q)
+func (s *Service) open(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries, ow owner) error {
+	c, sv, err := locked(r, a, q, ow)
 	if err != nil {
 		return err
 	}
@@ -767,18 +738,19 @@ func (s *Service) open(w http.ResponseWriter, r *http.Request, a auth.Actor, q *
 	if tellNow {
 		notified = &now
 	}
-	if err := q.OpenSurvey(ctx, dbq.OpenSurveyParams{ClosesAt: closes, OpenNotifiedAt: notified, ID: sv.ID, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
+	if err := q.OpenSurvey(ctx, dbq.OpenSurveyParams{ClosesAt: closes, OpenNotifiedAt: notified, ID: sv.ID, ClassID: c.ClassID, OrgID: c.OrgID}); err != nil {
 		return err
 	}
-	if err := audit.Org(ctx, q, a, c.OrgID, "survey.opened", "survey", sv.ID, map[string]any{"class": c.ID}); err != nil {
+	if err := audit.Org(ctx, q, a, c.OrgID, "survey.opened", "survey", sv.ID, map[string]any{"class": c.ClassID}); err != nil {
 		return err
 	}
-	if tellNow {
-		accounts, err := q.SurveyTargetAccounts(ctx, dbq.SurveyTargetAccountsParams{ClassID: c.ID, OrgID: c.OrgID, GroupIds: sv.GroupIds})
+	// A global survey has no students (and is public, so never told).
+	if tellNow && !c.global() {
+		accounts, err := q.SurveyTargetAccounts(ctx, dbq.SurveyTargetAccountsParams{ClassID: *c.ClassID, OrgID: c.OrgID, GroupIds: sv.GroupIds})
 		if err != nil {
 			return err
 		}
-		told, err := notify.Accounts(ctx, q, c.OrgID, &c.ID, accounts, notify.SurveyOpened, notice(c.ID, c.Title, sv.ID, sv.Title), a.AccountID)
+		told, err := notify.Accounts(ctx, q, c.OrgID, c.ClassID, accounts, notify.SurveyOpened, notice(c.ClassID, c.Title, sv.ID, sv.Title), a.AccountID)
 		if err != nil {
 			return err
 		}
@@ -801,14 +773,14 @@ func defaultClose(sv dbq.Survey, now time.Time) *time.Time {
 }
 
 // notice is the payload of the survey notifications.
-func notice(class uuid.UUID, classTitle string, survey uuid.UUID, title string) map[string]any {
+func notice(class *uuid.UUID, classTitle string, survey uuid.UUID, title string) map[string]any {
 	return map[string]any{"class": class, "class_title": classTitle, "survey": survey, "survey_title": title}
 }
 
 // close answers POST …/{sid}/close: {survey}, status closed (idempotent).
 // 409 not_open for a draft. Audited survey.closed.
-func (s *Service) close(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
-	c, sv, err := locked(r, a, q)
+func (s *Service) close(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries, ow owner) error {
+	c, sv, err := locked(r, a, q, ow)
 	if err != nil {
 		return err
 	}
@@ -819,10 +791,10 @@ func (s *Service) close(w http.ResponseWriter, r *http.Request, a auth.Actor, q 
 		return httpx.Conflict("not_open", "the survey was never opened")
 	}
 	ctx := r.Context()
-	if err := q.CloseSurvey(ctx, dbq.CloseSurveyParams{ID: sv.ID, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
+	if err := q.CloseSurvey(ctx, dbq.CloseSurveyParams{ID: sv.ID, ClassID: c.ClassID, OrgID: c.OrgID}); err != nil {
 		return err
 	}
-	if err := audit.Org(ctx, q, a, c.OrgID, "survey.closed", "survey", sv.ID, map[string]any{"class": c.ID}); err != nil {
+	if err := audit.Org(ctx, q, a, c.OrgID, "survey.closed", "survey", sv.ID, map[string]any{"class": c.ClassID}); err != nil {
 		return err
 	}
 	return s.answer(w, r, q, c, sv.ID, http.StatusOK)
@@ -834,13 +806,13 @@ func (s *Service) close(w http.ResponseWriter, r *http.Request, a auth.Actor, q 
 // signin. 409 too_many_surveys; public_forbidden_question or
 // anonymous_forbidden_question for a source holding an institutional-ID
 // question it may not hold. Audited survey.duplicated.
-func (s *Service) duplicate(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
-	c, sv, err := locked(r, a, q)
+func (s *Service) duplicate(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries, ow owner) error {
+	c, sv, err := locked(r, a, q, ow)
 	if err != nil {
 		return err
 	}
 	ctx := r.Context()
-	n, err := q.CountSurveys(ctx, dbq.CountSurveysParams{ClassID: c.ID, OrgID: c.OrgID})
+	n, err := c.count(ctx, q)
 	if err != nil {
 		return err
 	}
@@ -877,7 +849,7 @@ func (s *Service) duplicate(w http.ResponseWriter, r *http.Request, a auth.Actor
 	if err != nil {
 		return err
 	}
-	p := dbq.CreateSurveyParams{ID: db.NewID(), OrgID: c.OrgID, ClassID: c.ID, Title: sv.Title, Description: sv.Description,
+	p := dbq.CreateSurveyParams{ID: db.NewID(), OrgID: c.OrgID, ClassID: c.ClassID, OwnerID: c.globalOwner(), Title: sv.Title, Description: sv.Description,
 		ThanksMessage: sv.ThanksMessage, Anonymous: sv.Anonymous, MaxResponses: sv.MaxResponses, AllowEdit: sv.AllowEdit, AllowDraft: sv.AllowDraft,
 		GroupIds: sv.GroupIds, ReminderHours: sv.ReminderHours, Access: AccessSignin, PublicPow: sv.PublicPow, Template: sv.Template}
 	if p.GroupIds == nil {
@@ -893,10 +865,10 @@ func (s *Service) duplicate(w http.ResponseWriter, r *http.Request, a auth.Actor
 	if err := q.CreateSurvey(ctx, p); err != nil {
 		return err
 	}
-	if err := insertForm(ctx, q, c.OrgID, c.ID, p.ID, cf); err != nil {
+	if err := insertForm(ctx, q, c.OrgID, p.ID, cf); err != nil {
 		return err
 	}
-	if err := audit.Org(ctx, q, a, c.OrgID, "survey.duplicated", "survey", p.ID, map[string]any{"class": c.ID, "from": sv.ID}); err != nil {
+	if err := audit.Org(ctx, q, a, c.OrgID, "survey.duplicated", "survey", p.ID, map[string]any{"class": c.ClassID, "from": sv.ID}); err != nil {
 		return err
 	}
 	return s.answer(w, r, q, c, p.ID, http.StatusCreated)

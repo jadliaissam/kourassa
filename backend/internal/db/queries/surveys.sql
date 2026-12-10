@@ -1,7 +1,10 @@
 -- Surveys (SV-T01s, docs/specs/surveys.md). The professor's queries name the
--- class the caller checked with classes.Owned or classes.Locked; the
--- student's name their active membership; the public ones run in the org
--- scope app_public_survey returned.
+-- class the caller checked with classes.Owned or classes.Locked, or (a
+-- global survey, SG-T01s) the caller as its owner_id; the student's name
+-- their active membership; the public ones run in the org scope
+-- app_public_survey returned. A child row's class_id is always its survey
+-- row's (NULL for a global survey), never the request's; child rows are
+-- read by survey_id.
 
 -- name: ListSurveys :many
 SELECT sqlc.embed(s),
@@ -10,24 +13,44 @@ SELECT sqlc.embed(s),
        (SELECT count(*) FROM survey_drafts d WHERE d.survey_id = s.id AND d.org_id = s.org_id) AS drafts,
        (SELECT count(*) FROM survey_questions q WHERE q.survey_id = s.id AND q.org_id = s.org_id AND q.type <> 'statement') AS questions
 FROM surveys s
-WHERE s.class_id = @class_id AND s.org_id = @org_id AND (sqlc.narg(id)::uuid IS NULL OR s.id = sqlc.narg(id)::uuid)
+WHERE s.class_id = @class_id::uuid AND s.org_id = @org_id AND (sqlc.narg(id)::uuid IS NULL OR s.id = sqlc.narg(id)::uuid)
+ORDER BY s.created_at DESC, s.id
+LIMIT 500;
+
+-- An owner's global surveys (ListSurveys's columns).
+-- name: ListGlobalSurveys :many
+SELECT sqlc.embed(s),
+       (SELECT count(*) FROM survey_responses r WHERE r.survey_id = s.id AND r.org_id = s.org_id AND r.source = 'class') AS class_responses,
+       (SELECT count(*) FROM survey_responses r WHERE r.survey_id = s.id AND r.org_id = s.org_id AND r.source = 'public') AS public_responses,
+       (SELECT count(*) FROM survey_drafts d WHERE d.survey_id = s.id AND d.org_id = s.org_id) AS drafts,
+       (SELECT count(*) FROM survey_questions q WHERE q.survey_id = s.id AND q.org_id = s.org_id AND q.type <> 'statement') AS questions
+FROM surveys s
+WHERE s.scope = 'global' AND s.owner_id = @owner_id::uuid AND s.org_id = @org_id
+  AND (sqlc.narg(id)::uuid IS NULL OR s.id = sqlc.narg(id)::uuid)
 ORDER BY s.created_at DESC, s.id
 LIMIT 500;
 
 -- The class row is locked by the caller (classes.Locked): the count bound holds.
 -- name: CountSurveys :one
-SELECT count(*) FROM surveys WHERE class_id = @class_id AND org_id = @org_id;
+SELECT count(*) FROM surveys WHERE class_id = @class_id::uuid AND org_id = @org_id;
 
+-- name: CountGlobalSurveys :one
+SELECT count(*) FROM surveys WHERE scope = 'global' AND owner_id = @owner_id::uuid AND org_id = @org_id;
+
+-- scope follows class_id (global without one); owner_id only for a global
+-- survey (the CHECKs hold both).
 -- name: CreateSurvey :exec
-INSERT INTO surveys (id, org_id, class_id, title, description, thanks_message, opens_at, closes_at, anonymous, max_responses,
+INSERT INTO surveys (id, org_id, class_id, scope, owner_id, title, description, thanks_message, opens_at, closes_at, anonymous, max_responses,
   allow_edit, allow_draft, group_ids, reminder_hours, access, public_token, public_paused, public_cap, public_pow, template)
-VALUES (@id, @org_id, @class_id, @title, @description, @thanks_message, sqlc.narg(opens_at), sqlc.narg(closes_at), @anonymous, @max_responses,
+VALUES (@id, @org_id, sqlc.narg(class_id), CASE WHEN sqlc.narg(class_id)::uuid IS NULL THEN 'global' ELSE 'class' END, sqlc.narg(owner_id), @title, @description, @thanks_message, sqlc.narg(opens_at), sqlc.narg(closes_at), @anonymous, @max_responses,
   @allow_edit, @allow_draft, @group_ids::uuid[], sqlc.narg(reminder_hours), @access, sqlc.narg(public_token), @public_paused,
   sqlc.narg(public_cap), @public_pow, sqlc.narg(template));
 
+-- The survey of the class (class_id set), or the owner's global survey.
 -- name: LockSurvey :one
 SELECT * FROM surveys
-WHERE id = @id AND class_id = @class_id AND org_id = @org_id
+WHERE id = @id AND org_id = @org_id
+  AND (class_id = sqlc.narg(class_id)::uuid OR (sqlc.narg(class_id)::uuid IS NULL AND scope = 'global' AND owner_id = @owner_id::uuid))
 FOR UPDATE;
 
 -- name: UpdateSurveySettings :exec
@@ -39,34 +62,34 @@ SET title = @title, description = @description, thanks_message = @thanks_message
     reminded_at = CASE WHEN closes_at IS DISTINCT FROM sqlc.narg(closes_at) OR reminder_hours IS DISTINCT FROM sqlc.narg(reminder_hours)
                        THEN NULL ELSE reminded_at END,
     updated_at = now()
-WHERE id = @id AND class_id = @class_id AND org_id = @org_id;
+WHERE id = @id AND class_id IS NOT DISTINCT FROM sqlc.narg(class_id)::uuid AND org_id = @org_id;
 
 -- name: DeleteSurvey :execrows
-DELETE FROM surveys WHERE id = @id AND class_id = @class_id AND org_id = @org_id;
+DELETE FROM surveys WHERE id = @id AND class_id IS NOT DISTINCT FROM sqlc.narg(class_id)::uuid AND org_id = @org_id;
 
 -- name: SetSurveyAccess :exec
 UPDATE surveys
 SET access = @access, public_token = sqlc.narg(public_token), public_cap = sqlc.narg(public_cap), public_pow = @public_pow,
     public_paused = @public_paused, closes_at = coalesce(sqlc.narg(closes_at), closes_at), updated_at = now()
-WHERE id = @id AND class_id = @class_id AND org_id = @org_id;
+WHERE id = @id AND class_id IS NOT DISTINCT FROM sqlc.narg(class_id)::uuid AND org_id = @org_id;
 
 -- name: SetSurveyToken :exec
 UPDATE surveys SET public_token = @public_token, updated_at = now()
-WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND access <> 'signin';
+WHERE id = @id AND class_id IS NOT DISTINCT FROM sqlc.narg(class_id)::uuid AND org_id = @org_id AND access <> 'signin';
 
 -- name: SetSurveyPaused :exec
 UPDATE surveys SET public_paused = @public_paused, updated_at = now()
-WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND access <> 'signin';
+WHERE id = @id AND class_id IS NOT DISTINCT FROM sqlc.narg(class_id)::uuid AND org_id = @org_id AND access <> 'signin';
 
 -- name: OpenSurvey :exec
 UPDATE surveys
 SET status = 'open', opened_at = coalesce(opened_at, now()), closed_at = NULL, closes_at = sqlc.narg(closes_at),
     open_notified_at = coalesce(open_notified_at, sqlc.narg(open_notified_at)), updated_at = now()
-WHERE id = @id AND class_id = @class_id AND org_id = @org_id;
+WHERE id = @id AND class_id IS NOT DISTINCT FROM sqlc.narg(class_id)::uuid AND org_id = @org_id;
 
 -- name: CloseSurvey :exec
 UPDATE surveys SET status = 'closed', closed_at = now(), updated_at = now()
-WHERE id = @id AND class_id = @class_id AND org_id = @org_id;
+WHERE id = @id AND class_id IS NOT DISTINCT FROM sqlc.narg(class_id)::uuid AND org_id = @org_id;
 
 -- name: CountSurveyResponses :one
 SELECT count(*) FROM survey_responses WHERE survey_id = @survey_id AND org_id = @org_id AND source = @source;
@@ -106,25 +129,25 @@ DELETE FROM survey_pages WHERE survey_id = @survey_id AND org_id = @org_id;
 
 -- name: InsertSurveyPages :exec
 INSERT INTO survey_pages (id, survey_id, org_id, class_id, position, title, description)
-SELECT x.id, @survey_id, @org_id, @class_id, x.position, x.title, x.description
+SELECT x.id, @survey_id, @org_id, (SELECT sv.class_id FROM surveys sv WHERE sv.id = @survey_id AND sv.org_id = @org_id), x.position, x.title, x.description
 FROM jsonb_to_recordset(@rows::jsonb) AS x(id uuid, position smallint, title text, description text);
 
 -- name: InsertSurveyQuestions :exec
 INSERT INTO survey_questions (id, survey_id, page_id, org_id, class_id, position, key, type, label, help, placeholder, required,
   default_value, institutional_id, settings)
-SELECT x.id, @survey_id, x.page_id, @org_id, @class_id, x.position, x.key, x.type, x.label, x.help, x.placeholder, x.required,
+SELECT x.id, @survey_id, x.page_id, @org_id, (SELECT sv.class_id FROM surveys sv WHERE sv.id = @survey_id AND sv.org_id = @org_id), x.position, x.key, x.type, x.label, x.help, x.placeholder, x.required,
        x.default_value, x.institutional_id, x.settings
 FROM jsonb_to_recordset(@rows::jsonb) AS x(id uuid, page_id uuid, position smallint, key text, type text, label text, help text,
   placeholder text, required boolean, default_value text, institutional_id boolean, settings jsonb);
 
 -- name: InsertSurveyOptions :exec
 INSERT INTO survey_options (id, question_id, survey_id, org_id, class_id, kind, position, value, label, exclusive)
-SELECT x.id, x.question_id, @survey_id, @org_id, @class_id, x.kind, x.position, x.value, x.label, x.exclusive
+SELECT x.id, x.question_id, @survey_id, @org_id, (SELECT sv.class_id FROM surveys sv WHERE sv.id = @survey_id AND sv.org_id = @org_id), x.kind, x.position, x.value, x.label, x.exclusive
 FROM jsonb_to_recordset(@rows::jsonb) AS x(id uuid, question_id uuid, kind text, position smallint, value text, label text, exclusive boolean);
 
 -- name: InsertSurveyLogic :exec
 INSERT INTO survey_logic (id, survey_id, org_id, class_id, question_id, page_id, action, condition)
-SELECT x.id, @survey_id, @org_id, @class_id, x.question_id, x.page_id, x.action, x.condition
+SELECT x.id, @survey_id, @org_id, (SELECT sv.class_id FROM surveys sv WHERE sv.id = @survey_id AND sv.org_id = @org_id), x.question_id, x.page_id, x.action, x.condition
 FROM jsonb_to_recordset(@rows::jsonb) AS x(id uuid, question_id uuid, page_id uuid, action text, condition jsonb);
 
 -- The wording of a form with responses (one statement per table).
@@ -145,7 +168,7 @@ FROM jsonb_to_recordset(@rows::jsonb) AS x(id uuid, label text)
 WHERE o.id = x.id AND o.survey_id = @survey_id AND o.org_id = @org_id;
 
 -- name: TouchSurvey :exec
-UPDATE surveys SET updated_at = now() WHERE id = @id AND class_id = @class_id AND org_id = @org_id;
+UPDATE surveys SET updated_at = now() WHERE id = @id AND class_id IS NOT DISTINCT FROM sqlc.narg(class_id)::uuid AND org_id = @org_id;
 
 -- The groups among ids that are the class's.
 -- name: CountClassGroupsIn :one
@@ -262,7 +285,7 @@ FOR UPDATE;
 -- anonymous: the time is kept to the day (no link by time to the respondents).
 -- name: CreateSurveyResponse :exec
 INSERT INTO survey_responses (id, survey_id, org_id, class_id, source, member_id, submitted_at, updated_at)
-VALUES (@id, @survey_id, @org_id, @class_id, @source, sqlc.narg(member_id),
+VALUES (@id, @survey_id, @org_id, (SELECT sv.class_id FROM surveys sv WHERE sv.id = @survey_id AND sv.org_id = @org_id), @source, sqlc.narg(member_id),
         CASE WHEN @day_only::boolean THEN date_trunc('day', now()) ELSE now() END,
         CASE WHEN @day_only::boolean THEN date_trunc('day', now()) ELSE now() END);
 
@@ -272,7 +295,7 @@ UPDATE survey_responses SET updated_at = now() WHERE id = @id AND survey_id = @s
 -- name: InsertSurveyAnswers :exec
 INSERT INTO survey_answers (response_id, question_id, item, survey_id, org_id, class_id, value_text, value_number, value_date,
   value_time, value_datetime, value_bool, value_choices, value_other)
-SELECT @response_id, x.question_id, x.item, @survey_id, @org_id, @class_id, x.value_text, x.value_number, x.value_date,
+SELECT @response_id, x.question_id, x.item, @survey_id, @org_id, (SELECT sv.class_id FROM surveys sv WHERE sv.id = @survey_id AND sv.org_id = @org_id), x.value_text, x.value_number, x.value_date,
        x.value_time, x.value_datetime, x.value_bool, x.value_choices, x.value_other
 FROM jsonb_to_recordset(@rows::jsonb) AS x(question_id uuid, item text, value_text text, value_number numeric, value_date date,
   value_time time, value_datetime timestamp, value_bool boolean, value_choices text[], value_other text);
@@ -301,7 +324,7 @@ SELECT * FROM surveys WHERE id = @id AND org_id = @org_id FOR UPDATE;
 
 -- name: AddSurveyDevice :execrows
 INSERT INTO survey_public_devices (survey_id, device_hash, org_id, class_id)
-VALUES (@survey_id, @device_hash, @org_id, @class_id)
+VALUES (@survey_id, @device_hash, @org_id, (SELECT sv.class_id FROM surveys sv WHERE sv.id = @survey_id AND sv.org_id = @org_id))
 ON CONFLICT DO NOTHING;
 
 -- ---- Results (SV-T02s): the professor's, on the class checked with classes.Owned ----
@@ -476,14 +499,15 @@ LIMIT 2000;
 
 -- name: DueSurveys :many
 -- scope-exempt: the sweeper's lookup across orgs (a definer returning ids only).
-SELECT d.id::uuid AS id, d.org_id::uuid AS org_id, d.class_id::uuid AS class_id, d.kind::text AS kind
+SELECT d.id::uuid AS id, d.org_id::uuid AS org_id, d.kind::text AS kind
 FROM app_due_surveys(@now::timestamptz, @lim::integer) AS d (id, org_id, class_id, kind);
 
--- A due survey locked for its step, with its class's title and owner.
+-- A due survey locked for its step, with its class's title ('' without a
+-- class) and its owner (the class's, or a global survey's own).
 -- name: LockDueSurvey :one
-SELECT sqlc.embed(s), c.title AS class_title, c.owner_id
+SELECT sqlc.embed(s), coalesce(c.title, '')::text AS class_title, coalesce(c.owner_id, s.owner_id)::uuid AS owner_id
 FROM surveys s
-JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
+LEFT JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
 WHERE s.id = @id AND s.org_id = @org_id
 FOR UPDATE OF s;
 
@@ -556,7 +580,7 @@ FROM survey_recipes WHERE survey_id = @survey_id AND org_id = @org_id;
 
 -- name: CreateSurveyRecipe :one
 INSERT INTO survey_recipes (id, survey_id, org_id, class_id, name, recipe)
-VALUES (@id, @survey_id, @org_id, @class_id, @name, @recipe)
+VALUES (@id, @survey_id, @org_id, (SELECT sv.class_id FROM surveys sv WHERE sv.id = @survey_id AND sv.org_id = @org_id), @name, @recipe)
 RETURNING id, name, recipe, created_at, updated_at;
 
 -- name: UpdateSurveyRecipe :one

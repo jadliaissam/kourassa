@@ -62,7 +62,7 @@ type StudentSurvey struct {
 
 func studentView(x dbq.MySurveysRow, tz string) StudentSurvey {
 	sv := x.Survey
-	return StudentSurvey{ID: sv.ID, ClassID: sv.ClassID, Title: sv.Title, Description: sv.Description, ThanksMessage: sv.ThanksMessage,
+	return StudentSurvey{ID: sv.ID, ClassID: *sv.ClassID, Title: sv.Title, Description: sv.Description, ThanksMessage: sv.ThanksMessage,
 		ClosesAt: sv.ClosesAt, Timezone: tz, Anonymous: sv.Anonymous, MaxResponses: sv.MaxResponses, AllowEdit: sv.AllowEdit,
 		AllowDraft: sv.AllowDraft, Submitted: x.Submitted, CanSubmit: x.Submitted < sv.MaxResponses, HasDraft: x.HasDraft}
 }
@@ -264,7 +264,7 @@ func (s *Service) saveDraft(w http.ResponseWriter, r *http.Request, a auth.Actor
 	if err != nil {
 		return err
 	}
-	if err := q.SaveDraft(ctx, dbq.SaveDraftParams{SurveyID: sv.ID, MemberID: x.MemberID, OrgID: sv.OrgID, ClassID: sv.ClassID, Answers: b}); err != nil {
+	if err := q.SaveDraft(ctx, dbq.SaveDraftParams{SurveyID: sv.ID, MemberID: x.MemberID, OrgID: sv.OrgID, ClassID: *sv.ClassID, Answers: b}); err != nil {
 		return err
 	}
 	return s.myAnswer(w, r, a, q, sv.ID, http.StatusOK)
@@ -312,7 +312,7 @@ func (s *Service) submit(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	if err := storeResponse(ctx, q, sv, id, SourceClass, member, res.Values); err != nil {
 		return err
 	}
-	if err := q.AddRespondent(ctx, dbq.AddRespondentParams{SurveyID: sv.ID, MemberID: x.MemberID, OrgID: sv.OrgID, ClassID: sv.ClassID}); err != nil {
+	if err := q.AddRespondent(ctx, dbq.AddRespondentParams{SurveyID: sv.ID, MemberID: x.MemberID, OrgID: sv.OrgID, ClassID: *sv.ClassID}); err != nil {
 		return err
 	}
 	if err := q.DeleteDraft(ctx, dbq.DeleteDraftParams{SurveyID: sv.ID, MemberID: x.MemberID, OrgID: sv.OrgID}); err != nil {

@@ -71,7 +71,7 @@ func step(ctx context.Context, q *dbq.Queries, d dbq.DueSurveysRow, now time.Tim
 	payload := notice(sv.ClassID, x.ClassTitle, sv.ID, sv.Title)
 	effective := sv.OpensAt == nil || !now.Before(*sv.OpensAt)
 	before := sv.ClosesAt == nil || now.Before(*sv.ClosesAt)
-	toStudents := sv.Status == StatusOpen && sv.Access != AccessPublic && effective && before
+	toStudents := sv.ClassID != nil && sv.Status == StatusOpen && sv.Access != AccessPublic && effective && before
 	var told []uuid.UUID
 	var kind string
 	switch d.Kind {
@@ -96,7 +96,7 @@ func step(ctx context.Context, q *dbq.Queries, d dbq.DueSurveysRow, now time.Tim
 		payload["class_responses"] = class
 		payload["public_responses"] = public
 		kind = notify.SurveyClosed
-		told, err = notify.Account(ctx, q, sv.OrgID, &sv.ClassID, x.OwnerID, kind, payload, uuid.Nil)
+		told, err = notify.Account(ctx, q, sv.OrgID, sv.ClassID, x.OwnerID, kind, payload, uuid.Nil)
 		if err != nil {
 			return err
 		}
@@ -107,12 +107,12 @@ func step(ctx context.Context, q *dbq.Queries, d dbq.DueSurveysRow, now time.Tim
 		if err := q.MarkSurveyOpenNotified(ctx, dbq.MarkSurveyOpenNotifiedParams{Now: now, ID: sv.ID, OrgID: sv.OrgID}); err != nil {
 			return err
 		}
-		accounts, err := q.SurveyTargetAccounts(ctx, dbq.SurveyTargetAccountsParams{ClassID: sv.ClassID, OrgID: sv.OrgID, GroupIds: sv.GroupIds})
+		accounts, err := q.SurveyTargetAccounts(ctx, dbq.SurveyTargetAccountsParams{ClassID: *sv.ClassID, OrgID: sv.OrgID, GroupIds: sv.GroupIds})
 		if err != nil {
 			return err
 		}
 		kind = notify.SurveyOpened
-		told, err = notify.Accounts(ctx, q, sv.OrgID, &sv.ClassID, accounts, kind, payload, uuid.Nil)
+		told, err = notify.Accounts(ctx, q, sv.OrgID, sv.ClassID, accounts, kind, payload, uuid.Nil)
 		if err != nil {
 			return err
 		}
@@ -124,14 +124,14 @@ func step(ctx context.Context, q *dbq.Queries, d dbq.DueSurveysRow, now time.Tim
 		if err := q.MarkSurveyReminded(ctx, dbq.MarkSurveyRemindedParams{Now: now, ID: sv.ID, OrgID: sv.OrgID}); err != nil {
 			return err
 		}
-		accounts, err := q.SurveyReminderAccounts(ctx, dbq.SurveyReminderAccountsParams{ClassID: sv.ClassID, OrgID: sv.OrgID,
+		accounts, err := q.SurveyReminderAccounts(ctx, dbq.SurveyReminderAccountsParams{ClassID: *sv.ClassID, OrgID: sv.OrgID,
 			GroupIds: sv.GroupIds, SurveyID: sv.ID})
 		if err != nil {
 			return err
 		}
 		payload["closes_at"] = sv.ClosesAt.UTC()
 		kind = notify.SurveyReminder
-		told, err = notify.Accounts(ctx, q, sv.OrgID, &sv.ClassID, accounts, kind, payload, uuid.Nil)
+		told, err = notify.Accounts(ctx, q, sv.OrgID, sv.ClassID, accounts, kind, payload, uuid.Nil)
 		if err != nil {
 			return err
 		}
