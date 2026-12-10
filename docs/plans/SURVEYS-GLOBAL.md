@@ -62,7 +62,7 @@ On a global survey, one answer per device is the existing cookie rule.
 **`public_cap`** is 1-5,000 as today, and the builder offers 500 by
 default. **`reminder_hours`** does not apply and must be NULL.
 **`closes_at`** is the link's validity date. It is required to open the
-survey and may be at most 366 days after the opening (400 `invalid_survey`).
+survey and may be at most 366 days after `max(now, opens_at)` (400 `invalid_survey`), checked at open and at every edit of a survey that is no longer a draft.
 `opens_at` stays optional. If set, the link answers only from that date.
 
 Child tables with `class_id`: `survey_pages`, `survey_questions`,
@@ -119,10 +119,13 @@ Why:
   need a permission model of its own.
 - Sharing with colleagues is deferred.
 
-The read-only state of a global survey: the org is archived, or the
-owner's membership in the org or the owner's account is not active.
-Writes then answer 409 `survey_read_only` with `{reason}`. Reads and the
-export still work, and the link stops through `app_public_survey`. The
+The read-only state of a global survey: the org is archived (writes answer
+409 `survey_read_only` with `{reason}`; reads and the export still work).
+**As built (SG-T02s, reviewed):** when the owner's membership or account is
+not active, the session already drops the org, so every global route answers
+404, like a class a disabled professor cannot reach; the link stops through
+`app_public_survey` and the admin can export after reactivating the
+membership. The
 admin's org switch `public_surveys_enabled` **still applies**: when it is
 off, global links answer 404 like class links. Creating a global survey,
 opening it and resuming a paused link answer 409 `public_surveys_off`.
