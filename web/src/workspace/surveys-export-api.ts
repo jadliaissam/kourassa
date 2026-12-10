@@ -5,6 +5,7 @@
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { ApiError, NETWORK_ERROR, api } from '../api/client'
 import type { MessageKey } from '../i18n/messages'
+import { filterQuery, type ResultFilters } from './surveys-results-api'
 
 /** A dictionary key built from a server value (op names, options). */
 export const msg = (key: string) => key as MessageKey
@@ -209,11 +210,8 @@ export interface CopyableRecipe {
   updated_at: string
 }
 
-/** The results' filter the export takes (the source only, here). */
-export type ExportSource = '' | 'class' | 'public'
-
 const base = (classId: string, id: string) => `/app/classes/${encodeURIComponent(classId)}/surveys/${encodeURIComponent(id)}/export`
-const withSource = (url: string, source: ExportSource) => (source === '' ? url : `${url}?${new URLSearchParams({ source })}`)
+const withSource = (url: string, filters: ResultFilters) => `${url}${filterQuery(filters)}`
 
 export const recipesKey = (classId: string, id: string) => ['classes', 'survey', classId, id, 'export-recipes'] as const
 export const copyableKey = ['surveys', 'export-recipes'] as const
@@ -235,8 +233,8 @@ export const copyableQuery = () =>
     queryFn: async ({ signal }) => (await api.get<{ recipes: CopyableRecipe[] }>('/app/surveys/export-recipes', { signal })).recipes,
   })
 
-export const previewExport = (classId: string, id: string, config: ExportConfig | null, source: ExportSource, signal?: AbortSignal) =>
-  api.post<{ preview: ExportPreview }>(withSource(`${base(classId, id)}/preview`, source), config ? { config } : {}, { signal }).then((r) => r.preview)
+export const previewExport = (classId: string, id: string, config: ExportConfig | null, filters: ResultFilters, signal?: AbortSignal) =>
+  api.post<{ preview: ExportPreview }>(withSource(`${base(classId, id)}/preview`, filters), config ? { config } : {}, { signal }).then((r) => r.preview)
 
 export async function saveRecipe(qc: QueryClient, classId: string, id: string, body: { name: string; config: ExportConfig } | { name: string; from: string }, replaceId?: string): Promise<Recipe> {
   const r = replaceId
@@ -269,10 +267,10 @@ export function fileNameOf(header: string | null, format: FormatType, lines: boo
 }
 
 /** Asks for the file and saves it; rejects with the ApiError the server answered. */
-export async function downloadExport(classId: string, id: string, config: ExportConfig, source: ExportSource): Promise<string> {
+export async function downloadExport(classId: string, id: string, config: ExportConfig, filters: ResultFilters): Promise<string> {
   let res: Response
   try {
-    res = await fetch(withSource(base(classId, id), source), {
+    res = await fetch(withSource(base(classId, id), filters), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: '*/*' },
       body: JSON.stringify({ config }),

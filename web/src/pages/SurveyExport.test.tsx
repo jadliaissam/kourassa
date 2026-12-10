@@ -155,6 +155,13 @@ describe('the export studio', () => {
   stubDesktopViewport()
   afterEach(() => vi.unstubAllGlobals())
 
+  test('narrows the export to a range of days', async () => {
+    const b = backend()
+    await openStudio()
+    fireEvent.change(screen.getByTestId('export-filters-from'), { target: { value: '2026-12-01' } })
+    await waitFor(() => expect(b.previews.at(-1)!.search).toBe('?from=2026-12-01'))
+  })
+
   test('lists the columns of an identified survey, with the identity ones left out by default', async () => {
     const b = backend()
     await openStudio()
