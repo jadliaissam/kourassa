@@ -10,6 +10,7 @@ export const STUDENT_TAB_ICONS: Record<StudentClassTab, IconName> = {
   assignments: 'clipboardCheck',
   labs: 'code',
   presentations: 'monitor',
+  surveys: 'clipboardCheck',
   attendance: 'qr',
   grades: 'grades',
 }
