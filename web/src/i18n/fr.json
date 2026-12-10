@@ -6191,6 +6191,14 @@
   "notifications.kind.presentationUnassigned": "Vous n’êtes plus assigné à l’exposé « {item} » en {class}",
   "notifications.kind.presentationMarksPublished": "Vos notes de l’exposé « {item} » sont publiées en {class}",
   "notifications.kind.presentationStatusChanged": "{student} a changé le statut de l’exposé « {item} » en {class}",
+  "notifications.kind.surveyOpened": "Nouveau poll « {item} » en {class}",
+  "notifications.kind.surveyReminder": "Le poll « {item} » se termine bientôt en {class} : il vous reste à y répondre",
+  "studentPolls.banner.count": {
+    "one": "{count} poll ouvert attend votre réponse.",
+    "other": "{count} polls ouverts attendent votre réponse."
+  },
+  "studentPolls.banner.closing": "Prochaine clôture : {date}",
+  "studentPolls.banner.open": "Voir les polls",
   "notifications.kind.surveyClosed": "Le poll « {item} » est clos en {class}",
   "notifications.kind.surveyClosedGlobal": "Le sondage « {item} » est clos",
   "class.tab.surveys": "Polls",

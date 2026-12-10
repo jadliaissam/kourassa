@@ -6944,6 +6944,18 @@
   "notifications.kind.presentationUnassigned": "لم تعد مُسندًا إلى العرض «{item}» في {class}",
   "notifications.kind.presentationMarksPublished": "نُشرت نقط العرض «{item}» في {class}",
   "notifications.kind.presentationStatusChanged": "غيّر {student} حالة العرض «{item}» في {class}",
+  "notifications.kind.surveyOpened": "استطلاع جديد «{item}» في {class}",
+  "notifications.kind.surveyReminder": "ينتهي الاستطلاع «{item}» قريبا في {class}: لم تجب عنه بعد",
+  "studentPolls.banner.count": {
+    "zero": "لا توجد استطلاعات مفتوحة بانتظار إجابتك.",
+    "one": "استطلاع مفتوح واحد بانتظار إجابتك.",
+    "two": "استطلاعان مفتوحان بانتظار إجابتك.",
+    "few": "{count} استطلاعات مفتوحة بانتظار إجابتك.",
+    "many": "{count} استطلاعا مفتوحا بانتظار إجابتك.",
+    "other": "{count} استطلاع مفتوح بانتظار إجابتك."
+  },
+  "studentPolls.banner.closing": "أقرب إغلاق: {date}",
+  "studentPolls.banner.open": "عرض الاستطلاعات",
   "notifications.kind.surveyClosed": "أُغلق الاستطلاع «{item}» في {class}",
   "notifications.kind.surveyClosedGlobal": "أُغلق الاستبيان «{item}»",
   "class.tab.surveys": "الاستطلاعات",

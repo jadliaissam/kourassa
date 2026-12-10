@@ -87,3 +87,15 @@ export const MY_SURVEY_ERRORS: Partial<Record<string, MessageKey>> = {
   edit_off: 'surveys.form.editOff',
   not_found: 'surveys.form.gone',
 }
+
+/** The open polls the student has not answered yet and can still answer (the list's `submitted` and `can_submit`). */
+export function pendingPolls(list: StudentSurvey[] | undefined): StudentSurvey[] {
+  return (list ?? []).filter((s) => s.submitted === 0 && s.can_submit)
+}
+
+/** The soonest closing date among the polls (ISO), or null when none has one. */
+export function soonestClosing(list: StudentSurvey[]): string | null {
+  let best: string | null = null
+  for (const s of list) if (s.closes_at && (best === null || Date.parse(s.closes_at) < Date.parse(best))) best = s.closes_at
+  return best
+}
