@@ -29,6 +29,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/notify"
 	"github.com/jadliaissam/kourassa/backend/internal/quizzes"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
+	"github.com/jadliaissam/kourassa/backend/internal/surveys"
 	"github.com/jadliaissam/kourassa/backend/internal/sweeper"
 )
 
@@ -76,7 +77,7 @@ func openLockPool(ctx context.Context, cfg config.Config) (*pgxpool.Pool, error)
 }
 
 // listen opens the listener's connection (nil: no listener, in tests).
-func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Service, hub *realtime.Hub, att *attendance.Service, dr *datarights.Service, mat *materials.Service, crs *courses.Service, quizSvc *quizzes.Service, quizAttempts *attempts.Service, grd *grading.Service, cls *classes.Service, fsvc *files.Service, lab *labs.Service, ntf *notify.Service, ann *announcements.Service, aiSvc *ai.Service, eng *engagement.Service, store files.Store, listen realtime.Connect) (*background, error) {
+func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Service, hub *realtime.Hub, att *attendance.Service, dr *datarights.Service, mat *materials.Service, crs *courses.Service, quizSvc *quizzes.Service, quizAttempts *attempts.Service, grd *grading.Service, cls *classes.Service, fsvc *files.Service, lab *labs.Service, ntf *notify.Service, ann *announcements.Service, aiSvc *ai.Service, eng *engagement.Service, srv *surveys.Service, store files.Store, listen realtime.Connect) (*background, error) {
 	w := jobs.NewWorker(pool, jobs.Options{})
 	w.Register(mailer.KindSendEmail, mailer.Handler(m))
 	// A deleted file's object leaves the bucket (Round 102).
@@ -125,6 +126,8 @@ func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Se
 		{Name: "labs.close_due", Interval: labs.CloseEvery, Run: lab.CloseDue},
 		// Normal labs whose opening date came: their students are told once (M7-T01c).
 		{Name: "labs.announce_openings", Interval: labs.AnnounceOpeningsEvery, Run: lab.AnnounceOpenings},
+		// Surveys: the scheduled opening's notice, the reminder and the closing date (SV-T02s).
+		{Name: "surveys.run_due", Interval: surveys.DueEvery, Run: srv.RunDue},
 		// Scheduled announcements whose time came are published, once (M7-T02a).
 		{Name: "announcements.publish_due", Interval: announcements.PublishEvery, Run: ann.PublishDue},
 		// Org files nothing points to after a day go, objects included (M3-T19e).

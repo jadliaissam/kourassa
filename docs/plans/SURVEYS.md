@@ -218,10 +218,10 @@ started**. Local until the owner says so (same as Presentations).
   or student link is made.
 - **Other formats** (PDF, Parquet, SPSS, Stata)? Decided: out of scope, only
   CSV, XLSX and JSON.
-- **Library choice** for XLSX writing: the repository has no spreadsheet
-  library in `backend/go.mod`; decide in SV-T05s between a small vetted
-  dependency and the standard library (the gradebook export's current
-  approach). No PDF library is needed.
+- **Library choice** for XLSX writing: decided in SV-T05s: the standard
+  library and the repository's streaming `internal/xlsx` writer (now with
+  several sheets), as the gradebook export; no new dependency
+  (`docs/specs/surveys.md` §9).
 
 ## Tasks (one at a time, one concern each; each server task Opus + Opus reviewer)
 - **SV-T01s** (server): data model (surveys, pages, questions, options,

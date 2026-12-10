@@ -100,6 +100,7 @@ func (s *Service) loginStudent(ctx context.Context, email, password string, c Cl
 	} else if err != nil {
 		return Session{}, Actor{}, err
 	}
+	s.upgradeHash(ctx, acct.ID, acct.Kind, r.PasswordHash, password)
 	sess, a, err := s.StartSession(ctx, acct, c)
 	if errors.Is(err, ErrAccountInactive) {
 		s.auditLoginFailure(ctx, &acct, "inactive")

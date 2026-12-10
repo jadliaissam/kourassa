@@ -107,7 +107,35 @@ func TestLimiter(t *testing.T) {
 }
 
 func TestDefaultParameters(t *testing.T) {
-	if defaultArgonMemoryKiB != 64*1024 || argonTime != 2 || argonThreads != 1 {
+	if defaultArgonMemoryKiB != 19*1024 || argonTime != 2 || argonThreads != 1 {
 		t.Fatal("argon2id parameters changed; update the docs and re-check the VPS memory budget")
+	}
+}
+
+func TestNeedsRehash(t *testing.T) {
+	h := NewHasher(1)
+	ctx := context.Background()
+	cur, err := h.Hash(ctx, "correct horse battery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if NeedsRehash(cur) {
+		t.Error("a hash made with the current parameters needs no rehash")
+	}
+	old := argonMemoryKiB
+	argonMemoryKiB = old * 2
+	heavier, err := h.Hash(ctx, "correct horse battery")
+	argonMemoryKiB = old
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !NeedsRehash(heavier) {
+		t.Error("a hash with other parameters must be replaced")
+	}
+	if NeedsRehash("garbage") {
+		t.Error("a malformed hash is left to the login path, not rehashed")
+	}
+	if ok, err := h.Verify(ctx, "correct horse battery", heavier); err != nil || !ok {
+		t.Errorf("an old hash must still verify: %v, %v", ok, err)
 	}
 }

@@ -51,6 +51,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/search"
 	"github.com/jadliaissam/kourassa/backend/internal/studentmerge"
 	"github.com/jadliaissam/kourassa/backend/internal/students"
+	"github.com/jadliaissam/kourassa/backend/internal/surveys"
 	"github.com/jadliaissam/kourassa/backend/internal/testdb"
 )
 
@@ -166,7 +167,7 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 	svc := auth.New(config.Default(), api)
 	mux := http.NewServeMux()
 	reg := authz.NewRegistry(mux, svc)
-	Routes(reg, config.Default(), api, Services{Auth: svc, Contact: contact.New(api, contact.Config{}), Reports: reports.New(reports.Config{}), Materials: materials.New(api), Grading: grading.New(api), Quizzes: quizzes.New(api), Labs: labs.New(api), Assignments: assignments.New(api), Presentations: presentations.New(api), Rubrics: rubrics.New(api), AI: ai.New(api, testRing(t)), Notify: notify.New(api), Announcements: announcements.New(api), Chat: chat.New(api, chat.Config{}), Calendar: calendar.New(api), Attempts: attempts.New(api), Orgs: orgs.New(api, files.New(api, nil, files.Limits{})), Files: files.New(api, nil, files.Limits{}), Academic: academic.New(api), Invites: invites.New(api, invites.Config{BaseURL: config.Default().PublicBaseURL, Auth: svc}), Professors: professors.New(api), Realtime: realtime.New(api, svc, nil, realtime.Options{}), AdminHome: adminhome.New(api, "test", nil), StudentMerge: studentmerge.New(api), Engagement: engagement.New(api), Risk: risk.New(api), Search: search.New(api), Overview: overview.New(api), Students: students.New(api, chat.New(api, chat.Config{})), Projects: projects.New(api), PhD: phd.New(api), Courses: courses.New(api), Classes: classes.New(api), Roster: roster.New(api, files.New(api, nil, files.Limits{})), Attendance: attendance.New(api, attendance.Config{}), Participation: participation.New(api), Feedback: feedback.New(api, files.New(api, nil, files.Limits{}), feedback.Config{}), Profiles: profiles.New(api, files.New(api, nil, files.Limits{}))})
+	Routes(reg, config.Default(), api, Services{Auth: svc, Contact: contact.New(api, contact.Config{}), Reports: reports.New(reports.Config{}), Materials: materials.New(api), Grading: grading.New(api), Quizzes: quizzes.New(api), Labs: labs.New(api), Assignments: assignments.New(api), Presentations: presentations.New(api), Surveys: surveys.New(api, surveys.Config{}), Rubrics: rubrics.New(api), AI: ai.New(api, testRing(t)), Notify: notify.New(api), Announcements: announcements.New(api), Chat: chat.New(api, chat.Config{}), Calendar: calendar.New(api), Attempts: attempts.New(api), Orgs: orgs.New(api, files.New(api, nil, files.Limits{})), Files: files.New(api, nil, files.Limits{}), Academic: academic.New(api), Invites: invites.New(api, invites.Config{BaseURL: config.Default().PublicBaseURL, Auth: svc}), Professors: professors.New(api), Realtime: realtime.New(api, svc, nil, realtime.Options{}), AdminHome: adminhome.New(api, "test", nil), StudentMerge: studentmerge.New(api), Engagement: engagement.New(api), Risk: risk.New(api), Search: search.New(api), Overview: overview.New(api), Students: students.New(api, chat.New(api, chat.Config{})), Projects: projects.New(api), PhD: phd.New(api), Courses: courses.New(api), Classes: classes.New(api), Roster: roster.New(api, files.New(api, nil, files.Limits{})), Attendance: attendance.New(api, attendance.Config{}), Participation: participation.New(api), Feedback: feedback.New(api, files.New(api, nil, files.Limits{}), feedback.Config{}), Profiles: profiles.New(api, files.New(api, nil, files.Limits{}))})
 	world := authztest.NewWorld(t, svc, owner)
 	if n := authztest.CheckRegistry(t, mux, world, reg.Routes()); n < 1 {
 		t.Fatalf("checked %d routes", n)
@@ -177,7 +178,8 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"GET /app/admin/orgs": authz.Platform, "POST /app/admin/orgs": authz.Platform,
 		"GET /app/admin/orgs/{id}": authz.Platform, "PUT /app/admin/orgs/{id}": authz.Platform,
 		"POST /app/admin/orgs/{id}/archive": authz.Platform, "POST /app/admin/orgs/{id}/unarchive": authz.Platform,
-		"GET /app/admin/orgs/{orgId}/years": authz.Platform, "POST /app/admin/orgs/{orgId}/years": authz.Platform,
+		"PUT /app/admin/orgs/{id}/public-surveys": authz.Platform, // SV-T01s
+		"GET /app/admin/orgs/{orgId}/years":       authz.Platform, "POST /app/admin/orgs/{orgId}/years": authz.Platform,
 		"PUT /app/admin/orgs/{orgId}/years/{yearId}": authz.Platform, "DELETE /app/admin/orgs/{orgId}/years/{yearId}": authz.Platform,
 		"POST /app/admin/orgs/{orgId}/years/{yearId}/semesters":                authz.Platform,
 		"PUT /app/admin/orgs/{orgId}/years/{yearId}/semesters/{semesterId}":    authz.Platform,
@@ -482,6 +484,26 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"GET /app/me/classes/{id}/presentations":                       authz.Student, "GET /app/me/classes/{id}/presentations/{pid}": authz.Student,
 		"PUT /app/me/classes/{id}/presentations/{pid}/status": authz.Student, "POST /app/me/classes/{id}/presentations/{pid}/resources": authz.Student,
 		"GET /app/me/classes/{id}/presentations/{pid}/resources/{rid}": authz.Student, "DELETE /app/me/classes/{id}/presentations/{pid}/resources/{rid}": authz.Student,
+		// SV-T01s: surveys (the professor's, the students', the public link).
+		"GET /app/surveys/templates":    authz.Professor,
+		"GET /app/classes/{id}/surveys": authz.Professor, "POST /app/classes/{id}/surveys": authz.Professor,
+		"GET /app/classes/{id}/surveys/{sid}": authz.Professor, "PUT /app/classes/{id}/surveys/{sid}": authz.Professor,
+		"DELETE /app/classes/{id}/surveys/{sid}": authz.Professor, "PUT /app/classes/{id}/surveys/{sid}/form": authz.Professor,
+		"PUT /app/classes/{id}/surveys/{sid}/access": authz.Professor, "POST /app/classes/{id}/surveys/{sid}/public-link/token": authz.Professor,
+		"PUT /app/classes/{id}/surveys/{sid}/public-link": authz.Professor, "POST /app/classes/{id}/surveys/{sid}/open": authz.Professor,
+		"POST /app/classes/{id}/surveys/{sid}/close": authz.Professor, "POST /app/classes/{id}/surveys/{sid}/duplicate": authz.Professor,
+		"GET /app/me/classes/{id}/surveys": authz.Student, "GET /app/me/classes/{id}/surveys/{sid}": authz.Student,
+		"PUT /app/me/classes/{id}/surveys/{sid}/draft": authz.Student, "POST /app/me/classes/{id}/surveys/{sid}/responses": authz.Student,
+		"PUT /app/me/classes/{id}/surveys/{sid}/responses/{rid}": authz.Student,
+		// SV-T02s: results.
+		"GET /app/classes/{id}/surveys/{sid}/results": authz.Professor, "GET /app/classes/{id}/surveys/{sid}/responses": authz.Professor,
+		"GET /app/classes/{id}/surveys/{sid}/responses/{rid}": authz.Professor, "GET /app/classes/{id}/surveys/{sid}/respondents": authz.Professor,
+		// SV-T05s: the export and its recipes.
+		"POST /app/classes/{id}/surveys/{sid}/export": authz.Professor, "POST /app/classes/{id}/surveys/{sid}/export/preview": authz.Professor,
+		"GET /app/classes/{id}/surveys/{sid}/export/recipes": authz.Professor, "POST /app/classes/{id}/surveys/{sid}/export/recipes": authz.Professor,
+		"PUT /app/classes/{id}/surveys/{sid}/export/recipes/{rid}": authz.Professor, "DELETE /app/classes/{id}/surveys/{sid}/export/recipes/{rid}": authz.Professor,
+		"GET /app/surveys/export-recipes": authz.Professor,
+		"GET /public/surveys/{token}":     authz.Public, "POST /public/surveys/{token}/responses": authz.Public,
 		"GET /app/classes/{id}/timetable/slots": authz.Professor, "POST /app/classes/{id}/timetable/slots": authz.Professor,
 		"PUT /app/classes/{id}/timetable/slots/{slotId}": authz.Professor, "DELETE /app/classes/{id}/timetable/slots/{slotId}": authz.Professor,
 		"PUT /app/classes/{id}/chat-settings": authz.Professor, "GET /app/classes/{id}/chat": authz.Academic,

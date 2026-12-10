@@ -3,7 +3,7 @@
 // apart from the page: the router reads it.
 
 /** In the page's order; `overview` is the default and is not written in the URL. */
-export const STUDENT_CLASS_TABS = ['overview', 'discussion', 'course', 'quizzes', 'assignments', 'labs', 'presentations', 'attendance', 'grades'] as const
+export const STUDENT_CLASS_TABS = ['overview', 'discussion', 'course', 'quizzes', 'assignments', 'labs', 'presentations', 'surveys', 'attendance', 'grades'] as const
 export type StudentClassTab = (typeof STUDENT_CLASS_TABS)[number]
 
 /** The `?tab=` search value: a known tab other than the default, else nothing. */
@@ -21,6 +21,7 @@ const HASH_TABS: Record<string, StudentClassTab> = {
   assignments: 'assignments',
   labs: 'labs',
   presentations: 'presentations',
+  surveys: 'surveys',
   attendance: 'attendance',
   grades: 'grades',
 }

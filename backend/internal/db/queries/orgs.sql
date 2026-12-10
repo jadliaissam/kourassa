@@ -28,6 +28,11 @@ SET name = @name, slug = @slug, timezone = @timezone, locale_default = @locale_d
 WHERE id = @id
 RETURNING *;
 
+-- The org's public surveys opt-in (SV-T01s).
+-- name: SetOrgPublicSurveys :one
+UPDATE orgs SET public_surveys_enabled = @enabled WHERE id = @id
+RETURNING *;
+
 -- Archiving keeps the first archive time; unarchiving clears it.
 -- name: SetOrgArchived :one
 UPDATE orgs

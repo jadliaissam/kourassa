@@ -330,6 +330,13 @@ const checkInRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/StudentCheckIn'), 'CheckInPage'),
 })
 
+// A survey's public link (SV-T04): no shell, no account; the token is in the path.
+const publicSurveyRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/s/$token',
+  component: lazyRouteComponent(() => import('./pages/PublicSurvey'), 'PublicSurveyPage'),
+})
+
 const forgotRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/forgot',
@@ -441,7 +448,7 @@ const workspaceClassesRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/ClassesPages'), 'ClassesPage'),
 })
 
-const CLASS_TABS = ['overview', 'announcements', 'discussion', 'students', 'attendance', 'materials', 'quizzes', 'assignments', 'labs', 'presentations', 'grades', 'settings'] as const
+const CLASS_TABS = ['overview', 'announcements', 'discussion', 'students', 'attendance', 'materials', 'quizzes', 'assignments', 'labs', 'presentations', 'surveys', 'grades', 'settings'] as const
 type ClassTabSearch = (typeof CLASS_TABS)[number]
 
 const workspaceClassRoute = createRoute({
@@ -787,6 +794,7 @@ const routeTree = rootRoute.addChildren([
   signupRoute,
   verifyEmailRoute,
   checkInRoute,
+  publicSurveyRoute,
   forgotRoute,
   resetRoute,
   accountRoute,

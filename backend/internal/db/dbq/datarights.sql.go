@@ -2149,6 +2149,177 @@ func (q *Queries) ExportProjects(ctx context.Context, arg ExportProjectsParams) 
 	return items, nil
 }
 
+const exportSurveyAnswers = `-- name: ExportSurveyAnswers :many
+SELECT c.title AS class_title, s.title AS survey_title, r.id AS response_id, r.submitted_at, r.updated_at, q.key, q.label, a.item,
+       coalesce(a.value_text, a.value_number::text, to_char(a.value_date, 'YYYY-MM-DD'), to_char(a.value_time, 'HH24:MI'),
+                to_char(a.value_datetime, 'YYYY-MM-DD"T"HH24:MI'), a.value_bool::text, array_to_string(a.value_choices, ', '), '')::text AS value,
+       coalesce(a.value_other, '')::text AS other
+FROM class_members m
+JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id
+JOIN survey_responses r ON r.member_id = m.id AND r.org_id = m.org_id
+JOIN surveys s ON s.id = r.survey_id AND s.org_id = r.org_id
+JOIN survey_answers a ON a.response_id = r.id AND a.org_id = r.org_id
+JOIN survey_questions q ON q.id = a.question_id AND q.org_id = a.org_id
+WHERE m.org_id = $1 AND m.account_id = $2
+ORDER BY r.submitted_at, r.id, q.position, a.item
+LIMIT $3
+`
+
+type ExportSurveyAnswersParams struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	Lim       int32
+}
+
+type ExportSurveyAnswersRow struct {
+	ClassTitle  string
+	SurveyTitle string
+	ResponseID  uuid.UUID
+	SubmittedAt time.Time
+	UpdatedAt   time.Time
+	Key         string
+	Label       string
+	Item        string
+	Value       string
+	Other       string
+}
+
+// Surveys (SV-T02s): her identified responses, one row per answer (an
+// anonymous response keeps no link to her, so it cannot be in her export).
+func (q *Queries) ExportSurveyAnswers(ctx context.Context, arg ExportSurveyAnswersParams) ([]ExportSurveyAnswersRow, error) {
+	rows, err := q.db.Query(ctx, exportSurveyAnswers, arg.OrgID, arg.AccountID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExportSurveyAnswersRow
+	for rows.Next() {
+		var i ExportSurveyAnswersRow
+		if err := rows.Scan(
+			&i.ClassTitle,
+			&i.SurveyTitle,
+			&i.ResponseID,
+			&i.SubmittedAt,
+			&i.UpdatedAt,
+			&i.Key,
+			&i.Label,
+			&i.Item,
+			&i.Value,
+			&i.Other,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const exportSurveyDrafts = `-- name: ExportSurveyDrafts :many
+SELECT c.title AS class_title, s.title AS survey_title, s.anonymous, d.updated_at, d.answers
+FROM class_members m
+JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id
+JOIN survey_drafts d ON d.member_id = m.id AND d.org_id = m.org_id
+JOIN surveys s ON s.id = d.survey_id AND s.org_id = d.org_id
+WHERE m.org_id = $1 AND m.account_id = $2
+ORDER BY c.title, s.title, s.id
+LIMIT $3
+`
+
+type ExportSurveyDraftsParams struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	Lim       int32
+}
+
+type ExportSurveyDraftsRow struct {
+	ClassTitle  string
+	SurveyTitle string
+	Anonymous   bool
+	UpdatedAt   time.Time
+	Answers     []byte
+}
+
+// Her saved drafts, anonymous surveys' included (a draft is always hers).
+func (q *Queries) ExportSurveyDrafts(ctx context.Context, arg ExportSurveyDraftsParams) ([]ExportSurveyDraftsRow, error) {
+	rows, err := q.db.Query(ctx, exportSurveyDrafts, arg.OrgID, arg.AccountID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExportSurveyDraftsRow
+	for rows.Next() {
+		var i ExportSurveyDraftsRow
+		if err := rows.Scan(
+			&i.ClassTitle,
+			&i.SurveyTitle,
+			&i.Anonymous,
+			&i.UpdatedAt,
+			&i.Answers,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const exportSurveyParticipation = `-- name: ExportSurveyParticipation :many
+SELECT c.title AS class_title, s.title AS survey_title, s.anonymous, x.submitted_count
+FROM class_members m
+JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id
+JOIN survey_respondents x ON x.member_id = m.id AND x.org_id = m.org_id
+JOIN surveys s ON s.id = x.survey_id AND s.org_id = x.org_id
+WHERE m.org_id = $1 AND m.account_id = $2
+ORDER BY c.title, s.title, s.id
+LIMIT $3
+`
+
+type ExportSurveyParticipationParams struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	Lim       int32
+}
+
+type ExportSurveyParticipationRow struct {
+	ClassTitle     string
+	SurveyTitle    string
+	Anonymous      bool
+	SubmittedCount int16
+}
+
+// The surveys she answered and how often, anonymous ones included (whether
+// she answered is hers; what she answered there is not linked to her).
+func (q *Queries) ExportSurveyParticipation(ctx context.Context, arg ExportSurveyParticipationParams) ([]ExportSurveyParticipationRow, error) {
+	rows, err := q.db.Query(ctx, exportSurveyParticipation, arg.OrgID, arg.AccountID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExportSurveyParticipationRow
+	for rows.Next() {
+		var i ExportSurveyParticipationRow
+		if err := rows.Scan(
+			&i.ClassTitle,
+			&i.SurveyTitle,
+			&i.Anonymous,
+			&i.SubmittedCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const purgeStudent = `-- name: PurgeStudent :one
 SELECT coalesce(app_purge_student($1::uuid), '00000000-0000-0000-0000-000000000000'::uuid)::uuid AS former
 `
