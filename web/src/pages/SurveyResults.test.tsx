@@ -14,7 +14,7 @@ import type {
   Survey,
 } from "../workspace/surveys-api";
 import type { SurveyResults } from "../workspace/surveys-results-api";
-import { answerText } from "./SurveyResults";
+import { answerText } from "./survey-form";
 
 // The results screens (SV-T07): the summaries, the filters, the anonymity
 // notice, the responses, one response, the respondents and the way to the export.

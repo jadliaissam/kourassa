@@ -9,6 +9,7 @@ import { useState } from "react";
 import { FormError } from "../admin/period-ui";
 import { errorMessageKey } from "../api/messages";
 import { useI18n } from "../i18n/i18n-context";
+import { answerText } from "./survey-form";
 import type { MessageKey } from "../i18n/messages";
 import { useFormat } from "../i18n/time-zone";
 import { Badge } from "../ui/Badge";
@@ -483,40 +484,6 @@ function Respondents({ classId, s }: { classId: string; s: Survey }) {
       />
     </div>
   );
-}
-
-/** A stored answer as text, the options and grid rows by their labels. */
-export function answerText(
-  v: unknown,
-  q: FormQuestion,
-  yes: string,
-  no: string,
-): string {
-  const opt = new Map(q.options.map((o) => [o.value, o.label]));
-  const row = new Map(q.rows.map((o) => [o.value, o.label]));
-  const one = (x: unknown): string =>
-    typeof x === "boolean"
-      ? x
-        ? yes
-        : no
-      : typeof x === "string"
-        ? (opt.get(x) ?? x)
-        : String(x);
-  if (v === null || v === undefined || v === "") return "";
-  if (Array.isArray(v))
-    return v.map(one).join(q.type === "ranking" ? " > " : ", ");
-  if (typeof v === "object") {
-    const o = v as Record<string, unknown>;
-    if ("values" in o) {
-      const vals = (Array.isArray(o.values) ? o.values : []).map(one);
-      if (typeof o.other === "string" && o.other !== "") vals.push(o.other);
-      return vals.join(", ");
-    }
-    return Object.entries(o)
-      .map(([k, x]) => `${row.get(k) ?? k}: ${one(x)}`)
-      .join("\n");
-  }
-  return one(v);
 }
 
 function ResponseDialog({

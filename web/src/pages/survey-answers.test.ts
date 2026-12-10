@@ -114,7 +114,7 @@ describe('the body sent', () => {
 
 describe('helpers', () => {
   test('the zone gives the wall clock; the shuffle keeps every item', () => {
-    expect(nowIn('Africa/Casablanca', new Date('2026-12-01T10:30:00Z'))).toEqual({ date: '2026-12-01', time: '11:30' })
+    expect(nowIn('Asia/Tokyo', new Date('2026-12-01T10:30:00Z'))).toEqual({ date: '2026-12-01', time: '19:30' })
     expect(nowIn(undefined)).toBeNull()
     expect(shuffled([1, 2, 3, 4, 5], 0.3).sort()).toEqual([1, 2, 3, 4, 5])
     expect(shuffled([1, 2, 3, 4, 5], 0.3)).toEqual(shuffled([1, 2, 3, 4, 5], 0.3))

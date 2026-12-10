@@ -362,3 +362,37 @@ export function inputOf(s: Survey): SurveyInput {
     reminder_hours: s.reminder_hours,
   }
 }
+
+/** A stored answer as text, the options and grid rows by their labels. */
+export function answerText(
+  v: unknown,
+  q: FormQuestion,
+  yes: string,
+  no: string,
+): string {
+  const opt = new Map(q.options.map((o) => [o.value, o.label]));
+  const row = new Map(q.rows.map((o) => [o.value, o.label]));
+  const one = (x: unknown): string =>
+    typeof x === "boolean"
+      ? x
+        ? yes
+        : no
+      : typeof x === "string"
+        ? (opt.get(x) ?? x)
+        : String(x);
+  if (v === null || v === undefined || v === "") return "";
+  if (Array.isArray(v))
+    return v.map(one).join(q.type === "ranking" ? " > " : ", ");
+  if (typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    if ("values" in o) {
+      const vals = (Array.isArray(o.values) ? o.values : []).map(one);
+      if (typeof o.other === "string" && o.other !== "") vals.push(o.other);
+      return vals.join(", ");
+    }
+    return Object.entries(o)
+      .map(([k, x]) => `${row.get(k) ?? k}: ${one(x)}`)
+      .join("\n");
+  }
+  return one(v);
+}
