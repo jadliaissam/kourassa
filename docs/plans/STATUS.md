@@ -201,6 +201,16 @@ Reference: Design canvas https://claude.ai/artifact/ACzJ3BvbpJFcnBMkNqzC6U, snap
 | SV-FIX2 | Screens: admin switch for public surveys | done 2026-12-10 (local, merged `30f70e3`, implementer Sonnet, controller review: tsc -b clean, 147 tests rerun green, no attribution). Card on the org admin page, saves at once, confirmation when turning off, fr/ar copy. Closes the gap noted in SV-T08. |
 | SV deploy | Surveys v2.9 deployed | deployed 2026-12-10 (PR #158, merge `2320f14`, migrations 00171-00173; CI green after a fix commit `57fb6b7` for one eslint warning and a tzdata-dependent test; `/revision.txt` = sha). Live checks: `/s/{token}` serves the app through the CapRover proxy (200 html), `/public/surveys/...` 404, `/app/surveys/templates` 401. Login timing for an unknown email after deploy: 1.1-2.1 s vs 1.2-1.5 s before, `/healthz` 0.35-0.9 s, so the 64 -> 19 MiB argon2 change did not visibly speed the dummy path: the VPS looks slow (CPU or proxy), to investigate (needs the owner's order for production access). Public surveys stay off until a platform admin enables them on the org page. |
 
+## Global surveys — surveys outside a class (plan `docs/plans/SURVEYS-GLOBAL.md`, owner request 2026-12-10)
+| ID | Task | Status |
+|---|---|---|
+| SG-T01s | Server: migration 00174 (`scope`, `owner_id`, nullable `class_id`, FKs, DB functions) and owner-resolution refactor, class behaviour unchanged | todo |
+| SG-T02s | Server: global routes (`/app/global-surveys/...`), jobs, audit, recipes, spec | todo |
+| SG-T03 | Screens: scope refactor of the web clients and components (no visible change) | todo |
+| SG-T04 | Screens: professor-level Sondages (list, detail, public access with validity date) | todo |
+| SG-T05 | Screens: student class banner for open unanswered surveys | todo |
+| SG-T06 | E2E journey, release note v2.10 | todo |
+
 ## M4–M13 (post-pilot)
 M10 planned (`docs/plans/M10.md`, above); M11 done (v1.8, local); M12–M13 not started (M4, M5, M7, M8, M9, M10 above). Coarse task lists in ROADMAP.md section 4b; each milestone gets `M<n>.md` before it starts.
 
