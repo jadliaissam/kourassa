@@ -326,7 +326,9 @@ Each task is listed with its implementer, then its reviewer.
 Migration number 00174 is reserved by the controller for SG-T01s.
 SG-T02s adds no migration unless review asks for one (then 00175).
 
-## 6b. Public endpoint hardening (SG-T02h, owner request 2026-12-10)
+## 6b. Public endpoint hardening (SG-T02h, owner requests 2026-12-10)
+
+**Scope widened by the owner (2026-12-10): rate limiting also on the login page and on ALL public pages and unauthenticated endpoints**, not only surveys: sign-in (`POST /app/auth/login`, Google start/callback, signup, password reset and verification requests, student sign-in, join by code, invite lookup, contact form, check-in/QR public routes, the iCal feeds `/cal/`, `/public/...`, `/s/{token}` and the static SPA entry). The task starts with an inventory of every unauthenticated route (read `authz.Registry` for the public ones, plus the nginx locations) and a table in the spec: route, current limit (if any), new limit. Existing in-app limiters (e.g. `LoginRatePerMin`) are kept and extended with per-account-identifier throttling for sign-in (many IPs against one email), a short progressive delay after repeated failures without revealing whether the account exists, and the same bounded-memory rules. The nginx edge limits apply to `/app/auth/`, `/public/`, `/cal/` and the page entry points with separate zones per class of route.
 
 A global survey page is open to anyone, so the public endpoints (`GET/POST /public/surveys/...` and the SPA page `/s/{token}`) must resist floods. Today: per-IP and per-link limits in memory, per process, in the API only. Add, in this order of value:
 
