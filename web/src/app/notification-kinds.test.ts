@@ -368,3 +368,15 @@ test('survey.closed: a class poll leads to the class tab', () => {
   expect(shown.target).toEqual({ to: '/workspace/$orgId/classes/$classId', params: { orgId: 'org-a', classId: 'k1' }, search: { tab: 'surveys' } })
   expect(translate('fr', shown.key, { class: 'L3 Info', item: shown.item })).toBe('Le poll « Fin de cours » est clos en L3 Info')
 })
+
+test.each([
+  ['survey.opened', 'Nouveau poll « Fin de cours » en L3 Info', 'استطلاع جديد «Fin de cours» في L3 Info'],
+  ['survey.reminder', 'Le poll « Fin de cours » se termine bientôt en L3 Info : il vous reste à y répondre', 'ينتهي الاستطلاع «Fin de cours» قريبا في L3 Info: لم تجب عنه بعد'],
+])('%s: the student sentence says poll and leads to the Polls tab', (kind, fr, ar) => {
+  const x = n(kind, { survey: 's1', survey_title: 'Fin de cours', closes_at: '2026-12-12T10:00:00Z' })
+  const shown = shownOf(x, STUDENT)
+  expect(shown.target).toEqual({ ...classPage, hash: 'surveys' })
+  expect(translate('fr', shown.key, { class: 'L3 Info', item: shown.item })).toBe(fr)
+  expect(translate('ar', shown.key, { class: 'L3 Info', item: shown.item })).toBe(ar)
+  expect(shownOf(x, { ...PROFESSOR, active_org_id: 'org-a' }).target).toBeNull()
+})

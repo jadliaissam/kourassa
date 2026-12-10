@@ -31,6 +31,7 @@ import { MaterialsCard } from './StudentMaterials'
 import { LabsCard } from './StudentLabs'
 import { myPresentationsQuery } from '../auth/student-presentations-api'
 import { mySurveysQuery } from '../auth/student-surveys-api'
+import { StudentPollsBanner } from './StudentPollsBanner'
 import { AssignmentsCard } from './StudentAssignments'
 import { endsAt, myAssignmentsQuery } from '../auth/student-assignments-api'
 import { mySessionsQuery } from '../auth/student-attendance-api'
@@ -349,6 +350,7 @@ function ClassContent({ classId, readOnly, banner }: { classId: string; readOnly
 
   return (
     <div data-testid="student-class-sections">
+      <StudentPollsBanner surveys={tab === 'surveys' ? undefined : surveys.data} onOpen={() => goTab('surveys')} />
       {phone ? (
         <>
           <StudentSectionNav

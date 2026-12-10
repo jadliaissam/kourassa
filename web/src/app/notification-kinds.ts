@@ -289,6 +289,10 @@ export function describe(n: Notification, account: Account): Shown {
             : null,
       }
     }
+    case 'survey.opened':
+      return { icon: 'play', key: 'notifications.kind.surveyOpened', item: str(p.survey_title), target: classAt('surveys') }
+    case 'survey.reminder':
+      return { icon: 'clock', key: 'notifications.kind.surveyReminder', item: str(p.survey_title), target: classAt('surveys') }
     case 'survey.closed': {
       // The owner's survey reached its closing date. A global one (scope global, no class) leads to its page; a class one, to the class's tab.
       const surveyId = str(p.survey)
