@@ -64,6 +64,12 @@ describe('the public survey', () => {
     expect(await screen.findByTestId('public-survey-gone-title')).toHaveTextContent('indisponible')
   })
 
+  test('a rate-limited read says when to try again', async () => {
+    backend({ 'GET /public/surveys/abc': () => apiError(429, 'rate_limited', { 'Retry-After': '42' }) })
+    renderApp('/s/abc')
+    expect(await screen.findByTestId('public-survey-gone-text')).toHaveTextContent('Réessayez dans 42 s.')
+  })
+
   test('a device that already answered is told so; a used form token refreshes the form', async () => {
     let reads = 0
     backend({

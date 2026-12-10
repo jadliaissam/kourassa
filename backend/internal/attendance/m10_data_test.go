@@ -347,6 +347,7 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 		"professor_ai_settings.owner_id": notStudent, "class_ai_prompts.owner_id": notStudent, "course_section_ai_prompts.owner_id": notStudent, "ai_section_drafts.owner_id": notStudent, // M9-T09s: a professor's prompts and section drafts
 		"ai_page_generations.owner_id":    notStudent, // AI-T02s: a professor's page generations
 		"office_hours.owner_id":           notStudent, // UX12-T02s: a professor's office hours
+		"surveys.owner_id":                notStudent, // SG-T01s: a global survey's owner, a professor
 		"weekly_summary_sends.account_id": notStudent, // UX12-T07s: the professor's weekly summary marker
 		"announcements.author_id":         notStudent, "answer_grades.graded_by": notStudent,
 		"assessment_extensions.updated_by": notStudent, "assignment_extensions.granted_by": notStudent,

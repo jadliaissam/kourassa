@@ -12,11 +12,13 @@ import { Input } from '../ui/Input'
 import { Select } from '../ui/Select'
 import { Switch } from '../ui/Switch'
 import { Textarea } from '../ui/Textarea'
-import { SURVEY_HELP_MAX, SURVEY_LABEL_MAX, SURVEY_MAX_OPTIONS, SURVEY_OPTION_LABEL_MAX, SURVEY_PLACEHOLDER_MAX, type Settings } from '../workspace/surveys-api'
+import { SURVEY_HELP_MAX, SURVEY_LABEL_MAX, SURVEY_MAX_OPTIONS, SURVEY_OPTION_LABEL_MAX, SURVEY_PLACEHOLDER_MAX, type Settings, type SurveyScope } from '../workspace/surveys-api'
+import { useSurveyT } from './survey-scope'
 import { LogicEditor } from './SurveyLogic'
 import { KEY_PATTERN, newOption, setSetting, type DOption, type DQuestion } from './survey-form'
 
 interface Props {
+  scope: SurveyScope
   q: DQuestion
   /** Questions a rule may name: the earlier ones. */
   earlier: DQuestion[]
@@ -39,8 +41,8 @@ function NumSetting({ testId, label, hint, value, disabled, onChange }: { testId
   )
 }
 
-export function QuestionEditor({ q, earlier, structure, wording, noInstitutionalId, keyTaken, onPatch }: Props) {
-  const { t } = useI18n()
+export function QuestionEditor({ scope, q, earlier, structure, wording, noInstitutionalId, keyTaken, onPatch }: Props) {
+  const t = useSurveyT(scope)
   const id = `survey-q-${q.uid}`
   const st = q.settings
   const set = (name: string, value: unknown) => onPatch({ settings: setSetting(st, name, value) })

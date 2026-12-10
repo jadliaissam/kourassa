@@ -181,8 +181,9 @@ const (
 	SurveyReminder = "survey.reminder"
 	// SurveyClosed: the professor's survey reached its closing date and was
 	// closed (SV-T02s). {class, class_title, survey, survey_title,
-	// responses, class_responses, public_responses}: counts only. Bell only:
-	// no email category.
+	// responses, class_responses, public_responses}: counts only. A global
+	// survey's (SG-T02s) has class and class_title null and scope global.
+	// Bell only: no email category.
 	SurveyClosed = "survey.closed"
 )
 

@@ -8,7 +8,6 @@ import { useEffect, useMemo, useState } from 'react'
 import { FormError } from '../admin/period-ui'
 import { ApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
-import { useI18n } from '../i18n/i18n-context'
 import type { MessageKey } from '../i18n/messages'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -18,7 +17,9 @@ import { InfoBanner } from '../ui/InfoBanner'
 import { Input } from '../ui/Input'
 import { Textarea } from '../ui/Textarea'
 import { useToast } from '../ui/toast-context'
-import { QUESTION_TYPES, SURVEY_ERRORS, SURVEY_MAX_PAGES, SURVEY_MAX_QUESTIONS, SURVEY_PAGE_DESCRIPTION_MAX, SURVEY_PAGE_TITLE_MAX, saveForm, type QuestionType, type Survey } from '../workspace/surveys-api'
+import type { TranslateFn } from '../i18n/translate'
+import { useSurveyT } from './survey-scope'
+import { QUESTION_TYPES, SURVEY_ERRORS, SURVEY_MAX_PAGES, SURVEY_MAX_QUESTIONS, SURVEY_PAGE_DESCRIPTION_MAX, SURVEY_PAGE_TITLE_MAX, saveForm, type QuestionType, type Survey, type SurveyScope } from '../workspace/surveys-api'
 import { LogicEditor } from './SurveyLogic'
 import { SurveyPreview } from './SurveyPreview'
 import { QuestionEditor } from './SurveyQuestion'
@@ -40,15 +41,15 @@ import {
 } from './survey-form'
 
 interface Props {
-  classId: string
+  scope: SurveyScope
   s: Survey
   readOnly: boolean
   /** Tells the detail whether the form has unsaved changes (opening needs it saved). */
   onDirty: (dirty: boolean) => void
 }
 
-export function SurveyBuilder({ classId, s, readOnly, onDirty }: Props) {
-  const { t } = useI18n()
+export function SurveyBuilder({ scope, s, readOnly, onDirty }: Props) {
+  const t = useSurveyT(scope)
   const qc = useQueryClient()
   const toast = useToast()
   const [draft, setDraft] = useState<DForm>(() => toDraft(s.form))
@@ -66,7 +67,7 @@ export function SurveyBuilder({ classId, s, readOnly, onDirty }: Props) {
   const pageIndex = page ? draft.pages.indexOf(page) : -1
   const total = allQuestions(draft).length
   const save = useMutation({
-    mutationFn: () => saveForm(qc, classId, s.id, toForm(draft)),
+    mutationFn: () => saveForm(qc, scope, s.id, toForm(draft)),
     onSuccess: (saved) => {
       const next = saved.form ? toDraft(saved.form) : draft
       setDraft(next)
@@ -294,6 +295,7 @@ export function SurveyBuilder({ classId, s, readOnly, onDirty }: Props) {
                     {open && (
                       <div data-testid={`${id}-body`} className="border-t border-border p-3.5">
                         <QuestionEditor
+                          scope={scope}
                           q={q}
                           earlier={earlier}
                           structure={structure}
@@ -316,7 +318,7 @@ export function SurveyBuilder({ classId, s, readOnly, onDirty }: Props) {
   )
 }
 
-function problemText(t: ReturnType<typeof useI18n>['t'], d: DForm, u: string, code: string): string {
+function problemText(t: TranslateFn, d: DForm, u: string, code: string): string {
   const q = allQuestions(d).find((x) => x.uid === u)
   const name = q ? q.label.trim() || q.key || t('surveys.builder.untitled') : d.pages.some((p) => p.uid === u) ? t('surveys.builder.pageN', { n: d.pages.findIndex((p) => p.uid === u) + 1 }) : ''
   return t(`surveys.problem.${code}` as MessageKey, { name })

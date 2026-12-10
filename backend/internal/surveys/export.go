@@ -843,7 +843,7 @@ type exportRequest struct {
 
 // exportRun is a prepared export.
 type exportRun struct {
-	class  dbq.Class
+	holder holder
 	sv     dbq.Survey
 	loc    *time.Location
 	cfg    *ExportConfig
@@ -866,8 +866,8 @@ func decodeConfig(b []byte) (*ExportConfig, error) {
 
 // prepare reads the request, the survey, its form and its responses, and
 // runs the plan.
-func (s *Service) prepare(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) (*exportRun, error) {
-	c, x, err := ownedSurvey(r, a, q)
+func (s *Service) prepare(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries, ow owner) (*exportRun, error) {
+	c, x, err := holderSurvey(r, a, q, ow)
 	if err != nil {
 		return nil, err
 	}
@@ -885,7 +885,7 @@ func (s *Service) prepare(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 	if err := httpx.DecodeJSONLimit(w, r, &body, exportBodyLimit); err != nil {
 		return nil, err
 	}
-	run := &exportRun{class: c, sv: sv, loc: loc, cfg: &ExportConfig{}}
+	run := &exportRun{holder: c, sv: sv, loc: loc, cfg: &ExportConfig{}}
 	switch {
 	case body.RecipeID != nil && body.Config != nil:
 		return nil, httpx.BadRequest("invalid_recipe", "recipe_id or config, not both")
@@ -940,7 +940,7 @@ func (s *Service) prepare(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 // readExport reads the filtered responses (at most MaxExportResponses,
 // the anonymous ones only when they show), the answers of the questions
 // the plan reads (one statement) and, for identity columns, the members.
-func readExport(ctx context.Context, q *dbq.Queries, c dbq.Class, sv dbq.Survey, f filter, cat *catalog, p *exportPlan) (*exportData, error) {
+func readExport(ctx context.Context, q *dbq.Queries, c holder, sv dbq.Survey, f filter, cat *catalog, p *exportPlan) (*exportData, error) {
 	rows, err := q.SurveyResponsesPage(ctx, dbq.SurveyResponsesPageParams{SurveyID: sv.ID, OrgID: sv.OrgID, Source: f.Source,
 		FromAt: f.from, ToAt: f.to, GroupID: f.Group, Anon: f.anon, Lim: MaxExportResponses, Off: 0})
 	if err != nil {
@@ -1001,7 +1001,7 @@ func readExport(ctx context.Context, q *dbq.Queries, c dbq.Class, sv dbq.Survey,
 			d.answers[a.ResponseID][a.QuestionID] = append(d.answers[a.ResponseID][a.QuestionID], a)
 		}
 	}
-	if identity && !sv.Anonymous {
+	if identity && !sv.Anonymous && !c.global() {
 		var ms []uuid.UUID
 		for _, x := range rows {
 			if x.MemberID != nil && !slices.Contains(ms, *x.MemberID) {
@@ -1009,7 +1009,7 @@ func readExport(ctx context.Context, q *dbq.Queries, c dbq.Class, sv dbq.Survey,
 			}
 		}
 		if len(ms) > 0 {
-			xs, err := q.SurveyExportMembers(ctx, dbq.SurveyExportMembersParams{MemberIds: ms, ClassID: c.ID, OrgID: c.OrgID})
+			xs, err := q.SurveyExportMembers(ctx, dbq.SurveyExportMembersParams{MemberIds: ms, ClassID: *c.ClassID, OrgID: c.OrgID})
 			if err != nil {
 				return nil, err
 			}
@@ -1024,8 +1024,8 @@ func readExport(ctx context.Context, q *dbq.Queries, c dbq.Class, sv dbq.Survey,
 // exportPreview answers POST …/{sid}/export/preview?filters: the first 20
 // rows, the columns, the data dictionary, the cleaning log, the counts and
 // the available columns. Body {config} or {recipe_id}.
-func (s *Service) exportPreview(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
-	run, err := s.prepare(w, r, a, q)
+func (s *Service) exportPreview(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries, ow owner) error {
+	run, err := s.prepare(w, r, a, q, ow)
 	if err != nil {
 		return err
 	}
@@ -1060,8 +1060,8 @@ func (s *Service) exportPreview(w http.ResponseWriter, r *http.Request, a auth.A
 // export answers POST …/{sid}/export?filters: the file, generated in the
 // request from the stored responses and not kept. Audited with ids and
 // counts only; a write, so refused under impersonation.
-func (s *Service) export(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
-	run, err := s.prepare(w, r, a, q)
+func (s *Service) export(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries, ow owner) error {
+	run, err := s.prepare(w, r, a, q, ow)
 	if err != nil {
 		return err
 	}
@@ -1073,14 +1073,26 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 		}
 		return err
 	}
-	meta := map[string]any{"class": run.class.ID, "format": run.cfg.Format.Type, "layout": run.cfg.Layout, "rows": run.out.rows,
-		"columns": len(run.out.cols), "withheld": run.counts.Withheld, "recipe": run.recipe}
-	if err := audit.Org(ctx, q, a, run.class.OrgID, "survey.exported", "survey", run.sv.ID, meta); err != nil {
+	meta := run.holder.meta(map[string]any{"format": run.cfg.Format.Type, "layout": run.cfg.Layout, "rows": run.out.rows,
+		"columns": len(run.out.cols), "withheld": run.counts.Withheld, "recipe": run.recipe})
+	if err := audit.Org(ctx, q, a, run.holder.OrgID, "survey.exported", "survey", run.sv.ID, meta); err != nil {
 		return err
 	}
-	info, err := classes.LoadExportInfo(ctx, q, run.class)
-	if err != nil {
-		return err
+	// The file is named after the class and its semester; a global
+	// survey's after its title ({title}_enquete_{time}).
+	var disposition func(ext string) string
+	if c := run.holder.class; c != nil {
+		info, err := classes.LoadExportInfo(ctx, q, *c)
+		if err != nil {
+			return err
+		}
+		disposition = func(ext string) string {
+			return httpx.ExportDisposition("enquete", c.Title, info.Semester, ext, s.now(), run.loc)
+		}
+	} else {
+		disposition = func(ext string) string {
+			return httpx.TitledExportDisposition("enquete", run.sv.Title, ext, s.now(), run.loc)
+		}
 	}
 	ext, ctype := "csv", "text/csv; charset=utf-8"
 	switch run.cfg.Format.Type {
@@ -1093,7 +1105,7 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 		}
 	}
 	w.Header().Set("Content-Type", ctype)
-	w.Header().Set("Content-Disposition", httpx.ExportDisposition("enquete", run.class.Title, info.Semester, ext, s.now(), run.loc))
+	w.Header().Set("Content-Disposition", disposition(ext))
 	w.Header().Set("Content-Length", strconv.Itoa(buf.buf.Len()))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(buf.buf.Bytes())

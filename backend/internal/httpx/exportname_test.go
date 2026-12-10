@@ -150,3 +150,19 @@ func TestAsciiPart(t *testing.T) {
 		}
 	}
 }
+
+func TestTitledExportDisposition(t *testing.T) {
+	loc := time.FixedZone("+01", 3600)
+	at := time.Date(2026, 11, 22, 15, 34, 5, 0, loc)
+	cd := TitledExportDisposition("enquete", "Étude : sommeil", "csv", at, loc)
+	_, p := parse(t, cd)
+	if p["filename"] != "Étude-sommeil_enquete_2026-11-22_1534.csv" {
+		t.Errorf("filename %q", p["filename"])
+	}
+	if asciiOf(cd) != "Etude-sommeil_enquete_2026-11-22_1534.csv" {
+		t.Errorf("ascii %q", cd)
+	}
+	if a := asciiOf(TitledExportDisposition("enquete", "دراسة", "csv", at, loc)); a != "titre_enquete_2026-11-22_1534.csv" {
+		t.Errorf("arabic ascii %q", a)
+	}
+}

@@ -1530,7 +1530,7 @@ type StudentReminder struct {
 type Survey struct {
 	ID              uuid.UUID
 	OrgID           uuid.UUID
-	ClassID         uuid.UUID
+	ClassID         *uuid.UUID
 	Title           string
 	Description     string
 	ThanksMessage   string
@@ -1556,6 +1556,8 @@ type Survey struct {
 	CloseNotifiedAt *time.Time
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
+	Scope           string
+	OwnerID         *uuid.UUID
 }
 
 type SurveyAnswer struct {
@@ -1564,7 +1566,7 @@ type SurveyAnswer struct {
 	Item          string
 	SurveyID      uuid.UUID
 	OrgID         uuid.UUID
-	ClassID       uuid.UUID
+	ClassID       *uuid.UUID
 	ValueText     *string
 	ValueNumber   pgtype.Numeric
 	ValueDate     *time.Time
@@ -1588,7 +1590,7 @@ type SurveyLogic struct {
 	ID         uuid.UUID
 	SurveyID   uuid.UUID
 	OrgID      uuid.UUID
-	ClassID    uuid.UUID
+	ClassID    *uuid.UUID
 	QuestionID *uuid.UUID
 	PageID     *uuid.UUID
 	Action     string
@@ -1600,7 +1602,7 @@ type SurveyOption struct {
 	QuestionID uuid.UUID
 	SurveyID   uuid.UUID
 	OrgID      uuid.UUID
-	ClassID    uuid.UUID
+	ClassID    *uuid.UUID
 	Kind       string
 	Position   int16
 	Value      string
@@ -1612,7 +1614,7 @@ type SurveyPage struct {
 	ID          uuid.UUID
 	SurveyID    uuid.UUID
 	OrgID       uuid.UUID
-	ClassID     uuid.UUID
+	ClassID     *uuid.UUID
 	Position    int16
 	Title       string
 	Description string
@@ -1622,7 +1624,7 @@ type SurveyPublicDevice struct {
 	SurveyID   uuid.UUID
 	DeviceHash []byte
 	OrgID      uuid.UUID
-	ClassID    uuid.UUID
+	ClassID    *uuid.UUID
 }
 
 type SurveyQuestion struct {
@@ -1630,7 +1632,7 @@ type SurveyQuestion struct {
 	SurveyID        uuid.UUID
 	PageID          uuid.UUID
 	OrgID           uuid.UUID
-	ClassID         uuid.UUID
+	ClassID         *uuid.UUID
 	Position        int16
 	Key             string
 	Type            string
@@ -1647,7 +1649,7 @@ type SurveyRecipe struct {
 	ID        uuid.UUID
 	SurveyID  uuid.UUID
 	OrgID     uuid.UUID
-	ClassID   uuid.UUID
+	ClassID   *uuid.UUID
 	Name      string
 	Recipe    []byte
 	CreatedAt time.Time
@@ -1666,7 +1668,7 @@ type SurveyResponse struct {
 	ID          uuid.UUID
 	SurveyID    uuid.UUID
 	OrgID       uuid.UUID
-	ClassID     uuid.UUID
+	ClassID     *uuid.UUID
 	Source      string
 	MemberID    *uuid.UUID
 	SubmittedAt time.Time

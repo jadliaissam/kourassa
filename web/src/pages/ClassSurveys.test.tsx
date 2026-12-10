@@ -6,7 +6,7 @@ import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/t
 import { stubDesktopViewport } from '../test/viewport'
 import type { Survey, SurveyForm } from '../workspace/surveys-api'
 
-// The class's Sondages tab, the professor's side (SV-T03): the list, the
+// The class's Polls tab, the professor's side (SV-T03): the list, the
 // create dialog with a template, the access mode and the public link, the
 // form builder (palette, settings, logic, the institutional-ID guard, the
 // lock), the preview and open and close.
@@ -123,7 +123,7 @@ describe('on a desktop', () => {
   test('the list: summary, state, access, counts and closing date', async () => {
     backend([survey({ counts: { class: 3, public: 2, drafts: 0, questions: 2 }, status: 'open', state: 'open', access: 'both', public_link: LINK, closes_at: '2026-12-20T10:00:00Z', anonymous: true }), survey({ id: 's2', title: 'Fin de cours' })])
     const r = renderApp('/workspace/org-a/classes/k?tab=surveys')
-    expect(await screen.findByTestId('surveys-summary')).toHaveTextContent('Sondages : 2')
+    expect(await screen.findByTestId('surveys-summary')).toHaveTextContent('Polls : 2')
     expect(screen.getByTestId('surveys-s-s1-open')).toHaveTextContent('Évaluation')
     expect(screen.getByTestId('surveys-s-s1-state')).toHaveTextContent('Ouvert')
     expect(screen.getByTestId('surveys-s-s1-access')).toHaveTextContent('Les deux')

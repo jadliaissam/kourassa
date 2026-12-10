@@ -98,6 +98,14 @@ test('wrong credentials and rate limiting show a message and keep the visitor on
 
   answer = apiError(429, 'rate_limited', { 'Retry-After': '30' })
   fireEvent.click(screen.getByTestId('login-submit'))
+  expect(await screen.findByText('Trop de demandes. Réessayez dans 30 s.')).toHaveAttribute('data-testid', 'login-error')
+
+  // The edge's or the gate's refusal (503) reads the same; without a wait, the generic message.
+  answer = apiError(503, 'rate_limited', { 'Retry-After': '5' })
+  fireEvent.click(screen.getByTestId('login-submit'))
+  expect(await screen.findByText('Trop de demandes. Réessayez dans 5 s.')).toHaveAttribute('data-testid', 'login-error')
+  answer = apiError(429, 'rate_limited')
+  fireEvent.click(screen.getByTestId('login-submit'))
   expect(await screen.findByText('Trop de tentatives. Réessayez dans une minute.')).toHaveAttribute('data-testid', 'login-error')
 })
 

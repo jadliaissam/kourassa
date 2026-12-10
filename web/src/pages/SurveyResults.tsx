@@ -23,10 +23,12 @@ import { Skeleton } from "../ui/Skeleton";
 import { StatCard } from "../ui/StatCard";
 import { Table, type TableColumn } from "../ui/Table";
 import { Tabs } from "../ui/Tabs";
+import { useSurveyT } from "./survey-scope";
 import {
   SURVEY_ERRORS,
   type FormQuestion,
   type Survey,
+  type SurveyScope,
 } from "../workspace/surveys-api";
 import {
   NO_FILTERS,
@@ -44,7 +46,7 @@ import { SurveyFilters } from "./SurveyFilters";
 import { QuestionCard } from "./SurveyResultsCards";
 
 interface Props {
-  classId: string;
+  scope: SurveyScope;
   s: Survey;
   onBack: () => void;
   onExport: () => void;
@@ -60,14 +62,15 @@ const questionsOf = (s: Survey): FormQuestion[] =>
     .flatMap((p) => p.questions)
     .filter((q) => q.type !== "statement");
 
-export function SurveyResults({ classId, s, onBack, onExport }: Props) {
-  const { t } = useI18n();
+export function SurveyResults({ scope, s, onBack, onExport }: Props) {
+  const t = useSurveyT(scope);
+  const global = scope.kind === "global";
   const [filters, setFilters] = useState<ResultFilters>(NO_FILTERS);
   const [page, setPage] = useState(0);
   const [tab, setTab] = useState("summary");
   const [opened, setOpened] = useState<string | null>(null);
   const res = useQuery({
-    ...resultsQuery(classId, s.id, filters),
+    ...resultsQuery(scope, s.id, filters),
     retry: false,
   });
   const c = res.data?.counts;
@@ -113,7 +116,7 @@ export function SurveyResults({ classId, s, onBack, onExport }: Props) {
       </div>
       <SurveyFilters
         testId="results-filters"
-        classId={classId}
+        scope={scope}
         access={s.access}
         value={filters}
         onChange={change}
@@ -155,7 +158,7 @@ export function SurveyResults({ classId, s, onBack, onExport }: Props) {
       )}
       {res.data && c && (
         <>
-          <Counts c={c} showSources={s.access !== "signin"} />
+          <Counts c={c} showSources={!global && s.access !== "signin"} />
           {c.withheld > 0 && (
             <InfoBanner testId="results-withheld" tone="warning" live="status">
               {t("surveys.results.withheld", {
@@ -202,7 +205,7 @@ export function SurveyResults({ classId, s, onBack, onExport }: Props) {
                 label: t("surveys.results.responses"),
                 content: (
                   <Responses
-                    classId={classId}
+                    scope={scope}
                     s={s}
                     filters={filters}
                     page={page}
@@ -211,18 +214,23 @@ export function SurveyResults({ classId, s, onBack, onExport }: Props) {
                   />
                 ),
               },
-              {
-                id: "respondents",
-                label: t("surveys.results.respondents"),
-                content: <Respondents classId={classId} s={s} />,
-              },
+              // A global survey is anonymous: it has no respondents list.
+              ...(global
+                ? []
+                : [
+                    {
+                      id: "respondents",
+                      label: t("surveys.results.respondents"),
+                      content: <Respondents scope={scope} s={s} />,
+                    },
+                  ]),
             ]}
           />
         </>
       )}
       {opened && (
         <ResponseDialog
-          classId={classId}
+          scope={scope}
           s={s}
           id={opened}
           onClose={() => setOpened(null)}
@@ -274,14 +282,14 @@ function Counts({ c, showSources }: { c: ResultCounts; showSources: boolean }) {
 }
 
 function Responses({
-  classId,
+  scope,
   s,
   filters,
   page,
   onPage,
   onOpen,
 }: {
-  classId: string;
+  scope: SurveyScope;
   s: Survey;
   filters: ResultFilters;
   page: number;
@@ -291,7 +299,7 @@ function Responses({
   const { t } = useI18n();
   const fmt = useFormat();
   const q = useQuery({
-    ...responsesQuery(classId, s.id, filters, page),
+    ...responsesQuery(scope, s.id, filters, page),
     retry: false,
   });
   if (q.isPending)
@@ -401,9 +409,9 @@ function Responses({
   );
 }
 
-function Respondents({ classId, s }: { classId: string; s: Survey }) {
+function Respondents({ scope, s }: { scope: SurveyScope; s: Survey }) {
   const { t } = useI18n();
-  const q = useQuery({ ...respondentsQuery(classId, s.id), retry: false });
+  const q = useQuery({ ...respondentsQuery(scope, s.id), retry: false });
   if (q.isPending)
     return (
       <Skeleton
@@ -487,19 +495,19 @@ function Respondents({ classId, s }: { classId: string; s: Survey }) {
 }
 
 function ResponseDialog({
-  classId,
+  scope,
   s,
   id,
   onClose,
 }: {
-  classId: string;
+  scope: SurveyScope;
   s: Survey;
   id: string;
   onClose: () => void;
 }) {
   const { t } = useI18n();
   const fmt = useFormat();
-  const q = useQuery({ ...responseQuery(classId, s.id, id), retry: false });
+  const q = useQuery({ ...responseQuery(scope, s.id, id), retry: false });
   const r = q.data;
   return (
     <Dialog

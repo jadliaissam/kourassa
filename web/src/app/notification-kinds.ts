@@ -20,7 +20,8 @@ type Target =
   | { to: '/home/classes/$classId/labs/$labId'; params: { classId: string; labId: string } }
   | { to: '/home/projects/$projectId'; params: { projectId: string } }
   | { to: '/home/phd/$phdId'; params: { phdId: string } }
-  | { to: '/workspace/$orgId/classes/$classId'; params: { orgId: string; classId: string }; search?: { tab: 'discussion'; chat: 'reports' } | { tab: 'presentations' } }
+  | { to: '/workspace/$orgId/classes/$classId'; params: { orgId: string; classId: string }; search?: { tab: 'discussion'; chat: 'reports' } | { tab: 'presentations' } | { tab: 'surveys' } }
+  | { to: '/workspace/$orgId/surveys/$surveyId'; params: { orgId: string; surveyId: string } }
   | { to: '/workspace/$orgId/classes/$classId/students/$memberId'; params: { orgId: string; classId: string; memberId: string } }
   | { to: '/workspace/$orgId/projects/$projectId'; params: { orgId: string; projectId: string } }
   | { to: '/workspace/$orgId/phd/$phdId'; params: { orgId: string; phdId: string } }
@@ -286,6 +287,27 @@ export function describe(n: Notification, account: Account): Shown {
           account.kind === 'professor' && classId && account.active_org_id
             ? { to: '/workspace/$orgId/classes/$classId', params: { orgId: account.active_org_id, classId }, search: { tab: 'presentations' } }
             : null,
+      }
+    }
+    case 'survey.opened':
+      return { icon: 'play', key: 'notifications.kind.surveyOpened', item: str(p.survey_title), target: classAt('surveys') }
+    case 'survey.reminder':
+      return { icon: 'clock', key: 'notifications.kind.surveyReminder', item: str(p.survey_title), target: classAt('surveys') }
+    case 'survey.closed': {
+      // The owner's survey reached its closing date. A global one (scope global, no class) leads to its page; a class one, to the class's tab.
+      const surveyId = str(p.survey)
+      const orgId = account.kind === 'professor' ? account.active_org_id : null
+      const global = str(p.scope) === 'global'
+      return {
+        icon: 'stop',
+        key: global ? 'notifications.kind.surveyClosedGlobal' : 'notifications.kind.surveyClosed',
+        item: str(p.survey_title),
+        target:
+          orgId && global && surveyId
+            ? { to: '/workspace/$orgId/surveys/$surveyId', params: { orgId, surveyId } }
+            : orgId && classId
+              ? { to: '/workspace/$orgId/classes/$classId', params: { orgId, classId }, search: { tab: 'surveys' } }
+              : null,
       }
     }
     default:

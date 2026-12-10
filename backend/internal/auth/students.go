@@ -268,6 +268,12 @@ func (s *Service) HandleSignup(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	// Per address and per (address, IP), taken just before the code email
+	// is queued and given back if no account is made (SG-T02h).
+	release, err := s.emails.request(in.Email, s.ipKey(r))
+	if err != nil {
+		return err
+	}
 	var acct dbq.Account
 	err = db.InTx(ctx, s.pool, db.Scope{OrgID: class.OrgID}, func(tx pgx.Tx) error {
 		q := dbq.New(tx)
@@ -289,6 +295,7 @@ func (s *Service) HandleSignup(w http.ResponseWriter, r *http.Request) error {
 		return insertAuditIn(ctx, q, &class.OrgID, &acct.ID, "student.signed_up", &acct.ID, map[string]any{"class": class.ClassID})
 	})
 	if err != nil {
+		release()
 		return err
 	}
 	c := Client{UserAgent: r.UserAgent()}

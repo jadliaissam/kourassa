@@ -7,7 +7,6 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { lazy, Suspense, useState } from 'react'
 import { ConfirmModal, FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
-import { useI18n } from '../i18n/i18n-context'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Card } from '../ui/Card'
@@ -17,20 +16,22 @@ import { SegmentedControl } from '../ui/SegmentedControl'
 import { Skeleton } from '../ui/Skeleton'
 import { Switch } from '../ui/Switch'
 import { useToast } from '../ui/toast-context'
-import { SURVEY_ERRORS, SURVEY_PUBLIC_CAP_MAX, regenerateLink, setAccess, setPaused, updateSurvey, type Survey, type SurveyAccess as Access } from '../workspace/surveys-api'
-import { allQuestions, inputOf, toDraft } from './survey-form'
+import { useSurveyT } from './survey-scope'
+import { SURVEY_ERRORS, SURVEY_PUBLIC_CAP_MAX, regenerateLink, setAccess, setPaused, updateSurvey, type Survey, type SurveyAccess as Access, type SurveyScope } from '../workspace/surveys-api'
+import { VALIDITY_MAX_DAYS, allQuestions, defaultValidity, inputOf, localInput, toDraft, validityProblem } from './survey-form'
 
 // The QR renderer is a lazy chunk (ROADMAP 2.7).
 const QrCode = lazy(() => import('../ui/QrCode'))
 
 const MODES: Access[] = ['signin', 'public', 'both']
 
-export function SurveyAccess({ classId, s, readOnly }: { classId: string; s: Survey; readOnly: boolean }) {
-  const { t } = useI18n()
+export function SurveyAccess({ scope, s, readOnly }: { scope: SurveyScope; s: Survey; readOnly: boolean }) {
+  const t = useSurveyT(scope)
+  const global = scope.kind === 'global'
   const qc = useQueryClient()
   const toast = useToast()
   const link = s.public_link
-  const [mode, setMode] = useState<Access>(s.access)
+  const [mode, setMode] = useState<Access>(global ? 'public' : s.access)
   const [cap, setCap] = useState(String(link?.cap ?? 500))
   const [pow, setPow] = useState(link?.proof_of_work ?? true)
   const [closes, setCloses] = useState<string | null>(null)
@@ -40,19 +41,20 @@ export function SurveyAccess({ classId, s, readOnly }: { classId: string; s: Sur
   const capOk = mode === 'signin' || (Number.isInteger(capN) && capN >= 1 && capN <= SURVEY_PUBLIC_CAP_MAX)
   const isPublic = mode !== 'signin'
   const blocked = isPublic && idQuestion
-  const canChoose = !readOnly && !s.locked && (s.public_allowed || s.access !== 'signin')
-  const changed = mode !== s.access || (isPublic && (capN !== link?.cap || pow !== (link?.proof_of_work ?? true)))
-  const save = useMutation({ mutationFn: () => setAccess(qc, classId, s.id, mode, isPublic ? capN : null, pow), onSuccess: () => toast.push({ kind: 'success', message: t('surveys.access.saved') }) })
-  const pause = useMutation({ mutationFn: (paused: boolean) => setPaused(qc, classId, s.id, paused) })
+  // A global survey has no access mode: it is public, and only the cap and the proof of work change.
+  const canChoose = !readOnly && (global || (!s.locked && (s.public_allowed || s.access !== 'signin')))
+  const changed = (!global && mode !== s.access) || (isPublic && (capN !== link?.cap || pow !== (link?.proof_of_work ?? true)))
+  const save = useMutation({ mutationFn: () => setAccess(qc, scope, s.id, mode, isPublic ? capN : null, pow), onSuccess: () => toast.push({ kind: 'success', message: t('surveys.access.saved') }) })
+  const pause = useMutation({ mutationFn: (paused: boolean) => setPaused(qc, scope, s.id, paused) })
   const regen = useMutation({
-    mutationFn: () => regenerateLink(qc, classId, s.id),
+    mutationFn: () => regenerateLink(qc, scope, s.id),
     onSuccess: () => {
       setRegenerating(false)
       toast.push({ kind: 'success', message: t('surveys.link.regenerated') })
     },
   })
   const closing = useMutation({
-    mutationFn: () => updateSurvey(qc, classId, s.id, { ...inputOf(s), closes_at: closes === '' ? null : closes }),
+    mutationFn: () => updateSurvey(qc, scope, s.id, { ...inputOf(s), closes_at: global ? validity : closes === '' ? null : closes }),
     onSuccess: () => setCloses(null),
   })
   const url = link ? new URL(link.path, window.location.origin).href : ''
@@ -65,30 +67,74 @@ export function SurveyAccess({ classId, s, readOnly }: { classId: string; s: Sur
     }
   }
   const closesValue = closes ?? (s.closes_at ? inputOf(s).closes_at ?? '' : '')
+  // A global survey's validity date is required: prefilled with today + 30 days until it is saved.
+  const saved = s.closes_at ? inputOf(s).closes_at ?? '' : ''
+  const validity = closes ?? (saved !== '' ? saved : defaultValidity())
+  const problem = validityProblem(validity, s.opens_at ? inputOf(s).opens_at : null)
+  // A saved date that has passed is not an error until the professor changes it; an open survey needs none to be saved again.
+  const validityDirty = validity !== saved
+  const validityError = validityDirty || saved === '' ? problem : null
   return (
     <Card testId="survey-access" as="section" aria-labelledby="survey-access-title" className="flex flex-col gap-3.5">
       <div data-testid="survey-access-head" className="flex flex-wrap items-center gap-2">
         <h3 data-testid="survey-access-title" id="survey-access-title" className="text-title-3">
           {t('surveys.access.title')}
         </h3>
-        <Badge testId="survey-access-current" tone={s.access === 'signin' ? 'neutral' : 'blue'}>
-          {t(`surveys.access.${s.access}`)}
-        </Badge>
+        {!global && (
+          <Badge testId="survey-access-current" tone={s.access === 'signin' ? 'neutral' : 'blue'}>
+            {t(`surveys.access.${s.access}`)}
+          </Badge>
+        )}
       </div>
-      {canChoose ? (
+      {global ? null : canChoose ? (
         <SegmentedControl testId="survey-access-mode" label={t('surveys.access.mode')} value={mode} onChange={(v) => setMode(v as Access)} fill options={MODES.map((m) => ({ value: m, label: t(`surveys.access.${m}`) }))} />
       ) : (
         <p data-testid="survey-access-fixed" className="text-body-sm text-fg-secondary">
           {s.locked ? t('surveys.access.fixed') : readOnly ? t(`surveys.access.${s.access}Hint`) : t('surveys.access.orgOff')}
         </p>
       )}
-      <p data-testid="survey-access-hint" className="text-body-sm text-fg-muted">
+      {!global && <p data-testid="survey-access-hint" className="text-body-sm text-fg-muted">
         {t(`surveys.access.${mode}Hint`)}
-      </p>
+      </p>}
+      {global && !s.public_allowed && (
+        <InfoBanner testId="survey-access-org-off" tone="warning" live="none">
+          {t('surveys.access.orgOff')}
+        </InfoBanner>
+      )}
       {isPublic && (
         <InfoBanner testId="survey-access-anonymity" tone="warning" live="none" title={t('surveys.access.anonymityTitle')}>
           {mode === 'both' ? t('surveys.access.anonymityBoth') : t('surveys.access.anonymityPublic')}
         </InfoBanner>
+      )}
+      {global && (
+        <div data-testid="survey-validity" className="flex flex-col gap-2 rounded-2xl border border-border p-3.5">
+          <div data-testid="survey-validity-row" className="flex flex-wrap items-end gap-2">
+            <Input
+              testId="survey-validity-input"
+              type="datetime-local"
+              required
+              disabled={readOnly}
+              label={t('gsurveys.validity.label', { zone: s.timezone })}
+              hint={t('gsurveys.validity.hint', { days: VALIDITY_MAX_DAYS })}
+              error={validityError ? t(`gsurveys.validity.${validityError}`, { days: VALIDITY_MAX_DAYS }) : undefined}
+              value={validity}
+              min={localInput(new Date())}
+              onChange={(e) => setCloses(e.target.value)}
+              className="min-w-0"
+            />
+            {!readOnly && (validityDirty || saved === '') && (
+              <Button testId="survey-validity-save" variant="secondary" disabled={problem !== null} loading={closing.isPending} onClick={() => closing.mutate()}>
+                {t('common.save')}
+              </Button>
+            )}
+          </div>
+          {saved === '' && (
+            <p data-testid="survey-validity-needed" role="status" className="text-body-sm text-fg-secondary">
+              {t('gsurveys.validity.needed')}
+            </p>
+          )}
+          {closing.isError && <FormError testId="survey-validity-error" message={t(errorMessageKey(closing.error, SURVEY_ERRORS))} />}
+        </div>
       )}
       {blocked && (
         <p data-testid="survey-access-id-blocked" role="alert" className="rounded-lg bg-danger-subtle px-3 py-2 text-body-sm text-danger-fg">
@@ -158,6 +204,7 @@ export function SurveyAccess({ classId, s, readOnly }: { classId: string; s: Sur
               <Button testId="survey-link-regenerate" variant="danger-outline" icon="refresh" className="self-start" onClick={() => setRegenerating(true)}>
                 {t('surveys.link.regenerate')}
               </Button>
+              {!global && (
               <div data-testid="survey-link-closing" className="flex flex-wrap items-end gap-2">
                 <Input testId="survey-link-closes" type="datetime-local" label={t('surveys.settings.closes', { zone: s.timezone })} hint={t('surveys.settings.closesPublicHint')} value={closesValue} onChange={(e) => setCloses(e.target.value)} className="min-w-0" />
                 {closes !== null && closes !== (inputOf(s).closes_at ?? '') && (
@@ -166,7 +213,8 @@ export function SurveyAccess({ classId, s, readOnly }: { classId: string; s: Sur
                   </Button>
                 )}
               </div>
-              {closing.isError && <FormError testId="survey-link-closes-error" message={t(errorMessageKey(closing.error, SURVEY_ERRORS))} />}
+              )}
+              {!global && closing.isError && <FormError testId="survey-link-closes-error" message={t(errorMessageKey(closing.error, SURVEY_ERRORS))} />}
               <p data-testid="survey-link-device" className="text-caption text-fg-muted">
                 {t('surveys.link.deviceNote')}
               </p>

@@ -6,7 +6,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
 import { ConfirmModal, FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
-import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -32,26 +31,28 @@ import {
   surveyQuery,
   updateSurvey,
   type Survey,
+  type SurveyScope,
 } from '../workspace/surveys-api'
 import { SurveyAccess } from './SurveyAccess'
 import { SurveyBuilder } from './SurveyBuilder'
 import { SurveyExport } from './SurveyExport'
 import { SurveyResults } from './SurveyResults'
+import { useSurveyT } from './survey-scope'
 import { STATE_TONE, allQuestions, inputOf, toDraft } from './survey-form'
 
 interface Props {
-  classId: string
+  scope: SurveyScope
   surveyId: string
   readOnly: boolean
   onBack: () => void
 }
 
-export function SurveyDetail({ classId, surveyId, readOnly, onBack }: Props) {
-  const { t } = useI18n()
+export function SurveyDetail({ scope, surveyId, readOnly, onBack }: Props) {
+  const t = useSurveyT(scope)
   const fmt = useFormat()
   const qc = useQueryClient()
   const toast = useToast()
-  const q = useQuery(surveyQuery(classId, surveyId))
+  const q = useQuery(surveyQuery(scope, surveyId))
   const [editing, setEditing] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [dirty, setDirty] = useState(false)
@@ -60,18 +61,18 @@ export function SurveyDetail({ classId, surveyId, readOnly, onBack }: Props) {
   const [exportFrom, setExportFrom] = useState<'detail' | 'results'>('detail')
   const s = q.data
   const toggle = useMutation({
-    mutationFn: (open: boolean) => (open ? openSurvey(qc, classId, surveyId) : closeSurvey(qc, classId, surveyId)),
+    mutationFn: (open: boolean) => (open ? openSurvey(qc, scope, surveyId) : closeSurvey(qc, scope, surveyId)),
     onSuccess: (r) => toast.push({ kind: 'success', message: t(r.status === 'open' ? 'surveys.opened' : 'surveys.closed') }),
   })
   const copy = useMutation({
-    mutationFn: () => duplicateSurvey(qc, classId, surveyId),
+    mutationFn: () => duplicateSurvey(qc, scope, surveyId),
     onSuccess: () => {
       toast.push({ kind: 'success', message: t('surveys.duplicated') })
       onBack()
     },
   })
   const del = useMutation({
-    mutationFn: () => deleteSurvey(qc, classId, surveyId),
+    mutationFn: () => deleteSurvey(qc, scope, surveyId),
     onSuccess: () => {
       toast.push({ kind: 'success', message: t('surveys.deleted') })
       onBack()
@@ -102,16 +103,19 @@ export function SurveyDetail({ classId, surveyId, readOnly, onBack }: Props) {
       </div>
     )
   }
-  if (view === 'export') return <SurveyExport classId={classId} s={s} readOnly={readOnly} onBack={() => setView(exportFrom)} />
+  if (view === 'export') return <SurveyExport scope={scope} s={s} readOnly={readOnly} onBack={() => setView(exportFrom)} />
   if (view === 'results') {
     const toExport = () => {
       setExportFrom('results')
       setView('export')
     }
-    return <SurveyResults classId={classId} s={s} onBack={() => setView('detail')} onExport={toExport} />
+    return <SurveyResults scope={scope} s={s} onBack={() => setView('detail')} onExport={toExport} />
   }
   const isOpen = s.status === 'open'
   const questions = s.counts.questions
+  // A global survey opens only with a saved validity date, and while the org allows public surveys.
+  const needsValidity = scope.kind === 'global' && !isOpen && !s.closes_at
+  const orgOff = scope.kind === 'global' && !s.public_allowed
   return (
     <div data-testid="survey" className="flex min-w-0 flex-col gap-4">
       {back}
@@ -158,7 +162,7 @@ export function SurveyDetail({ classId, surveyId, readOnly, onBack }: Props) {
                   {t('surveys.close')}
                 </Button>
               ) : (
-                <Button testId="survey-open" variant="primary" icon="play" className="max-md:flex-1" disabled={dirty || questions === 0} loading={toggle.isPending} onClick={() => toggle.mutate(true)}>
+                <Button testId="survey-open" variant="primary" icon="play" className="max-md:flex-1" disabled={dirty || questions === 0 || needsValidity || orgOff} loading={toggle.isPending} onClick={() => toggle.mutate(true)}>
                   {s.status === 'closed' ? t('surveys.reopen') : t('surveys.open')}
                 </Button>
               )}
@@ -180,6 +184,11 @@ export function SurveyDetail({ classId, surveyId, readOnly, onBack }: Props) {
           {t('surveys.openNeedsSave')}
         </p>
       )}
+      {!readOnly && needsValidity && (
+        <p data-testid="survey-open-needs-validity" role="status" className="rounded-xl bg-neutral-subtle px-3 py-2 text-body-sm text-fg-secondary">
+          {t('gsurveys.validity.openNeeds')}
+        </p>
+      )}
       {(toggle.isError || copy.isError) && (
         <div data-testid="survey-action-failed">
           <FormError testId="survey-action-error" message={t(errorMessageKey(toggle.error ?? copy.error, SURVEY_ERRORS))} />
@@ -195,9 +204,9 @@ export function SurveyDetail({ classId, surveyId, readOnly, onBack }: Props) {
           {t('surveys.locked')}
         </InfoBanner>
       )}
-      <SurveyAccess classId={classId} s={s} readOnly={readOnly} />
-      <SurveyBuilder key={s.id} classId={classId} s={s} readOnly={readOnly} onDirty={setDirty} />
-      {editing && <SettingsDialog classId={classId} s={s} onClose={() => setEditing(false)} />}
+      <SurveyAccess scope={scope} s={s} readOnly={readOnly} />
+      <SurveyBuilder key={s.id} scope={scope} s={s} readOnly={readOnly} onDirty={setDirty} />
+      {editing && <SettingsDialog scope={scope} s={s} onClose={() => setEditing(false)} />}
       <ConfirmModal
         testId="survey-delete-confirm"
         open={confirming}
@@ -214,17 +223,18 @@ export function SurveyDetail({ classId, surveyId, readOnly, onBack }: Props) {
 }
 
 /** The settings dialog: wording, dates, anonymity, answers per student, drafts, reminder and groups. */
-function SettingsDialog({ classId, s, onClose }: { classId: string; s: Survey; onClose: () => void }) {
-  const { t } = useI18n()
+function SettingsDialog({ scope, s, onClose }: { scope: SurveyScope; s: Survey; onClose: () => void }) {
+  const t = useSurveyT(scope)
   const qc = useQueryClient()
-  const groups = useQuery(groupsQuery(classId))
+  const global = scope.kind === 'global'
+  const groups = useQuery({ ...groupsQuery(scope.kind === 'class' ? scope.classId : ''), enabled: !global })
   const start = inputOf(s)
   const [title, setTitle] = useState(start.title)
   const [description, setDescription] = useState(start.description)
   const [thanks, setThanks] = useState(start.thanks_message)
   const [opens, setOpens] = useState(start.opens_at ?? '')
   const [closes, setCloses] = useState(start.closes_at ?? '')
-  const [anonymous, setAnonymous] = useState(s.anonymous)
+  const [anonymous, setAnonymous] = useState(global ? true : s.anonymous)
   const [max, setMax] = useState(String(s.max_responses))
   const [edit, setEdit] = useState(s.allow_edit)
   const [draft, setDraft] = useState(s.allow_draft)
@@ -239,21 +249,22 @@ function SettingsDialog({ classId, s, onClose }: { classId: string; s: Survey; o
   const idBlocked = anonymous && idQuestion
   const dates = opens !== '' && closes !== '' && closes <= opens
   const missingClose = publicLink && s.status === 'open' && closes === ''
-  const ready = title.trim() !== '' && maxOk && remindOk && !idBlocked && !dates && !missingClose
+  const ready = title.trim() !== '' && (global || (maxOk && remindOk)) && !idBlocked && !dates && !missingClose
   const save = useMutation({
     mutationFn: () =>
-      updateSurvey(qc, classId, s.id, {
+      updateSurvey(qc, scope, s.id, {
         title: title.trim(),
         description: description.trim(),
         thanks_message: thanks.trim(),
         opens_at: opens === '' ? null : opens,
         closes_at: closes === '' ? null : closes,
+        // A global survey is anonymous by construction: the server refuses any other value.
         anonymous,
-        max_responses: maxN,
-        allow_edit: anonymous ? false : edit,
-        allow_draft: draft,
-        group_ids: chosen,
-        reminder_hours: remindN,
+        max_responses: global ? 1 : maxN,
+        allow_edit: global || anonymous ? false : edit,
+        allow_draft: global ? false : draft,
+        group_ids: global ? [] : chosen,
+        reminder_hours: global ? null : remindN,
       }),
     onSuccess: onClose,
   })
@@ -313,72 +324,82 @@ function SettingsDialog({ classId, s, onClose }: { classId: string; s: Survey; o
             onChange={(e) => setCloses(e.target.value)}
           />
         </div>
-        <Switch
-          testId="survey-settings-anonymous"
-          label={t('surveys.settings.anonymous')}
-          hint={s.locked ? t('surveys.settings.anonymousLocked') : t('surveys.settings.anonymousHint')}
-          checked={anonymous}
-          disabled={s.locked}
-          onChange={(e) => setAnonymous(e.target.checked)}
-        />
+        {global ? (
+          <p data-testid="survey-settings-anonymous-fixed" className="rounded-xl bg-neutral-subtle px-3 py-2 text-body-sm text-fg-secondary">
+            {t('gsurveys.settings.anonymousFixed')}
+          </p>
+        ) : (
+          <Switch
+            testId="survey-settings-anonymous"
+            label={t('surveys.settings.anonymous')}
+            hint={s.locked ? t('surveys.settings.anonymousLocked') : t('surveys.settings.anonymousHint')}
+            checked={anonymous}
+            disabled={s.locked}
+            onChange={(e) => setAnonymous(e.target.checked)}
+          />
+        )}
         {idBlocked && (
           <p data-testid="survey-settings-id-blocked" role="alert" className="rounded-lg bg-danger-subtle px-3 py-2 text-body-sm text-danger-fg">
             {t('surveys.settings.idBlocked')}
           </p>
         )}
-        <div data-testid="survey-settings-answers" className="grid gap-3.5 sm:grid-cols-2">
-          <Input
-            testId="survey-settings-max"
-            type="number"
-            inputMode="numeric"
-            min={1}
-            max={20}
-            label={t('surveys.settings.max')}
-            hint={t('surveys.settings.maxHint')}
-            error={maxOk ? undefined : t('surveys.settings.maxError')}
-            value={max}
-            onChange={(e) => setMax(e.target.value)}
-          />
-          <Input
-            testId="survey-settings-reminder"
-            type="number"
-            inputMode="numeric"
-            min={1}
-            max={168}
-            label={t('surveys.settings.reminder')}
-            hint={t('surveys.settings.reminderHint')}
-            error={remindOk ? undefined : t('surveys.settings.reminderError')}
-            value={reminder}
-            onChange={(e) => setReminder(e.target.value)}
-          />
-        </div>
-        <Switch
-          testId="survey-settings-edit"
-          label={t('surveys.settings.allowEdit')}
-          hint={anonymous ? t('surveys.settings.allowEditAnonymous') : t('surveys.settings.allowEditHint')}
-          checked={anonymous ? false : edit}
-          disabled={anonymous}
-          onChange={(e) => setEdit(e.target.checked)}
-        />
-        <Switch testId="survey-settings-draft" label={t('surveys.settings.allowDraft')} hint={t('surveys.settings.allowDraftHint')} checked={draft} onChange={(e) => setDraft(e.target.checked)} />
-        {groups.data && groups.data.length > 0 && (
-          <fieldset data-testid="survey-settings-groups" className="flex flex-col gap-2">
-            <legend data-testid="survey-settings-groups-legend" className="text-body-sm font-semibold">
-              {t('surveys.settings.groups')}
-            </legend>
-            <p data-testid="survey-settings-groups-hint" className="text-caption text-fg-muted">
-              {t('surveys.settings.groupsHint')}
-            </p>
-            {groups.data.map((g) => (
-              <Checkbox
-                key={g.id}
-                testId={`survey-settings-group-${g.id}`}
-                label={g.name}
-                checked={chosen.includes(g.id)}
-                onChange={(e) => setChosen(e.target.checked ? [...chosen, g.id] : chosen.filter((x) => x !== g.id))}
+        {!global && (
+          <>
+            <div data-testid="survey-settings-answers" className="grid gap-3.5 sm:grid-cols-2">
+              <Input
+                testId="survey-settings-max"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={20}
+                label={t('surveys.settings.max')}
+                hint={t('surveys.settings.maxHint')}
+                error={maxOk ? undefined : t('surveys.settings.maxError')}
+                value={max}
+                onChange={(e) => setMax(e.target.value)}
               />
-            ))}
-          </fieldset>
+              <Input
+                testId="survey-settings-reminder"
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={168}
+                label={t('surveys.settings.reminder')}
+                hint={t('surveys.settings.reminderHint')}
+                error={remindOk ? undefined : t('surveys.settings.reminderError')}
+                value={reminder}
+                onChange={(e) => setReminder(e.target.value)}
+              />
+            </div>
+            <Switch
+              testId="survey-settings-edit"
+              label={t('surveys.settings.allowEdit')}
+              hint={anonymous ? t('surveys.settings.allowEditAnonymous') : t('surveys.settings.allowEditHint')}
+              checked={anonymous ? false : edit}
+              disabled={anonymous}
+              onChange={(e) => setEdit(e.target.checked)}
+            />
+            <Switch testId="survey-settings-draft" label={t('surveys.settings.allowDraft')} hint={t('surveys.settings.allowDraftHint')} checked={draft} onChange={(e) => setDraft(e.target.checked)} />
+            {groups.data && groups.data.length > 0 && (
+              <fieldset data-testid="survey-settings-groups" className="flex flex-col gap-2">
+                <legend data-testid="survey-settings-groups-legend" className="text-body-sm font-semibold">
+                  {t('surveys.settings.groups')}
+                </legend>
+                <p data-testid="survey-settings-groups-hint" className="text-caption text-fg-muted">
+                  {t('surveys.settings.groupsHint')}
+                </p>
+                {groups.data.map((g) => (
+                  <Checkbox
+                    key={g.id}
+                    testId={`survey-settings-group-${g.id}`}
+                    label={g.name}
+                    checked={chosen.includes(g.id)}
+                    onChange={(e) => setChosen(e.target.checked ? [...chosen, g.id] : chosen.filter((x) => x !== g.id))}
+                  />
+                ))}
+              </fieldset>
+            )}
+          </>
         )}
         {save.isError && (
           <div data-testid="survey-settings-failed">

@@ -9,7 +9,7 @@ import { useParams } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
-import { errorMessageKey } from '../api/messages'
+import { errorMessage } from '../api/messages'
 import { Preferences } from '../app/Preferences'
 import { PUBLIC_SURVEY_ERRORS, publicSurveyQuery, submitPublic } from '../auth/public-survey-api'
 import { useI18n } from '../i18n/i18n-context'
@@ -97,7 +97,7 @@ export function PublicSurveyPage() {
               {t('surveys.public.goneTitle')}
             </h1>
             <p data-testid="public-survey-gone-text" className="text-body text-fg-secondary">
-              {q.isError && !gone ? t(errorMessageKey(q.error, PUBLIC_SURVEY_ERRORS)) : t('surveys.public.gone')}
+              {q.isError && !gone ? errorMessage(t, q.error, PUBLIC_SURVEY_ERRORS) : t('surveys.public.gone')}
             </p>
           </div>
         ) : thanks !== null ? (
@@ -113,6 +113,10 @@ export function PublicSurveyPage() {
         ) : already ? (
           <FormError testId="public-survey-already" message={t('surveys.public.already')} />
         ) : (
+          <>
+          <p data-testid="public-survey-password-note" className="rounded-xl bg-neutral-subtle px-3 py-2 text-body-sm text-fg-secondary">
+            {t('surveys.public.neverPassword')}
+          </p>
           <SurveyRunner
             testId="public-survey-form"
             form={s.form}
@@ -131,6 +135,7 @@ export function PublicSurveyPage() {
               <input id="public-survey-website" data-testid="public-survey-website" name="website" tabIndex={-1} autoComplete="off" value={website} onChange={(e) => setWebsite(e.target.value)} />
             </div>
           </SurveyRunner>
+          </>
         )}
       </main>
       <Preferences testId="public-survey-prefs" />

@@ -503,7 +503,7 @@ func TestCrossTenant(t *testing.T) {
 					return nil, err
 				}
 				id := db.NewID()
-				return id, q.CreateSurvey(ctx, dbq.CreateSurveyParams{ID: id, OrgID: b.Org.ID, ClassID: c.ID, Title: "Avis", MaxResponses: 1,
+				return id, q.CreateSurvey(ctx, dbq.CreateSurveyParams{ID: id, OrgID: b.Org.ID, ClassID: &c.ID, Title: "Avis", MaxResponses: 1,
 					GroupIds: []uuid.UUID{}, Access: "signin", PublicPow: true})
 			},
 			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
@@ -534,11 +534,11 @@ func TestCrossTenant(t *testing.T) {
 					return nil, err
 				}
 				sid, rid := db.NewID(), db.NewID()
-				if err := q.CreateSurvey(ctx, dbq.CreateSurveyParams{ID: sid, OrgID: b.Org.ID, ClassID: m.ClassID, Title: "Avis", MaxResponses: 1,
+				if err := q.CreateSurvey(ctx, dbq.CreateSurveyParams{ID: sid, OrgID: b.Org.ID, ClassID: &m.ClassID, Title: "Avis", MaxResponses: 1,
 					GroupIds: []uuid.UUID{}, Access: "signin", PublicPow: true}); err != nil {
 					return nil, err
 				}
-				return rid, q.CreateSurveyResponse(ctx, dbq.CreateSurveyResponseParams{ID: rid, SurveyID: sid, OrgID: b.Org.ID, ClassID: m.ClassID,
+				return rid, q.CreateSurveyResponse(ctx, dbq.CreateSurveyResponseParams{ID: rid, SurveyID: sid, OrgID: b.Org.ID,
 					Source: "class", MemberID: &m.ID})
 			},
 			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
@@ -570,11 +570,11 @@ func TestCrossTenant(t *testing.T) {
 					return nil, err
 				}
 				sid := db.NewID()
-				if err := q.CreateSurvey(ctx, dbq.CreateSurveyParams{ID: sid, OrgID: b.Org.ID, ClassID: m.ClassID, Title: "Avis", MaxResponses: 1,
+				if err := q.CreateSurvey(ctx, dbq.CreateSurveyParams{ID: sid, OrgID: b.Org.ID, ClassID: &m.ClassID, Title: "Avis", MaxResponses: 1,
 					GroupIds: []uuid.UUID{}, Access: "signin", PublicPow: true}); err != nil {
 					return nil, err
 				}
-				x, err := q.CreateSurveyRecipe(ctx, dbq.CreateSurveyRecipeParams{ID: db.NewID(), SurveyID: sid, OrgID: b.Org.ID, ClassID: m.ClassID,
+				x, err := q.CreateSurveyRecipe(ctx, dbq.CreateSurveyRecipeParams{ID: db.NewID(), SurveyID: sid, OrgID: b.Org.ID,
 					Name: "r", Recipe: []byte(`{}`)})
 				return x.ID, err
 			},
@@ -594,6 +594,63 @@ func TestCrossTenant(t *testing.T) {
 			},
 			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
 				tag, err := tx.Exec(ctx, "DELETE FROM survey_recipes WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+		},
+		{
+			// A global survey (SG-T01s): no class, owned by B's professor;
+			// org RLS, forced. The handle is the survey's id.
+			Name: "surveys (global)",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				return seedGlobalSurvey(ctx, q, b)
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM surveys WHERE id = $1", h.(uuid.UUID)).Scan(&n)
+				return n > 0, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO surveys (id, org_id, scope, owner_id, title, access, public_token, public_cap, anonymous, allow_draft)
+					VALUES ($1, $2, 'global', $3, 'x', 'public', $4, 500, true, false)`, db.NewID(), b.Org.ID, b.Professor.ID, "crossTenantGlobalSurveyToken_0123456789")
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE surveys SET title = 'hijack' WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM surveys WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+		},
+		{
+			// A global survey's public response (SG-T01s): class_id NULL;
+			// org RLS, forced. The handle is the response's id.
+			Name: "survey_responses (global)",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				sid, err := seedGlobalSurvey(ctx, q, b)
+				if err != nil {
+					return nil, err
+				}
+				rid := db.NewID()
+				return rid, q.CreateSurveyResponse(ctx, dbq.CreateSurveyResponseParams{ID: rid, SurveyID: sid, OrgID: b.Org.ID, Source: "public", DayOnly: true})
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM survey_responses WHERE id = $1", h.(uuid.UUID)).Scan(&n)
+				return n > 0, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, "INSERT INTO survey_responses (id, survey_id, org_id, source) VALUES ($1, $2, $3, 'public')",
+					db.NewID(), db.NewID(), b.Org.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE survey_responses SET updated_at = now() WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM survey_responses WHERE id = $1", h.(uuid.UUID))
 				return tag.RowsAffected(), err
 			},
 		},

@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
 import { lazy, Suspense, useState, type FormEvent } from 'react'
-import { errorMessageKey } from '../api/messages'
+import { errorMessage } from '../api/messages'
 import { useGoogleReturn } from '../auth/google-return'
 import { Preferences } from '../app/Preferences'
 import { Revisions } from '../app/Revisions'
@@ -95,7 +95,7 @@ export function LoginPage() {
             role="alert"
             className="animate-shake rounded-lg bg-danger-subtle px-3 py-2 text-sm text-danger-fg motion-reduce:animate-none"
           >
-            {t(errorMessageKey(signIn.error, { invalid_credentials: 'login.invalidCredentials' }))}
+            {errorMessage(t, signIn.error, { invalid_credentials: 'login.invalidCredentials' })}
           </p>
         )}
         <Button testId="login-submit" type="submit" loading={signIn.isPending}>

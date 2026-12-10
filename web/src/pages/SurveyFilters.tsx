@@ -7,6 +7,7 @@ import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { Select } from "../ui/Select";
 import { groupsQuery } from "../workspace/class-members-api";
+import type { SurveyScope } from "../workspace/surveys-api";
 import {
   NO_FILTERS,
   filtersActive,
@@ -15,7 +16,7 @@ import {
 
 interface Props {
   testId: string;
-  classId: string;
+  scope: SurveyScope;
   /** The survey's access: the source choice only matters with a public link. */
   access: string;
   value: ResultFilters;
@@ -24,14 +25,19 @@ interface Props {
 
 export function SurveyFilters({
   testId,
-  classId,
+  scope,
   access,
   value,
   onChange,
 }: Props) {
   const { t } = useI18n();
-  const groups = useQuery(groupsQuery(classId));
-  const list = groups.data ?? [];
+  // Class-only filters: a global survey has no groups and no class source.
+  const global = scope.kind === "global";
+  const groups = useQuery({
+    ...groupsQuery(scope.kind === "class" ? scope.classId : ""),
+    enabled: !global,
+  });
+  const list = global ? [] : (groups.data ?? []);
   const bad = value.from !== "" && value.to !== "" && value.to < value.from;
   return (
     <div
@@ -40,7 +46,7 @@ export function SurveyFilters({
       aria-label={t("surveys.filters.title")}
       className="flex flex-wrap items-end gap-3"
     >
-      {access !== "signin" && (
+      {!global && access !== "signin" && (
         <Select
           testId={`${testId}-source`}
           label={t("surveys.export.source.label")}

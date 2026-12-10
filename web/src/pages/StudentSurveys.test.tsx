@@ -8,7 +8,7 @@ import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/t
 import { stubDesktopViewport } from '../test/viewport'
 import type { FormQuestion, QuestionType } from '../workspace/surveys-api'
 
-// The student class page's Sondages tab (SV-T04): the open surveys, the form
+// The student class page's Polls tab (SV-T04): the open surveys, the form
 // (validation as the server's, the draft, the submit, the edit) and the
 // anonymity notice.
 
@@ -86,6 +86,34 @@ describe('on a desktop', () => {
     expect(screen.getByTestId('student-class-tabs-tab-surveys')).toBeInTheDocument()
     expectNoDuplicateTestIds(r.container)
     expectEveryElementHasTestId(r.container)
+  })
+
+  test('the class page banner counts the unanswered polls, shows the soonest closing and opens the tab', async () => {
+    backend(
+      [
+        survey({ closes_at: '2099-03-01T10:00:00Z' }),
+        survey({ id: 'sv2', title: 'Autre', closes_at: '2099-02-01T10:00:00Z' }),
+        survey({ id: 'sv3', title: 'Fait', submitted: 1, can_submit: false, closes_at: '2098-01-01T10:00:00Z' }),
+      ],
+      survey(),
+    )
+    const r = renderApp('/home/classes/k1')
+    expect(await screen.findByTestId('student-polls-banner')).toBeInTheDocument()
+    expect(screen.getByTestId('student-polls-banner-count')).toHaveTextContent('2 polls ouverts')
+    expect(screen.getByTestId('student-polls-banner-closing')).toHaveTextContent('2099')
+    expect(screen.getByTestId('student-polls-banner-closing')).not.toHaveTextContent('2098')
+    expectNoDuplicateTestIds(r.container)
+    expectEveryElementHasTestId(r.container)
+    fireEvent.click(screen.getByTestId('student-polls-banner-open'))
+    expect(await screen.findByTestId('student-survey-sv1-open')).toBeInTheDocument()
+    expect(screen.queryByTestId('student-polls-banner')).not.toBeInTheDocument()
+  })
+
+  test('no banner when every poll is answered', async () => {
+    backend([survey({ submitted: 1, can_submit: false })], survey())
+    renderApp('/home/classes/k1')
+    await screen.findByTestId('student-class-tabs-tab-surveys')
+    expect(screen.queryByTestId('student-polls-banner')).not.toBeInTheDocument()
   })
 
   test('a class with no survey has no tab', async () => {

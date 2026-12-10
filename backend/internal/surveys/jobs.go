@@ -6,6 +6,8 @@ package surveys
 // closed and its professor told with the response count). Each step is
 // marked on the survey row under its lock (open_notified_at, reminded_at,
 // status closed), so a run that overlaps or repeats does nothing twice.
+// A global survey has only the closing job: its owner is told, with no
+// class and scope global (SG-T02s).
 // Spec: docs/specs/surveys.md (§6 Notifications).
 
 import (
@@ -69,9 +71,14 @@ func step(ctx context.Context, q *dbq.Queries, d dbq.DueSurveysRow, now time.Tim
 	}
 	sv := x.Survey
 	payload := notice(sv.ClassID, x.ClassTitle, sv.ID, sv.Title)
+	if sv.ClassID == nil {
+		// A global survey (only ever closed here): no class, its scope.
+		payload["class_title"] = nil
+		payload["scope"] = ScopeGlobal
+	}
 	effective := sv.OpensAt == nil || !now.Before(*sv.OpensAt)
 	before := sv.ClosesAt == nil || now.Before(*sv.ClosesAt)
-	toStudents := sv.Status == StatusOpen && sv.Access != AccessPublic && effective && before
+	toStudents := sv.ClassID != nil && sv.Status == StatusOpen && sv.Access != AccessPublic && effective && before
 	var told []uuid.UUID
 	var kind string
 	switch d.Kind {
@@ -88,15 +95,18 @@ func step(ctx context.Context, q *dbq.Queries, d dbq.DueSurveysRow, now time.Tim
 		if err != nil {
 			return err
 		}
-		if err := audit.OrgSystem(ctx, q, sv.OrgID, "survey.closed", "survey", sv.ID,
-			map[string]any{"class": sv.ClassID, "reason": "due", "responses": class + public}); err != nil {
+		meta := map[string]any{"class": sv.ClassID, "reason": "due", "responses": class + public}
+		if sv.ClassID == nil {
+			meta["scope"] = ScopeGlobal
+		}
+		if err := audit.OrgSystem(ctx, q, sv.OrgID, "survey.closed", "survey", sv.ID, meta); err != nil {
 			return err
 		}
 		payload["responses"] = class + public
 		payload["class_responses"] = class
 		payload["public_responses"] = public
 		kind = notify.SurveyClosed
-		told, err = notify.Account(ctx, q, sv.OrgID, &sv.ClassID, x.OwnerID, kind, payload, uuid.Nil)
+		told, err = notify.Account(ctx, q, sv.OrgID, sv.ClassID, x.OwnerID, kind, payload, uuid.Nil)
 		if err != nil {
 			return err
 		}
@@ -107,12 +117,12 @@ func step(ctx context.Context, q *dbq.Queries, d dbq.DueSurveysRow, now time.Tim
 		if err := q.MarkSurveyOpenNotified(ctx, dbq.MarkSurveyOpenNotifiedParams{Now: now, ID: sv.ID, OrgID: sv.OrgID}); err != nil {
 			return err
 		}
-		accounts, err := q.SurveyTargetAccounts(ctx, dbq.SurveyTargetAccountsParams{ClassID: sv.ClassID, OrgID: sv.OrgID, GroupIds: sv.GroupIds})
+		accounts, err := q.SurveyTargetAccounts(ctx, dbq.SurveyTargetAccountsParams{ClassID: *sv.ClassID, OrgID: sv.OrgID, GroupIds: sv.GroupIds})
 		if err != nil {
 			return err
 		}
 		kind = notify.SurveyOpened
-		told, err = notify.Accounts(ctx, q, sv.OrgID, &sv.ClassID, accounts, kind, payload, uuid.Nil)
+		told, err = notify.Accounts(ctx, q, sv.OrgID, sv.ClassID, accounts, kind, payload, uuid.Nil)
 		if err != nil {
 			return err
 		}
@@ -124,14 +134,14 @@ func step(ctx context.Context, q *dbq.Queries, d dbq.DueSurveysRow, now time.Tim
 		if err := q.MarkSurveyReminded(ctx, dbq.MarkSurveyRemindedParams{Now: now, ID: sv.ID, OrgID: sv.OrgID}); err != nil {
 			return err
 		}
-		accounts, err := q.SurveyReminderAccounts(ctx, dbq.SurveyReminderAccountsParams{ClassID: sv.ClassID, OrgID: sv.OrgID,
+		accounts, err := q.SurveyReminderAccounts(ctx, dbq.SurveyReminderAccountsParams{ClassID: *sv.ClassID, OrgID: sv.OrgID,
 			GroupIds: sv.GroupIds, SurveyID: sv.ID})
 		if err != nil {
 			return err
 		}
 		payload["closes_at"] = sv.ClosesAt.UTC()
 		kind = notify.SurveyReminder
-		told, err = notify.Accounts(ctx, q, sv.OrgID, &sv.ClassID, accounts, kind, payload, uuid.Nil)
+		told, err = notify.Accounts(ctx, q, sv.OrgID, sv.ClassID, accounts, kind, payload, uuid.Nil)
 		if err != nil {
 			return err
 		}

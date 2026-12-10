@@ -43,6 +43,19 @@ func ExportDisposition(prefix, class, semester, ext string, at time.Time, loc *t
 	return `attachment; filename="` + asciiName + "." + ext + `"; filename*=UTF-8''` + percentEncode(utf8Name+"."+ext)
 }
 
+// TitledExportDisposition is ExportDisposition for an export with no class
+// (a global survey): <title>_<prefix>_<YYYY-MM-DD>_<HHmm>.<ext>, the title
+// sanitised and capped like a class title.
+func TitledExportDisposition(prefix, title, ext string, at time.Time, loc *time.Location) string {
+	if loc == nil {
+		loc = time.UTC
+	}
+	stamp := at.In(loc).Format("2006-01-02_1504")
+	utf8Name := cleanPart(title, maxClassBytes, "titre") + "_" + prefix + "_" + stamp
+	asciiName := asciiPart(cleanPart(title, maxClassBytes, ""), "titre") + "_" + prefix + "_" + stamp
+	return `attachment; filename="` + asciiName + "." + ext + `"; filename*=UTF-8''` + percentEncode(utf8Name+"."+ext)
+}
+
 // join orders the parts: class, semester, prefix, date and time.
 func join(prefix, stamp, class, semester string) string {
 	return class + "_" + semester + "_" + prefix + "_" + stamp

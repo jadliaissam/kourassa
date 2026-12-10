@@ -11,8 +11,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/argon2"
+
+	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 )
 
 // argon2id parameters for new hashes (OWASP minimum: m = 19 MiB, t = 2, p = 1).
@@ -55,11 +58,13 @@ func ValidatePassword(pw string) error {
 }
 
 // Hasher computes and verifies argon2id hashes with at most `concurrency`
-// computations at once (each takes 64 MiB), so a burst of logins cannot
-// exhaust memory on the small VPS: extra callers wait for a slot or for their
-// context.
+// computations at once (19 MiB each, 64 MiB for an older hash until its
+// upgrade), so a burst of logins cannot exhaust memory on the small VPS:
+// extra callers wait for a slot, at most maxWait (then 503 rate_limited,
+// SG-T02h), or until their context ends.
 type Hasher struct {
-	slots chan struct{}
+	slots   chan struct{}
+	maxWait time.Duration
 
 	dummy string // a valid hash of a throwaway password, for VerifyDummy
 }
@@ -76,10 +81,35 @@ func NewHasher(concurrency int) *Hasher {
 	return h
 }
 
+// DefaultHashWait bounds the wait for a hash slot when none is set.
+const DefaultHashWait = 5 * time.Second
+
+// WithMaxWait sets the longest wait for a slot (d <= 0: DefaultHashWait).
+func (h *Hasher) WithMaxWait(d time.Duration) *Hasher {
+	if d <= 0 {
+		d = DefaultHashWait
+	}
+	h.maxWait = d
+	return h
+}
+
 func (h *Hasher) acquire(ctx context.Context) (release func(), err error) {
 	select {
 	case h.slots <- struct{}{}:
 		return func() { <-h.slots }, nil
+	default:
+	}
+	wait := h.maxWait
+	if wait <= 0 {
+		wait = DefaultHashWait
+	}
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case h.slots <- struct{}{}:
+		return func() { <-h.slots }, nil
+	case <-t.C:
+		return nil, httpx.Overloaded(time.Second)
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
