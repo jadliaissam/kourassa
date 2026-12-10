@@ -9,6 +9,7 @@ import {
   orgQuery,
   removeOrgMedia,
   setOrgArchived,
+  setOrgPublicSurveys,
   setOrgMedia,
   timeZones,
   updateOrg,
@@ -31,6 +32,7 @@ import { MediaCard } from '../ui/MediaCard'
 import { Card } from '../ui/Card'
 import { Modal } from '../ui/Modal'
 import { Select } from '../ui/Select'
+import { Switch } from '../ui/Switch'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
 
@@ -144,6 +146,7 @@ function OrgSettingsForm({ org }: { org: Org }) {
   const initial = formOf(org)
   const [form, setForm] = useState(initial)
   const [confirmArchive, setConfirmArchive] = useState(false)
+  const [confirmPublicOff, setConfirmPublicOff] = useState(false)
   const set = <K extends keyof FormState>(k: K, v: FormState[K]) => setForm((f) => ({ ...f, [k]: v }))
   const dirty = JSON.stringify(form) !== JSON.stringify(initial)
 
@@ -161,6 +164,17 @@ function OrgSettingsForm({ org }: { org: Org }) {
       toast.push({ kind: 'success', message: t(o.archived_at ? 'org.archived' : 'org.unarchived') })
     },
     onError: (err) => toast.push({ kind: 'error', message: t(errorMessageKey(err)) }),
+  })
+  const publicSurveys = useMutation({
+    mutationFn: (enabled: boolean) => setOrgPublicSurveys(queryClient, org.id, enabled),
+    onSuccess: (o) => {
+      setConfirmPublicOff(false)
+      toast.push({ kind: 'success', message: t(o.public_surveys_enabled ? 'org.publicSurveys.enabled' : 'org.publicSurveys.disabled') })
+    },
+    onError: (err) => {
+      setConfirmPublicOff(false)
+      toast.push({ kind: 'error', message: t(errorMessageKey(err)) })
+    },
   })
   const error = orgSaveError(save.error)
   const fieldError = (f: string) => (error?.field === f ? t(error.key) : undefined)
@@ -331,10 +345,49 @@ function OrgSettingsForm({ org }: { org: Org }) {
           </Button>
         </div>
       </form>
+      <Card testId="org-public-surveys" as="section" className="mt-5">
+        <h2 data-testid="org-public-surveys-title" className="mb-2 text-heading text-fg">
+          {t('org.publicSurveys.title')}
+        </h2>
+        <p data-testid="org-public-surveys-body" className="mb-2 text-sm text-fg-muted">
+          {t('org.publicSurveys.body')}
+        </p>
+        <p data-testid="org-public-surveys-anonymity" className="mb-3 text-sm text-fg-muted">
+          {t('org.publicSurveys.anonymity')}
+        </p>
+        <Switch
+          testId="org-public-surveys-switch"
+          label={t('org.publicSurveys.label')}
+          checked={org.public_surveys_enabled}
+          disabled={publicSurveys.isPending}
+          onChange={(e) => (e.target.checked ? publicSurveys.mutate(true) : setConfirmPublicOff(true))}
+        />
+      </Card>
       {/* The org's AI keys and the per-class switch (M9-T01b). */}
       <div data-testid="org-ai" className="mt-5 flex flex-col gap-5">
         <OrgAi orgId={org.id} />
       </div>
+      <Modal
+        testId="org-public-surveys-confirm"
+        open={confirmPublicOff}
+        onClose={() => setConfirmPublicOff(false)}
+        title={t('org.publicSurveys.confirm.title')}
+        closeLabel={t('common.close')}
+        footer={
+          <>
+            <Button testId="org-public-surveys-cancel" variant="ghost" onClick={() => setConfirmPublicOff(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button testId="org-public-surveys-confirm-submit" variant="danger" loading={publicSurveys.isPending} onClick={() => publicSurveys.mutate(false)}>
+              {t('org.publicSurveys.confirm.submit')}
+            </Button>
+          </>
+        }
+      >
+        <p data-testid="org-public-surveys-confirm-body" className="text-sm text-fg-muted">
+          {t('org.publicSurveys.confirm.body')}
+        </p>
+      </Modal>
       <Modal
         testId="org-archive-confirm"
         open={confirmArchive}

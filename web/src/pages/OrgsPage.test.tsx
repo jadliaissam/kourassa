@@ -21,6 +21,7 @@ function org(over: Partial<Org> & Pick<Org, 'id' | 'name' | 'slug'>): Org {
     upload_max_bytes: null,
     upload_types: null,
     grade_email_enabled: true,
+    public_surveys_enabled: true,
     logo_file_id: null,
     archived_at: null,
     created_at: '2026-10-30T08:00:00Z',
@@ -66,6 +67,13 @@ function orgsBackend(initial: Org[], account = ADMIN) {
         const o = find(url)!
         o.archived_at = '2026-10-30T09:00:00Z'
         record('archive', undefined)
+        return json(200, { org: o })
+      },
+      'PUT /app/admin/orgs/*/public-surveys': (init, url) => {
+        const o = find(url)!
+        const body = record('publicSurveys', init) as { enabled: boolean }
+        if (o.slug === 'fail') return apiError(500, 'internal')
+        o.public_surveys_enabled = body.enabled
         return json(200, { org: o })
       },
       'POST /app/admin/orgs/*/unarchive': (_init, url) => {
@@ -192,6 +200,40 @@ test('archiving asks for confirmation, then the org can be restored', async () =
   fireEvent.click(screen.getByTestId('org-unarchive'))
   expect(await screen.findByTestId('org-archive')).toBeInTheDocument()
   expect(screen.queryByTestId('org-badge-archived')).not.toBeInTheDocument()
+})
+
+test('turning public surveys off asks for confirmation, turning them on does not', async () => {
+  const { bodies } = orgsBackend([UH2])
+  const { container } = renderApp('/admin/orgs/org-a')
+
+  const sw = await screen.findByTestId('org-public-surveys-switch')
+  expect(sw).toBeChecked()
+  fireEvent.click(sw)
+  const dialog = screen.getByTestId('org-public-surveys-confirm')
+  expect(bodies.publicSurveys).toBeUndefined()
+  fireEvent.click(within(dialog).getByTestId('org-public-surveys-cancel'))
+  expect(bodies.publicSurveys).toBeUndefined()
+
+  fireEvent.click(screen.getByTestId('org-public-surveys-switch'))
+  fireEvent.click(within(screen.getByTestId('org-public-surveys-confirm')).getByTestId('org-public-surveys-confirm-submit'))
+  await waitFor(() => expect(screen.getByTestId('org-public-surveys-switch')).not.toBeChecked())
+  expect(bodies.publicSurveys).toEqual([{ enabled: false }])
+
+  fireEvent.click(screen.getByTestId('org-public-surveys-switch'))
+  await waitFor(() => expect(screen.getByTestId('org-public-surveys-switch')).toBeChecked())
+  expect(bodies.publicSurveys).toEqual([{ enabled: false }, { enabled: true }])
+  expectNoDuplicateTestIds(container)
+  expectEveryElementHasTestId(container)
+})
+
+test('a failed public surveys change shows an error and keeps the switch', async () => {
+  orgsBackend([org({ id: 'org-f', name: 'Fail', slug: 'fail' })])
+  renderApp('/admin/orgs/org-f')
+
+  fireEvent.click(await screen.findByTestId('org-public-surveys-switch'))
+  fireEvent.click(screen.getByTestId('org-public-surveys-confirm-submit'))
+  expect(await screen.findByText(/inattendue|Une erreur/i)).toBeInTheDocument()
+  expect(screen.getByTestId('org-public-surveys-switch')).toBeChecked()
 })
 
 test('an untouched size keeps its exact bytes, and archiving waits for unsaved edits', async () => {

@@ -14,6 +14,7 @@ const ORG: Org = {
   upload_max_bytes: null,
   upload_types: null,
   grade_email_enabled: true,
+  public_surveys_enabled: true,
   logo_file_id: null,
   archived_at: null,
   created_at: '2026-10-30T08:00:00Z',
