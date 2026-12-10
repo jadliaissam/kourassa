@@ -42,6 +42,14 @@ const (
 	// PublicDefaultDays is the closing date a public survey gets when it
 	// opens without one.
 	PublicDefaultDays = 30
+	// MaxOpenGlobal bounds an owner's open global surveys (their public
+	// links answering at once).
+	MaxOpenGlobal = 20
+	// PublicDefaultCap is a new global survey's response cap.
+	PublicDefaultCap = 500
+	// MaxValidityDays bounds a global survey's validity: its closing date
+	// is at most this many days after its opening.
+	MaxValidityDays = 366
 
 	maxTitle       = 200
 	maxDescription = 10000
@@ -66,6 +74,9 @@ const (
 
 	SourceClass  = "class"
 	SourcePublic = "public"
+
+	ScopeClass  = "class"
+	ScopeGlobal = "global"
 )
 
 var accesses = []string{AccessSignin, AccessPublic, AccessBoth}
@@ -159,6 +170,32 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("PUT "+base+"/{sid}/export/recipes/{rid}", authz.Professor, s.run(authz.Update, with(classOwner, s.updateRecipe)))
 	reg.Handle("DELETE "+base+"/{sid}/export/recipes/{rid}", authz.Professor, s.run(authz.Delete, with(classOwner, s.deleteRecipe)))
 	reg.Handle("GET /app/surveys/export-recipes", authz.Professor, s.run(authz.Read, s.myRecipes))
+
+	// Global surveys (SG-T02s, docs/plans/SURVEYS-GLOBAL.md §2): the same
+	// handlers with the caller as the owner. No respondents route: a
+	// global survey has no members.
+	g := "/app/global-surveys"
+	reg.Handle("GET "+g, authz.Professor, s.run(authz.Read, with(globalOwner, s.list)))
+	reg.Handle("POST "+g, authz.Professor, s.run(authz.Create, with(globalOwner, s.create)))
+	reg.Handle("GET "+g+"/{sid}", authz.Professor, s.run(authz.Read, with(globalOwner, s.get)))
+	reg.Handle("PUT "+g+"/{sid}", authz.Professor, s.run(authz.Update, with(globalOwner, s.update)))
+	reg.Handle("DELETE "+g+"/{sid}", authz.Professor, s.run(authz.Delete, with(globalOwner, s.delete)))
+	reg.Handle("PUT "+g+"/{sid}/form", authz.Professor, s.run(authz.Update, with(globalOwner, s.setForm)))
+	reg.Handle("PUT "+g+"/{sid}/access", authz.Professor, s.run(authz.Update, with(globalOwner, s.setAccess)))
+	reg.Handle("POST "+g+"/{sid}/public-link/token", authz.Professor, s.run(authz.Update, with(globalOwner, s.regenerate)))
+	reg.Handle("PUT "+g+"/{sid}/public-link", authz.Professor, s.run(authz.Update, with(globalOwner, s.setPaused)))
+	reg.Handle("POST "+g+"/{sid}/open", authz.Professor, s.run(authz.Update, with(globalOwner, s.open)))
+	reg.Handle("POST "+g+"/{sid}/close", authz.Professor, s.run(authz.Update, with(globalOwner, s.close)))
+	reg.Handle("POST "+g+"/{sid}/duplicate", authz.Professor, s.run(authz.Create, with(globalOwner, s.duplicate)))
+	reg.Handle("GET "+g+"/{sid}/results", authz.Professor, s.run(authz.Read, with(globalOwner, s.results)))
+	reg.Handle("GET "+g+"/{sid}/responses", authz.Professor, s.run(authz.Read, with(globalOwner, s.responses)))
+	reg.Handle("GET "+g+"/{sid}/responses/{rid}", authz.Professor, s.run(authz.Read, with(globalOwner, s.response)))
+	reg.Handle("POST "+g+"/{sid}/export", authz.Professor, s.run(authz.Create, with(globalOwner, s.export)))
+	reg.Handle("POST "+g+"/{sid}/export/preview", authz.Professor, s.run(authz.Read, with(globalOwner, s.exportPreview)))
+	reg.Handle("GET "+g+"/{sid}/export/recipes", authz.Professor, s.run(authz.Read, with(globalOwner, s.listRecipes)))
+	reg.Handle("POST "+g+"/{sid}/export/recipes", authz.Professor, s.run(authz.Create, with(globalOwner, s.createRecipe)))
+	reg.Handle("PUT "+g+"/{sid}/export/recipes/{rid}", authz.Professor, s.run(authz.Update, with(globalOwner, s.updateRecipe)))
+	reg.Handle("DELETE "+g+"/{sid}/export/recipes/{rid}", authz.Professor, s.run(authz.Delete, with(globalOwner, s.deleteRecipe)))
 
 	me := "/app/me/classes/{id}/surveys"
 	reg.Handle("GET "+me, authz.Student, s.run(authz.Read, s.mine))

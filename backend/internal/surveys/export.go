@@ -1073,20 +1073,26 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 		}
 		return err
 	}
-	meta := map[string]any{"class": run.holder.ClassID, "format": run.cfg.Format.Type, "layout": run.cfg.Layout, "rows": run.out.rows,
-		"columns": len(run.out.cols), "withheld": run.counts.Withheld, "recipe": run.recipe}
+	meta := run.holder.meta(map[string]any{"format": run.cfg.Format.Type, "layout": run.cfg.Layout, "rows": run.out.rows,
+		"columns": len(run.out.cols), "withheld": run.counts.Withheld, "recipe": run.recipe})
 	if err := audit.Org(ctx, q, a, run.holder.OrgID, "survey.exported", "survey", run.sv.ID, meta); err != nil {
 		return err
 	}
 	// The file is named after the class and its semester; a global
-	// survey's after its title (SG-T02s settles its name).
-	name, semester := run.sv.Title, ""
+	// survey's after its title ({title}_enquete_{time}).
+	var disposition func(ext string) string
 	if c := run.holder.class; c != nil {
 		info, err := classes.LoadExportInfo(ctx, q, *c)
 		if err != nil {
 			return err
 		}
-		name, semester = c.Title, info.Semester
+		disposition = func(ext string) string {
+			return httpx.ExportDisposition("enquete", c.Title, info.Semester, ext, s.now(), run.loc)
+		}
+	} else {
+		disposition = func(ext string) string {
+			return httpx.TitledExportDisposition("enquete", run.sv.Title, ext, s.now(), run.loc)
+		}
 	}
 	ext, ctype := "csv", "text/csv; charset=utf-8"
 	switch run.cfg.Format.Type {
@@ -1099,7 +1105,7 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 		}
 	}
 	w.Header().Set("Content-Type", ctype)
-	w.Header().Set("Content-Disposition", httpx.ExportDisposition("enquete", name, semester, ext, s.now(), run.loc))
+	w.Header().Set("Content-Disposition", disposition(ext))
 	w.Header().Set("Content-Length", strconv.Itoa(buf.buf.Len()))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(buf.buf.Bytes())

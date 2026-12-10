@@ -78,16 +78,23 @@ func (q *Queries) CloseDueSurvey(ctx context.Context, arg CloseDueSurveyParams) 
 const closeSurvey = `-- name: CloseSurvey :exec
 UPDATE surveys SET status = 'closed', closed_at = now(), updated_at = now()
 WHERE id = $1 AND class_id IS NOT DISTINCT FROM $2::uuid AND org_id = $3
+  AND (class_id IS NOT NULL OR owner_id = $4::uuid)
 `
 
 type CloseSurveyParams struct {
 	ID      uuid.UUID
 	ClassID *uuid.UUID
 	OrgID   uuid.UUID
+	OwnerID *uuid.UUID
 }
 
 func (q *Queries) CloseSurvey(ctx context.Context, arg CloseSurveyParams) error {
-	_, err := q.db.Exec(ctx, closeSurvey, arg.ID, arg.ClassID, arg.OrgID)
+	_, err := q.db.Exec(ctx, closeSurvey,
+		arg.ID,
+		arg.ClassID,
+		arg.OrgID,
+		arg.OwnerID,
+	)
 	return err
 }
 
@@ -137,6 +144,23 @@ type CountGlobalSurveysParams struct {
 
 func (q *Queries) CountGlobalSurveys(ctx context.Context, arg CountGlobalSurveysParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countGlobalSurveys, arg.OwnerID, arg.OrgID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countOpenGlobalSurveys = `-- name: CountOpenGlobalSurveys :one
+SELECT count(*) FROM surveys WHERE scope = 'global' AND owner_id = $1::uuid AND org_id = $2 AND status = 'open'
+`
+
+type CountOpenGlobalSurveysParams struct {
+	OwnerID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+// The owner's open global surveys (the bound on open links, SG-T02s).
+func (q *Queries) CountOpenGlobalSurveys(ctx context.Context, arg CountOpenGlobalSurveysParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countOpenGlobalSurveys, arg.OwnerID, arg.OrgID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -370,16 +394,23 @@ func (q *Queries) DeleteDraft(ctx context.Context, arg DeleteDraftParams) error 
 
 const deleteSurvey = `-- name: DeleteSurvey :execrows
 DELETE FROM surveys WHERE id = $1 AND class_id IS NOT DISTINCT FROM $2::uuid AND org_id = $3
+  AND (class_id IS NOT NULL OR owner_id = $4::uuid)
 `
 
 type DeleteSurveyParams struct {
 	ID      uuid.UUID
 	ClassID *uuid.UUID
 	OrgID   uuid.UUID
+	OwnerID *uuid.UUID
 }
 
 func (q *Queries) DeleteSurvey(ctx context.Context, arg DeleteSurveyParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteSurvey, arg.ID, arg.ClassID, arg.OrgID)
+	result, err := q.db.Exec(ctx, deleteSurvey,
+		arg.ID,
+		arg.ClassID,
+		arg.OrgID,
+		arg.OwnerID,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -881,6 +912,18 @@ func (q *Queries) LockDueSurvey(ctx context.Context, arg LockDueSurveyParams) (L
 	return i, err
 }
 
+const lockGlobalSurveysOfOwner = `-- name: LockGlobalSurveysOfOwner :exec
+SELECT pg_advisory_xact_lock(hashtextextended('global_surveys:' || $1::text, 0))
+`
+
+// Serializes one owner's global survey creates and openings (the bounds
+// on global surveys and on open ones), until the end of the transaction.
+// scope-exempt: an advisory lock keyed on the owner's id, reads no table
+func (q *Queries) LockGlobalSurveysOfOwner(ctx context.Context, ownerID string) error {
+	_, err := q.db.Exec(ctx, lockGlobalSurveysOfOwner, ownerID)
+	return err
+}
+
 const lockMyResponse = `-- name: LockMyResponse :one
 SELECT id FROM survey_responses
 WHERE id = $1 AND survey_id = $2 AND member_id = $3 AND org_id = $4
@@ -1297,11 +1340,12 @@ func (q *Queries) MySurveyDraftContext(ctx context.Context, arg MySurveyDraftCon
 }
 
 const mySurveyRecipes = `-- name: MySurveyRecipes :many
-SELECT r.id, r.name, r.survey_id, s.title AS survey_title, r.class_id, c.title AS class_title, r.updated_at
+SELECT r.id, r.name, r.survey_id, s.title AS survey_title, s.class_id, c.title AS class_title, r.updated_at
 FROM survey_recipes r
 JOIN surveys s ON s.id = r.survey_id AND s.org_id = r.org_id
-JOIN classes c ON c.id = r.class_id AND c.org_id = r.org_id
-WHERE r.org_id = $1 AND c.owner_id = $2
+LEFT JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
+WHERE r.org_id = $1
+  AND (c.owner_id = $2::uuid OR (s.class_id IS NULL AND s.scope = 'global' AND s.owner_id = $2::uuid))
 ORDER BY r.updated_at DESC, r.id
 LIMIT 200
 `
@@ -1317,11 +1361,13 @@ type MySurveyRecipesRow struct {
 	SurveyID    uuid.UUID
 	SurveyTitle string
 	ClassID     *uuid.UUID
-	ClassTitle  string
+	ClassTitle  *string
 	UpdatedAt   time.Time
 }
 
-// The caller's recipes across the classes they own in the org, newest first.
+// The caller's recipes across the surveys they own in the org (their
+// classes' and their global ones, class_id and class_title null), newest
+// first.
 func (q *Queries) MySurveyRecipes(ctx context.Context, arg MySurveyRecipesParams) ([]MySurveyRecipesRow, error) {
 	rows, err := q.db.Query(ctx, mySurveyRecipes, arg.OrgID, arg.OwnerID)
 	if err != nil {
@@ -1449,6 +1495,7 @@ UPDATE surveys
 SET status = 'open', opened_at = coalesce(opened_at, now()), closed_at = NULL, closes_at = $1,
     open_notified_at = coalesce(open_notified_at, $2), updated_at = now()
 WHERE id = $3 AND class_id IS NOT DISTINCT FROM $4::uuid AND org_id = $5
+  AND (class_id IS NOT NULL OR owner_id = $6::uuid)
 `
 
 type OpenSurveyParams struct {
@@ -1457,6 +1504,7 @@ type OpenSurveyParams struct {
 	ID             uuid.UUID
 	ClassID        *uuid.UUID
 	OrgID          uuid.UUID
+	OwnerID        *uuid.UUID
 }
 
 func (q *Queries) OpenSurvey(ctx context.Context, arg OpenSurveyParams) error {
@@ -1466,14 +1514,17 @@ func (q *Queries) OpenSurvey(ctx context.Context, arg OpenSurveyParams) error {
 		arg.ID,
 		arg.ClassID,
 		arg.OrgID,
+		arg.OwnerID,
 	)
 	return err
 }
 
 const ownedSurveyRecipe = `-- name: OwnedSurveyRecipe :one
 SELECT r.id, r.name, r.recipe FROM survey_recipes r
-JOIN classes c ON c.id = r.class_id AND c.org_id = r.org_id
-WHERE r.id = $1 AND r.org_id = $2 AND c.owner_id = $3
+JOIN surveys s ON s.id = r.survey_id AND s.org_id = r.org_id
+LEFT JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
+WHERE r.id = $1 AND r.org_id = $2
+  AND (c.owner_id = $3::uuid OR (s.class_id IS NULL AND s.scope = 'global' AND s.owner_id = $3::uuid))
 `
 
 type OwnedSurveyRecipeParams struct {
@@ -1488,8 +1539,8 @@ type OwnedSurveyRecipeRow struct {
 	Recipe []byte
 }
 
-// A recipe of any survey of a class the caller owns in the org (to reuse
-// on another survey).
+// A recipe of any survey the caller owns in the org, in either scope: of a
+// class they own, or a global survey of theirs (to reuse on another survey).
 func (q *Queries) OwnedSurveyRecipe(ctx context.Context, arg OwnedSurveyRecipeParams) (OwnedSurveyRecipeRow, error) {
 	row := q.db.QueryRow(ctx, ownedSurveyRecipe, arg.ID, arg.OrgID, arg.OwnerID)
 	var i OwnedSurveyRecipeRow
@@ -1576,6 +1627,7 @@ UPDATE surveys
 SET access = $1, public_token = $2, public_cap = $3, public_pow = $4,
     public_paused = $5, closes_at = coalesce($6, closes_at), updated_at = now()
 WHERE id = $7 AND class_id IS NOT DISTINCT FROM $8::uuid AND org_id = $9
+  AND (class_id IS NOT NULL OR owner_id = $10::uuid)
 `
 
 type SetSurveyAccessParams struct {
@@ -1588,6 +1640,7 @@ type SetSurveyAccessParams struct {
 	ID           uuid.UUID
 	ClassID      *uuid.UUID
 	OrgID        uuid.UUID
+	OwnerID      *uuid.UUID
 }
 
 func (q *Queries) SetSurveyAccess(ctx context.Context, arg SetSurveyAccessParams) error {
@@ -1601,13 +1654,15 @@ func (q *Queries) SetSurveyAccess(ctx context.Context, arg SetSurveyAccessParams
 		arg.ID,
 		arg.ClassID,
 		arg.OrgID,
+		arg.OwnerID,
 	)
 	return err
 }
 
 const setSurveyPaused = `-- name: SetSurveyPaused :exec
 UPDATE surveys SET public_paused = $1, updated_at = now()
-WHERE id = $2 AND class_id IS NOT DISTINCT FROM $3::uuid AND org_id = $4 AND access <> 'signin'
+WHERE id = $2 AND class_id IS NOT DISTINCT FROM $3::uuid AND org_id = $4
+  AND (class_id IS NOT NULL OR owner_id = $5::uuid) AND access <> 'signin'
 `
 
 type SetSurveyPausedParams struct {
@@ -1615,6 +1670,7 @@ type SetSurveyPausedParams struct {
 	ID           uuid.UUID
 	ClassID      *uuid.UUID
 	OrgID        uuid.UUID
+	OwnerID      *uuid.UUID
 }
 
 func (q *Queries) SetSurveyPaused(ctx context.Context, arg SetSurveyPausedParams) error {
@@ -1623,13 +1679,15 @@ func (q *Queries) SetSurveyPaused(ctx context.Context, arg SetSurveyPausedParams
 		arg.ID,
 		arg.ClassID,
 		arg.OrgID,
+		arg.OwnerID,
 	)
 	return err
 }
 
 const setSurveyToken = `-- name: SetSurveyToken :exec
 UPDATE surveys SET public_token = $1, updated_at = now()
-WHERE id = $2 AND class_id IS NOT DISTINCT FROM $3::uuid AND org_id = $4 AND access <> 'signin'
+WHERE id = $2 AND class_id IS NOT DISTINCT FROM $3::uuid AND org_id = $4
+  AND (class_id IS NOT NULL OR owner_id = $5::uuid) AND access <> 'signin'
 `
 
 type SetSurveyTokenParams struct {
@@ -1637,6 +1695,7 @@ type SetSurveyTokenParams struct {
 	ID          uuid.UUID
 	ClassID     *uuid.UUID
 	OrgID       uuid.UUID
+	OwnerID     *uuid.UUID
 }
 
 func (q *Queries) SetSurveyToken(ctx context.Context, arg SetSurveyTokenParams) error {
@@ -1645,6 +1704,7 @@ func (q *Queries) SetSurveyToken(ctx context.Context, arg SetSurveyTokenParams) 
 		arg.ID,
 		arg.ClassID,
 		arg.OrgID,
+		arg.OwnerID,
 	)
 	return err
 }
@@ -2756,16 +2816,23 @@ func (q *Queries) SurveyTargetAccounts(ctx context.Context, arg SurveyTargetAcco
 
 const touchSurvey = `-- name: TouchSurvey :exec
 UPDATE surveys SET updated_at = now() WHERE id = $1 AND class_id IS NOT DISTINCT FROM $2::uuid AND org_id = $3
+  AND (class_id IS NOT NULL OR owner_id = $4::uuid)
 `
 
 type TouchSurveyParams struct {
 	ID      uuid.UUID
 	ClassID *uuid.UUID
 	OrgID   uuid.UUID
+	OwnerID *uuid.UUID
 }
 
 func (q *Queries) TouchSurvey(ctx context.Context, arg TouchSurveyParams) error {
-	_, err := q.db.Exec(ctx, touchSurvey, arg.ID, arg.ClassID, arg.OrgID)
+	_, err := q.db.Exec(ctx, touchSurvey,
+		arg.ID,
+		arg.ClassID,
+		arg.OrgID,
+		arg.OwnerID,
+	)
 	return err
 }
 
@@ -2888,6 +2955,7 @@ SET title = $1, description = $2, thanks_message = $3, opens_at = $4,
                        THEN NULL ELSE reminded_at END,
     updated_at = now()
 WHERE id = $12 AND class_id IS NOT DISTINCT FROM $13::uuid AND org_id = $14
+  AND (class_id IS NOT NULL OR owner_id = $15::uuid)
 `
 
 type UpdateSurveySettingsParams struct {
@@ -2905,6 +2973,7 @@ type UpdateSurveySettingsParams struct {
 	ID            uuid.UUID
 	ClassID       *uuid.UUID
 	OrgID         uuid.UUID
+	OwnerID       *uuid.UUID
 }
 
 func (q *Queries) UpdateSurveySettings(ctx context.Context, arg UpdateSurveySettingsParams) error {
@@ -2923,6 +2992,7 @@ func (q *Queries) UpdateSurveySettings(ctx context.Context, arg UpdateSurveySett
 		arg.ID,
 		arg.ClassID,
 		arg.OrgID,
+		arg.OwnerID,
 	)
 	return err
 }

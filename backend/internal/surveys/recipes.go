@@ -32,13 +32,14 @@ type Recipe struct {
 
 // MyRecipe is one of the caller's recipes, on any survey they own.
 type MyRecipe struct {
-	ID          uuid.UUID  `json:"id"`
-	Name        string     `json:"name"`
-	SurveyID    uuid.UUID  `json:"survey_id"`
-	SurveyTitle string     `json:"survey_title"`
-	ClassID     *uuid.UUID `json:"class_id"`
-	ClassTitle  string     `json:"class_title"`
-	UpdatedAt   time.Time  `json:"updated_at"`
+	ID          uuid.UUID `json:"id"`
+	Name        string    `json:"name"`
+	SurveyID    uuid.UUID `json:"survey_id"`
+	SurveyTitle string    `json:"survey_title"`
+	// ClassID and ClassTitle are null for a global survey's recipe.
+	ClassID    *uuid.UUID `json:"class_id"`
+	ClassTitle *string    `json:"class_title"`
+	UpdatedAt  time.Time  `json:"updated_at"`
 }
 
 type recipeBody struct {
@@ -65,8 +66,9 @@ func (s *Service) listRecipes(w http.ResponseWriter, r *http.Request, a auth.Act
 }
 
 // myRecipes answers GET /app/surveys/export-recipes: the caller's recipes
-// across the classes they own in the active org, newest first (to copy
-// one onto another survey).
+// across the surveys they own in the active org (their classes' and their
+// global surveys', class_id and class_title null), newest first (to copy
+// one onto another survey, in either scope).
 func (s *Service) myRecipes(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
 	rows, err := q.MySurveyRecipes(r.Context(), dbq.MySurveyRecipesParams{OrgID: a.ActiveOrgID, OwnerID: a.AccountID})
 	if err != nil {
@@ -162,7 +164,7 @@ func (s *Service) createRecipe(w http.ResponseWriter, r *http.Request, a auth.Ac
 		return err
 	}
 	if err := audit.Org(ctx, q, a, c.OrgID, "survey.recipe_created", "survey_recipe", x.ID,
-		map[string]any{"class": c.ClassID, "survey": sv.ID, "from": body.From}); err != nil {
+		c.meta(map[string]any{"survey": sv.ID, "from": body.From})); err != nil {
 		return err
 	}
 	return httpx.JSON(w, http.StatusCreated, map[string]Recipe{"recipe": {x.ID, x.Name, x.Recipe, x.CreatedAt, x.UpdatedAt}})
@@ -201,7 +203,7 @@ func (s *Service) updateRecipe(w http.ResponseWriter, r *http.Request, a auth.Ac
 	if err != nil {
 		return noRows(err)
 	}
-	if err := audit.Org(ctx, q, a, c.OrgID, "survey.recipe_updated", "survey_recipe", x.ID, map[string]any{"class": c.ClassID, "survey": sv.ID}); err != nil {
+	if err := audit.Org(ctx, q, a, c.OrgID, "survey.recipe_updated", "survey_recipe", x.ID, c.meta(map[string]any{"survey": sv.ID})); err != nil {
 		return err
 	}
 	return httpx.JSON(w, http.StatusOK, map[string]Recipe{"recipe": {x.ID, x.Name, x.Recipe, x.CreatedAt, x.UpdatedAt}})
@@ -225,7 +227,7 @@ func (s *Service) deleteRecipe(w http.ResponseWriter, r *http.Request, a auth.Ac
 	if n == 0 {
 		return httpx.NotFound("not_found")
 	}
-	if err := audit.Org(ctx, q, a, c.OrgID, "survey.recipe_deleted", "survey_recipe", rid, map[string]any{"class": c.ClassID, "survey": sv.ID}); err != nil {
+	if err := audit.Org(ctx, q, a, c.OrgID, "survey.recipe_deleted", "survey_recipe", rid, c.meta(map[string]any{"survey": sv.ID})); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
