@@ -7199,6 +7199,7 @@
   "surveys.error.hasResponses": "للاستبيان إجابات بالفعل: لم يعد هذا التعديل ممكنا.",
   "surveys.error.invalidForm": "النموذج غير صالح.",
   "surveys.error.publicForbidden": "لا يمكن لاستبيان عام أن يطلب الرقم الجامعي.",
+  "surveys.error.anonymousForbidden": "لا يمكن لاستبيان مجهول أن يطلب الرقم الجامعي.",
   "surveys.error.publicOff": "مؤسستك لا تسمح بالاستبيانات العامة.",
   "surveys.error.access": "إعداد وصول غير صالح (الحد الأقصى للإجابات من 1 إلى 5000).",
   "surveys.error.notPublic": "ليس لهذا الاستبيان رابط عام.",
