@@ -16,7 +16,8 @@ map $http_upgrade $connection_upgrade {
 
 # Edge rate limits per client IP (SG-T02h, docs/specs/rate-limits.md). The
 # key is the real client address: $binary_remote_addr after the real_ip
-# settings in the server block. An empty key is not limited, so the two
+# settings in the server block (one IPv6 address, not its /64: the API keys
+# IPv6 by /64 behind this). An empty key is not limited, so the two
 # /public/ zones split reads (GET, HEAD) from writes. Past a limit: 429
 # rate_limited with a Retry-After (@rate_limited, @page_limited). The API
 # keeps its own, finer limits behind these.
@@ -31,12 +32,15 @@ map $request_method $public_write_key {
     default $binary_remote_addr;
 }
 limit_req_zone $binary_remote_addr zone=auth:10m rate=60r/m;
-limit_req_zone $public_read_key zone=public_read:10m rate=120r/m;
-limit_req_zone $public_write_key zone=public_write:10m rate=30r/m;
+limit_req_zone $public_read_key zone=public_read:10m rate=600r/m;
+limit_req_zone $public_write_key zone=public_write:10m rate=120r/m;
+# Browser CSP reports: their own zone, so they never spend a visitor's
+# sign-up or survey budget.
+limit_req_zone $binary_remote_addr zone=reports:10m rate=60r/m;
 limit_req_zone $binary_remote_addr zone=cal:10m rate=60r/m;
 # A whole class checks in from one campus address at once: a loose zone.
 limit_req_zone $binary_remote_addr zone=checkin:10m rate=20r/s;
-limit_req_zone $binary_remote_addr zone=pages:10m rate=10r/s;
+limit_req_zone $binary_remote_addr zone=pages:10m rate=30r/s;
 limit_conn_zone $binary_remote_addr zone=perip:10m;
 
 server {
@@ -94,12 +98,29 @@ server {
         proxy_pass $api;
         access_log off;
     }
-    # Sign-in, Google start, logout, re-authentication: the auth zone.
+    # Logout, re-authentication and the end of an impersonation: signed-in
+    # actions, no edge limit.
+    location = /app/auth/logout {
+        include /etc/nginx/snippets/security.conf;
+        include /etc/nginx/snippets/proxy.conf;
+        proxy_pass $api;
+    }
+    location = /app/auth/reauth {
+        include /etc/nginx/snippets/security.conf;
+        include /etc/nginx/snippets/proxy.conf;
+        proxy_pass $api;
+    }
+    location = /app/auth/impersonation/stop {
+        include /etc/nginx/snippets/security.conf;
+        include /etc/nginx/snippets/proxy.conf;
+        proxy_pass $api;
+    }
+    # Sign-in and Google start: the auth zone.
     location /app/auth/ {
         include /etc/nginx/snippets/security.conf;
         include /etc/nginx/snippets/proxy.conf;
         limit_req zone=auth burst=30 nodelay;
-        limit_conn perip 10;
+        limit_conn perip 50;
         client_max_body_size 64k;
         proxy_pass $api;
     }
@@ -116,10 +137,19 @@ server {
     location /public/ {
         include /etc/nginx/snippets/security.conf;
         include /etc/nginx/snippets/proxy.conf;
-        limit_req zone=public_read burst=60 nodelay;
-        limit_req zone=public_write burst=20 nodelay;
+        limit_req zone=public_read burst=300 nodelay;
+        limit_req zone=public_write burst=60 nodelay;
         limit_conn perip 20;
         client_max_body_size 320k;
+        proxy_pass $api;
+    }
+
+    # Browser CSP reports (POST /public/reports): their own zone.
+    location = /public/reports {
+        include /etc/nginx/snippets/security.conf;
+        include /etc/nginx/snippets/proxy.conf;
+        limit_req zone=reports burst=60 nodelay;
+        client_max_body_size 64k;
         proxy_pass $api;
     }
 
@@ -184,12 +214,27 @@ server {
         try_files $uri =404;
     }
 
+    # Small static files every page loads: not limited, like /assets/.
+    location = /theme-init.js {
+        include /etc/nginx/snippets/security.conf;
+        add_header Cache-Control "no-cache" always;
+        try_files $uri =404;
+    }
+    location = /favicon.svg {
+        include /etc/nginx/snippets/security.conf;
+        try_files $uri =404;
+    }
+    location = /robots.txt {
+        include /etc/nginx/snippets/security.conf;
+        try_files $uri =404;
+    }
+
     # The page entry points (/login, /join, /s/{token}... all index.html):
     # the pages zone. /assets/ is static and not limited.
     location = /index.html {
         include /etc/nginx/snippets/security.conf;
         add_header Cache-Control "no-cache" always;
-        limit_req zone=pages burst=100 nodelay;
+        limit_req zone=pages burst=600 nodelay;
         limit_conn perip 30;
         error_page 429 = @page_limited;
     }
@@ -198,7 +243,7 @@ server {
     location / {
         include /etc/nginx/snippets/security.conf;
         add_header Cache-Control "no-cache" always;
-        limit_req zone=pages burst=100 nodelay;
+        limit_req zone=pages burst=600 nodelay;
         limit_conn perip 30;
         error_page 429 = @page_limited;
         try_files $uri /index.html;
@@ -207,7 +252,7 @@ server {
     # nginx's refusal of an API call: the API's error shape and code.
     location @rate_limited {
         include /etc/nginx/snippets/security.conf;
-        add_header Retry-After 30 always;
+        add_header Retry-After 5 always;
         add_header Cache-Control "no-store" always;
         default_type application/json;
         return 429 '{"error":{"code":"rate_limited","message":"too many requests, try again later"}}\n';
@@ -216,7 +261,7 @@ server {
     # nginx's refusal of a page: a short bilingual page (no script, no style).
     location @page_limited {
         include /etc/nginx/snippets/security.conf;
-        add_header Retry-After 30 always;
+        add_header Retry-After 5 always;
         add_header Cache-Control "no-store" always;
         default_type "text/html; charset=utf-8";
         return 429 '<!doctype html><html lang="fr"><meta charset="utf-8"><title>Kourassa</title><p>Trop de requêtes : réessayez dans quelques instants.</p><p dir="rtl" lang="ar">طلبات كثيرة جدًا: أعد المحاولة بعد لحظات.</p></html>\n';

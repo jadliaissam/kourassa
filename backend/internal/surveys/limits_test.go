@@ -8,7 +8,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/surveys"
 )
 
-// SG-T02h: tokens that find no live link are counted per client IP; past
+// SG-T02h: distinct tokens that find no live link are counted per client IP; past
 // the budget every public survey request from that IP is refused with the
 // same 429, a live token included, so the refusal tells nothing about which
 // tokens exist. The refusal comes before any database work.
@@ -18,7 +18,12 @@ func TestPublicSurveyUnknownTokenBudget(t *testing.T) {
 	base, sv := f.newGlobal(t, "Recherche")
 	survey(t, f.do("PUT", base+"/access", `{"access":"public","public_cap":10}`, f.w.ProfA), http.StatusOK)
 	f.open(t, base)
-	for i := range 3 {
+	// The same dead token again and again (a respondent reloading a closed
+	// survey) spends one unit only.
+	for range 10 {
+		want(t, f.do("GET", "/public/surveys/"+strings.Repeat("a", 40), "", nil), http.StatusNotFound, "not_found")
+	}
+	for i := 1; i < 3; i++ {
 		want(t, f.do("GET", "/public/surveys/"+strings.Repeat(string(rune('a'+i)), 40), "", nil), http.StatusNotFound, "not_found")
 	}
 	before := f.queries.Count()

@@ -141,6 +141,7 @@ func New(cfg config.Config, database Pinger, svc Services) http.Handler {
 func PublicGates(cfg config.Config) authz.PublicGates {
 	return authz.PublicGates{
 		Surveys: httpx.NewGate(cfg.SurveyPublicRatePerSec, cfg.SurveyPublicBurst, cfg.SurveyPublicMaxInFlight),
+		Auth:    httpx.NewGate(cfg.AuthRatePerSec, cfg.AuthBurst, cfg.AuthMaxInFlight),
 		Other:   httpx.NewGate(cfg.PublicRatePerSec, cfg.PublicBurst, cfg.PublicMaxInFlight),
 	}
 }

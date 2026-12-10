@@ -299,12 +299,13 @@ one row per grid row.
     links costs the same;
   - SG-T02h: a global survey's link takes at most 60 submits per minute
     (`SURVEY_PUBLIC_SUBMIT_GLOBAL_PER_LINK_MIN`); a client IP that tried 20
-    tokens finding no live link in a minute (`SURVEY_PUBLIC_MISS_PER_IP_MIN`)
-    has every public survey request refused (429, before any query) for the
-    rest of the window; all public survey routes share a per-process gate
-    (`SURVEY_PUBLIC_RATE_PER_SEC`, `SURVEY_PUBLIC_BURST`,
-    `SURVEY_PUBLIC_MAX_INFLIGHT`, 503 `rate_limited` past it) and the nginx
-    edge zones. Full table: `docs/specs/rate-limits.md`;
+    distinct tokens finding no live link in a minute
+    (`SURVEY_PUBLIC_MISS_PER_IP_MIN`) has every public survey request
+    refused (429, before any query) for the rest of the window; all public
+    survey routes share a per-process gate (`SURVEY_PUBLIC_RATE_PER_SEC`,
+    `SURVEY_PUBLIC_BURST`, `SURVEY_PUBLIC_MAX_INFLIGHT`, 503 `rate_limited`
+    past it) and the nginx edge zones. Full table:
+    `docs/specs/rate-limits.md`;
   - the form token: HMAC-signed `(survey, issued at, nonce)`; a submit needs
     one at least 3 seconds old (`too_fast`) and at most 24 hours
     (`invalid_form_token`), used once (`form_token_used`; given back when

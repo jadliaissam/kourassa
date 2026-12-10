@@ -32,7 +32,7 @@ func newGoogleEnv(t *testing.T, mut ...func(*config.Config)) *googleEnv {
 	fake.Issuer, fake.ClientSecret = srv.URL, "test-secret"
 	e := newEnv(t, append([]func(*config.Config){func(c *config.Config) {
 		c.GoogleClientID, c.GoogleClientSecret, c.GoogleIssuerURL = "test-client", "test-secret", srv.URL
-		c.LoginRatePerMin = 1000
+		c.LoginRatePerMin, c.GoogleStartRatePerMin, c.SignupRatePerMin = 1000, 1000, 1000
 	}}, mut...)...)
 	mux := e.h.(*http.ServeMux)
 	mux.Handle("POST /app/auth/google/start", httpx.Handle(e.svc.HandleGoogleStart))
@@ -294,7 +294,7 @@ func TestGoogleReturnPathAndRateLimit(t *testing.T) {
 			t.Errorf("safeReturnPath(%q) = %q, want %q", v, got, want)
 		}
 	}
-	e := newGoogleEnv(t, func(c *config.Config) { c.LoginRatePerMin = 2 })
+	e := newGoogleEnv(t, func(c *config.Config) { c.LoginRatePerMin, c.GoogleStartRatePerMin = 2, 2 })
 	u := googlefake.User{Subject: "s", Email: "nobody@example.test", EmailVerified: true}
 	wantError(t, e.signIn(u, `{"return_to":"//evil.example"}`), googleNeedClassLink)
 	authURL, c := e.start(`{}`)

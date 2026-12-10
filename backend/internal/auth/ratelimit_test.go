@@ -1,9 +1,14 @@
 package auth
 
 import (
+	"context"
+	"errors"
+	"net/http"
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 )
 
 // The key cap holds under many distinct keys: the least recently seen is
@@ -76,14 +81,14 @@ func TestLimiterCountBlockedRelease(t *testing.T) {
 }
 
 func TestFailureDelay(t *testing.T) {
-	th := newEmailThrottle(10, time.Minute, 5, 2000)
+	th := newEmailThrottle(ThrottleConfig{DelayMaxMS: 2000})
 	want := map[int]time.Duration{1: 0, 3: 0, 4: 250 * time.Millisecond, 5: 500 * time.Millisecond, 6: time.Second, 7: 2 * time.Second, 20: 2 * time.Second}
 	for n, d := range want {
 		if got := th.failureDelay(n); got != d {
 			t.Errorf("failureDelay(%d) = %s, want %s", n, got, d)
 		}
 	}
-	if newEmailThrottle(10, time.Minute, 5, 0).failureDelay(50) != 0 {
+	if newEmailThrottle(ThrottleConfig{DelayMaxMS: -1}).failureDelay(50) != 0 {
 		t.Error("delay with the max at 0")
 	}
 	if th.emailKey("login", " A@Example.test ") != th.emailKey("login", "a@example.test") {
@@ -91,5 +96,58 @@ func TestFailureDelay(t *testing.T) {
 	}
 	if th.emailKey("login", "a@example.test") == th.emailKey("email", "a@example.test") {
 		t.Error("purposes share a key")
+	}
+}
+
+// A limiter with a large per-key limit keeps fewer keys: keys x limit stays
+// bounded.
+func TestLimiterTimestampCap(t *testing.T) {
+	if n := NewLimiter(100000, time.Hour).maxKeys; n != minKeys {
+		t.Errorf("limit 100000: %d keys, want %d", n, minKeys)
+	}
+	if n := NewLimiter(300, time.Hour).maxKeys; n != maxStamps/300 {
+		t.Errorf("limit 300: %d keys", n)
+	}
+	if n := NewLimiter(5, time.Minute).maxKeys; n != DefaultMaxKeys {
+		t.Errorf("limit 5: %d keys, want the default cap", n)
+	}
+	l := NewLimiter(2, time.Minute)
+	l.Allow("a")
+	l.Reset("a")
+	if l.Len() != 0 || l.Count("a") != 0 {
+		t.Error("Reset kept the key")
+	}
+}
+
+// A password reset clears the address's failures across IPs.
+func TestThrottleResetClears(t *testing.T) {
+	th := newEmailThrottle(ThrottleConfig{LoginAllIPsFailures: 2, DelayMaxMS: -1})
+	th.loginFailed("a@example.test", "1.1.1.1")
+	th.loginFailed("a@example.test", "2.2.2.2")
+	if b, _ := th.loginBlocked("a@example.test", "3.3.3.3"); !b {
+		t.Fatal("not blocked at the bar")
+	}
+	th.passwordReset(" A@example.test")
+	if b, _ := th.loginBlocked("a@example.test", "3.3.3.3"); b {
+		t.Error("still blocked after the reset")
+	}
+}
+
+// A wait for a hash slot past the bound is a 503 rate_limited, not a hang.
+func TestHasherBoundedWait(t *testing.T) {
+	h := NewHasher(1).WithMaxWait(30 * time.Millisecond)
+	release, err := h.acquire(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	start := time.Now()
+	_, err = h.Verify(context.Background(), "x", h.dummy)
+	var he *httpx.Error
+	if !errors.As(err, &he) || he.Status != http.StatusServiceUnavailable || he.Code != "rate_limited" {
+		t.Fatalf("busy hasher: %v", err)
+	}
+	if time.Since(start) > time.Second {
+		t.Errorf("waited %s", time.Since(start))
 	}
 }

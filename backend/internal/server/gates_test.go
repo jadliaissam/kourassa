@@ -19,7 +19,7 @@ func TestPublicFloodLeavesSignedInAppServed(t *testing.T) {
 	owner, api := testdb.NewAPI(t)
 	cfg := config.Default()
 	cfg.SurveyPublicRatePerSec, cfg.SurveyPublicBurst = 1, 3
-	cfg.PublicRatePerSec, cfg.PublicBurst = 1, 3
+	cfg.AuthRatePerSec, cfg.AuthBurst = 1, 3
 	svc := auth.New(cfg, api)
 	world := authztest.NewWorld(t, svc, owner)
 	h := New(cfg, api, Services{Auth: svc, Surveys: surveys.New(api, surveys.Config{ReadPerIPMin: 10000, MissPerIPMin: 10000})})
@@ -46,6 +46,10 @@ func TestPublicFloodLeavesSignedInAppServed(t *testing.T) {
 	}
 	if n := flood("POST", "/app/auth/login", `{"email":"x@example.test","password":"wrong password!"}`); n < 20 {
 		t.Errorf("login flood: %d of 30 refused, want most", n)
+	}
+	// The sign-in gate is apart: the other public routes still answer.
+	if rec := authztest.Request(h, "GET", "/public/auth/providers", "", nil); rec.Code != http.StatusOK {
+		t.Errorf("providers during the sign-in flood: %d", rec.Code)
 	}
 	if rec := authztest.Request(h, "GET", "/app/me", "", world.ProfA); rec.Code != http.StatusOK {
 		t.Errorf("signed-in request during the flood: %d %s", rec.Code, rec.Body)

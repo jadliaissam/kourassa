@@ -95,8 +95,8 @@ type Config struct {
 	// SubmitGlobalPerLinkMin: submits per minute through the link of a
 	// global survey (no class), on top of SubmitPerLinkMin (SG-T02h).
 	SubmitGlobalPerLinkMin int
-	// MissPerIPMin: unknown, closed or malformed tokens a client IP may try
-	// per minute; past it every public survey request from it is refused
+	// MissPerIPMin: distinct unknown, closed or malformed tokens a client IP
+	// may try per minute; past it every public survey request from it is refused
 	// (anti-enumeration, SG-T02h).
 	MissPerIPMin int
 	// MinFill is the least time between reading the form and submitting it.

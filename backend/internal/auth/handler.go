@@ -136,7 +136,9 @@ func (s *Service) HandleMe(w http.ResponseWriter, r *http.Request) error {
 // than MaxPasswordLen so a password set under an older rule still works.
 const maxLoginPasswordLen = 1024
 
-// HandleLogin starts a session from {email, password}.
+// HandleLogin starts a session from {email, password}. LOGIN_RATE_PER_MIN
+// bounds the failed attempts per client IP (an attempt is taken up front and
+// given back unless it fails).
 func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
 	ip, haveIP := ClientIP(r, s.cfg.TrustProxyHeaders)
@@ -161,21 +163,23 @@ func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) error {
 	if haveIP {
 		c.IP = &ip
 	}
-	// Many IPs against one address: its failures are counted on their own,
+	// Failures are counted per (address, IP) and per address across IPs,
 	// alike for a known and an unknown address (SG-T02h).
-	ek := s.emails.emailKey("login", in.Email)
-	if blocked, retry := s.emails.loginFails.Blocked(ek); blocked {
+	if blocked, retry := s.emails.loginBlocked(in.Email, key); blocked {
 		return httpx.RateLimited(retry)
 	}
 	sess, actor, err := s.Login(r.Context(), in.Email, in.Password, c)
 	if errors.Is(err, ErrInvalidCredentials) {
-		s.emails.loginFails.Allow(ek)
-		sleep(r.Context(), s.emails.failureDelay(s.emails.loginFails.Count(ek)))
+		sleep(r.Context(), s.emails.loginFailed(in.Email, key))
 		return &httpx.Error{Status: http.StatusUnauthorized, Code: "invalid_credentials", Message: "wrong email or password"}
 	}
+	// The per-IP limit counts failures only: anything else gives the
+	// attempt back.
+	s.limiter.Release(key)
 	if err != nil {
 		return err
 	}
+	s.emails.loginSucceeded(in.Email, key)
 	s.setCookie(w, sess.Token, sess.ExpiresAt)
 	return s.writeAccount(w, r.Context(), http.StatusOK, actor)
 }

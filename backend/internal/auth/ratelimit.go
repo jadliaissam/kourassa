@@ -32,8 +32,9 @@ func SetDefaultMaxKeys(n int) {
 // events per key in any `window`. State is per process and lost on restart,
 // which is enough for a single API instance. Memory is bounded: at most
 // maxKeys keys (the least recently seen is evicted past it), each holding at
-// most limit timestamps; idle keys are swept once per window, by the next
-// call and by a timer that runs only while keys are held.
+// most limit timestamps (keys x limit stays under maxStamps); idle keys are
+// swept once per window, by the next call and by a timer that runs only
+// while keys are held.
 type Limiter struct {
 	limit   int
 	window  time.Duration
@@ -55,8 +56,19 @@ type limitEntry struct {
 
 // NewLimiter returns a limiter allowing limit events per key per window.
 func NewLimiter(limit int, window time.Duration) *Limiter {
-	return &Limiter{limit: limit, window: window, maxKeys: int(defaultMaxKeys.Load()), now: time.Now,
+	return &Limiter{limit: limit, window: window, maxKeys: keysFor(limit), now: time.Now,
 		hits: map[string]*list.Element{}, order: list.New()}
+}
+
+// maxStamps bounds the timestamps one limiter holds (keys x limit), so a
+// limiter with a large per-key limit keeps fewer keys (at least minKeys).
+const (
+	maxStamps = 2_000_000
+	minKeys   = 100
+)
+
+func keysFor(limit int) int {
+	return min(int(defaultMaxKeys.Load()), max(maxStamps/max(limit, 1), minKeys))
 }
 
 // WithMaxKeys sets the key cap (tests, or a limiter with few expected keys).
@@ -114,6 +126,15 @@ func (l *Limiter) Count(key string) int {
 		return len(e.hits)
 	}
 	return 0
+}
+
+// Reset forgets key's events (a success that clears its failures).
+func (l *Limiter) Reset(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if el, ok := l.hits[key]; ok {
+		l.remove(el)
+	}
 }
 
 // Release gives back key's latest event: an Allow taken up front for an

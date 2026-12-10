@@ -40,14 +40,23 @@ type Option func(*Route)
 func AllowNullOrigin() Option { return func(r *Route) { r.NullOrigin = true } }
 
 // Ungated keeps a public route out of the public gates: the health and
-// revision checks the deploy polls, and logout, which ends a session.
+// revision checks the deploy polls, logout, which ends a session, and the QR
+// check-in tickets (a whole class at once; the edge and the failure limit
+// cover them).
 func Ungated() Option { return func(r *Route) { r.Ungated = true } }
 
 // PublicGates are the per-process ceilings of the unauthenticated routes
-// (SG-T02h): Surveys for the public survey links (/public/surveys/...),
-// Other for every other public route. A nil gate lets everything through.
+// (SG-T02h): Surveys for the public survey links (/public/surveys/...), Auth
+// for sign-in, sign-up, password reset and Google (AuthPaths), Other for
+// every other public route. A nil gate lets everything through.
 type PublicGates struct {
-	Surveys, Other *httpx.Gate
+	Surveys, Auth, Other *httpx.Gate
+}
+
+// AuthPaths are the public routes behind the Auth gate besides /app/auth/...:
+// a queue on the password hashes there cannot refuse the other routes.
+var AuthPaths = map[string]bool{
+	"/public/password/forgot": true, "/public/password/reset": true, "/public/students/signup": true,
 }
 
 // AllowDuringImpersonation puts a mutating route on the write allow-list.
@@ -73,8 +82,11 @@ func (g *Registry) gate(rt Route) *httpx.Gate {
 	if rt.Access != Public || rt.Ungated {
 		return nil
 	}
-	if strings.HasPrefix(rt.Path, "/public/surveys/") {
+	switch {
+	case strings.HasPrefix(rt.Path, "/public/surveys/"):
 		return g.gates.Surveys
+	case strings.HasPrefix(rt.Path, "/app/auth/") || AuthPaths[rt.Path]:
+		return g.gates.Auth
 	}
 	return g.gates.Other
 }

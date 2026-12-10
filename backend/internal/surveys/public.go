@@ -58,8 +58,9 @@ type publicGuard struct {
 	readIP, readLink     *auth.Limiter
 	submitIP, submitLink *auth.Limiter
 	// submitGlobal: the tighter per-link submit rate of a global survey;
-	// missIP: the tokens per client IP that found no live link.
-	submitGlobal, missIP *auth.Limiter
+	// missIP: the distinct tokens per client IP that found no live link;
+	// missSeen: the (IP, token) pairs already counted in the window.
+	submitGlobal, missIP, missSeen *auth.Limiter
 
 	mu     sync.Mutex
 	nonces map[string]time.Time // used form nonces, until their token expires
@@ -71,7 +72,8 @@ func newPublicGuard(cfg Config) *publicGuard {
 		readIP: auth.NewLimiter(cfg.ReadPerIPMin, time.Minute), readLink: auth.NewLimiter(cfg.ReadPerLinkMin, time.Minute),
 		submitIP: auth.NewLimiter(cfg.SubmitPerIPMin, time.Minute), submitLink: auth.NewLimiter(cfg.SubmitPerLinkMin, time.Minute),
 		submitGlobal: auth.NewLimiter(cfg.SubmitGlobalPerLinkMin, time.Minute), missIP: auth.NewLimiter(cfg.MissPerIPMin, time.Minute),
-		nonces: map[string]time.Time{}}
+		missSeen: auth.NewLimiter(1, time.Minute),
+		nonces:   map[string]time.Time{}}
 }
 
 func limited(l *auth.Limiter, key string) error {
@@ -92,11 +94,15 @@ func (g *publicGuard) enter(l *auth.Limiter, ip string) error {
 }
 
 // lookupCounted is Service.lookup that counts a token finding no live link
-// against the client IP's budget.
+// against the client IP's budget, once per distinct token in the window: a
+// respondent reloading a closed survey spends one, a scan of tokens many.
 func (s *Service) lookupCounted(r *http.Request, ip string) (link, error) {
 	l, err := s.lookup(r)
 	if errors.Is(err, errNoLink) {
-		s.public.missIP.Allow(ip)
+		h := sha256.Sum256([]byte(r.PathValue("token")))
+		if first, _ := s.public.missSeen.Allow(ip + "|" + base64.RawURLEncoding.EncodeToString(h[:12])); first {
+			s.public.missIP.Allow(ip)
+		}
 	}
 	return l, err
 }
