@@ -236,6 +236,8 @@ updated, and the impersonation rule is unchanged: writes answer 403.
 
 ## 4. Web
 
+**Naming (owner, 2026-12-10): in the UI, the class feature is called "Polls" and "Sondages" is kept for the global ones.** Class context (class tab, phone sections sheet, student class tab and banner, class-scoped bells/emails, class results/export screens): fr "Polls" (singular "poll", "Nouveau poll", "Polls de la classe"), ar "استطلاعات" (class polls). Global context (the professor-level nav entry and its screens, the public page of a global survey, global bells): fr "Sondages" ("sondage"), ar "استبيانات". Shared components must take their wording from the scope (separate i18n key sets or a `{scope}` variant), never a hard-coded noun; the org switch card keeps saying public surveys ("Sondages publics") since it governs both. The scope refactor (SG-T03) introduces the scope-dependent keys and switches the class copy to "Polls"; SG-T04 adds the global copy; tests and e2e selectors that match French copy are updated.
+
 - **Navigation:** a new professor entry "Sondages" (`surveys`, icon
   `clipboardList` or the closest available) that leads to
   `/workspace/$orgId/surveys`, the list of global surveys (testid
