@@ -35,6 +35,7 @@ import {
 } from '../workspace/surveys-api'
 import { SurveyAccess } from './SurveyAccess'
 import { SurveyBuilder } from './SurveyBuilder'
+import { SurveyExport } from './SurveyExport'
 import { STATE_TONE, allQuestions, inputOf, toDraft } from './survey-form'
 
 interface Props {
@@ -53,6 +54,7 @@ export function SurveyDetail({ classId, surveyId, readOnly, onBack }: Props) {
   const [editing, setEditing] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [dirty, setDirty] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const s = q.data
   const toggle = useMutation({
     mutationFn: (open: boolean) => (open ? openSurvey(qc, classId, surveyId) : closeSurvey(qc, classId, surveyId)),
@@ -97,6 +99,7 @@ export function SurveyDetail({ classId, surveyId, readOnly, onBack }: Props) {
       </div>
     )
   }
+  if (exporting) return <SurveyExport classId={classId} s={s} readOnly={readOnly} onBack={() => setExporting(false)} />
   const isOpen = s.status === 'open'
   const questions = s.counts.questions
   return (
@@ -122,28 +125,33 @@ export function SurveyDetail({ classId, surveyId, readOnly, onBack }: Props) {
             </p>
           )}
         </div>
-        {!readOnly && (
-          <div data-testid="survey-actions" className="flex flex-wrap gap-2 max-md:w-full">
-            {isOpen ? (
-              <Button testId="survey-close" variant="secondary" icon="stop" className="max-md:flex-1" loading={toggle.isPending} onClick={() => toggle.mutate(false)}>
-                {t('surveys.close')}
+        <div data-testid="survey-actions" className="flex flex-wrap gap-2 max-md:w-full">
+          <Button testId="survey-export" variant="secondary" icon="download" className="max-md:flex-1" onClick={() => setExporting(true)}>
+            {t('surveys.export.open')}
+          </Button>
+          {!readOnly && (
+            <>
+              {isOpen ? (
+                <Button testId="survey-close" variant="secondary" icon="stop" className="max-md:flex-1" loading={toggle.isPending} onClick={() => toggle.mutate(false)}>
+                  {t('surveys.close')}
+                </Button>
+              ) : (
+                <Button testId="survey-open" variant="primary" icon="play" className="max-md:flex-1" disabled={dirty || questions === 0} loading={toggle.isPending} onClick={() => toggle.mutate(true)}>
+                  {s.status === 'closed' ? t('surveys.reopen') : t('surveys.open')}
+                </Button>
+              )}
+              <Button testId="survey-edit" variant="secondary" icon="pencil" className="max-md:flex-1" onClick={() => setEditing(true)}>
+                {t('common.edit')}
               </Button>
-            ) : (
-              <Button testId="survey-open" variant="primary" icon="play" className="max-md:flex-1" disabled={dirty || questions === 0} loading={toggle.isPending} onClick={() => toggle.mutate(true)}>
-                {s.status === 'closed' ? t('surveys.reopen') : t('surveys.open')}
+              <Button testId="survey-duplicate" variant="secondary" icon="copy" className="max-md:flex-1" loading={copy.isPending} onClick={() => copy.mutate()}>
+                {t('surveys.duplicate')}
               </Button>
-            )}
-            <Button testId="survey-edit" variant="secondary" icon="pencil" className="max-md:flex-1" onClick={() => setEditing(true)}>
-              {t('common.edit')}
-            </Button>
-            <Button testId="survey-duplicate" variant="secondary" icon="copy" className="max-md:flex-1" loading={copy.isPending} onClick={() => copy.mutate()}>
-              {t('surveys.duplicate')}
-            </Button>
-            <Button testId="survey-delete" variant="danger-outline" icon="trash" className="max-md:flex-1" onClick={() => setConfirming(true)}>
-              {t('common.delete')}
-            </Button>
-          </div>
-        )}
+              <Button testId="survey-delete" variant="danger-outline" icon="trash" className="max-md:flex-1" onClick={() => setConfirming(true)}>
+                {t('common.delete')}
+              </Button>
+            </>
+          )}
+        </div>
       </div>
       {!readOnly && !isOpen && dirty && (
         <p data-testid="survey-open-hint" role="status" className="rounded-xl bg-neutral-subtle px-3 py-2 text-body-sm text-fg-secondary">
@@ -254,10 +262,25 @@ function SettingsDialog({ classId, s, onClose }: { classId: string; s: Survey; o
     >
       <form id="survey-settings-fields" data-testid="survey-settings-fields" noValidate onSubmit={submit} className="flex flex-col gap-3.5">
         <Input testId="survey-settings-name" label={t('surveys.form.title')} dir="auto" value={title} maxLength={SURVEY_TITLE_MAX} onChange={(e) => setTitle(e.target.value)} />
-        <Textarea testId="survey-settings-about" label={t('surveys.settings.description')} dir="auto" rows={3} value={description} maxLength={SURVEY_DESCRIPTION_MAX} onChange={(e) => setDescription(e.target.value)} />
+        <Textarea
+          testId="survey-settings-about"
+          label={t('surveys.settings.description')}
+          dir="auto"
+          rows={3}
+          value={description}
+          maxLength={SURVEY_DESCRIPTION_MAX}
+          onChange={(e) => setDescription(e.target.value)}
+        />
         <Textarea testId="survey-settings-thanks" label={t('surveys.settings.thanks')} dir="auto" rows={2} value={thanks} maxLength={SURVEY_THANKS_MAX} onChange={(e) => setThanks(e.target.value)} />
         <div data-testid="survey-settings-dates" className="grid gap-3.5 sm:grid-cols-2">
-          <Input testId="survey-settings-opens" type="datetime-local" label={t('surveys.settings.opens', { zone: s.timezone })} hint={t('surveys.settings.opensHint')} value={opens} onChange={(e) => setOpens(e.target.value)} />
+          <Input
+            testId="survey-settings-opens"
+            type="datetime-local"
+            label={t('surveys.settings.opens', { zone: s.timezone })}
+            hint={t('surveys.settings.opensHint')}
+            value={opens}
+            onChange={(e) => setOpens(e.target.value)}
+          />
           <Input
             testId="survey-settings-closes"
             type="datetime-local"
@@ -307,7 +330,14 @@ function SettingsDialog({ classId, s, onClose }: { classId: string; s: Survey; o
             onChange={(e) => setReminder(e.target.value)}
           />
         </div>
-        <Switch testId="survey-settings-edit" label={t('surveys.settings.allowEdit')} hint={anonymous ? t('surveys.settings.allowEditAnonymous') : t('surveys.settings.allowEditHint')} checked={anonymous ? false : edit} disabled={anonymous} onChange={(e) => setEdit(e.target.checked)} />
+        <Switch
+          testId="survey-settings-edit"
+          label={t('surveys.settings.allowEdit')}
+          hint={anonymous ? t('surveys.settings.allowEditAnonymous') : t('surveys.settings.allowEditHint')}
+          checked={anonymous ? false : edit}
+          disabled={anonymous}
+          onChange={(e) => setEdit(e.target.checked)}
+        />
         <Switch testId="survey-settings-draft" label={t('surveys.settings.allowDraft')} hint={t('surveys.settings.allowDraftHint')} checked={draft} onChange={(e) => setDraft(e.target.checked)} />
         {groups.data && groups.data.length > 0 && (
           <fieldset data-testid="survey-settings-groups" className="flex flex-col gap-2">
@@ -337,4 +367,3 @@ function SettingsDialog({ classId, s, onClose }: { classId: string; s: Survey; o
     </Dialog>
   )
 }
-
