@@ -113,6 +113,10 @@ export function PublicSurveyPage() {
         ) : already ? (
           <FormError testId="public-survey-already" message={t('surveys.public.already')} />
         ) : (
+          <>
+          <p data-testid="public-survey-password-note" className="rounded-xl bg-neutral-subtle px-3 py-2 text-body-sm text-fg-secondary">
+            {t('surveys.public.neverPassword')}
+          </p>
           <SurveyRunner
             testId="public-survey-form"
             form={s.form}
@@ -131,6 +135,7 @@ export function PublicSurveyPage() {
               <input id="public-survey-website" data-testid="public-survey-website" name="website" tabIndex={-1} autoComplete="off" value={website} onChange={(e) => setWebsite(e.target.value)} />
             </div>
           </SurveyRunner>
+          </>
         )}
       </main>
       <Preferences testId="public-survey-prefs" />

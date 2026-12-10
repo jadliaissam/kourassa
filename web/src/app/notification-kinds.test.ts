@@ -351,3 +351,20 @@ test('presentation.status_changed: to the professor, the tab of the class, the s
   expect(translate('fr', shown.key, { class: 'L3 Info', item: shown.item, student: 'Ada' })).toBe('Ada a changé le statut de l’exposé « Réseaux » en L3 Info')
   expect(shownOf(x, STUDENT).target).toBeNull()
 })
+
+test('survey.closed: a global survey leads the professor to its page, no class in the sentence', () => {
+  const x: Notification = { id: 'n2', kind: 'survey.closed', class_id: null, payload: { class: null, class_title: null, survey: 'g1', survey_title: 'Usage', scope: 'global', responses: 4 }, created_at: '2026-12-10T10:00:00Z', read_at: null }
+  const prof: Account = { ...PROFESSOR, active_org_id: 'org-a' }
+  const shown = shownOf(x, prof)
+  expect(shown.target).toEqual({ to: '/workspace/$orgId/surveys/$surveyId', params: { orgId: 'org-a', surveyId: 'g1' } })
+  expect(translate('fr', shown.key, { item: shown.item })).toBe('Le sondage « Usage » est clos')
+  expect(translate('ar', shown.key, { item: shown.item })).toBe('أُغلق الاستبيان «Usage»')
+  expect(shownOf(x, STUDENT).target).toBeNull()
+})
+
+test('survey.closed: a class poll leads to the class tab', () => {
+  const x = n('survey.closed', { survey: 's1', survey_title: 'Fin de cours', scope: 'class' })
+  const shown = shownOf(x, { ...PROFESSOR, active_org_id: 'org-a' })
+  expect(shown.target).toEqual({ to: '/workspace/$orgId/classes/$classId', params: { orgId: 'org-a', classId: 'k1' }, search: { tab: 'surveys' } })
+  expect(translate('fr', shown.key, { class: 'L3 Info', item: shown.item })).toBe('Le poll « Fin de cours » est clos en L3 Info')
+})

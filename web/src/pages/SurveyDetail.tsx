@@ -113,6 +113,9 @@ export function SurveyDetail({ scope, surveyId, readOnly, onBack }: Props) {
   }
   const isOpen = s.status === 'open'
   const questions = s.counts.questions
+  // A global survey opens only with a saved validity date, and while the org allows public surveys.
+  const needsValidity = scope.kind === 'global' && !isOpen && !s.closes_at
+  const orgOff = scope.kind === 'global' && !s.public_allowed
   return (
     <div data-testid="survey" className="flex min-w-0 flex-col gap-4">
       {back}
@@ -159,7 +162,7 @@ export function SurveyDetail({ scope, surveyId, readOnly, onBack }: Props) {
                   {t('surveys.close')}
                 </Button>
               ) : (
-                <Button testId="survey-open" variant="primary" icon="play" className="max-md:flex-1" disabled={dirty || questions === 0} loading={toggle.isPending} onClick={() => toggle.mutate(true)}>
+                <Button testId="survey-open" variant="primary" icon="play" className="max-md:flex-1" disabled={dirty || questions === 0 || needsValidity || orgOff} loading={toggle.isPending} onClick={() => toggle.mutate(true)}>
                   {s.status === 'closed' ? t('surveys.reopen') : t('surveys.open')}
                 </Button>
               )}
@@ -179,6 +182,11 @@ export function SurveyDetail({ scope, surveyId, readOnly, onBack }: Props) {
       {!readOnly && !isOpen && dirty && (
         <p data-testid="survey-open-hint" role="status" className="rounded-xl bg-neutral-subtle px-3 py-2 text-body-sm text-fg-secondary">
           {t('surveys.openNeedsSave')}
+        </p>
+      )}
+      {!readOnly && needsValidity && (
+        <p data-testid="survey-open-needs-validity" role="status" className="rounded-xl bg-neutral-subtle px-3 py-2 text-body-sm text-fg-secondary">
+          {t('gsurveys.validity.openNeeds')}
         </p>
       )}
       {(toggle.isError || copy.isError) && (
