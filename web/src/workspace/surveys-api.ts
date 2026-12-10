@@ -261,5 +261,8 @@ export const SURVEY_ERRORS: Partial<Record<string, MessageKey>> = {
   empty_survey: 'surveys.error.empty',
   not_open: 'surveys.error.notOpen',
   class_read_only: 'surveys.error.readOnly',
+  survey_read_only: 'surveys.error.surveyReadOnly',
+  too_many_open_surveys: 'surveys.error.tooManyOpen',
+  invalid_filter: 'surveys.error.invalidFilter',
   not_found: 'surveys.error.gone',
 }

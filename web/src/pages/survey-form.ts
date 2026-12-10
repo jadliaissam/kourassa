@@ -396,3 +396,30 @@ export function answerText(
   }
   return one(v);
 }
+
+/** A global survey's validity date: 30 days by default, 366 at most (docs/specs/surveys.md §10). */
+export const VALIDITY_DEFAULT_DAYS = 30
+export const VALIDITY_MAX_DAYS = 366
+
+const pad = (n: number) => String(n).padStart(2, '0')
+/** A Date as a `datetime-local` value (YYYY-MM-DDTHH:MM, the browser's wall clock). */
+export const localInput = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+
+/** The prefilled validity: today + 30 days, end of that day. */
+export function defaultValidity(now: Date = new Date()): string {
+  const d = new Date(now)
+  d.setDate(d.getDate() + VALIDITY_DEFAULT_DAYS)
+  d.setHours(23, 59, 0, 0)
+  return localInput(d)
+}
+
+/** Why a validity value cannot be saved: 'missing', 'passed' or 'tooFar' (more than 366 days after max(now, opens_at)); null when fine. */
+export function validityProblem(value: string, opens: string | null, now: Date = new Date()): 'missing' | 'passed' | 'tooFar' | null {
+  if (value === '') return 'missing'
+  const here = localInput(now)
+  if (value <= here) return 'passed'
+  const from = opens && opens > here ? opens : here
+  const limit = new Date(from)
+  limit.setDate(limit.getDate() + VALIDITY_MAX_DAYS)
+  return value > localInput(limit) ? 'tooFar' : null
+}

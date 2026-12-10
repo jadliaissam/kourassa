@@ -729,6 +729,24 @@ const workspacePhdDetailRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/PhdPages'), 'PhdDetailPage'),
 })
 
+// Global surveys (SG-T04): the professor-level "Sondages", the list and one survey.
+const workspaceSurveysRoute = createRoute({
+  getParentRoute: () => workspaceOrgRoute,
+  path: 'surveys',
+})
+
+const workspaceSurveysListRoute = createRoute({
+  getParentRoute: () => workspaceSurveysRoute,
+  path: '/',
+  component: lazyRouteComponent(() => import('./pages/GlobalSurveys'), 'GlobalSurveysPage'),
+})
+
+const workspaceSurveyRoute = createRoute({
+  getParentRoute: () => workspaceSurveysRoute,
+  path: '$surveyId',
+  component: lazyRouteComponent(() => import('./pages/GlobalSurveys'), 'GlobalSurveyPage'),
+})
+
 // Kit gallery and layout demos: dev server only. The condition is a build-time
 // constant, so production bundles contain neither the routes nor the pages.
 const devRoutes = import.meta.env.DEV
@@ -820,6 +838,7 @@ const routeTree = rootRoute.addChildren([
       workspaceRubricsRoute.addChildren([workspaceRubricsListRoute, workspaceRubricNewRoute, workspaceRubricRoute]),
       workspaceProjectsRoute.addChildren([workspaceProjectsListRoute, workspaceProjectRoute]),
       workspacePhdRoute.addChildren([workspacePhdListRoute, workspacePhdDetailRoute]),
+      workspaceSurveysRoute.addChildren([workspaceSurveysListRoute, workspaceSurveyRoute]),
     ]),
   ]),
   ...devRoutes,
