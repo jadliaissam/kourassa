@@ -326,6 +326,20 @@ Each task is listed with its implementer, then its reviewer.
 Migration number 00174 is reserved by the controller for SG-T01s.
 SG-T02s adds no migration unless review asks for one (then 00175).
 
+## 6b. Public endpoint hardening (SG-T02h, owner requests 2026-12-10)
+
+**Scope widened by the owner (2026-12-10): rate limiting also on the login page and on ALL public pages and unauthenticated endpoints**, not only surveys: sign-in (`POST /app/auth/login`, Google start/callback, signup, password reset and verification requests, student sign-in, join by code, invite lookup, contact form, check-in/QR public routes, the iCal feeds `/cal/`, `/public/...`, `/s/{token}` and the static SPA entry). The task starts with an inventory of every unauthenticated route (read `authz.Registry` for the public ones, plus the nginx locations) and a table in the spec: route, current limit (if any), new limit. Existing in-app limiters (e.g. `LoginRatePerMin`) are kept and extended with per-account-identifier throttling for sign-in (many IPs against one email), a short progressive delay after repeated failures without revealing whether the account exists, and the same bounded-memory rules. The nginx edge limits apply to `/app/auth/`, `/public/`, `/cal/` and the page entry points with separate zones per class of route.
+
+A global survey page is open to anyone, so the public endpoints (`GET/POST /public/surveys/...` and the SPA page `/s/{token}`) must resist floods. Today: per-IP and per-link limits in memory, per process, in the API only. Add, in this order of value:
+
+1. **Edge limit (nginx, `web/nginx/default.conf.template`)**: `limit_req_zone` per client IP on `/public/` (separate zones for reads and for POSTs, small bursts, 429 with `Retry-After`), a `limit_conn` per IP, and a request-body cap on `/public/` POSTs. The real client IP must come from the CapRover/front proxy header already trusted elsewhere (check how `TrustProxyHeaders` and the nginx `real_ip` settings work today; do not trust a spoofable header blindly).
+2. **API global ceiling**: a per-process cap on all public-survey requests per second and a cap of in-flight public requests (503 with `Retry-After` beyond it) so one flood cannot starve the signed-in app; cheap rejections happen before any database access.
+3. **Bounded limiter memory**: the in-memory limiters (per IP, per link, used form tokens, draft keys) must not grow without bound under many distinct IPs (cap the map size with eviction, sweep on a timer), and a test proves it.
+4. **Per-link submit ceiling for global surveys**: a tighter per-link submit rate and the existing `public_cap`; an unknown or closed token costs one cheap lookup and is itself limited per IP (anti-enumeration of tokens).
+5. **Headers and errors**: 429 always carries `Retry-After` and a stable `rate_limited` code, the web public page shows a friendly retry message (fr/ar), nothing leaks whether a token exists.
+6. **Config and docs**: every limit is an env setting with a safe default and documented in `docs/specs/surveys.md`; a short ops note (`docs/ops/`) says that real volumetric DDoS protection needs the CDN/host layer (e.g. a proxy such as Cloudflare in front of the domain), which the app limits cannot replace.
+7. **Tests**: limiter unit tests (bounded memory, window, burst), an API test that floods the public routes and still serves a signed-in request, and a check that the nginx config is syntactically valid (`nginx -t` in the ops image if the stack smoke allows).
+
 ## 7. Risks and open questions (decided defaults)
 
 - **Nullable composite FKs:** covered by the new `(survey_id, org_id)` FK

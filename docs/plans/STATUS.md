@@ -206,6 +206,7 @@ Reference: Design canvas https://claude.ai/artifact/ACzJ3BvbpJFcnBMkNqzC6U, snap
 |---|---|---|
 | SG-T01s | Server: migration 00174 (`scope`, `owner_id`, nullable `class_id`, FKs, DB functions) and owner-resolution refactor, class behaviour unchanged | todo |
 | SG-T02s | Server: global routes (`/app/global-surveys/...`), jobs, audit, recipes, spec | todo |
+| SG-T02h | Server and edge: rate limiting of the login page and ALL public pages/unauthenticated endpoints (inventory, nginx edge limits, global ceiling, bounded limiter memory, per-account login throttle, per-link ceiling for surveys, ops note; plan §6b) | todo |
 | SG-T03 | Screens: scope refactor of the web clients and components (no visible change) | todo |
 | SG-T04 | Screens: professor-level Sondages (list, detail, public access with validity date) | todo |
 | SG-T05 | Screens: student class banner for open unanswered surveys | todo |

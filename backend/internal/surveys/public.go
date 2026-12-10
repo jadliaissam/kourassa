@@ -192,7 +192,11 @@ func (s *Service) device(w http.ResponseWriter, r *http.Request) string {
 }
 
 // link is what app_public_survey answers for a token.
-type link struct{ survey, org, class uuid.UUID }
+// class is nil for a global survey.
+type link struct {
+	survey, org uuid.UUID
+	class       *uuid.UUID
+}
 
 var errNoLink = httpx.NotFound("not_found")
 
@@ -372,7 +376,7 @@ func (s *Service) publicSubmit(w http.ResponseWriter, r *http.Request) error {
 		} else if isFull {
 			return errNoLink
 		}
-		n, err := q.AddSurveyDevice(ctx, dbq.AddSurveyDeviceParams{SurveyID: sv.ID, DeviceHash: deviceHash(sv.ID, dev), OrgID: sv.OrgID, ClassID: sv.ClassID})
+		n, err := q.AddSurveyDevice(ctx, dbq.AddSurveyDeviceParams{SurveyID: sv.ID, DeviceHash: deviceHash(sv.ID, dev), OrgID: sv.OrgID})
 		if err != nil {
 			return err
 		}
