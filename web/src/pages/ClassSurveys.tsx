@@ -19,13 +19,14 @@ import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
 import { Select } from '../ui/Select'
 import { Skeleton } from '../ui/Skeleton'
-import { SURVEY_ERRORS, SURVEY_TITLE_MAX, createSurvey, surveysQuery, templatesQuery, type Survey } from '../workspace/surveys-api'
+import { SURVEY_ERRORS, SURVEY_TITLE_MAX, classScope, createSurvey, surveysQuery, templatesQuery, type Survey } from '../workspace/surveys-api'
 import { SurveyDetail } from './SurveyDetail'
 import { STATE_TONE } from './survey-form'
 
 export function SurveysTab({ classId, readOnly: archived }: { classId: string; readOnly: boolean }) {
   const { t } = useI18n()
-  const list = useQuery(surveysQuery(classId))
+  const scope = classScope(classId)
+  const list = useQuery(surveysQuery(scope))
   const impersonating = Boolean(useQuery({ ...meQuery, enabled: false }).data?.impersonator_id)
   const readOnly = archived || impersonating
   const [openId, setOpenId] = useState<string | null>(null)
@@ -34,7 +35,7 @@ export function SurveysTab({ classId, readOnly: archived }: { classId: string; r
   return (
     <section data-testid="surveys" aria-label={t('class.tab.surveys')} aria-busy={list.isFetching} className="flex flex-col gap-4">
       {openId ? (
-        <SurveyDetail classId={classId} surveyId={openId} readOnly={readOnly} onBack={() => setOpenId(null)} />
+        <SurveyDetail scope={scope} surveyId={openId} readOnly={readOnly} onBack={() => setOpenId(null)} />
       ) : (
         <>
           <div data-testid="surveys-heading" className="flex flex-wrap items-end justify-between gap-3">
@@ -164,7 +165,7 @@ function NewSurvey({ classId, onClose, onSaved }: { classId: string; onClose: ()
   const chosen = templates.data?.find((x) => x.key === template)
   const save = useMutation({
     mutationFn: () =>
-      createSurvey(qc, classId, {
+      createSurvey(qc, classScope(classId), {
         title: title.trim(),
         description: chosen?.description ?? '',
         thanks_message: '',

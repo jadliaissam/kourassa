@@ -8,7 +8,7 @@ import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/t
 import { stubDesktopViewport } from '../test/viewport'
 import type { FormQuestion, QuestionType } from '../workspace/surveys-api'
 
-// The student class page's Sondages tab (SV-T04): the open surveys, the form
+// The student class page's Polls tab (SV-T04): the open surveys, the form
 // (validation as the server's, the draft, the submit, the edit) and the
 // anonymity notice.
 

@@ -4,6 +4,7 @@
 // export studio shares.
 import { queryOptions } from "@tanstack/react-query";
 import { api } from "../api/client";
+import { scopeKey, surveysBase, type SurveyScope } from "./surveys-api";
 
 /** The results' filters; an empty string is no filter. */
 export interface ResultFilters {
@@ -130,56 +131,56 @@ export interface Respondent {
 
 export const RESULTS_PAGE = 25;
 
-const base = (classId: string, id: string) =>
-  `/app/classes/${encodeURIComponent(classId)}/surveys/${encodeURIComponent(id)}`;
-const key = (classId: string, id: string, ...rest: unknown[]) =>
-  ["classes", "survey", classId, id, "results", ...rest] as const;
+const base = (scope: SurveyScope, id: string) =>
+  `${surveysBase(scope)}/${encodeURIComponent(id)}`;
+const key = (scope: SurveyScope, id: string, ...rest: unknown[]) =>
+  [...scopeKey(scope), id, "results", ...rest] as const;
 
-export const resultsQuery = (classId: string, id: string, f: ResultFilters) =>
+export const resultsQuery = (scope: SurveyScope, id: string, f: ResultFilters) =>
   queryOptions({
-    queryKey: key(classId, id, "summary", f),
+    queryKey: key(scope, id, "summary", f),
     queryFn: async ({ signal }) =>
       (
         await api.get<{ results: SurveyResults }>(
-          `${base(classId, id)}/results${filterQuery(f)}`,
+          `${base(scope, id)}/results${filterQuery(f)}`,
           { signal },
         )
       ).results,
   });
 
 export const responsesQuery = (
-  classId: string,
+  scope: SurveyScope,
   id: string,
   f: ResultFilters,
   page: number,
 ) =>
   queryOptions({
-    queryKey: key(classId, id, "responses", f, page),
+    queryKey: key(scope, id, "responses", f, page),
     queryFn: ({ signal }) =>
       api.get<ResponsePage>(
-        `${base(classId, id)}/responses${filterQuery(f, { limit: String(RESULTS_PAGE), offset: String(page * RESULTS_PAGE) })}`,
+        `${base(scope, id)}/responses${filterQuery(f, { limit: String(RESULTS_PAGE), offset: String(page * RESULTS_PAGE) })}`,
         { signal },
       ),
   });
 
-export const responseQuery = (classId: string, id: string, rid: string) =>
+export const responseQuery = (scope: SurveyScope, id: string, rid: string) =>
   queryOptions({
-    queryKey: key(classId, id, "one", rid),
+    queryKey: key(scope, id, "one", rid),
     queryFn: async ({ signal }) =>
       (
         await api.get<{ response: SurveyResponse }>(
-          `${base(classId, id)}/responses/${encodeURIComponent(rid)}`,
+          `${base(scope, id)}/responses/${encodeURIComponent(rid)}`,
           { signal },
         )
       ).response,
   });
 
-export const respondentsQuery = (classId: string, id: string) =>
+export const respondentsQuery = (scope: SurveyScope, id: string) =>
   queryOptions({
-    queryKey: key(classId, id, "respondents"),
+    queryKey: key(scope, id, "respondents"),
     queryFn: ({ signal }) =>
       api.get<{ respondents: Respondent[]; answered: number }>(
-        `${base(classId, id)}/respondents`,
+        `${base(scope, id)}/respondents`,
         { signal },
       ),
   });
