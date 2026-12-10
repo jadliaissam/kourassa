@@ -6446,6 +6446,7 @@
   "surveys.error.hasResponses": "Le sondage a déjà des réponses : cette modification n’est plus possible.",
   "surveys.error.invalidForm": "Le formulaire est invalide.",
   "surveys.error.publicForbidden": "Un sondage public ne peut pas demander le matricule.",
+  "surveys.error.anonymousForbidden": "Un sondage anonyme ne peut pas demander le matricule.",
   "surveys.error.publicOff": "Votre organisation n’autorise pas les sondages publics.",
   "surveys.error.access": "Réglage d’accès invalide (réponses maximales de 1 à 5 000).",
   "surveys.error.notPublic": "Ce sondage n’a pas de lien public.",

@@ -68,17 +68,17 @@ All routes go through `authz.Registry`.
 |---|---|
 | `GET /app/surveys/templates?locale=fr\|ar` | `{templates:[{key, title, description, questions}]}`: `course_evaluation`, `midterm_feedback`, `exit_ticket` |
 | `GET /app/classes/{id}/surveys` | `{surveys, public_allowed}`, newest first, without forms |
-| `POST /app/classes/{id}/surveys` | 201 `{survey}`. Body: the settings (below) plus `template` and `locale` (optional). A draft, access `signin`, one empty page or the template's form. Errors: 400 `invalid_survey`, `unknown_group`, `unknown_template`; 409 `too_many_surveys` (> 200) |
+| `POST /app/classes/{id}/surveys` | 201 `{survey}`. Body: the settings (below) plus `template` and `locale` (optional). A draft, access `signin`, one empty page or the template's form. Errors: 400 `invalid_survey`, `unknown_group`, `unknown_template`; 409 `too_many_surveys` (> 200), `anonymous_forbidden_question` (an anonymous survey from a template asking for the institutional ID) |
 | `GET /app/classes/{id}/surveys/{sid}` | `{survey}` with its form |
-| `PUT /app/classes/{id}/surveys/{sid}` | The settings, every field replaced: `{title, description, thanks_message, opens_at, closes_at, anonymous, max_responses, allow_edit, allow_draft, group_ids, reminder_hours}`. Dates are the org's wall clock `YYYY-MM-DDTHH:MM` or null. Errors: 400 `invalid_survey`, `unknown_group`, `closes_at_required` (clearing the closing date of an open `public` or `both` survey: a public link always has one); 409 `survey_has_responses` (a change of `anonymous` once answered) |
+| `PUT /app/classes/{id}/surveys/{sid}` | The settings, every field replaced: `{title, description, thanks_message, opens_at, closes_at, anonymous, max_responses, allow_edit, allow_draft, group_ids, reminder_hours}`. Dates are the org's wall clock `YYYY-MM-DDTHH:MM` or null. Errors: 400 `invalid_survey`, `unknown_group`, `closes_at_required` (clearing the closing date of an open `public` or `both` survey: a public link always has one); 409 `survey_has_responses` (a change of `anonymous` once answered), `anonymous_forbidden_question` (made anonymous while the form asks for the institutional ID) |
 | `DELETE /app/classes/{id}/surveys/{sid}` | 204; the form, responses, drafts and recipes go with it |
-| `PUT …/{sid}/form` | Body `{pages:[{id, title, description, logic, questions:[{id, key, type, label, help, placeholder, required, default_value, institutional_id, settings, options:[{id, value, label, exclusive}], rows, logic}]}]}`. `id` null is a new item; a given id must be the survey's. An empty key is derived from the label. Without responses the form is replaced; with responses only the wording changes (titles, descriptions, labels, help, placeholders, defaults, option labels, a scale's `min_label` and `max_label`). Body ≤ 1 MiB. Errors: 400 `invalid_form` (the message names the path); 409 `survey_has_responses`, `public_forbidden_question` |
+| `PUT …/{sid}/form` | Body `{pages:[{id, title, description, logic, questions:[{id, key, type, label, help, placeholder, required, default_value, institutional_id, settings, options:[{id, value, label, exclusive}], rows, logic}]}]}`. `id` null is a new item; a given id must be the survey's. An empty key is derived from the label. Without responses the form is replaced; with responses only the wording changes (titles, descriptions, labels, help, placeholders, defaults, option labels, a scale's `min_label` and `max_label`). Body ≤ 1 MiB. Errors: 400 `invalid_form` (the message names the path); 409 `survey_has_responses`, `public_forbidden_question` (an institutional-ID question on a `public` or `both` survey), `anonymous_forbidden_question` (one on an anonymous survey) |
 | `PUT …/{sid}/access` | Body `{access, public_cap, proof_of_work}`. `public` and `both` need the org's opt-in (409 `public_surveys_off`), `public_cap` 1–5,000 (400 `invalid_access`) and no institutional-ID question (409 `public_forbidden_question`); the first switch away from `signin` makes a token. The mode is fixed once answered (409 `survey_has_responses`); the cap and the proof-of-work change any time; an omitted `proof_of_work` keeps the current setting. An open survey switched to `public` or `both` without a closing date gets one 30 days ahead (as `open`). `signin` clears the token, cap and pause |
 | `POST …/{sid}/public-link/token` | `{survey}` with a new token; the old link stops at once. 409 `not_public` |
 | `PUT …/{sid}/public-link` | Body `{paused}`. A paused link answers 404, the signed-in students keep answering. Resuming needs the org's opt-in (409 `public_surveys_off`). 409 `not_public` |
-| `POST …/{sid}/open` | `{survey}`, idempotent (also reopens a closed survey). Errors: 409 `empty_survey` (no answerable question), `closes_at_passed`, `public_surveys_off` (access `public`). A survey with a public link and no closing date gets one 30 days after its opening. |
+| `POST …/{sid}/open` | `{survey}`, idempotent (also reopens a closed survey). Errors: 409 `empty_survey` (no answerable question), `closes_at_passed`, `public_surveys_off` (access `public`), `public_forbidden_question`, `anonymous_forbidden_question` (a form saved before the rule asking for the institutional ID). A survey with a public link and no closing date gets one 30 days after its opening. |
 | `POST …/{sid}/close` | `{survey}`, idempotent. 409 `not_open` for a draft |
-| `POST …/{sid}/duplicate` | 201 `{survey}`: a draft copy of the settings and the form (new ids, no dates, no responses). A public survey's copy keeps its mode with a new token when the org allows it, else becomes `signin` |
+| `POST …/{sid}/duplicate` | 201 `{survey}`: a draft copy of the settings and the form (new ids, no dates, no responses). A public survey's copy keeps its mode with a new token when the org allows it, else becomes `signin`. Errors: 409 `too_many_surveys`, `public_forbidden_question`, `anonymous_forbidden_question` (a source holding an institutional-ID question its copy may not hold) |
 
 `Survey` holds the fields of §1 (dates as instants, `timezone` the org's),
 `state` (`draft`, `scheduled`, `open`, `ended`, `closed`: the status read
@@ -214,7 +214,8 @@ empty list for the list). A professor calling a student route gets 403.
   be a valid answer.
 - **Institutional ID.** `institutional_id` (on `short_text` only) marks a
   question asking for the institutional ID; refused on a public survey (409
-  `public_forbidden_question`), like any file question will be.
+  `public_forbidden_question`), like any file question will be, and on an
+  anonymous survey (409 `anonymous_forbidden_question`, §5).
 - **Rules** (`logic: {action: show|hide, when}`): `when` is a group
   (`{all: [...]}` or `{any: [...]}`) or a comparison `{question, op, value}`
   naming an earlier question by key (stored by id, so a key can be
@@ -275,7 +276,11 @@ one row per grid row.
   response and its device mark) are written in one transaction, which
   keeps the one-response guarantee, so system columns (`xmin`) and the
   physical insertion order can tie them together. Anonymous surveys refuse
-  `allow_edit`. `allow_draft` (default on): one draft per student, checked
+  `allow_edit` and an institutional-ID question (409
+  `anonymous_forbidden_question`: the answer would name the author): the
+  form write, the switch to anonymous, a create from a template, the
+  opening and the duplicate all check it under the survey's row lock, so
+  a form write and a settings write cannot cross. `allow_draft` (default on): one draft per student, checked
   like a submit without the required rule, deleted on submit.
 - **Public link.** The token is 192 random bits (base64url, 32
   characters), stored as is (the professor shows and copies it again).

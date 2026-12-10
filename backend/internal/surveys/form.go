@@ -884,7 +884,8 @@ func (c *compiled) conditionKeys(cond Condition) Condition {
 	return out
 }
 
-// hasInstitutionalID reports a question a public survey may not hold.
+// hasInstitutionalID reports a question a public or anonymous survey may
+// not hold.
 func (f *Form) hasInstitutionalID() bool {
 	for _, p := range f.Pages {
 		for _, q := range p.Questions {

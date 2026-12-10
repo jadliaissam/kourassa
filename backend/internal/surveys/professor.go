@@ -324,7 +324,9 @@ func dedupe(ids []uuid.UUID) []uuid.UUID {
 
 // create answers POST /app/classes/{id}/surveys: 201 {survey}, a draft
 // with access signin and one empty page, or a template's form. 409
-// too_many_surveys past MaxSurveys; 400 unknown_template. Audited
+// too_many_surveys past MaxSurveys, anonymous_forbidden_question for an
+// anonymous survey whose template asks for the institutional ID; 400
+// unknown_template. Audited
 // survey.created.
 func (s *Service) create(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
 	var in settingsInput
@@ -374,6 +376,9 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	if err != nil {
 		return err
 	}
+	if err := forbiddenQuestion(form, st.anonymous, AccessSignin); err != nil {
+		return err
+	}
 	id := db.NewID()
 	if err := q.CreateSurvey(ctx, dbq.CreateSurveyParams{ID: id, OrgID: c.OrgID, ClassID: c.ID, Title: st.title, Description: st.description,
 		ThanksMessage: st.thanks, OpensAt: st.opensAt, ClosesAt: st.closesAt, Anonymous: st.anonymous, MaxResponses: st.max, AllowEdit: st.edit,
@@ -411,9 +416,28 @@ func checkInput(f *Form, known map[uuid.UUID]bool) (*compiled, error) {
 	return cf, err
 }
 
+// forbiddenQuestion refuses a form asking for the institutional ID on a
+// survey that must not hold one: 409 public_forbidden_question on a public
+// or both survey, 409 anonymous_forbidden_question on an anonymous one (the
+// answer would name the author of every anonymous response).
+func forbiddenQuestion(f *Form, anonymous bool, access string) error {
+	if !f.hasInstitutionalID() {
+		return nil
+	}
+	if access != AccessSignin {
+		return httpx.Conflict("public_forbidden_question", "a public survey asks for no institutional ID")
+	}
+	if anonymous {
+		return httpx.Conflict("anonymous_forbidden_question", "an anonymous survey asks for no institutional ID")
+	}
+	return nil
+}
+
 // update answers PUT /app/classes/{id}/surveys/{sid} (the settings, every
 // field replaced): {survey}. 409 survey_has_responses for a change of
-// anonymity once answered. Audited survey.updated.
+// anonymity once answered, anonymous_forbidden_question for a survey made
+// anonymous while its form asks for the institutional ID (the survey row
+// is locked, so a concurrent form write waits). Audited survey.updated.
 func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
 	var in settingsInput
 	if err := httpx.DecodeJSONLimit(w, r, &in, bodyLimit); err != nil {
@@ -446,6 +470,15 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 		}
 		if answered {
 			return httpx.Conflict("survey_has_responses", "anonymous: fixed once the survey has responses")
+		}
+		if st.anonymous {
+			cur, err := loadForm(ctx, q, c.OrgID, sv.ID)
+			if err != nil {
+				return err
+			}
+			if err := forbiddenQuestion(cur.form, true, AccessSignin); err != nil {
+				return err
+			}
 		}
 	}
 	if err := q.UpdateSurveySettings(ctx, dbq.UpdateSurveySettingsParams{Title: st.title, Description: st.description, ThanksMessage: st.thanks,
@@ -481,7 +514,8 @@ func (s *Service) delete(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 // form): {survey}. Without responses the form is replaced; with responses
 // only its wording changes (409 survey_has_responses otherwise). 400
 // invalid_form; 409 public_forbidden_question for an institutional-ID
-// question on a public survey. Audited survey.form_changed.
+// question on a public survey, anonymous_forbidden_question on an
+// anonymous one. Audited survey.form_changed.
 func (s *Service) setForm(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
 	var in Form
 	if err := httpx.DecodeJSONLimit(w, r, &in, formLimit); err != nil {
@@ -500,8 +534,8 @@ func (s *Service) setForm(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 	if err != nil {
 		return err
 	}
-	if sv.Access != AccessSignin && in.hasInstitutionalID() {
-		return httpx.Conflict("public_forbidden_question", "a public survey asks for no institutional ID")
+	if err := forbiddenQuestion(&in, sv.Anonymous, sv.Access); err != nil {
+		return err
 	}
 	answered, err := q.SurveyHasResponses(ctx, dbq.SurveyHasResponsesParams{SurveyID: sv.ID, OrgID: c.OrgID})
 	if err != nil {
@@ -589,8 +623,8 @@ func (s *Service) setAccess(w http.ResponseWriter, r *http.Request, a auth.Actor
 		if err != nil {
 			return err
 		}
-		if cf.form.hasInstitutionalID() {
-			return httpx.Conflict("public_forbidden_question", "a public survey asks for no institutional ID")
+		if err := forbiddenQuestion(cf.form, sv.Anonymous, in.Access); err != nil {
+			return err
 		}
 		cp := int32(*in.PublicCap)
 		p.PublicCap = &cp
@@ -684,7 +718,9 @@ func (s *Service) setPaused(w http.ResponseWriter, r *http.Request, a auth.Actor
 // open answers POST …/{sid}/open: {survey}, status open (idempotent). 409
 // empty_survey without an answerable question, closes_at_passed when the
 // closing date is behind, public_surveys_off for a public-only survey the
-// org does not allow. A public survey without a closing date gets one 30
+// org does not allow, public_forbidden_question or
+// anonymous_forbidden_question for an institutional-ID question the survey
+// may not hold. A public survey without a closing date gets one 30
 // days ahead. The first effective opening tells the targeted students
 // (survey.opened; a later opens_at is told by the scheduled job,
 // SV-T02s). Audited survey.opened.
@@ -704,6 +740,10 @@ func (s *Service) open(w http.ResponseWriter, r *http.Request, a auth.Actor, q *
 	}
 	if cf.form.answerable() == 0 {
 		return httpx.Conflict("empty_survey", "the survey has no question to answer")
+	}
+	// A survey saved before the rule held is not opened with the question.
+	if err := forbiddenQuestion(cf.form, sv.Anonymous, sv.Access); err != nil {
+		return err
 	}
 	if sv.ClosesAt != nil && !now.Before(*sv.ClosesAt) {
 		return httpx.Conflict("closes_at_passed", "closes_at: in the future, or null")
@@ -791,7 +831,9 @@ func (s *Service) close(w http.ResponseWriter, r *http.Request, a auth.Actor, q 
 // duplicate answers POST …/{sid}/duplicate: 201 {survey}, a draft copy of
 // the settings and the form (new ids, no dates, no response). A public
 // survey's copy is public with a new token when the org allows it, else
-// signin. 409 too_many_surveys. Audited survey.duplicated.
+// signin. 409 too_many_surveys; public_forbidden_question or
+// anonymous_forbidden_question for a source holding an institutional-ID
+// question it may not hold. Audited survey.duplicated.
 func (s *Service) duplicate(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
 	c, sv, err := locked(r, a, q)
 	if err != nil {
@@ -844,6 +886,9 @@ func (s *Service) duplicate(w http.ResponseWriter, r *http.Request, a auth.Actor
 	if sv.Access != AccessSignin && o.PublicSurveysEnabled {
 		t := newToken()
 		p.Access, p.PublicToken, p.PublicCap = sv.Access, &t, sv.PublicCap
+	}
+	if err := forbiddenQuestion(&f, p.Anonymous, p.Access); err != nil {
+		return err
 	}
 	if err := q.CreateSurvey(ctx, p); err != nil {
 		return err

@@ -1103,3 +1103,68 @@ func TestSurveyScaleLabels(t *testing.T) {
 	}
 	want(t, f.do("PUT", base+"/form", bounds, w.ProfA), http.StatusConflict, "survey_has_responses")
 }
+
+// TestSurveyAnonymousInstitutionalID: an anonymous survey never asks for
+// the institutional ID (the answer would name every anonymous author): not
+// by its form, not by making it anonymous, not by a template, and a survey
+// saved before the rule is neither opened nor copied.
+func TestSurveyAnonymousInstitutionalID(t *testing.T) {
+	f := newFixture(t, surveys.Config{})
+	w := f.w
+	class, _ := f.class(t, "Classe Anonyme")
+	base := f.newSurvey(t, class, "")
+	sid := base[strings.LastIndexByte(base, '/')+1:]
+	inst := strings.Replace(testForm, `"required":true,`, `"required":true,"institutional_id":true,`, 1)
+	anonymous := func() bool {
+		return f.count(t, `SELECT count(*) FROM surveys WHERE id = $1 AND anonymous`, sid) == 1
+	}
+
+	// An identified survey asks for it; it is then not made anonymous.
+	survey(t, f.do("PUT", base+"/form", inst, w.ProfA), http.StatusOK)
+	want(t, f.do("PUT", base, `{"title":"Avis","anonymous":true}`, w.ProfA), http.StatusConflict, "anonymous_forbidden_question")
+	if anonymous() {
+		t.Fatal("made anonymous with an institutional-ID question")
+	}
+	// Another settings change still passes.
+	survey(t, f.do("PUT", base, `{"title":"Avis 2"}`, w.ProfA), http.StatusOK)
+
+	// Without the question it is made anonymous; the form then refuses it.
+	survey(t, f.do("PUT", base+"/form", testForm, w.ProfA), http.StatusOK)
+	if sv := survey(t, f.do("PUT", base, `{"title":"Avis","anonymous":true}`, w.ProfA), http.StatusOK); !sv.Anonymous {
+		t.Fatal("not anonymous")
+	}
+	want(t, f.do("PUT", base+"/form", inst, w.ProfA), http.StatusConflict, "anonymous_forbidden_question")
+	if n := f.count(t, `SELECT count(*) FROM survey_questions WHERE survey_id = $1 AND institutional_id`, sid); n != 0 {
+		t.Fatalf("institutional-ID questions stored: %d", n)
+	}
+
+	// A survey saved before the rule: neither opened nor duplicated, until
+	// the question goes.
+	f.exec(t, `UPDATE survey_questions SET institutional_id = true WHERE survey_id = $1 AND key = 'name'`, sid)
+	want(t, f.do("POST", base+"/open", "", w.ProfA), http.StatusConflict, "anonymous_forbidden_question")
+	want(t, f.do("POST", base+"/duplicate", "", w.ProfA), http.StatusConflict, "anonymous_forbidden_question")
+	if n := f.count(t, `SELECT count(*) FROM surveys WHERE class_id = $1`, class); n != 1 {
+		t.Fatalf("surveys after refused duplicate: %d", n)
+	}
+	survey(t, f.do("PUT", base+"/form", testForm, w.ProfA), http.StatusOK)
+	survey(t, f.do("POST", base+"/duplicate", "", w.ProfA), http.StatusCreated)
+	f.open(t, base)
+
+	// Every template makes an anonymous survey: none asks for the ID.
+	path := fmt.Sprintf("/app/classes/%s/surveys", class)
+	for _, locale := range []string{"fr", "ar"} {
+		var list struct {
+			Templates []struct{ Key string }
+		}
+		rec := f.do("GET", "/app/surveys/templates?locale="+locale, "", w.ProfA)
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &list) != nil || len(list.Templates) == 0 {
+			t.Fatalf("templates: %d %s", rec.Code, rec.Body)
+		}
+		for _, tp := range list.Templates {
+			body := `{"template":"` + tp.Key + `","locale":"` + locale + `","anonymous":true}`
+			if sv := survey(t, f.do("POST", path, body, w.ProfA), http.StatusCreated); !sv.Anonymous {
+				t.Fatalf("%s: not anonymous", tp.Key)
+			}
+		}
+	}
+}

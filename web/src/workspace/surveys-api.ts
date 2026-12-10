@@ -242,6 +242,7 @@ export const SURVEY_ERRORS: Partial<Record<string, MessageKey>> = {
   survey_has_responses: 'surveys.error.hasResponses',
   invalid_form: 'surveys.error.invalidForm',
   public_forbidden_question: 'surveys.error.publicForbidden',
+  anonymous_forbidden_question: 'surveys.error.anonymousForbidden',
   public_surveys_off: 'surveys.error.publicOff',
   invalid_access: 'surveys.error.access',
   not_public: 'surveys.error.notPublic',
