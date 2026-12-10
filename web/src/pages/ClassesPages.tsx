@@ -72,6 +72,7 @@ import type { TabItem } from '../ui/Tabs'
 import type { TranslateFn } from '../i18n/translate'
 
 // The Supports tab (UX6-T02) leaves the app shell: it loads when the tab opens.
+const SurveysTab = lazy(() => import('./ClassSurveys').then((m) => ({ default: m.SurveysTab })))
 const PresentationsTab = lazy(() => import('./ClassPresentations').then((m) => ({ default: m.PresentationsTab })))
 const MaterialsTab = lazy(() => import('./ClassMaterials').then((m) => ({ default: m.MaterialsTab })))
 
@@ -86,7 +87,7 @@ declare module '@tanstack/history' {
 }
 
 /** The class page's tabs, in the artboard's order; the settings come last, pushed to the end (UX2-T02). */
-const CLASS_TABS = ['overview', 'announcements', 'discussion', 'students', 'attendance', 'materials', 'quizzes', 'assignments', 'labs', 'presentations', 'grades', 'settings'] as const
+const CLASS_TABS = ['overview', 'announcements', 'discussion', 'students', 'attendance', 'materials', 'quizzes', 'assignments', 'labs', 'presentations', 'surveys', 'grades', 'settings'] as const
 type ClassTab = (typeof CLASS_TABS)[number]
 
 type FieldError = ReturnType<typeof classError>
@@ -651,6 +652,10 @@ export function ClassPage() {
       <AssignmentsTab key={c.id} classId={c.id} readOnly={c.archived_at !== null} />
     ) : id === 'labs' ? (
       <LabsTab key={c.id} classId={c.id} readOnly={c.archived_at !== null} />
+    ) : id === 'surveys' ? (
+      <Suspense fallback={<SkeletonText testId="surveys-chunk-loading" lines={4} />}>
+        <SurveysTab key={c.id} classId={c.id} readOnly={c.archived_at !== null} />
+      </Suspense>
     ) : id === 'presentations' ? (
       <Suspense fallback={<SkeletonText testId="presentations-chunk-loading" lines={4} />}>
         <PresentationsTab key={c.id} classId={c.id} readOnly={c.archived_at !== null} />

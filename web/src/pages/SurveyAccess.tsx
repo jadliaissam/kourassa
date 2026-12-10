@@ -1,0 +1,190 @@
+// A survey's access mode, the professor's side (SV-T03; docs/specs/surveys.md
+// §2 `PUT …/access`): sign-in, public link or both; for a public link its
+// address with a copy button and a QR code, the response cap, the
+// proof-of-work, the closing date, pause and regenerate, and the anonymity
+// warning. The mode is fixed once the survey has responses.
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { lazy, Suspense, useState } from 'react'
+import { ConfirmModal, FormError } from '../admin/period-ui'
+import { errorMessageKey } from '../api/messages'
+import { useI18n } from '../i18n/i18n-context'
+import { Badge } from '../ui/Badge'
+import { Button } from '../ui/Button'
+import { Card } from '../ui/Card'
+import { InfoBanner } from '../ui/InfoBanner'
+import { Input } from '../ui/Input'
+import { SegmentedControl } from '../ui/SegmentedControl'
+import { Skeleton } from '../ui/Skeleton'
+import { Switch } from '../ui/Switch'
+import { useToast } from '../ui/toast-context'
+import { SURVEY_ERRORS, SURVEY_PUBLIC_CAP_MAX, regenerateLink, setAccess, setPaused, updateSurvey, type Survey, type SurveyAccess as Access } from '../workspace/surveys-api'
+import { allQuestions, inputOf, toDraft } from './survey-form'
+
+// The QR renderer is a lazy chunk (ROADMAP 2.7).
+const QrCode = lazy(() => import('../ui/QrCode'))
+
+const MODES: Access[] = ['signin', 'public', 'both']
+
+export function SurveyAccess({ classId, s, readOnly }: { classId: string; s: Survey; readOnly: boolean }) {
+  const { t } = useI18n()
+  const qc = useQueryClient()
+  const toast = useToast()
+  const link = s.public_link
+  const [mode, setMode] = useState<Access>(s.access)
+  const [cap, setCap] = useState(String(link?.cap ?? 500))
+  const [pow, setPow] = useState(link?.proof_of_work ?? true)
+  const [closes, setCloses] = useState<string | null>(null)
+  const [regenerating, setRegenerating] = useState(false)
+  const idQuestion = allQuestions(toDraft(s.form)).some((q) => q.institutional_id)
+  const capN = Number(cap)
+  const capOk = mode === 'signin' || (Number.isInteger(capN) && capN >= 1 && capN <= SURVEY_PUBLIC_CAP_MAX)
+  const isPublic = mode !== 'signin'
+  const blocked = isPublic && idQuestion
+  const canChoose = !readOnly && !s.locked && (s.public_allowed || s.access !== 'signin')
+  const changed = mode !== s.access || (isPublic && (capN !== link?.cap || pow !== (link?.proof_of_work ?? true)))
+  const save = useMutation({ mutationFn: () => setAccess(qc, classId, s.id, mode, isPublic ? capN : null, pow), onSuccess: () => toast.push({ kind: 'success', message: t('surveys.access.saved') }) })
+  const pause = useMutation({ mutationFn: (paused: boolean) => setPaused(qc, classId, s.id, paused) })
+  const regen = useMutation({
+    mutationFn: () => regenerateLink(qc, classId, s.id),
+    onSuccess: () => {
+      setRegenerating(false)
+      toast.push({ kind: 'success', message: t('surveys.link.regenerated') })
+    },
+  })
+  const closing = useMutation({
+    mutationFn: () => updateSurvey(qc, classId, s.id, { ...inputOf(s), closes_at: closes === '' ? null : closes }),
+    onSuccess: () => setCloses(null),
+  })
+  const url = link ? new URL(link.path, window.location.origin).href : ''
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url)
+      toast.push({ kind: 'success', message: t('surveys.link.copied') })
+    } catch {
+      toast.push({ kind: 'error', message: t('surveys.link.copyFailed') })
+    }
+  }
+  const closesValue = closes ?? (s.closes_at ? inputOf(s).closes_at ?? '' : '')
+  return (
+    <Card testId="survey-access" as="section" aria-labelledby="survey-access-title" className="flex flex-col gap-3.5">
+      <div data-testid="survey-access-head" className="flex flex-wrap items-center gap-2">
+        <h3 data-testid="survey-access-title" id="survey-access-title" className="text-title-3">
+          {t('surveys.access.title')}
+        </h3>
+        <Badge testId="survey-access-current" tone={s.access === 'signin' ? 'neutral' : 'blue'}>
+          {t(`surveys.access.${s.access}`)}
+        </Badge>
+      </div>
+      {canChoose ? (
+        <SegmentedControl testId="survey-access-mode" label={t('surveys.access.mode')} value={mode} onChange={(v) => setMode(v as Access)} fill options={MODES.map((m) => ({ value: m, label: t(`surveys.access.${m}`) }))} />
+      ) : (
+        <p data-testid="survey-access-fixed" className="text-body-sm text-fg-secondary">
+          {s.locked ? t('surveys.access.fixed') : readOnly ? t(`surveys.access.${s.access}Hint`) : t('surveys.access.orgOff')}
+        </p>
+      )}
+      <p data-testid="survey-access-hint" className="text-body-sm text-fg-muted">
+        {t(`surveys.access.${mode}Hint`)}
+      </p>
+      {isPublic && (
+        <InfoBanner testId="survey-access-anonymity" tone="warning" live="none" title={t('surveys.access.anonymityTitle')}>
+          {mode === 'both' ? t('surveys.access.anonymityBoth') : t('surveys.access.anonymityPublic')}
+        </InfoBanner>
+      )}
+      {blocked && (
+        <p data-testid="survey-access-id-blocked" role="alert" className="rounded-lg bg-danger-subtle px-3 py-2 text-body-sm text-danger-fg">
+          {t('surveys.access.idBlocked')}
+        </p>
+      )}
+      {canChoose && isPublic && (
+        <div data-testid="survey-access-options" className="grid gap-3.5 sm:grid-cols-2">
+          <Input
+            testId="survey-access-cap"
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={SURVEY_PUBLIC_CAP_MAX}
+            label={t('surveys.access.cap')}
+            hint={t('surveys.access.capHint', { max: SURVEY_PUBLIC_CAP_MAX })}
+            error={capOk ? undefined : t('surveys.access.capError', { max: SURVEY_PUBLIC_CAP_MAX })}
+            value={cap}
+            onChange={(e) => setCap(e.target.value)}
+          />
+          <Switch testId="survey-access-pow" label={t('surveys.access.pow')} hint={t('surveys.access.powHint')} checked={pow} onChange={(e) => setPow(e.target.checked)} />
+        </div>
+      )}
+      {canChoose && changed && (
+        <div data-testid="survey-access-save-row" className="flex flex-wrap items-center gap-3">
+          <Button testId="survey-access-save" disabled={!capOk || blocked} loading={save.isPending} onClick={() => save.mutate()}>
+            {t('surveys.access.save')}
+          </Button>
+          {save.isError && <FormError testId="survey-access-error" message={t(errorMessageKey(save.error, SURVEY_ERRORS))} />}
+        </div>
+      )}
+      {link && s.access !== 'signin' && (
+        <div data-testid="survey-link" className="flex flex-col gap-3 rounded-2xl border border-border p-3.5">
+          <div data-testid="survey-link-head" className="flex flex-wrap items-center gap-2">
+            <h4 data-testid="survey-link-title" className="text-body font-semibold">
+              {t('surveys.link.title')}
+            </h4>
+            <Badge testId="survey-link-state" tone={link.paused ? 'warning' : link.answering ? 'success' : 'neutral'}>
+              {link.paused ? t('surveys.link.paused') : link.answering ? t('surveys.link.answering') : t('surveys.link.idle')}
+            </Badge>
+            <span data-testid="survey-link-counts" className="text-caption text-fg-muted">
+              {t('surveys.link.counts', { count: s.counts.public, cap: link.cap })}
+            </span>
+          </div>
+          <div data-testid="survey-link-row" className="flex flex-wrap items-center gap-2">
+            <input data-testid="survey-link-url" readOnly dir="ltr" aria-label={t('surveys.link.title')} value={url} onFocus={(e) => e.currentTarget.select()} className="min-h-11 min-w-0 flex-1 basis-64 rounded-xl border border-border bg-surface px-3 text-body-sm" />
+            <Button testId="survey-link-copy" variant="secondary" icon="copy" onClick={() => void copy()}>
+              {t('surveys.link.copy')}
+            </Button>
+          </div>
+          <div data-testid="survey-link-qr-frame" className="w-40 max-w-full rounded-xl bg-qr-light p-2">
+            <Suspense fallback={<Skeleton testId="survey-link-qr-loading" className="aspect-square w-full" />}>
+              <QrCode testId="survey-link-qr" value={url} label={t('surveys.link.qrLabel')} className="block aspect-square w-full" />
+            </Suspense>
+          </div>
+          {!readOnly && (
+            <div data-testid="survey-link-actions" className="flex flex-col gap-3">
+              <Switch
+                testId="survey-link-pause"
+                label={t('surveys.link.pause')}
+                hint={t('surveys.link.pauseHint')}
+                checked={link.paused}
+                disabled={pause.isPending}
+                onChange={(e) => pause.mutate(e.target.checked)}
+              />
+              {pause.isError && <FormError testId="survey-link-pause-error" message={t(errorMessageKey(pause.error, SURVEY_ERRORS))} />}
+              <Button testId="survey-link-regenerate" variant="danger-outline" icon="refresh" className="self-start" onClick={() => setRegenerating(true)}>
+                {t('surveys.link.regenerate')}
+              </Button>
+              <div data-testid="survey-link-closing" className="flex flex-wrap items-end gap-2">
+                <Input testId="survey-link-closes" type="datetime-local" label={t('surveys.settings.closes', { zone: s.timezone })} hint={t('surveys.settings.closesPublicHint')} value={closesValue} onChange={(e) => setCloses(e.target.value)} className="min-w-0" />
+                {closes !== null && closes !== (inputOf(s).closes_at ?? '') && (
+                  <Button testId="survey-link-closes-save" variant="secondary" disabled={closes === ''} loading={closing.isPending} onClick={() => closing.mutate()}>
+                    {t('common.save')}
+                  </Button>
+                )}
+              </div>
+              {closing.isError && <FormError testId="survey-link-closes-error" message={t(errorMessageKey(closing.error, SURVEY_ERRORS))} />}
+              <p data-testid="survey-link-device" className="text-caption text-fg-muted">
+                {t('surveys.link.deviceNote')}
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+      <ConfirmModal
+        testId="survey-link-regenerate-confirm"
+        open={regenerating}
+        title={t('surveys.link.regenerateTitle')}
+        body={t('surveys.link.regenerateBody')}
+        confirmLabel={t('surveys.link.regenerate')}
+        pending={regen.isPending}
+        error={regen.isError ? t(errorMessageKey(regen.error, SURVEY_ERRORS)) : undefined}
+        onConfirm={() => regen.mutate()}
+        onClose={() => setRegenerating(false)}
+      />
+    </Card>
+  )
+}
