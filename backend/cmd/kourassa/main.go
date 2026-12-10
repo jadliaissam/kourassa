@@ -282,6 +282,8 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// Every in-memory limiter made from here keeps at most this many keys.
+	auth.SetDefaultMaxKeys(cfg.RateLimitMaxKeys)
 	authn := auth.New(cfg, pool)
 	ring, err := keyring.Parse(cfg.AIKeyring)
 	if err != nil {
@@ -322,7 +324,7 @@ func run(ctx context.Context) error {
 	// Every AI provider call goes through the one guarded client (M9-T02a).
 	aiSvc := ai.New(pool, ring).WithClient(netguard.New(netguard.Options{AllowInsecureLocal: cfg.AIAllowInsecureLocal, Timeout: ai.CallTimeout})).WithInsecureLocal(cfg.AIAllowInsecureLocal).WithProviderURLs(cfg.AIAnthropicBaseURL, cfg.AIGeminiBaseURL).WithLimits(ai.Limits{MonthlyRequests: cfg.AIMonthlyRequests, PerMinute: cfg.AIRatePerMinute})
 	eng := engagement.New(pool)
-	srv := surveys.New(pool, surveys.Config{TrustProxyHeaders: cfg.TrustProxyHeaders, CookieSecure: cfg.CookieSecure, ReadPerIPMin: cfg.SurveyReadPerIPMin, ReadPerLinkMin: cfg.SurveyReadPerLinkMin, SubmitPerIPMin: cfg.SurveySubmitPerIPMin, SubmitPerLinkMin: cfg.SurveySubmitPerLinkMin})
+	srv := surveys.New(pool, surveys.Config{TrustProxyHeaders: cfg.TrustProxyHeaders, CookieSecure: cfg.CookieSecure, ReadPerIPMin: cfg.SurveyReadPerIPMin, ReadPerLinkMin: cfg.SurveyReadPerLinkMin, SubmitPerIPMin: cfg.SurveySubmitPerIPMin, SubmitPerLinkMin: cfg.SurveySubmitPerLinkMin, SubmitGlobalPerLinkMin: cfg.SurveySubmitGlobalPerLinkMin, MissPerIPMin: cfg.SurveyMissPerIPMin})
 	bg, err := newBackground(pool, lockPool, m, authn, hub, att, dr, mat, crs, quizSvc, quizAttempts, grd, cls, fs, labSvc, ntf, ann, aiSvc, eng, srv, fs.Store(), listen)
 	if err != nil {
 		return err

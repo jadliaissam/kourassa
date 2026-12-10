@@ -86,6 +86,11 @@ func (s *Service) HandleForgot(w http.ResponseWriter, r *http.Request) error {
 	if email == "" || len(email) > maxEmailLen {
 		return httpx.BadRequest("invalid_email", "an email address is required")
 	}
+	// Per address and per (address, IP), alike whether it has an account
+	// (SG-T02h): one IP cannot use up an address's resets.
+	if _, err := s.emails.request(email, s.ipKey(r)); err != nil {
+		return err
+	}
 	ctx := r.Context()
 	start := time.Now()
 	err := db.InTx(ctx, s.pool, db.Scope{}, func(tx pgx.Tx) error {
@@ -312,8 +317,19 @@ func (s *Service) HandleReset(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	// The mailbox's holder is back in: the address's sign-in failures go.
+	s.emails.passwordReset(acct.Email)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
+}
+
+// ipKey is the rate-limit key of the request's client IP ("unknown" when
+// none is found).
+func (s *Service) ipKey(r *http.Request) string {
+	if ip, ok := ClientIP(r, s.cfg.TrustProxyHeaders); ok {
+		return LimitKey(ip)
+	}
+	return "unknown"
 }
 
 // HandleAdminReset answers POST /app/admin/professors/{accountId}/password-reset

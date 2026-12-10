@@ -129,7 +129,7 @@ type Service struct {
 	// resetLimiter bounds forgot-password and reset requests per client IP.
 	resetLimiter *Limiter
 	// signupLimiter bounds the anonymous student routes per client IP
-	// (class lookup, signup, verification link): LOGIN_RATE_PER_MIN.
+	// (class lookup, signup, verification link): SIGNUP_RATE_PER_MIN.
 	signupLimiter *Limiter
 	// reauthFails counts failed re-authentications per session; the one past
 	// the limit ends the session (HandleReauth).
@@ -143,6 +143,8 @@ type Service struct {
 	google             *googleProvider
 	googleStartLimiter *Limiter
 	googleInvites      GoogleInvites
+	// emails throttles per email address (sign-in failures, email requests).
+	emails emailThrottle
 }
 
 // MediaSigner signs the URL of an org's image (an org's or a class's slot)
@@ -165,18 +167,29 @@ func (s *Service) WithMedia(m MediaSigner) *Service {
 func New(cfg config.Config, pool *pgxpool.Pool) *Service {
 	s := &Service{
 		cfg: cfg, pool: pool, now: time.Now,
-		hasher:        NewHasher(cfg.Argon2Concurrency),
+		hasher:        NewHasher(cfg.Argon2Concurrency).WithMaxWait(cfg.Argon2MaxWait),
 		limiter:       NewLimiter(cfg.LoginRatePerMin, time.Minute),
 		resetLimiter:  NewLimiter(cfg.ResetRatePerMin, time.Minute),
-		signupLimiter: NewLimiter(cfg.LoginRatePerMin, time.Minute),
+		signupLimiter: NewLimiter(orDefault(cfg.SignupRatePerMin, 10), time.Minute),
 		reauthFails:   NewLimiter(MaxReauthFailures-1, ReauthFailureWindow),
 
-		googleStartLimiter: NewLimiter(cfg.LoginRatePerMin, time.Minute),
+		googleStartLimiter: NewLimiter(orDefault(cfg.GoogleStartRatePerMin, 60), time.Minute),
+		emails: newEmailThrottle(ThrottleConfig{LoginFailures: cfg.LoginEmailFailures, LoginAllIPsFailures: cfg.LoginEmailAllIPsFailures,
+			Window: cfg.LoginEmailWindow, RequestsPerHour: cfg.EmailRequestPerHour, RequestsPerIPHour: cfg.EmailRequestPerIPHour,
+			DelayMaxMS: cfg.LoginFailureDelayMaxMS}),
 	}
 	if cfg.GoogleEnabled() {
 		s.google = newGoogle(cfg, func() time.Time { return s.now() })
 	}
 	return s
+}
+
+// orDefault is v, or d when v is not set (a Config built by hand).
+func orDefault(v, d int) int {
+	if v > 0 {
+		return v
+	}
+	return d
 }
 
 func (s *Service) ttl(kind string) time.Duration {

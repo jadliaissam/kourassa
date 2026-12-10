@@ -12,7 +12,7 @@ materials, quizzes and a gradebook, in French and Arabic.
 | `e2e/` | Playwright tests against the deployed site (own `package.json`). |
 | `scripts/` | `smoke.sh` (post-deploy checks), `stack-smoke.sh` (both images + Postgres locally/CI, then `smoke.sh`), `ghcr-cleanup.sh` (prunes images of unmerged PR commits). |
 | `docs/plans/` | Roadmap and task plans (`docs/plans/ROADMAP.md`). |
-| `docs/ops/` | Runbooks (`rollback.md`). |
+| `docs/ops/` | Runbooks (`rollback.md`, `rate-limiting.md`). |
 | `docs/releases/`, `docs/specs/` | Release notes and feature specs. |
 | `docker-compose.dev.yml` | Local Postgres 17 and MinIO (S3 stand-in). Dev-only credentials. |
 | `.github/workflows/` | CI: `ci.yml` runs `backend.yml` / `web.yml` for changed paths and always runs `ops` (actionlint, shellcheck, `stack-smoke.sh`); `ci-ok` is the required check. `ops` pushes the tested images to GHCR. A push to `main` with a green `ci-ok` runs `deploy.yml`, which deploys them without building (a sha already green as a PR head skips the tests); `ghcr-cleanup.yml` prunes images of unmerged PRs weekly; `e2e.yml` runs after it and nightly. |

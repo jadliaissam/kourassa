@@ -84,7 +84,7 @@ func TestLoadAuthSettings(t *testing.T) {
 func TestAuthDefaults(t *testing.T) {
 	d := Default()
 	if d.SessionTTL != 168*time.Hour || d.AdminSessionTTL != 12*time.Hour || !d.CookieSecure ||
-		d.TrustProxyHeaders || d.LoginRatePerMin != 10 || d.InviteLookupRatePerMin != 30 || d.APIDatabaseURL != "" {
+		d.TrustProxyHeaders || d.LoginRatePerMin != 30 || d.InviteLookupRatePerMin != 30 || d.APIDatabaseURL != "" {
 		t.Fatalf("defaults: %+v", d)
 	}
 }

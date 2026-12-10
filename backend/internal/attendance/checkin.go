@@ -40,7 +40,7 @@ const (
 // the professor's projector code.
 func (s *Service) checkInRoutes(reg *authz.Registry) {
 	reg.Handle("POST /app/attendance/check-in", authz.Student, s.checkIn)
-	reg.Handle("POST /public/attendance/tickets", authz.Public, s.ticket)
+	reg.Handle("POST /public/attendance/tickets", authz.Public, s.ticket, authz.Ungated())
 	reg.Handle("GET /app/classes/{id}/attendance/sessions/{sessionId}/code", authz.Professor, s.run(authz.Read, s.code))
 }
 

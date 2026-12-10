@@ -130,20 +130,32 @@ type Services struct {
 // New returns the root handler for cfg, using database for health checks.
 func New(cfg config.Config, database Pinger, svc Services) http.Handler {
 	mux := http.NewServeMux()
-	Routes(authz.NewRegistry(mux, svc.Auth), cfg, database, svc)
+	reg := authz.NewRegistry(mux, svc.Auth)
+	reg.SetPublicGates(PublicGates(cfg))
+	Routes(reg, cfg, database, svc)
 	return mux
+}
+
+// PublicGates are the per-process ceilings of the unauthenticated routes
+// (SG-T02h, docs/specs/rate-limits.md).
+func PublicGates(cfg config.Config) authz.PublicGates {
+	return authz.PublicGates{
+		Surveys: httpx.NewGate(cfg.SurveyPublicRatePerSec, cfg.SurveyPublicBurst, cfg.SurveyPublicMaxInFlight),
+		Auth:    httpx.NewGate(cfg.AuthRatePerSec, cfg.AuthBurst, cfg.AuthMaxInFlight),
+		Other:   httpx.NewGate(cfg.PublicRatePerSec, cfg.PublicBurst, cfg.PublicMaxInFlight),
+	}
 }
 
 // Routes registers every production route on reg. Tests build their own
 // registry with it to add routes or enumerate them.
 func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Services) {
-	reg.Handle("GET /livez", authz.Public, livez)
-	reg.Handle("GET /healthz", authz.Public, healthz(database))
-	reg.Handle("GET /revision.txt", authz.Public, revision(cfg.Revision))
+	reg.Handle("GET /livez", authz.Public, livez, authz.Ungated())
+	reg.Handle("GET /healthz", authz.Public, healthz(database), authz.Ungated())
+	reg.Handle("GET /revision.txt", authz.Public, revision(cfg.Revision), authz.Ungated())
 	if authn := svc.Auth; authn != nil {
 		reg.Handle("POST /app/auth/login", authz.Public, authn.HandleLogin)
 		// Logout works for any session, and for an impersonation session too.
-		reg.Handle("POST /app/auth/logout", authz.Public, authn.HandleLogout)
+		reg.Handle("POST /app/auth/logout", authz.Public, authn.HandleLogout, authz.Ungated())
 		reg.Handle("GET /app/me", authz.Self, authn.HandleMe)
 		reg.Handle("GET /app/me/orgs", authz.Professor, authn.HandleMyOrgs)
 		reg.Handle("POST /app/me/active-org", authz.Professor, authn.HandleSwitchOrg)

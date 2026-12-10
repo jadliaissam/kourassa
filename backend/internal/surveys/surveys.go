@@ -92,6 +92,13 @@ type Config struct {
 	ReadPerIPMin, ReadPerLinkMin int
 	// SubmitPerIPMin, SubmitPerLinkMin: submits, likewise.
 	SubmitPerIPMin, SubmitPerLinkMin int
+	// SubmitGlobalPerLinkMin: submits per minute through the link of a
+	// global survey (no class), on top of SubmitPerLinkMin (SG-T02h).
+	SubmitGlobalPerLinkMin int
+	// MissPerIPMin: distinct unknown, closed or malformed tokens a client IP
+	// may try per minute; past it every public survey request from it is refused
+	// (anti-enumeration, SG-T02h).
+	MissPerIPMin int
 	// MinFill is the least time between reading the form and submitting it.
 	MinFill time.Duration
 	// PowBits is the proof-of-work's difficulty (leading zero bits).
@@ -111,6 +118,8 @@ func (c Config) withDefaults() Config {
 	def(&c.ReadPerLinkMin, 600)
 	def(&c.SubmitPerIPMin, 10)
 	def(&c.SubmitPerLinkMin, 120)
+	def(&c.SubmitGlobalPerLinkMin, 60)
+	def(&c.MissPerIPMin, 20)
 	def(&c.PowBits, 16)
 	if c.MinFill <= 0 {
 		c.MinFill = 3 * time.Second

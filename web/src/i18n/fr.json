@@ -1517,6 +1517,7 @@
   "errors.generic": "Une erreur est survenue. Réessayez.",
   "errors.network": "Connexion impossible. Vérifiez votre réseau et réessayez.",
   "errors.rateLimited": "Trop de tentatives. Réessayez dans une minute.",
+  "errors.rateLimitedIn": "Trop de demandes. Réessayez dans {seconds} s.",
   "errors.readOnlyImpersonation": "Lecture seule : rien ne peut être modifié pendant une consultation.",
   "feedback.adminDescription": "Les retours envoyés depuis l’application, du plus récent au plus ancien.",
   "feedback.adminTitle": "Retours des professeurs",
