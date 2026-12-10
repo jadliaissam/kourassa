@@ -115,10 +115,44 @@ func globalHolder(ctx context.Context, a auth.Actor, q *dbq.Queries) (holder, er
 		return holder{}, noRows(err)
 	}
 	h := holder{OrgID: a.ActiveOrgID, OwnerID: a.AccountID}
+	// The owner is the actor: the session drops an org whose membership
+	// ended (every route then answers 404), and an inactive account has no
+	// session.
 	if o.ArchivedAt != nil {
 		h.ReadOnly = "org_archived"
 	}
 	return h, nil
+}
+
+// meta is an audit event's metadata with the holder: {class} (null for a
+// global survey) and, for a global survey, scope global.
+func (h holder) meta(m map[string]any) map[string]any {
+	if m == nil {
+		m = map[string]any{}
+	}
+	m["class"] = h.ClassID
+	if h.global() {
+		m["scope"] = ScopeGlobal
+	}
+	return m
+}
+
+// lockOwner serializes a global survey's owner's creates and openings
+// until the commit, so the bounds on their surveys hold (a class survey's
+// are held by its class's lock).
+func (h holder) lockOwner(ctx context.Context, q *dbq.Queries) error {
+	if !h.global() {
+		return nil
+	}
+	return q.LockGlobalSurveysOfOwner(ctx, h.OwnerID.String())
+}
+
+// boundName names the holder in the bound's message.
+func (h holder) boundName() string {
+	if h.global() {
+		return "owner"
+	}
+	return "class"
 }
 
 // errSurveyReadOnly is the refusal of a write on a read-only global survey.

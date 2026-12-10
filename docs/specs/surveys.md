@@ -4,7 +4,8 @@ Tasks SV-T01s, SV-T02s and SV-T05s. Owner decisions and the derived rules are in
 `docs/plans/SURVEYS.md`; this spec covers the server side of the survey,
 its form, its access modes and the answers (SV-T01s), and the results, the
 data rights and the timed steps (SV-T02s), and the export engine and its
-recipes (SV-T05s, §9). The screens are SV-T03, SV-T04, SV-T06 and SV-T07.
+recipes (SV-T05s, §9), and the global surveys (SG-T02s, §10). The screens
+are SV-T03, SV-T04, SV-T06 and SV-T07.
 
 ## 1. Data (migration 00171, additive)
 
@@ -601,3 +602,99 @@ strictly too.
 - **Recipes** (`survey_recipes`, 00171): `{name, config}` per survey, at
   most 50; reusable on another survey whose columns exist (checked at the
   copy and at each export: 400 `unknown_column`).
+
+## 10. Global surveys (SG-T02s)
+
+Plan: `docs/plans/SURVEYS-GLOBAL.md`. Data: migration 00174 (`scope`,
+`owner_id`, a nullable `class_id`, the four `surveys_scope_*` and
+`surveys_global_*` CHECKs, the child FKs on `(survey_id, org_id)`). A
+global survey belongs to no class: its `owner_id` is the professor who
+created it, in the org that was active. It is answered only through its
+public link, with a validity date.
+
+**Ownership: owner only.** Every route below answers only the survey's
+owner in the active org: another professor of the org, or anyone of
+another org, gets 404; a student or the platform admin 403; an
+impersonating admin reads, and writes answer 403. The write queries are
+owner-scoped as well as id- and org-scoped, so a global write never
+matches another owner's survey.
+
+**Routes** (`authz.Professor`, in `authz.Registry`): the class routes of §2
+under `/app/global-surveys` instead of `/app/classes/{id}/surveys`, served
+by the same handlers: list (`{surveys, public_allowed}`), create, read,
+settings, delete, form, access, `public-link/token`, `public-link`, open,
+close, duplicate, results, responses, one response, export, preview and
+recipes. `…/respondents` is not registered (404). No student route serves
+a global survey (student queries go through class membership).
+
+**Fixed settings** (`surveys_global_shape_check`): access `public`,
+`anonymous` true, `allow_edit` and `allow_draft` false, `max_responses` 1,
+no `group_ids`, no `reminder_hours`. A create or `PUT` naming another value
+answers 400 `invalid_survey` with the field in the message (an omitted
+`allow_draft` or `max_responses` takes the fixed value; `anonymous` must
+be sent true).
+
+- **Create** `POST /app/global-surveys`: the settings, `template` and
+  `locale`, `public_cap` (1 to 5,000, default 500; 400 `invalid_access`)
+  and `proof_of_work` (default true). A draft with access `public` and a
+  new token. 409 `public_surveys_off` when the org does not allow public
+  surveys, `too_many_surveys` past 200 global surveys per owner and org.
+  `public_cap` and `proof_of_work` are refused on a class create and on
+  any settings `PUT` (400 `invalid_survey`).
+- **Settings** `PUT …/{sid}`: once opened (open or closed) the validity
+  date stays (400 `closes_at_required` when cleared) and is at most 366
+  days after `max(now, opens_at)` (400 `invalid_survey`); a draft with both
+  dates has the same bound between them.
+- **Access** `PUT …/{sid}/access`: only `public` (400 `invalid_access`);
+  the cap and the proof-of-work change at any time, the org's switch off
+  included.
+- **Open**: 409 `closes_at_required` without a validity date (no default
+  30 days), `closes_at_passed`, `public_surveys_off`,
+  `too_many_open_surveys` past 20 open global surveys of the owner; 400
+  `invalid_survey` when the date is more than 366 days after the opening.
+  The owner's creates and openings are serialized by an advisory lock, so
+  the bounds hold under concurrency. No student is told.
+- **Pause and token**: as for a class survey; resuming needs the org's
+  switch (409 `public_surveys_off`).
+- **Duplicate**: the copy is global, a draft, public with a new token and
+  the source's cap; 409 `public_surveys_off` when the switch is off,
+  `too_many_surveys`. Copying across scopes is deferred.
+- **Delete**: the form, responses, answers, devices and recipes go with it
+  (the `(survey_id, org_id)` FKs cascade).
+
+**Read-only.** The org archived: writes answer 409 `survey_read_only`
+with the reason (`org_archived`) in the message; reads and the export
+still work; the link stops (`app_public_survey`). The owner's membership
+ended: the session leaves the org, so every route answers 404, and the
+link stops. The org's switch off: the link answers 404, a draft
+stays editable.
+
+**Results and export.** The same engines. `counts.class`, `targeted` and
+`respondents` are 0 and `rate` null; the floor of 5 applies to every
+response (all are anonymous). The `source` filter is accepted; `group`
+answers 400 `invalid_filter`. The export file is
+`{title}_enquete_{YYYY-MM-DD}_{HHmm}.{ext}` (`httpx.TitledExportDisposition`).
+
+**Recipes.** A recipe `from` may come from any survey the caller owns, in
+either scope. `GET /app/surveys/export-recipes` lists the recipes of the
+caller's class and global surveys; a global survey's has `class_id` and
+`class_title` null.
+
+**Audit.** The same events, with `class: null` and `scope: global` in the
+metadata (`survey.created`, `updated`, `deleted`, `form_changed`,
+`access_changed`, `public_link_regenerated`, `public_link_paused`,
+`opened`, `closed`, `duplicated`, `exported`, `recipe_*`). Responses stay
+unaudited.
+
+**Jobs.** `survey.opened` and `survey.reminder` are never sent for a global
+survey (the opening and reminder steps join a class). The sweeper closes a
+global survey at its validity date and tells its owner `survey.closed`
+`{class: null, class_title: null, survey, survey_title, scope: global,
+responses, class_responses: 0, public_responses}`; the web links it to the
+global survey's page. Audited `survey.closed` `{class: null, scope: global,
+reason: due, responses}`.
+
+**Data rights.** A global survey has no member and no account: the
+student export, the member delete, the merge and the purge leave its rows
+untouched. Global surveys are not in the professor's data export
+(deferred).

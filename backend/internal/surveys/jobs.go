@@ -6,6 +6,8 @@ package surveys
 // closed and its professor told with the response count). Each step is
 // marked on the survey row under its lock (open_notified_at, reminded_at,
 // status closed), so a run that overlaps or repeats does nothing twice.
+// A global survey has only the closing job: its owner is told, with no
+// class and scope global (SG-T02s).
 // Spec: docs/specs/surveys.md (§6 Notifications).
 
 import (
@@ -69,6 +71,11 @@ func step(ctx context.Context, q *dbq.Queries, d dbq.DueSurveysRow, now time.Tim
 	}
 	sv := x.Survey
 	payload := notice(sv.ClassID, x.ClassTitle, sv.ID, sv.Title)
+	if sv.ClassID == nil {
+		// A global survey (only ever closed here): no class, its scope.
+		payload["class_title"] = nil
+		payload["scope"] = ScopeGlobal
+	}
 	effective := sv.OpensAt == nil || !now.Before(*sv.OpensAt)
 	before := sv.ClosesAt == nil || now.Before(*sv.ClosesAt)
 	toStudents := sv.ClassID != nil && sv.Status == StatusOpen && sv.Access != AccessPublic && effective && before
@@ -88,8 +95,11 @@ func step(ctx context.Context, q *dbq.Queries, d dbq.DueSurveysRow, now time.Tim
 		if err != nil {
 			return err
 		}
-		if err := audit.OrgSystem(ctx, q, sv.OrgID, "survey.closed", "survey", sv.ID,
-			map[string]any{"class": sv.ClassID, "reason": "due", "responses": class + public}); err != nil {
+		meta := map[string]any{"class": sv.ClassID, "reason": "due", "responses": class + public}
+		if sv.ClassID == nil {
+			meta["scope"] = ScopeGlobal
+		}
+		if err := audit.OrgSystem(ctx, q, sv.OrgID, "survey.closed", "survey", sv.ID, meta); err != nil {
 			return err
 		}
 		payload["responses"] = class + public

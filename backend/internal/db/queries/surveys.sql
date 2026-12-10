@@ -37,6 +37,16 @@ SELECT count(*) FROM surveys WHERE class_id = @class_id::uuid AND org_id = @org_
 -- name: CountGlobalSurveys :one
 SELECT count(*) FROM surveys WHERE scope = 'global' AND owner_id = @owner_id::uuid AND org_id = @org_id;
 
+-- The owner's open global surveys (the bound on open links, SG-T02s).
+-- name: CountOpenGlobalSurveys :one
+SELECT count(*) FROM surveys WHERE scope = 'global' AND owner_id = @owner_id::uuid AND org_id = @org_id AND status = 'open';
+
+-- Serializes one owner's global survey creates and openings (the bounds
+-- on global surveys and on open ones), until the end of the transaction.
+-- name: LockGlobalSurveysOfOwner :exec
+-- scope-exempt: an advisory lock keyed on the owner's id, reads no table
+SELECT pg_advisory_xact_lock(hashtextextended('global_surveys:' || @owner_id::text, 0));
+
 -- scope follows class_id (global without one); owner_id only for a global
 -- survey (the CHECKs hold both).
 -- name: CreateSurvey :exec
@@ -62,34 +72,41 @@ SET title = @title, description = @description, thanks_message = @thanks_message
     reminded_at = CASE WHEN closes_at IS DISTINCT FROM sqlc.narg(closes_at) OR reminder_hours IS DISTINCT FROM sqlc.narg(reminder_hours)
                        THEN NULL ELSE reminded_at END,
     updated_at = now()
-WHERE id = @id AND class_id IS NOT DISTINCT FROM sqlc.narg(class_id)::uuid AND org_id = @org_id;
+WHERE id = @id AND class_id IS NOT DISTINCT FROM sqlc.narg(class_id)::uuid AND org_id = @org_id
+  AND (class_id IS NOT NULL OR owner_id = sqlc.narg(owner_id)::uuid);
 
 -- name: DeleteSurvey :execrows
-DELETE FROM surveys WHERE id = @id AND class_id IS NOT DISTINCT FROM sqlc.narg(class_id)::uuid AND org_id = @org_id;
+DELETE FROM surveys WHERE id = @id AND class_id IS NOT DISTINCT FROM sqlc.narg(class_id)::uuid AND org_id = @org_id
+  AND (class_id IS NOT NULL OR owner_id = sqlc.narg(owner_id)::uuid);
 
 -- name: SetSurveyAccess :exec
 UPDATE surveys
 SET access = @access, public_token = sqlc.narg(public_token), public_cap = sqlc.narg(public_cap), public_pow = @public_pow,
     public_paused = @public_paused, closes_at = coalesce(sqlc.narg(closes_at), closes_at), updated_at = now()
-WHERE id = @id AND class_id IS NOT DISTINCT FROM sqlc.narg(class_id)::uuid AND org_id = @org_id;
+WHERE id = @id AND class_id IS NOT DISTINCT FROM sqlc.narg(class_id)::uuid AND org_id = @org_id
+  AND (class_id IS NOT NULL OR owner_id = sqlc.narg(owner_id)::uuid);
 
 -- name: SetSurveyToken :exec
 UPDATE surveys SET public_token = @public_token, updated_at = now()
-WHERE id = @id AND class_id IS NOT DISTINCT FROM sqlc.narg(class_id)::uuid AND org_id = @org_id AND access <> 'signin';
+WHERE id = @id AND class_id IS NOT DISTINCT FROM sqlc.narg(class_id)::uuid AND org_id = @org_id
+  AND (class_id IS NOT NULL OR owner_id = sqlc.narg(owner_id)::uuid) AND access <> 'signin';
 
 -- name: SetSurveyPaused :exec
 UPDATE surveys SET public_paused = @public_paused, updated_at = now()
-WHERE id = @id AND class_id IS NOT DISTINCT FROM sqlc.narg(class_id)::uuid AND org_id = @org_id AND access <> 'signin';
+WHERE id = @id AND class_id IS NOT DISTINCT FROM sqlc.narg(class_id)::uuid AND org_id = @org_id
+  AND (class_id IS NOT NULL OR owner_id = sqlc.narg(owner_id)::uuid) AND access <> 'signin';
 
 -- name: OpenSurvey :exec
 UPDATE surveys
 SET status = 'open', opened_at = coalesce(opened_at, now()), closed_at = NULL, closes_at = sqlc.narg(closes_at),
     open_notified_at = coalesce(open_notified_at, sqlc.narg(open_notified_at)), updated_at = now()
-WHERE id = @id AND class_id IS NOT DISTINCT FROM sqlc.narg(class_id)::uuid AND org_id = @org_id;
+WHERE id = @id AND class_id IS NOT DISTINCT FROM sqlc.narg(class_id)::uuid AND org_id = @org_id
+  AND (class_id IS NOT NULL OR owner_id = sqlc.narg(owner_id)::uuid);
 
 -- name: CloseSurvey :exec
 UPDATE surveys SET status = 'closed', closed_at = now(), updated_at = now()
-WHERE id = @id AND class_id IS NOT DISTINCT FROM sqlc.narg(class_id)::uuid AND org_id = @org_id;
+WHERE id = @id AND class_id IS NOT DISTINCT FROM sqlc.narg(class_id)::uuid AND org_id = @org_id
+  AND (class_id IS NOT NULL OR owner_id = sqlc.narg(owner_id)::uuid);
 
 -- name: CountSurveyResponses :one
 SELECT count(*) FROM survey_responses WHERE survey_id = @survey_id AND org_id = @org_id AND source = @source;
@@ -168,7 +185,8 @@ FROM jsonb_to_recordset(@rows::jsonb) AS x(id uuid, label text)
 WHERE o.id = x.id AND o.survey_id = @survey_id AND o.org_id = @org_id;
 
 -- name: TouchSurvey :exec
-UPDATE surveys SET updated_at = now() WHERE id = @id AND class_id IS NOT DISTINCT FROM sqlc.narg(class_id)::uuid AND org_id = @org_id;
+UPDATE surveys SET updated_at = now() WHERE id = @id AND class_id IS NOT DISTINCT FROM sqlc.narg(class_id)::uuid AND org_id = @org_id
+  AND (class_id IS NOT NULL OR owner_id = sqlc.narg(owner_id)::uuid);
 
 -- The groups among ids that are the class's.
 -- name: CountClassGroupsIn :one
@@ -591,19 +609,24 @@ RETURNING id, name, recipe, created_at, updated_at;
 -- name: DeleteSurveyRecipe :execrows
 DELETE FROM survey_recipes WHERE id = @id AND survey_id = @survey_id AND org_id = @org_id;
 
--- A recipe of any survey of a class the caller owns in the org (to reuse
--- on another survey).
+-- A recipe of any survey the caller owns in the org, in either scope: of a
+-- class they own, or a global survey of theirs (to reuse on another survey).
 -- name: OwnedSurveyRecipe :one
 SELECT r.id, r.name, r.recipe FROM survey_recipes r
-JOIN classes c ON c.id = r.class_id AND c.org_id = r.org_id
-WHERE r.id = @id AND r.org_id = @org_id AND c.owner_id = @owner_id;
+JOIN surveys s ON s.id = r.survey_id AND s.org_id = r.org_id
+LEFT JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
+WHERE r.id = @id AND r.org_id = @org_id
+  AND (c.owner_id = @owner_id::uuid OR (s.class_id IS NULL AND s.scope = 'global' AND s.owner_id = @owner_id::uuid));
 
--- The caller's recipes across the classes they own in the org, newest first.
+-- The caller's recipes across the surveys they own in the org (their
+-- classes' and their global ones, class_id and class_title null), newest
+-- first.
 -- name: MySurveyRecipes :many
-SELECT r.id, r.name, r.survey_id, s.title AS survey_title, r.class_id, c.title AS class_title, r.updated_at
+SELECT r.id, r.name, r.survey_id, s.title AS survey_title, s.class_id, c.title AS class_title, r.updated_at
 FROM survey_recipes r
 JOIN surveys s ON s.id = r.survey_id AND s.org_id = r.org_id
-JOIN classes c ON c.id = r.class_id AND c.org_id = r.org_id
-WHERE r.org_id = @org_id AND c.owner_id = @owner_id
+LEFT JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
+WHERE r.org_id = @org_id
+  AND (c.owner_id = @owner_id::uuid OR (s.class_id IS NULL AND s.scope = 'global' AND s.owner_id = @owner_id::uuid))
 ORDER BY r.updated_at DESC, r.id
 LIMIT 200;
