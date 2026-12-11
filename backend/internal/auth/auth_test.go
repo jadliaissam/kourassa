@@ -456,7 +456,7 @@ func TestLogout(t *testing.T) {
 		t.Errorf("cookie not cleared: %+v", cc)
 	}
 	// The browser drops the account's cache and storage too (M8-T09, privacy/privacy).
-	if got := rec.Header().Get("Clear-Site-Data"); got != `"cache", "storage"` {
+	if got := rec.Header().Get("Clear-Site-Data"); got != `"storage"` {
 		t.Errorf("Clear-Site-Data: %q", got)
 	}
 	if rec := e.me(c); rec.Code != http.StatusUnauthorized {

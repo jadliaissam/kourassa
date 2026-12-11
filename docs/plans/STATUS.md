@@ -11,11 +11,11 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 
 ## Gate (details in ROADMAP.md section 5; G2, G3, G9 done in Round 69)
 - [ ] Replace the GHCR pull credential in CapRover with a `read:packages`-only token
-- [ ] G4. Domain + DNS + HTTPS
+- [x] G4. Domain + DNS + HTTPS (done: `kourassa.online`, owner 2026-12-11)
 - [ ] G5. R2 backup bucket + scoped token, 30-day lifecycle (M0-T22) — CapRover env has `CHANGE_ME` placeholders
-- [ ] G6. R2 `kourassa-files` bucket + scoped token + CORS (M0-T21) — interim: production files on CapRover MinIO `kourassa-minio` (Round 77, scoped key `kourassa-api`, root credentials in `~/.kourassa/`); switching to R2 needs the presigned tests to pass against it
-- [ ] G7. SMTP credentials + SPF/DKIM/DMARC — partly: production sends through the owner's Gmail (`MAILER=smtp`, smtp.gmail.com:465, since 2026-10-30; password in `~/.kourassa/smtp_password`); a domain sender with SPF/DKIM/DMARC waits for G4
-- [ ] G8. Google OAuth client (M0-T15)
+- [x] G6. R2 `kourassa-files` bucket (done: production moved from CapRover MinIO to R2, owner 2026-12-11)
+- [ ] G7. SMTP: production sends through the owner's Gmail (`MAILER=smtp`, smtp.gmail.com:465; password in `~/.kourassa/smtp_password`); a domain sender with SPF/DKIM/DMARC is now possible (G4 done)
+- [x] G8. Google OAuth client (done: Google sign-in works in production, owner 2026-12-11)
 - [ ] G11. Uptime monitor on `/healthz` (M0-T24)
 
 
@@ -25,7 +25,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M0-T07 | i18n + RTL + Arabic font + time formatting | done 2026-10-30 (PR #12); Arabic font Cairo picked (PR #17); owner review of the Arabic copy and screenshots still open |
 | M0-T08a | Visual refresh: smsgate look, palette and motion | done 2026-10-30 (PR #19); owner review of the deployed pages open |
 | M0-T09 | Jobs queue + sweeper + mailer | done 2026-10-30 (PRs #13, #14); live delivery check waits for G4 + G7 |
-| M0-T15 | Google OIDC | blocked (G4 domain, G8 Google OAuth client) |
+| M0-T15 | Google OIDC | done in production (owner 2026-12-11: domain and Google sign-in work); verify the task record |
 | M0-T16 | Professor account actions + audit log UI | done 2026-10-30 (PR #32); owner check on production open |
 | M0-T22 | Backups + restore drill | deferred (owner, Round 78; needs G5) |
 | M0-T23 | Admin home | done 2026-10-30 (PR #45); backup line waits for M0-T22 |
@@ -34,7 +34,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 ## M1 — Classes + QR attendance (`pilot-v0.2`, checkpoint `pilot-v0.2-rc1` after M1-T15)
 | ID | Task | Status |
 |---|---|---|
-| M1-T04b | Student Google sign-in + linking | blocked (M0-T15: G4 domain, G8 Google OAuth client) |
+| M1-T04b | Student Google sign-in + linking | done in production (owner 2026-12-11: Google sign-in works); verify the task record |
 | M1-T15 | Check-in load test (gate for the first real class) | done 2026-11-01 (PR #79; tag `pilot-v0.2-rc1`); the real-server run waits for the owner |
 | M1-T24 | Feedback form (professors) | done 2026-10-31 (PR #64); owner check of a real feedback email on production open |
 | M1-T25 | Landing page + contact form | done 2026-11-05 (PR #94, #95, #96); the domain root waits for G4; owner check of a real contact email on production open |
@@ -174,7 +174,7 @@ Reference: Design canvas https://claude.ai/artifact/ACzJ3BvbpJFcnBMkNqzC6U, snap
 | UX12-T08 | Account (Account, MAccount) | done 2026-12-03 (local, merged `c89f402`; controller review: lint, tsc, tests of the account, app and student profile files green; e2e not run, not seen in a browser). `AccountParts` (hero, section nav, phone list of rows with sub-views), professor names (Latin and Arabic) via `PUT /app/me/name`. Student profile tests run at desktop width. Next: UX6-T06s |
 | Close-now (owner request 2026-12-05) | Manual close of a devoir (`POST …/assignments/{aid}/close`, migration `00168` `assignments.closed_at`, "Fermer le devoir") and of a TP (confirmation, button in the labs list); a live TP opened before its session starts shows a banner (students see a live TP only once its session has opened: no bug, by the spec) | done 2026-12-05 (implementer Opus, reviewer Opus: 0 blocking, 3 should-fix applied: a gradebook column edit also reopens, past-due close is API only, tests). Go tests in golang:1.27 0 SKIP, web checks green; not seen in a browser; Arabic copy a draft; no realtime push to students on a close. Next free migration: 00169 |
 | NM-T01s / NM-T01 | Names in four fields (owner request 2026-12-07, overrides NAMES.md decision 1): French first and last name, Arabic first and last name | done 2026-12-07 (local, merged `c67271f` on 2026-12-09, not pushed or deployed; server: implementer Opus, reviewer Opus: 0 blocking, 3 should-fix applied; migration `00170` four nullable columns on `accounts`, `display_name`/`display_name_ar` kept and composed from the parts, old single-field payloads still accepted, parts in `GET /app/me`, profile and export; Go tests serial in golang:1.27, 0 SKIP. Web: implementer Sonnet, controller review: tsc, eslint, 192 tests green, build and budget green (shell 366.0 of 400 KB); e2e names, students, invite-accept, students-phone, m12 green; the other 53 e2e files' name fills were rewritten but not run. Existing accounts show a guessed split they must confirm. Google sign-up stores full names only; official lists keep one name per script. Next free migration: 00171 |
-| UX11–UX13 | Gradebook, calendar/classes/rubrics/account, screens without artboards + release | todo (13 tasks in `UX.md`; UX0–UX10 done, redesign resumed by the owner 2026-12-02) |
+| UX11–UX13 | Gradebook, calendar/classes/rubrics/account, screens without artboards + release | done (UX11 2026-12-03, UX12 2026-12-03, UX13 2026-12-05; released as v2.6 and v2.7; see the rows above) |
 
 ## Presentations — student presentations tab (plan `docs/plans/PRESENTATIONS.md`, owner request 2026-12-03)
 | ID | Task | Status |
