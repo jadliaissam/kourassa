@@ -199,10 +199,10 @@ func (s *Service) HandleLogout(w http.ResponseWriter, r *http.Request) error {
 	s.clearCookie(w)
 	s.clearAdminCookie(w)
 	// Nothing of the account stays in the browser (privacy/privacy): its
-	// HTTP cache and the origin's storage (localStorage, sessionStorage,
+	// origin storage (localStorage, sessionStorage,
 	// IndexedDB) are cleared. The web puts back the device's own keys
 	// (theme, device ids) afterwards. Cookies are already handled above.
-	w.Header().Set("Clear-Site-Data", `"cache", "storage"`)
+	w.Header().Set("Clear-Site-Data", `"storage"`)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
