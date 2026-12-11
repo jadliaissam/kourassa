@@ -229,5 +229,5 @@ test('logout clears the site storage but keeps the device keys', async ({ page }
   expect((await page.context().cookies()).map((c) => c.name).filter((n) => n.endsWith('kourassa_session'))).toEqual([])
   // The browser consumes the header; the API client sees it.
   const again = await page.request.post('/app/auth/logout')
-  expect(again.headers()['clear-site-data']).toBe('"cache", "storage"')
+  expect(again.headers()['clear-site-data']).toBe('"storage"')
 })

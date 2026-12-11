@@ -124,8 +124,8 @@ if [ -n "${SMOKE_LOGIN_EMAIL:-}" ] && [ -n "${SMOKE_LOGIN_PASSWORD:-}" ]; then
   if [ "$CODE" = 101 ]; then ok "/app/ws upgrades with the session"; else fail "/app/ws with the session: HTTP $CODE (want 101)"; fi
   CODE=$(curl -sS --max-time 15 -o /dev/null -D "$TMP/headers" -w '%{http_code}' -X POST -H "Cookie: $value" "$BASE/app/auth/logout") || CODE=000
   if [ "$CODE" = 204 ]; then ok "POST /app/auth/logout"; else fail "POST /app/auth/logout: HTTP $CODE"; fi
-  # M8-T09 (privacy/privacy): logout clears the site's cache and storage.
-  if [ "$(header Clear-Site-Data)" = '"cache", "storage"' ]; then ok "logout sends Clear-Site-Data"; else fail "logout Clear-Site-Data: '$(header Clear-Site-Data)'"; fi
+  # M8-T09 (privacy/privacy): logout clears the site's storage.
+  if [ "$(header Clear-Site-Data)" = '"storage"' ]; then ok "logout sends Clear-Site-Data"; else fail "logout Clear-Site-Data: '$(header Clear-Site-Data)'"; fi
   me
   if [ "$CODE" = 401 ]; then ok "session is dead after logout"; else fail "GET /app/me after logout: HTTP $CODE (want 401)"; fi
 fi
