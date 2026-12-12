@@ -228,6 +228,16 @@ func (q *Queries) ListAccountEmails(ctx context.Context, accountID uuid.UUID) ([
 	return items, nil
 }
 
+const lockAccountEmails = `-- name: LockAccountEmails :exec
+SELECT pg_advisory_xact_lock(hashtextextended('account_emails:' || $1::uuid::text, 0))
+`
+
+// Serializes the admin's adds to one account, so the count limit holds.
+func (q *Queries) LockAccountEmails(ctx context.Context, accountID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockAccountEmails, accountID)
+	return err
+}
+
 const loginEmail = `-- name: LoginEmail :many
 SELECT d.email_id::uuid AS email_id, d.account_id::uuid AS account_id, d.kind::text AS kind,
        coalesce(d.org_id, '00000000-0000-0000-0000-000000000000')::uuid AS org_id,

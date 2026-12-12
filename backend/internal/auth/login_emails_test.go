@@ -88,6 +88,7 @@ func TestAdminChangesPrimaryEmail(t *testing.T) {
 	for body, want := range map[string]string{
 		`{"email":"not an email"}`:                                    "invalid_email",
 		`{"email":"` + prof.Email + `"}`:                              "same_email",
+		`{"email":"` + strings.ToUpper(prof.Email) + `"}`:             "same_email",
 		`{"email":"` + f.world.B.Professor.Email + `"}`:               "email_taken",
 		`{"email":"` + strings.ToUpper(f.world.StudentA.Email) + `"}`: "email_taken",
 	} {

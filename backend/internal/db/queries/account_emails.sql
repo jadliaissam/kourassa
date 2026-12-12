@@ -59,3 +59,7 @@ UPDATE accounts SET email = @email, email_verified_at = NULL WHERE id = @id AND 
 -- Codes and links sent to an address the account no longer has.
 -- name: DeleteEmailVerifications :exec
 DELETE FROM email_verifications WHERE account_id = @account_id;
+
+-- name: LockAccountEmails :exec
+-- Serializes the admin's adds to one account, so the count limit holds.
+SELECT pg_advisory_xact_lock(hashtextextended('account_emails:' || sqlc.arg(account_id)::uuid::text, 0));

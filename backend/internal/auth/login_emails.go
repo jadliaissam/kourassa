@@ -103,6 +103,11 @@ func (s *Service) issueLoginEmailLink(ctx context.Context, tx pgx.Tx, acct dbq.A
 	if e.VerifiedAt == nil {
 		ttl, template = LoginEmailLinkTTL, "login_email_added"
 	}
+	// One live link per address: a new one spends the earlier ones.
+	now := s.now()
+	if err := dbq.New(tx).SpendPasswordResets(ctx, dbq.SpendPasswordResetsParams{AccountID: acct.ID, Now: &now, AccountEmailID: &e.ID}); err != nil {
+		return err
+	}
 	if _, err := dbq.New(tx).CreatePasswordReset(ctx, dbq.CreatePasswordResetParams{
 		ID: db.NewID(), AccountID: acct.ID, TokenHash: hash, ExpiresAt: s.now().Add(ttl), RequestedBy: requestedBy, AccountEmailID: &e.ID,
 	}); err != nil {
@@ -147,8 +152,11 @@ func (s *Service) loginByEmail(ctx context.Context, email, password string, c Cl
 	} else {
 		var err error
 		ok, err = s.hasher.Verify(ctx, password, r.PasswordHash)
-		if errors.Is(err, errBadHash) {
+		if errors.Is(err, errBadHash) { // corrupt row: fail like any other, after the same work
 			slog.ErrorContext(ctx, "stored password hash is malformed", "account", r.AccountID, "login_email", r.EmailID)
+			if err := s.hasher.VerifyDummy(ctx, password); err != nil {
+				return Session{}, Actor{}, err
+			}
 		} else if err != nil {
 			return Session{}, Actor{}, fmt.Errorf("verify password of %s: %w", r.AccountID, err)
 		}
@@ -182,6 +190,8 @@ func (s *Service) loginByEmail(ctx context.Context, email, password string, c Cl
 	sess, a, err := s.StartSession(ctx, acct, c)
 	if errors.Is(err, ErrAccountInactive) {
 		return fail("inactive")
+	} else if err == nil {
+		s.upgradeLoginEmailHash(ctx, a, r, password)
 	}
 	return sess, a, err
 }
@@ -401,7 +411,7 @@ func (s *Service) HandleAdminChangeEmail(w http.ResponseWriter, r *http.Request)
 		if err := requireActive(acct); err != nil {
 			return err
 		}
-		if acct.Email == email {
+		if strings.EqualFold(acct.Email, email) {
 			return httpx.BadRequest("same_email", "this is already the account's address")
 		}
 		if used, err := addressInUse(ctx, tx, email, s.now()); err != nil {
@@ -514,6 +524,9 @@ func (s *Service) HandleAdminAddEmail(w http.ResponseWriter, r *http.Request) er
 	var out AccountLogins
 	err = s.adminAccountTx(r, true, func(tx pgx.Tx, q *dbq.Queries, admin Actor, acct dbq.Account) error {
 		if err := requireActive(acct); err != nil {
+			return err
+		}
+		if err := q.LockAccountEmails(ctx, acct.ID); err != nil {
 			return err
 		}
 		if n, err := q.CountAccountEmails(ctx, acct.ID); err != nil {
@@ -771,4 +784,22 @@ func (s *Service) HandleMyEmailRemove(w http.ResponseWriter, r *http.Request) er
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
+}
+
+// upgradeLoginEmailHash is upgradeHash for a login email's password: best
+// effort, and a password changed meanwhile wins (the update checks the old hash).
+func (s *Service) upgradeLoginEmailHash(ctx context.Context, a Actor, r dbq.LoginEmailRow, password string) {
+	if !NeedsRehash(r.PasswordHash) {
+		return
+	}
+	fresh, err := s.hasher.Hash(ctx, password)
+	if err == nil {
+		err = db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
+			_, err := dbq.New(tx).ChangeAccountEmailPassword(ctx, dbq.ChangeAccountEmailPasswordParams{NewHash: &fresh, ID: r.EmailID, AccountID: r.AccountID, OldHash: &r.PasswordHash})
+			return err
+		})
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "login email hash upgrade failed", "account", r.AccountID, "login_email", r.EmailID, "err", err)
+	}
 }
