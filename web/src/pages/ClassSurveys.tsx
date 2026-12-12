@@ -14,7 +14,7 @@ import { EmptyState } from '../ui/EmptyState'
 import { Skeleton } from '../ui/Skeleton'
 import { SURVEY_ERRORS, classScope, surveysQuery } from '../workspace/surveys-api'
 import { SurveyDetail } from './SurveyDetail'
-import { NewSurvey, SurveyRow } from './SurveyList'
+import { NewSurvey, SurveyListBody } from './SurveyList'
 
 export function SurveysTab({ classId, readOnly: archived }: { classId: string; readOnly: boolean }) {
   const { t } = useI18n()
@@ -23,7 +23,7 @@ export function SurveysTab({ classId, readOnly: archived }: { classId: string; r
   const impersonating = Boolean(useQuery({ ...meQuery, enabled: false }).data?.impersonator_id)
   const readOnly = archived || impersonating
   const [openId, setOpenId] = useState<string | null>(null)
-  const [creating, setCreating] = useState(false)
+  const [creating, setCreating] = useState<string | null>(null)
   const items = list.data?.surveys
   return (
     <section data-testid="surveys" aria-label={t('class.tab.surveys')} aria-busy={list.isFetching} className="flex flex-col gap-4">
@@ -36,14 +36,17 @@ export function SurveysTab({ classId, readOnly: archived }: { classId: string; r
               <h2 data-testid="surveys-title" className="text-title-root md:text-title-1">
                 {t('surveys.title')}
               </h2>
+              <p data-testid="surveys-intro" className="text-body-sm text-fg-muted md:text-body">
+                {t('surveys.list.intro')}
+              </p>
               {items && items.length > 0 && (
-                <p data-testid="surveys-summary" className="text-body-sm text-fg-muted md:text-body">
+                <p data-testid="surveys-summary" className="text-body-sm text-fg-muted">
                   {t('surveys.summary', { count: items.length })}
                 </p>
               )}
             </div>
             {!readOnly && (
-              <Button testId="surveys-new" variant="dark" className="max-md:w-full" size="lg" icon="plus" onClick={() => setCreating(true)}>
+              <Button testId="surveys-new" variant="dark" className="max-md:w-full" size="lg" icon="plus" onClick={() => setCreating('')}>
                 {t('surveys.new')}
               </Button>
             )}
@@ -74,28 +77,25 @@ export function SurveysTab({ classId, readOnly: archived }: { classId: string; r
               description={readOnly ? undefined : t('surveys.emptyHint')}
               action={
                 readOnly ? undefined : (
-                  <Button testId="surveys-empty-new" icon="plus" onClick={() => setCreating(true)}>
+                  <Button testId="surveys-empty-new" icon="plus" onClick={() => setCreating('')}>
                     {t('surveys.new')}
                   </Button>
                 )
               }
             />
           ) : (
-            <ul data-testid="surveys-list" aria-label={t('surveys.listLabel')} className="flex flex-col gap-3">
-              {items!.map((s) => (
-                <SurveyRow key={s.id} scope={scope} prefix="surveys" s={s} onOpen={() => setOpenId(s.id)} />
-              ))}
-            </ul>
+            <SurveyListBody scope={scope} prefix="surveys" items={items!} canCreate={!readOnly} onOpen={setOpenId} onCreate={(key) => setCreating(key)} />
           )}
         </>
       )}
-      {!readOnly && creating && (
+      {!readOnly && creating !== null && (
         <NewSurvey
           scope={scope}
           prefix="surveys"
-          onClose={() => setCreating(false)}
+          initialTemplate={creating}
+          onClose={() => setCreating(null)}
           onSaved={(s) => {
-            setCreating(false)
+            setCreating(null)
             setOpenId(s.id)
           }}
         />

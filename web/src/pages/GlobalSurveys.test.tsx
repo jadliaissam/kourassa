@@ -112,6 +112,37 @@ describe('the list', () => {
     expectEveryElementHasTestId(r.container)
   })
 
+  test('the indicators, the state filter (with paused) and the search narrow the list', async () => {
+    backend([
+      survey({ status: 'open', state: 'open', closes_at: new Date(Date.now() + 2 * 86400000).toISOString(), counts: { class: 0, public: 7, drafts: 0, questions: 1 } }),
+      survey({ id: 'g2', title: 'Autre enquête', public_link: { ...LINK, paused: true } }),
+    ])
+    renderApp('/workspace/org-a/surveys')
+    expect(await screen.findByTestId('global-surveys-intro')).toHaveTextContent('sans compte')
+    expect(await screen.findByTestId('global-surveys-kpi-open-value')).toHaveTextContent('1')
+    expect(screen.getByTestId('global-surveys-kpi-drafts-value')).toHaveTextContent('1')
+    expect(screen.getByTestId('global-surveys-kpi-responses-value')).toHaveTextContent('7')
+    expect(screen.getByTestId('global-surveys-kpi-soon-value')).toHaveTextContent('1')
+    expect(screen.getByTestId('global-surveys-s-g1-cap')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('global-surveys-filter-paused'))
+    expect(screen.queryByTestId('global-surveys-s-g1')).toBeNull()
+    expect(screen.getByTestId('global-surveys-s-g2')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('global-surveys-filter-all'))
+    fireEvent.change(screen.getByTestId('global-surveys-search'), { target: { value: 'zzz' } })
+    expect(screen.getByTestId('global-surveys-no-match')).toBeInTheDocument()
+  })
+
+  test('a template tile opens the dialog with that template chosen', async () => {
+    const { calls } = backend([survey()])
+    renderApp('/workspace/org-a/surveys')
+    fireEvent.click(await screen.findByTestId('global-surveys-template-blank-pick'))
+    expect(screen.getByTestId('global-surveys-form-template-option-blank')).toHaveAttribute('aria-checked', 'true')
+    fireEvent.change(screen.getByTestId('global-surveys-form-name'), { target: { value: 'Vide' } })
+    fireEvent.click(screen.getByTestId('global-surveys-form-submit'))
+    await waitFor(() => expect(calls[0]?.body).toMatchObject({ title: 'Vide' }))
+    expect(calls[0]!.body).not.toHaveProperty('template')
+  })
+
   test('empty: explains global surveys are public research surveys', async () => {
     backend([])
     renderApp('/workspace/org-a/surveys')
@@ -164,6 +195,9 @@ describe('the detail and its access panel', () => {
     backend([survey()])
     const r = renderApp('/workspace/org-a/surveys/g1')
     expect(await screen.findByTestId('survey-title')).toHaveTextContent('Usage du numérique')
+    expect(screen.getByTestId('survey-tab-access')).toHaveTextContent('Accès & partage')
+    fireEvent.click(screen.getByTestId('survey-tab-access'))
+    expect(screen.getByTestId('survey-publish-step-draft')).toHaveAttribute('aria-current', 'step')
     expect(screen.queryByTestId('survey-access-mode')).toBeNull()
     expect(screen.getByTestId('survey-link-url')).toHaveValue(`${window.location.origin}/s/tok123`)
     expect(screen.getByTestId('survey-access-anonymity')).toBeInTheDocument()
@@ -183,6 +217,8 @@ describe('the detail and its access panel', () => {
     await screen.findByTestId('survey-title')
     expect(screen.getByTestId('survey-open')).toBeDisabled()
     expect(screen.getByTestId('survey-open-needs-validity')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('survey-open-needs-validity-go'))
+    expect(screen.getByTestId('survey-tab-access')).toHaveAttribute('aria-current', 'page')
     fireEvent.click(screen.getByTestId('survey-validity-save'))
     await waitFor(() => expect(calls.find((c) => c.key === 'settings')).toBeDefined())
     expect(calls.find((c) => c.key === 'settings')!.body).toMatchObject({ closes_at: defaultValidity(), anonymous: true, max_responses: 1 })
@@ -193,6 +229,7 @@ describe('the detail and its access panel', () => {
   test('the validity date is checked: empty, passed and more than 366 days', async () => {
     backend([survey()])
     renderApp('/workspace/org-a/surveys/g1')
+    fireEvent.click(await screen.findByTestId('survey-tab-access'))
     const input = await screen.findByTestId('survey-validity-input')
     fireEvent.change(input, { target: { value: '' } })
     expect(await screen.findByText('La date de validité est obligatoire.')).toBeInTheDocument()
@@ -204,9 +241,21 @@ describe('the detail and its access panel', () => {
     expect(screen.getByTestId('survey-validity-save')).toBeDisabled()
   })
 
+  test('a quick duration fills the validity date at the end of that day', async () => {
+    backend([survey()])
+    renderApp('/workspace/org-a/surveys/g1')
+    fireEvent.click(await screen.findByTestId('survey-tab-access'))
+    fireEvent.click(screen.getByTestId('survey-validity-quick-7'))
+    const d = new Date()
+    d.setDate(d.getDate() + 7)
+    expect((screen.getByTestId('survey-validity-input') as HTMLInputElement).value).toMatch(new RegExp(`^${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T23:59$`))
+    expect(screen.getByTestId('survey-validity-save')).toBeEnabled()
+  })
+
   test('the cap and the proof of work save through the access route', async () => {
     const { calls } = backend([survey({ closes_at: '2026-12-31T10:00:00Z' })])
     renderApp('/workspace/org-a/surveys/g1')
+    fireEvent.click(await screen.findByTestId('survey-tab-access'))
     fireEvent.change(await screen.findByTestId('survey-access-cap'), { target: { value: '120' } })
     fireEvent.click(screen.getByTestId('survey-access-save'))
     await waitFor(() => expect(calls.find((c) => c.key === 'access')).toBeDefined())
@@ -216,6 +265,7 @@ describe('the detail and its access panel', () => {
   test('org switch off: a notice on the panel, opening disabled', async () => {
     backend([survey({ closes_at: '2026-12-31T10:00:00Z' })], { allowed: false })
     renderApp('/workspace/org-a/surveys/g1')
+    fireEvent.click(await screen.findByTestId('survey-tab-access'))
     expect(await screen.findByTestId('survey-access-org-off')).toHaveTextContent('administrateur de la plateforme')
     expect(screen.getByTestId('survey-open')).toBeDisabled()
   })

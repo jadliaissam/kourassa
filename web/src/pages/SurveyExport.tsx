@@ -55,7 +55,8 @@ interface Props {
   scope: SurveyScope
   s: Survey
   readOnly: boolean
-  onBack: () => void
+  /** Shown as a back link when the export is a screen of their own. */
+  onBack?: () => void
 }
 
 /** The text of a failed request: the translated code, then the server's detail where it names a path. */
@@ -171,10 +172,12 @@ export function SurveyExport({ scope, s, readOnly, onBack }: Props) {
 
   return (
     <div data-testid="export" className="flex min-w-0 flex-col gap-4">
-      <button type="button" data-testid="export-back" onClick={onBack} className="inline-flex min-h-11 items-center gap-1.5 self-start text-body-sm font-medium text-accent">
-        <Icon testId="export-back-icon" name="chevronLeft" className="size-4 rtl:-scale-x-100" />
-        {t('surveys.export.back')}
-      </button>
+      {onBack && (
+        <button type="button" data-testid="export-back" onClick={onBack} className="inline-flex min-h-11 items-center gap-1.5 self-start text-body-sm font-medium text-accent">
+          <Icon testId="export-back-icon" name="chevronLeft" className="size-4 rtl:-scale-x-100" />
+          {t('surveys.export.back')}
+        </button>
+      )}
       <div data-testid="export-head">
         <h2 data-testid="export-title" className="text-title-root md:text-title-1">
           {t('surveys.export.title')}

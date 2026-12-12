@@ -1,7 +1,8 @@
-// A survey's detail, the professor's side (SV-T03): its state with open and
-// close, duplicate and delete, its settings (a dialog), the access mode
-// (SurveyAccess), the form builder (SurveyBuilder), and the results
-// (SurveyResults, SV-T07) with the export studio behind them.
+// A survey's detail, the professor's side (SV-T03): a header with its state,
+// open and close, its settings (a dialog), and duplicate and delete in a menu;
+// then tabs for the form builder (SurveyBuilder), the access and sharing
+// (SurveyAccess: a global survey's public link, or an older class poll made
+// public), the results (SurveyResults, SV-T07) and the export studio.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
 import { ConfirmModal, FormError } from '../admin/period-ui'
@@ -11,9 +12,11 @@ import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Checkbox } from '../ui/Checkbox'
 import { Dialog } from '../ui/Dialog'
-import { Icon } from '../ui/Icon'
+import { cn } from '../ui/cn'
+import { Icon, type IconName } from '../ui/Icon'
 import { InfoBanner } from '../ui/InfoBanner'
 import { Input } from '../ui/Input'
+import { Menu, MenuItem, MenuSeparator } from '../ui/Menu'
 import { Skeleton } from '../ui/Skeleton'
 import { Switch } from '../ui/Switch'
 import { Textarea } from '../ui/Textarea'
@@ -40,6 +43,8 @@ import { SurveyResults } from './SurveyResults'
 import { useSurveyT } from './survey-scope'
 import { STATE_TONE, allQuestions, inputOf, toDraft } from './survey-form'
 
+type Tab = 'form' | 'access' | 'results' | 'export'
+
 interface Props {
   scope: SurveyScope
   surveyId: string
@@ -56,9 +61,7 @@ export function SurveyDetail({ scope, surveyId, readOnly, onBack }: Props) {
   const [editing, setEditing] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [dirty, setDirty] = useState(false)
-  const [view, setView] = useState<'detail' | 'results' | 'export'>('detail')
-  // Where the export studio goes back to: the screen that opened it.
-  const [exportFrom, setExportFrom] = useState<'detail' | 'results'>('detail')
+  const [tab, setTab] = useState<Tab>('form')
   const s = q.data
   const toggle = useMutation({
     mutationFn: (open: boolean) => (open ? openSurvey(qc, scope, surveyId) : closeSurvey(qc, scope, surveyId)),
@@ -103,19 +106,25 @@ export function SurveyDetail({ scope, surveyId, readOnly, onBack }: Props) {
       </div>
     )
   }
-  if (view === 'export') return <SurveyExport scope={scope} s={s} readOnly={readOnly} onBack={() => setView(exportFrom)} />
-  if (view === 'results') {
-    const toExport = () => {
-      setExportFrom('results')
-      setView('export')
-    }
-    return <SurveyResults scope={scope} s={s} onBack={() => setView('detail')} onExport={toExport} />
-  }
   const isOpen = s.status === 'open'
   const questions = s.counts.questions
+  const global = scope.kind === 'global'
   // A global survey opens only with a saved validity date, and while the org allows public surveys.
-  const needsValidity = scope.kind === 'global' && !isOpen && !s.closes_at
-  const orgOff = scope.kind === 'global' && !s.public_allowed
+  const needsValidity = global && !isOpen && !s.closes_at
+  const orgOff = global && !s.public_allowed
+  // A class poll answers with the student's account: no sharing. Only an older
+  // poll that was made public keeps its access tab, so it can be turned back.
+  const hasAccess = global || s.access !== 'signin'
+  const tabs: Tab[] = hasAccess ? ['form', 'access', 'results', 'export'] : ['form', 'results', 'export']
+  const current: Tab = tabs.includes(tab) ? tab : 'form'
+  const tabId = (x: Tab) => (x === 'results' ? 'survey-results' : x === 'export' ? 'survey-export' : `survey-tab-${x}`)
+  const tabIcon: Record<Tab, IconName> = { form: 'list', access: global ? 'share' : 'lock', results: 'stats', export: 'download' }
+  const tabLabel: Record<Tab, string> = {
+    form: t('surveys.tabs.form'),
+    access: t('surveys.tabs.access'),
+    results: t('surveys.tabs.results'),
+    export: t('surveys.tabs.export'),
+  }
   return (
     <div data-testid="survey" className="flex min-w-0 flex-col gap-4">
       {back}
@@ -139,45 +148,40 @@ export function SurveyDetail({ scope, surveyId, readOnly, onBack }: Props) {
             </p>
           )}
         </div>
-        <div data-testid="survey-actions" className="flex flex-wrap gap-2 max-md:w-full">
-          <Button testId="survey-results" variant="secondary" icon="stats" className="max-md:flex-1" onClick={() => setView('results')}>
-            {t('surveys.results.open')}
-          </Button>
-          <Button
-            testId="survey-export"
-            variant="secondary"
-            icon="download"
-            className="max-md:flex-1"
-            onClick={() => {
-              setExportFrom('detail')
-              setView('export')
-            }}
-          >
-            {t('surveys.export.open')}
-          </Button>
-          {!readOnly && (
-            <>
-              {isOpen ? (
-                <Button testId="survey-close" variant="secondary" icon="stop" className="max-md:flex-1" loading={toggle.isPending} onClick={() => toggle.mutate(false)}>
-                  {t('surveys.close')}
-                </Button>
-              ) : (
-                <Button testId="survey-open" variant="primary" icon="play" className="max-md:flex-1" disabled={dirty || questions === 0 || needsValidity || orgOff} loading={toggle.isPending} onClick={() => toggle.mutate(true)}>
-                  {s.status === 'closed' ? t('surveys.reopen') : t('surveys.open')}
-                </Button>
+        {!readOnly && (
+          <div data-testid="survey-actions" className="flex flex-wrap items-center gap-2 max-md:w-full">
+            <Button testId="survey-edit" variant="secondary" icon="settings" className="max-md:flex-1" onClick={() => setEditing(true)}>
+              {t('surveys.settingsButton')}
+            </Button>
+            <Menu
+              testId="survey-more"
+              label={t('surveys.more')}
+              trigger={<Icon testId="survey-more-icon" name="more" className="size-4.5" />}
+              triggerClassName="grid size-11 place-items-center rounded-control border border-border bg-surface text-fg-secondary hover:border-border-strong"
+            >
+              {(close) => (
+                <>
+                  <MenuItem testId="survey-duplicate" icon="copy" close={close} onSelect={() => copy.mutate()}>
+                    {t('surveys.duplicate')}
+                  </MenuItem>
+                  <MenuSeparator testId="survey-more-separator" />
+                  <MenuItem testId="survey-delete" icon="trash" tone="danger" close={close} onSelect={() => setConfirming(true)}>
+                    {t('common.delete')}
+                  </MenuItem>
+                </>
               )}
-              <Button testId="survey-edit" variant="secondary" icon="pencil" className="max-md:flex-1" onClick={() => setEditing(true)}>
-                {t('common.edit')}
+            </Menu>
+            {isOpen ? (
+              <Button testId="survey-close" variant="secondary" icon="stop" className="max-md:flex-1" loading={toggle.isPending} onClick={() => toggle.mutate(false)}>
+                {t('surveys.close')}
               </Button>
-              <Button testId="survey-duplicate" variant="secondary" icon="copy" className="max-md:flex-1" loading={copy.isPending} onClick={() => copy.mutate()}>
-                {t('surveys.duplicate')}
+            ) : (
+              <Button testId="survey-open" variant="primary" icon="play" className="max-md:flex-1" disabled={dirty || questions === 0 || needsValidity || orgOff} loading={toggle.isPending} onClick={() => toggle.mutate(true)}>
+                {s.status === 'closed' ? t('surveys.reopen') : t('surveys.open')}
               </Button>
-              <Button testId="survey-delete" variant="danger-outline" icon="trash" className="max-md:flex-1" onClick={() => setConfirming(true)}>
-                {t('common.delete')}
-              </Button>
-            </>
-          )}
-        </div>
+            )}
+          </div>
+        )}
       </div>
       {!readOnly && !isOpen && dirty && (
         <p data-testid="survey-open-hint" role="status" className="rounded-xl bg-neutral-subtle px-3 py-2 text-body-sm text-fg-secondary">
@@ -185,9 +189,14 @@ export function SurveyDetail({ scope, surveyId, readOnly, onBack }: Props) {
         </p>
       )}
       {!readOnly && needsValidity && (
-        <p data-testid="survey-open-needs-validity" role="status" className="rounded-xl bg-neutral-subtle px-3 py-2 text-body-sm text-fg-secondary">
-          {t('gsurveys.validity.openNeeds')}
-        </p>
+        <div data-testid="survey-open-needs-validity" role="status" className="flex flex-wrap items-center gap-2 rounded-xl bg-neutral-subtle px-3 py-2 text-body-sm text-fg-secondary">
+          <span data-testid="survey-open-needs-validity-text">{t('gsurveys.validity.openNeeds')}</span>
+          {current !== 'access' && (
+            <Button testId="survey-open-needs-validity-go" variant="ghost" size="sm" icon="calendar" onClick={() => setTab('access')}>
+              {t('surveys.tabs.access')}
+            </Button>
+          )}
+        </div>
       )}
       {(toggle.isError || copy.isError) && (
         <div data-testid="survey-action-failed">
@@ -199,13 +208,52 @@ export function SurveyDetail({ scope, surveyId, readOnly, onBack }: Props) {
           {t('surveys.readOnly')}
         </p>
       )}
-      {s.locked && (
-        <InfoBanner testId="survey-locked" tone="info" live="none">
-          {t('surveys.locked')}
-        </InfoBanner>
+      <nav data-testid="survey-tabs" aria-label={t('surveys.tabs.label')} className="-mx-1 flex gap-1 overflow-x-auto border-b border-border px-1">
+        {tabs.map((x) => {
+          const on = x === current
+          return (
+            <button
+              key={x}
+              type="button"
+              data-testid={tabId(x)}
+              aria-current={on ? 'page' : undefined}
+              onClick={() => setTab(x)}
+              className={cn(
+                '-mb-px inline-flex min-h-11 shrink-0 items-center gap-1.5 border-b-2 px-3 text-body-sm font-medium',
+                on ? 'border-accent text-fg' : 'border-transparent text-fg-muted hover:text-fg',
+              )}
+            >
+              <Icon testId={`${tabId(x)}-icon`} name={tabIcon[x]} className="size-4" />
+              {tabLabel[x]}
+              {x === 'form' && dirty && <span data-testid="survey-tab-form-dirty" aria-hidden="true" className="size-1.5 rounded-full bg-warning" />}
+            </button>
+          )
+        })}
+      </nav>
+      {/* The builder stays mounted while another tab shows: an unsaved draft is kept. */}
+      <div data-testid="survey-panel-form" hidden={current !== 'form'} className="flex min-w-0 flex-col gap-4">
+        {s.locked && (
+          <InfoBanner testId="survey-locked" tone="info" live="none">
+            {t('surveys.locked')}
+          </InfoBanner>
+        )}
+        <SurveyBuilder key={s.id} scope={scope} s={s} readOnly={readOnly} onDirty={setDirty} />
+      </div>
+      {current === 'access' && (
+        <div data-testid="survey-panel-access" className="min-w-0">
+          <SurveyAccess scope={scope} s={s} readOnly={readOnly} />
+        </div>
       )}
-      <SurveyAccess scope={scope} s={s} readOnly={readOnly} />
-      <SurveyBuilder key={s.id} scope={scope} s={s} readOnly={readOnly} onDirty={setDirty} />
+      {current === 'results' && (
+        <div data-testid="survey-panel-results" className="min-w-0">
+          <SurveyResults scope={scope} s={s} onExport={() => setTab('export')} />
+        </div>
+      )}
+      {current === 'export' && (
+        <div data-testid="survey-panel-export" className="min-w-0">
+          <SurveyExport scope={scope} s={s} readOnly={readOnly} />
+        </div>
+      )}
       {editing && <SettingsDialog scope={scope} s={s} onClose={() => setEditing(false)} />}
       <ConfirmModal
         testId="survey-delete-confirm"

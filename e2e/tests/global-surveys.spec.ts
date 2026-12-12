@@ -81,7 +81,8 @@ test('global surveys: build, public answers, floor, export, isolation, polls, or
   expect(list.surveys).toHaveLength(1)
   const sid = list.surveys[0]!.id
 
-  // The validity date is prefilled (30 days); the professor sets another one and saves it, then opens.
+  // The validity date is prefilled (30 days) on the access tab; the professor sets another one and saves it, then opens.
+  await prof.getByTestId('survey-tab-access').click()
   await expect(prof.getByTestId('survey-validity-input')).not.toHaveValue('')
   await prof.getByTestId('survey-validity-input').fill(localIn(20))
   await prof.getByTestId('survey-validity-save').click()
