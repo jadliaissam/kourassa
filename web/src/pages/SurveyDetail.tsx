@@ -372,11 +372,7 @@ function SettingsDialog({ scope, s, onClose }: { scope: SurveyScope; s: Survey; 
             onChange={(e) => setCloses(e.target.value)}
           />
         </div>
-        {global ? (
-          <p data-testid="survey-settings-anonymous-fixed" className="rounded-xl bg-neutral-subtle px-3 py-2 text-body-sm text-fg-secondary">
-            {t('gsurveys.settings.anonymousFixed')}
-          </p>
-        ) : (
+        {!global && (
           <Switch
             testId="survey-settings-anonymous"
             label={t('surveys.settings.anonymous')}

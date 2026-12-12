@@ -445,7 +445,7 @@ func TestGlobalSurveyPublic(t *testing.T) {
 	want(t, f.do("GET", "/public/surveys/"+token, "", nil), http.StatusNotFound, "not_found")
 }
 
-// TestGlobalSurveyResultsExport: the floor of 5 on every response, the
+// TestGlobalSurveyResultsExport: no floor (one response shows), the
 // group filter refused, the counts with no class, the export's file name
 // and audit, and a recipe copied across scopes and listed.
 func TestGlobalSurveyResultsExport(t *testing.T) {
@@ -454,33 +454,43 @@ func TestGlobalSurveyResultsExport(t *testing.T) {
 	f.publicSurveys(t, true)
 	base, sv := f.newGlobal(t, "Étude sommeil")
 	sv = survey(t, f.do("POST", base+"/open", "", w.ProfA), http.StatusOK)
-	for i := range 4 {
-		f.answer(t, sv.PublicLink.Token, fmt.Sprintf(`{"name":"Secret%d","age":%d}`, i, 20+i))
-	}
-
-	// Four: withheld everywhere.
+	// One response: shown at once (a sondage has no floor).
+	f.answer(t, sv.PublicLink.Token, `{"name":"Secret0","age":20}`)
 	r := results(t, f.do("GET", base+"/results", "", w.ProfA))
-	if c := r.Counts; c.Responses != 0 || c.Anonymous != 4 || c.Withheld != 4 || c.Class != 0 || c.Targeted != 0 || c.Respondents != 0 || c.Rate != nil {
-		t.Errorf("counts below the floor: %+v", c)
+	if c := r.Counts; c.Responses != 1 || c.Anonymous != 1 || c.Withheld != 0 || c.Class != 0 || c.Targeted != 0 || c.Respondents != 0 || c.Rate != nil {
+		t.Errorf("counts with one response: %+v", c)
 	}
-	if l := responses(t, f.do("GET", base+"/responses", "", w.ProfA)); len(l.Responses) != 0 || l.Counts.Withheld != 4 {
-		t.Errorf("list below the floor: %+v", l)
+	if r.MinAnonymous != 1 {
+		t.Errorf("floor: %d", r.MinAnonymous)
 	}
-	if recs := readJSON(t, f.do("POST", base+"/export", `{"config":{"format":{"type":"json"}}}`, w.ProfA)); len(recs) != 0 {
-		t.Errorf("export below the floor: %+v", recs)
+	if q := question(t, r, "name"); q.Answered != 1 {
+		t.Errorf("name with one response: %+v", q)
+	}
+	l := responses(t, f.do("GET", base+"/responses", "", w.ProfA))
+	if len(l.Responses) != 1 || l.Counts.Withheld != 0 {
+		t.Fatalf("list with one response: %+v", l)
+	}
+	single := f.do("GET", base+"/responses/"+l.Responses[0].ID.String(), "", w.ProfA)
+	if single.Code != http.StatusOK {
+		t.Errorf("single response: %d %s", single.Code, single.Body)
+	}
+	if recs := readJSON(t, f.do("POST", base+"/export", `{"config":{"format":{"type":"json"}}}`, w.ProfA)); len(recs) != 1 {
+		t.Errorf("export with one response: %+v", recs)
 	}
 	want(t, f.do("GET", base+"/results?group="+uuid.NewString(), "", w.ProfA), http.StatusBadRequest, "invalid_filter")
 	want(t, f.do("POST", base+"/export?group="+uuid.NewString(), `{"config":{"format":{}}}`, w.ProfA), http.StatusBadRequest, "invalid_filter")
 	results(t, f.do("GET", base+"/results?source=public", "", w.ProfA))
 
-	// Five: shown; the export is named after the title.
-	f.answer(t, sv.PublicLink.Token, `{"name":"Secret4"}`)
+	// Five: the export is named after the title.
+	for i := 1; i < 5; i++ {
+		f.answer(t, sv.PublicLink.Token, fmt.Sprintf(`{"name":"Secret%d","age":%d}`, i, 20+i))
+	}
 	r = results(t, f.do("GET", base+"/results", "", w.ProfA))
 	if c := r.Counts; c.Responses != 5 || c.Withheld != 0 || c.Public != 5 {
-		t.Errorf("counts at the floor: %+v", c)
+		t.Errorf("counts with five: %+v", c)
 	}
 	if q := question(t, r, "name"); q.Answered != 5 {
-		t.Errorf("name at the floor: %+v", q)
+		t.Errorf("name with five: %+v", q)
 	}
 	rec := f.do("POST", base+"/export", `{"config":{"format":{"type":"csv"}}}`, w.ProfA)
 	if rows := readCSV(t, rec, ','); len(rows) != 6 {
