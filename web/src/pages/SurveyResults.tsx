@@ -320,7 +320,7 @@ function Responses({
       />
     );
   const total = q.data.counts.responses;
-  const cols: TableColumn<SurveyResponse>[] = [
+  const all: TableColumn<SurveyResponse>[] = [
     {
       key: "when",
       header: t("surveys.results.col.when"),
@@ -376,6 +376,8 @@ function Responses({
       ),
     },
   ];
+  // A sondage's answers are all public and anonymous: no "who" or "source" column.
+  const cols = scope.kind === "global" ? all.filter((c) => c.key !== "who" && c.key !== "source") : all;
   return (
     <div data-testid="results-responses" className="pt-3">
       <Table

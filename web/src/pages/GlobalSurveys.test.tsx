@@ -191,7 +191,7 @@ describe('the list', () => {
 describe('the detail and its access panel', () => {
   stubDesktopViewport()
 
-  test('public only: link, QR, anonymity note and a required validity date prefilled at +30 days', async () => {
+  test('public only: link, QR, no anonymity warning and a required validity date prefilled at +30 days', async () => {
     backend([survey()])
     const r = renderApp('/workspace/org-a/surveys/g1')
     expect(await screen.findByTestId('survey-title')).toHaveTextContent('Usage du numérique')
@@ -200,7 +200,7 @@ describe('the detail and its access panel', () => {
     expect(screen.getByTestId('survey-publish-step-draft')).toHaveAttribute('aria-current', 'step')
     expect(screen.queryByTestId('survey-access-mode')).toBeNull()
     expect(screen.getByTestId('survey-link-url')).toHaveValue(`${window.location.origin}/s/tok123`)
-    expect(screen.getByTestId('survey-access-anonymity')).toBeInTheDocument()
+    expect(screen.queryByTestId('survey-access-anonymity')).toBeNull()
     expect(screen.getByTestId('survey-validity-input')).toHaveValue(defaultValidity())
     expect(screen.getByTestId('survey-validity-input')).toBeRequired()
     expect(screen.getByTestId('survey-validity-needed')).toBeInTheDocument()

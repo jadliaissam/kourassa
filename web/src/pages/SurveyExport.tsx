@@ -255,7 +255,7 @@ export function SurveyExport({ scope, s, readOnly, onBack }: Props) {
                 })}
               </span>
             </div>
-            {s.anonymous && (
+            {s.anonymous && scope.kind !== 'global' && (
               <p data-testid="export-anonymous" className="text-body-sm text-fg-secondary">
                 {t('surveys.export.columns.anonymous')}
               </p>
