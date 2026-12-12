@@ -122,12 +122,13 @@ test('global surveys: build, public answers, floor, export, isolation, polls, or
   await expect(first.p.getByTestId('public-survey-already')).toBeVisible()
   await first.ctx.close()
 
-  // Below five answers the results are withheld.
+  // A sondage has no floor: the first answer shows at once.
   await prof.getByTestId('survey-results').click()
-  await expect(prof.getByTestId('results-withheld')).toBeVisible()
+  await expect(prof.getByTestId('results-counts')).toBeVisible()
+  await expect(prof.getByTestId('results-withheld')).toHaveCount(0)
   const early = await json<{ results: { counts: { responses: number; withheld: number } } }>(await prof.request.get(`${base}/${sid}/results`), 200)
-  expect(early.results.counts.responses).toBe(0)
-  expect(early.results.counts.withheld).toBe(1)
+  expect(early.results.counts.responses).toBe(1)
+  expect(early.results.counts.withheld).toBe(0)
 
   // Paused: refuses; resumed: answers. A regenerated link stops the old one at once.
   await json(await prof.request.put(`${base}/${sid}/public-link`, { data: { paused: true } }), 200)

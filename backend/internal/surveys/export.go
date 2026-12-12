@@ -1053,7 +1053,7 @@ func (s *Service) exportPreview(w http.ResponseWriter, r *http.Request, a auth.A
 	}
 	return httpx.JSON(w, http.StatusOK, map[string]any{"preview": map[string]any{
 		"columns": cols, "rows": rows, "total_rows": o.rows, "dictionary": o.dictionary, "log": o.log,
-		"counts": run.counts, "min_anonymous": MinAnonymousResults, "available": avail, "config": run.cfg,
+		"counts": run.counts, "min_anonymous": minAnonymous(run.sv), "available": avail, "config": run.cfg,
 	}})
 }
 

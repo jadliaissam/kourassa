@@ -333,6 +333,39 @@ describe("the results screens", () => {
     );
   });
 
+  test("a sondage shows its one response, with no who or source column", async () => {
+    const one = {
+      id: "r9",
+      source: "public",
+      member: null,
+      submitted_at: "2026-12-03T10:00:00Z",
+      updated_at: "",
+      answers: { sat: "yes" },
+    };
+    const g = { ...survey(), id: "g1", class_id: null, access: "public" as const };
+    const counts = { ...results().counts, responses: 1, class: 0, public: 1, anonymous: 1, withheld: 0, targeted: 0, respondents: 0, rate: null };
+    fakeApi({
+      account: PROF,
+      routes: {
+        "GET /app/me/orgs": () =>
+          json(200, { orgs: [{ id: "org-a", name: "UH2", slug: "uh2", timezone: "Africa/Casablanca" }] }),
+        "GET /app/global-surveys/g1": () => json(200, { survey: g }),
+        "GET /app/global-surveys/g1/results": () =>
+          json(200, { results: { ...results(), min_anonymous: 1, counts } }),
+        "GET /app/global-surveys/g1/responses": () =>
+          json(200, { responses: [one], counts, min_anonymous: 1, limit: 25, offset: 0 }),
+      },
+    });
+    renderApp("/workspace/org-a/surveys/g1");
+    fireEvent.click(await screen.findByTestId("survey-results"));
+    await screen.findByTestId("results-counts");
+    expect(screen.queryByTestId("results-withheld")).toBeNull();
+    fireEvent.click(screen.getByTestId("results-tabs-tab-responses"));
+    expect(await screen.findByTestId("results-open-r9")).toBeInTheDocument();
+    expect(screen.queryByTestId("results-who-r9")).toBeNull();
+    expect(screen.queryByTestId("results-source-r9")).toBeNull();
+  });
+
   test("lists the respondents", async () => {
     backend();
     await openResults();

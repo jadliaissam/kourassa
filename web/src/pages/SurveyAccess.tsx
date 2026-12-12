@@ -196,7 +196,7 @@ export function SurveyAccess({ scope, s, readOnly }: { scope: SurveyScope; s: Su
               </div>
             </section>
           )}
-        {isPublic && (
+        {isPublic && !global && (
           <InfoBanner testId="survey-access-anonymity" tone="warning" live="none" title={t('surveys.access.anonymityTitle')}>
             {mode === 'both' ? t('surveys.access.anonymityBoth') : t('surveys.access.anonymityPublic')}
           </InfoBanner>
