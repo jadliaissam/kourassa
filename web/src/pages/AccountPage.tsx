@@ -14,6 +14,7 @@ import { StudentProfile } from './StudentProfile'
 import GoogleNotice from '../auth/GoogleNotice'
 import { useGoogleReturn } from '../auth/google-return'
 import { GoogleSection, SetPasswordSection } from './AccountGoogle'
+import { LoginEmailsSection } from './AccountLoginEmails'
 import { describeAgent, devicesQuery, revokeDevice, revokeOtherDevices, type Device } from '../auth/password-api'
 import { homePath, meQuery, signOutNow } from '../auth/session'
 import { useNavigate } from '@tanstack/react-router'
@@ -149,6 +150,7 @@ export function AccountPage() {
           {me && !me.impersonator_id && on('securite') && (
             <div id="securite" data-testid="account-security" className="flex scroll-mt-4 flex-col gap-3 md:gap-4">
               {me.has_password === false ? <SetPasswordSection email={me.email} onChanged={refresh} /> : <PasswordSection email={me.email} onChanged={refresh} />}
+              {me.kind !== 'platform_admin' && <LoginEmailsSection />}
               {me.kind !== 'platform_admin' && <GoogleSection me={me} />}
             </div>
           )}

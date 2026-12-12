@@ -111,6 +111,9 @@ type Client struct {
 	// Method is how the identity was proven when not by a password
 	// ("google"), for the login's audit row.
 	Method string
+	// LoginEmailID is the login email the session signs in with (nil: the
+	// primary address or Google); removing it ends the session.
+	LoginEmailID *uuid.UUID
 }
 
 // Session is a freshly created session: Token goes into the cookie and is
@@ -248,7 +251,8 @@ func hashToken(token string) []byte {
 
 // Login checks the email and password of a professor or platform admin and,
 // on success, starts a session; an address with no such account is checked
-// against the students' accounts (loginStudent). Every failure returns
+// against the students' accounts (loginStudent), then the login emails
+// (loginByEmail). Every failure returns
 // ErrInvalidCredentials after hashing work, and is audited (IDs only).
 func (s *Service) Login(ctx context.Context, email, password string, c Client) (Session, Actor, error) {
 	email = strings.TrimSpace(email)
@@ -359,6 +363,7 @@ func (s *Service) startSession(ctx context.Context, acct dbq.Account, c Client, 
 		row, err := q.CreateSession(ctx, dbq.CreateSessionParams{
 			ID: db.NewID(), AccountID: acct.ID, TokenHash: hash, ExpiresAt: sess.ExpiresAt,
 			ActiveOrgID: uuidPtr(actor.ActiveOrgID), Ip: c.IP, UserAgent: userAgent(c.UserAgent), Now: now,
+			LoginEmailID: c.LoginEmailID,
 		})
 		if err != nil {
 			return err
@@ -370,6 +375,9 @@ func (s *Service) startSession(ctx context.Context, acct dbq.Account, c Client, 
 		meta := map[string]any{"session": row.ID}
 		if c.Method != "" {
 			meta["method"] = c.Method
+		}
+		if c.LoginEmailID != nil {
+			meta["login_email"] = *c.LoginEmailID
 		}
 		return insertAudit(ctx, q, &acct.ID, "auth.login", &acct.ID, meta)
 	})

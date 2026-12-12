@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
 import { useState, type FormEvent } from 'react'
+import { AccountLogins } from '../admin/AccountLogins'
 import { AdminShell } from '../admin/AdminShell'
 import { resendInvite } from '../admin/invites-api'
 import { BackLink, ConfirmModal, FormError } from '../admin/period-ui'
@@ -235,6 +236,8 @@ function ProfessorDetail({ data }: { data: { professor: Professor; orgs: Members
           <dd data-testid="professor-fact-created-value">{fmt.date(p.created_at, 'long')}</dd>
         </div>
       </dl>
+
+      <AccountLogins accountId={p.id} testId="professor-logins" />
 
       <h2 data-testid="professor-orgs-title" className="mb-3 text-heading-lg text-fg">
         {t('professor.orgs')}

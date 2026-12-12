@@ -347,9 +347,11 @@ func errNotAProfessor() error {
 }
 
 // isStudentEmail asks a definer function (migration 00154): the request's
-// scope does not see the students of every org.
+// scope does not see the students of every org. A login email of any account
+// (LE-T01s, no RLS) is refused alike: one account per address.
 func isStudentEmail(ctx context.Context, q dbq.DBTX, email string) (student bool, err error) {
-	err = q.QueryRow(ctx, `SELECT app_email_is_student($1)`, email).Scan(&student)
+	err = q.QueryRow(ctx, `SELECT app_email_is_student($1)
+	                          OR EXISTS (SELECT 1 FROM account_emails e WHERE lower(e.email) = lower($1))`, email).Scan(&student)
 	return student, err
 }
 

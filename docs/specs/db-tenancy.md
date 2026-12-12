@@ -73,7 +73,7 @@ rows. Using the owner pool directly bypasses RLS: only migrations, startup
 
 | Kind | Tables now | Policy |
 |---|---|---|
-| Platform | `orgs`, `sessions`, `jobs` | None. `orgs` and `sessions` are read before a scope exists (session by token hash, org by slug or join link); access control is in `authorize()` (M0-T05), and queries filter explicitly. `jobs` (migration 00005) is background work, not tenant data: the request role enqueues and the worker claims under an empty scope, with `SELECT, INSERT, UPDATE, DELETE` and no `TRUNCATE`; see [`jobs.md`](jobs.md). |
+| Platform | `orgs`, `sessions`, `jobs` (also `password_resets`, `email_verifications`, `account_emails`: see `TestSchemaTenancyRules`) | None. `orgs` and `sessions` are read before a scope exists (session by token hash, org by slug or join link); access control is in `authorize()` (M0-T05), and queries filter explicitly. `jobs` (migration 00005) is background work, not tenant data: the request role enqueues and the worker claims under an empty scope, with `SELECT, INSERT, UPDATE, DELETE` and no `TRUNCATE`; see [`jobs.md`](jobs.md). |
 | Org-scoped | `accounts`, `org_memberships`, `audit_log` | Enabled and forced (below) |
 | Org or owner (`files`, migration 00013) | `files` | Org files: the standard org rule; professor files (`org_id` NULL): `owner_id = app_account_id()`; the platform admin reads every row (usage). See [`files.md`](files.md). |
 | Professor-owned (M1+: `courses`, `sections`, ...) | `courses`, `course_sections`, `course_items`, `course_files`, `questions`, ... | `SELECT app_enable_owner_rls('<table>')`; the shared course content also has the collaborator policies (below, M10-T04a) |

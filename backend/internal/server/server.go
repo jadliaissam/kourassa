@@ -184,6 +184,18 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 		reg.Handle("POST /app/me/email/verify", authz.Self, authn.HandleVerifyCode)
 		reg.Handle("POST /app/me/email/resend", authz.Self, authn.HandleVerifyResend)
 		reg.Handle("POST /app/admin/professors/{accountId}/password-reset", authz.Platform, authn.HandleAdminReset)
+		// Login emails (LE-T01s): the admin changes a primary address and
+		// sends its reset link (no Google), adds and removes login emails; the
+		// account changes a login email's password or gives it up.
+		reg.Handle("GET /app/admin/accounts/{accountId}/logins", authz.Platform, authn.HandleAdminLogins)
+		reg.Handle("PUT /app/admin/accounts/{accountId}/email", authz.Platform, authn.HandleAdminChangeEmail)
+		reg.Handle("POST /app/admin/accounts/{accountId}/password-reset", authz.Platform, authn.HandleAdminSendReset)
+		reg.Handle("POST /app/admin/accounts/{accountId}/emails", authz.Platform, authn.HandleAdminAddEmail)
+		reg.Handle("DELETE /app/admin/accounts/{accountId}/emails/{emailId}", authz.Platform, authn.HandleAdminRemoveEmail)
+		reg.Handle("POST /app/admin/accounts/{accountId}/emails/{emailId}/password-reset", authz.Platform, authn.HandleAdminEmailReset)
+		reg.Handle("GET /app/me/emails", authz.Self, authn.HandleMyEmails)
+		reg.Handle("POST /app/me/emails/{emailId}/password", authz.Self, authn.HandleMyEmailPassword)
+		reg.Handle("DELETE /app/me/emails/{emailId}", authz.Self, authn.HandleMyEmailRemove)
 		// Read-only impersonation (M0-T20): stop is the one write an
 		// impersonation session may make.
 		reg.Handle("POST /app/auth/reauth", authz.Self, authn.HandleReauth)

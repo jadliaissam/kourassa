@@ -56,12 +56,8 @@ func (s *Service) loginStudent(ctx context.Context, email, password string, c Cl
 		return Session{}, Actor{}, fmt.Errorf("find student account: %w", err)
 	}
 	if len(rows) == 0 {
-		// The same work as a real check: no account enumeration by timing.
-		if err := s.hasher.VerifyDummy(ctx, password); err != nil {
-			return Session{}, Actor{}, err
-		}
-		s.auditLoginFailure(ctx, nil, "unknown_account")
-		return Session{}, Actor{}, ErrInvalidCredentials
+		// A login email (LE-T01s), or no account: the same work either way.
+		return s.loginByEmail(ctx, email, password, c)
 	}
 	r := rows[0]
 	ok := false

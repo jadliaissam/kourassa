@@ -247,6 +247,7 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		"notification_prefs.account_id": goesWithAccount, "calendar_feeds.account_id": goesWithAccount,
 		"ws_dedupe.account_id": goesWithAccount, "impersonations.account_id": goesWithAccount,
 		"student_data_requests.student_id": goesWithAccount, // DR-T01s: a request about a duplicate never moves onto the kept account
+		"account_emails.account_id":        goesWithAccount, // a duplicate's login emails go with it (the admin adds them again to the kept account)
 		// Professors' and the admin's.
 		"absence_justifications.decided_by": notStudent, "ai_generations.owner_id": notStudent,
 		"ai_question_drafts.owner_id": notStudent, "ai_requests.owner_id": notStudent, "ai_suggestions.owner_id": notStudent,
@@ -272,6 +273,7 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		"participation_marks.created_by": notStudent, "password_resets.requested_by": notStudent,
 		"professor_ai_keys.owner_id": notStudent, "phd_cosupervisors.professor_id": notStudent, "phd_records.supervisor_id": notStudent, "phd_stages.created_by": notStudent, "phd_yearly_reports.reviewed_by": notStudent, "project_meetings.created_by": notStudent, "project_milestones.created_by": notStudent, "project_report_feedback.author_id": notStudent, "projects.supervisor_id": notStudent, "questions.owner_id": notStudent, "roster_imports.created_by": notStudent, "roster_invites.sent_by": notStudent, "student_reminders.sent_by": notStudent,
 		"rubrics.owner_id": notStudent, "sessions.impersonator_id": notStudent,
+		"account_emails.created_by":          notStudent,                                                 // the admin who added a login email
 		"student_data_requests.requested_by": notStudent, "student_data_requests.decided_by": notStudent, // DR-T01s: the professor, the admin
 		// History.
 		"audit_log.actor_id": history, "audit_log.target_id": history,
@@ -302,12 +304,14 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		"chat_answers.marked_by":             "n", // the class's owner who marked an answer
 		"org_ai_keys.created_by":             "n", // the admin who set an org's key
 		"org_ai_budgets.updated_by":          "n", // the admin who set an org's AI budget
+		"account_emails.created_by":          "n", // the admin who added a login email
 	}
 	// Not account references, though named like one: excluded from the scan.
 	excluded := map[string]string{
-		"audit_log.impersonator_id":  "history: the admin of an impersonation, kept as is like actor_id",
-		"impersonations.admin_id":    "the platform admin who impersonated, never a student",
-		"sessions.parent_session_id": "a session id, not an account",
+		"audit_log.impersonator_id":        "history: the admin of an impersonation, kept as is like actor_id",
+		"impersonations.admin_id":          "the platform admin who impersonated, never a student",
+		"sessions.parent_session_id":       "a session id, not an account",
+		"password_resets.account_email_id": "a login email's id, not an account (gone with the login email)",
 	}
 	// Every column with a FK to accounts or class_members (the org and class
 	// parts of a composite key aside), the known account columns without
