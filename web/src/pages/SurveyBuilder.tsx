@@ -25,6 +25,7 @@ import type { TranslateFn } from '../i18n/translate'
 import { useSurveyT } from './survey-scope'
 import { SURVEY_ERRORS, SURVEY_MAX_PAGES, SURVEY_MAX_QUESTIONS, SURVEY_PAGE_DESCRIPTION_MAX, SURVEY_PAGE_TITLE_MAX, saveForm, type QuestionType, type Survey, type SurveyScope } from '../workspace/surveys-api'
 import { LogicEditor } from './SurveyLogic'
+import { SurveyImport } from './SurveyImport'
 import { SurveyPreview } from './SurveyPreview'
 import { QuestionEditor } from './SurveyQuestion'
 import {
@@ -70,6 +71,7 @@ export function SurveyBuilder({ scope, s, readOnly, onDirty }: Props) {
   const [pageUid, setPageUid] = useState(() => draft.pages[0]?.uid ?? '')
   const [openQ, setOpenQ] = useState<string | null>(null)
   const [previewing, setPreviewing] = useState(false)
+  const [importing, setImporting] = useState(false)
   const [typeFilter, setTypeFilter] = useState('')
   const structure = !readOnly && !s.locked
   const dirty = JSON.stringify(toForm(draft)) !== base
@@ -178,6 +180,11 @@ export function SurveyBuilder({ scope, s, readOnly, onDirty }: Props) {
             <Badge testId="survey-builder-dirty" tone="warning">
               {t('surveys.builder.unsaved')}
             </Badge>
+          )}
+          {structure && (
+            <Button testId="survey-builder-import" variant="secondary" icon="import" onClick={() => setImporting(true)}>
+              {t('surveys.import.open')}
+            </Button>
           )}
           <Button testId="survey-builder-preview" variant="secondary" icon="eye" onClick={() => setPreviewing(true)}>
             {t('surveys.builder.preview')}
@@ -409,6 +416,19 @@ export function SurveyBuilder({ scope, s, readOnly, onDirty }: Props) {
           </aside>
         )}
       </div>
+      {importing && (
+        <SurveyImport
+          scope={scope}
+          draft={draft}
+          onClose={() => setImporting(false)}
+          onImport={(form) => {
+            const known = new Set(draft.pages.map((p) => p.uid))
+            setDraft(form)
+            setPageUid(form.pages.find((p) => !known.has(p.uid))?.uid ?? form.pages[0]?.uid ?? '')
+            setOpenQ(null)
+          }}
+        />
+      )}
       {previewing && <SurveyPreview form={draft} title={s.title} anonymous={anonymous} publicAccess={publicAccess} onClose={() => setPreviewing(false)} />}
     </Card>
   )
