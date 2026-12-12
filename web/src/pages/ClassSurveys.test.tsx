@@ -189,6 +189,40 @@ describe('on a desktop', () => {
     expect(screen.getByTestId('survey-open')).toBeEnabled()
   })
 
+  test('import from JSON: the AI prompt to copy, then the questions join the form and save', async () => {
+    const { calls } = await open()
+    fireEvent.click(screen.getByTestId('survey-builder-import'))
+    const dialog = await screen.findByTestId('survey-import')
+    fireEvent.change(screen.getByTestId('survey-import-topic'), { target: { value: 'le cours de réseaux' } })
+    expect((screen.getByTestId('survey-import-prompt') as HTMLTextAreaElement).value).toContain('le cours de réseaux')
+    expect(screen.getByTestId('survey-import-confirm')).toBeDisabled()
+    fireEvent.change(screen.getByTestId('survey-import-json'), { target: { value: '[{"type": "checkbox", "label": "x"}]' } })
+    expect(screen.getByTestId('survey-import-error')).toHaveTextContent('Type de question inconnu « checkbox »')
+    fireEvent.change(screen.getByTestId('survey-import-json'), {
+      target: { value: JSON.stringify({ pages: [{ title: 'Contenu', questions: [{ type: 'rating', key: 'note', label: 'Note du cours', settings: { min: 1, max: 5 } }, { type: 'ranking', label: 'Classez', options: ['A', 'B'] }] }] }) },
+    })
+    expect(screen.getByTestId('survey-import-footer-note')).toHaveTextContent('Prêt : 1 page(s), 2 question(s).')
+    expectNoDuplicateTestIds(dialog)
+    expectEveryElementHasTestId(dialog)
+    fireEvent.click(screen.getByTestId('survey-import-confirm'))
+    await waitFor(() => expect(screen.queryByTestId('survey-import')).toBeNull())
+    expect(screen.getByTestId('survey-builder-summary')).toHaveTextContent('Pages : 2 · Questions : 4')
+    fireEvent.click(screen.getByTestId('survey-builder-save'))
+    await waitFor(() => expect(calls.find((c) => c.key === 'form')).toBeDefined())
+    const sent = calls.find((c) => c.key === 'form')!.body as SurveyForm
+    expect(sent.pages[1]!.title).toBe('Contenu')
+    expect(sent.pages[1]!.questions.map((q) => q.key)).toEqual(['note', 'classez'])
+  })
+
+  test('import replace swaps the form', async () => {
+    await open()
+    fireEvent.click(screen.getByTestId('survey-builder-import'))
+    fireEvent.click(await screen.findByTestId('survey-import-mode-replace'))
+    fireEvent.change(screen.getByTestId('survey-import-json'), { target: { value: '[{"type": "email", "label": "E-mail"}]' } })
+    fireEvent.click(screen.getByTestId('survey-import-confirm'))
+    await waitFor(() => expect(screen.getByTestId('survey-builder-summary')).toHaveTextContent('Pages : 1 · Questions : 1'))
+  })
+
   test('a question with no label blocks the save and says why', async () => {
     await open()
     fireEvent.click(screen.getByTestId('survey-palette-number'))
@@ -337,6 +371,7 @@ describe('on a desktop', () => {
     expect(screen.getByTestId('survey-locked')).toBeInTheDocument()
     expect(screen.queryByTestId('survey-tab-access')).toBeNull()
     expect(screen.queryByTestId('survey-palette')).toBeNull()
+    expect(screen.queryByTestId('survey-builder-import')).toBeNull()
     expect(screen.queryByTestId('survey-q-q1-remove')).toBeNull()
     fireEvent.click(screen.getByTestId('survey-q-q1-toggle'))
     expect(screen.getByTestId('survey-q-q1-key')).toBeDisabled()
