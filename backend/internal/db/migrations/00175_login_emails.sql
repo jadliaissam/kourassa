@@ -57,7 +57,9 @@ CREATE FUNCTION app_login_email_guard_accounts()
 RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
-  PERFORM pg_advisory_xact_lock(hashtextextended('login_email:' || lower(NEW.email), 0));
+  -- One of 256 locks per address (two-key form, its own key space): a bulk
+  -- insert of many accounts takes at most 256 locks, not one per row.
+  PERFORM pg_advisory_xact_lock(hashtext('login_email'), hashtext(lower(NEW.email)) & 255);
   IF EXISTS (SELECT 1 FROM account_emails e WHERE lower(e.email) = lower(NEW.email)) THEN
     RAISE EXCEPTION 'this address is a login email of an account'
       USING ERRCODE = 'unique_violation', CONSTRAINT = 'account_emails_email_key';
@@ -72,7 +74,9 @@ CREATE FUNCTION app_login_email_guard_emails()
 RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
-  PERFORM pg_advisory_xact_lock(hashtextextended('login_email:' || lower(NEW.email), 0));
+  -- One of 256 locks per address (two-key form, its own key space): a bulk
+  -- insert of many accounts takes at most 256 locks, not one per row.
+  PERFORM pg_advisory_xact_lock(hashtext('login_email'), hashtext(lower(NEW.email)) & 255);
   IF EXISTS (SELECT 1 FROM accounts a WHERE lower(a.email) = lower(NEW.email)) THEN
     RAISE EXCEPTION 'this address is the signup address of an account'
       USING ERRCODE = 'unique_violation', CONSTRAINT = 'accounts_email_key';
