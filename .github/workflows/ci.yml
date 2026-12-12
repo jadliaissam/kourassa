@@ -10,10 +10,19 @@
 #   GHCR as kourassa-{api,web}:<sha>.
 # - On a push to main, `tested` looks for a green PR run of this exact commit
 #   and its two images in GHCR. If both are there, the tests are skipped and
-#   the deploy ships those images. Otherwise (a merge commit, a PR from a
-#   fork, a direct push) everything runs as on a PR first.
+#   the deploy ships those images.
+# - A PR merged with a merge commit lands as a new sha. When that merge
+#   commit's tree is identical to the PR head's (the PR was up to date with
+#   main) and the PR head has a green PR run, the code was already tested:
+#   the backend and web tests are skipped, and `ops` builds, smoke-tests and
+#   pushes this sha's images for the deploy. Otherwise (main moved since the
+#   PR, a PR from a fork, a direct push) everything runs as on a PR first.
+# - On a PR, `ops` runs only when what it checks changed (Dockerfiles, nginx,
+#   dependencies, migrations, scripts, workflows). It always runs on a push
+#   to main before the deploy, so a commit that breaks the image or its
+#   startup is caught there at the latest.
 # - `deploy` (deploy.yml) never builds: it deploys the existing :<sha>.
-# e2e.yml runs after this workflow succeeds on main.
+# e2e.yml runs by hand only.
 name: ci
 
 on:
@@ -30,8 +39,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Push to main only: was this exact commit already tested green as a PR
-  # head, with its images in GHCR? Every other event answers no.
+  # Push to main only: was this code already tested green as a PR head
+  # (`tests_passed`), and are this exact commit's images already in GHCR
+  # (`reuse`)? Every other event answers no to both.
   tested:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -41,6 +51,7 @@ jobs:
       packages: read
     outputs:
       reuse: ${{ steps.check.outputs.reuse }}
+      tests_passed: ${{ steps.check.outputs.tests_passed }}
     steps:
       - name: look for a green PR run of this commit and its images
         id: check
@@ -49,10 +60,15 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           reuse=false
+          tests_passed=false
+          green() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$1&event=pull_request&status=success" --jq '.total_count'
+          }
           if [ "$GITHUB_EVENT_NAME" = push ]; then
-            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&event=pull_request&status=success" --jq '.total_count')
+            runs=$(green "$SHA")
             echo "green PR runs of $SHA: $runs"
             if [ "$runs" -gt 0 ]; then
+              tests_passed=true
               echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
               owner="${GITHUB_REPOSITORY_OWNER,,}"
               reuse=true
@@ -61,20 +77,39 @@ jobs:
                 if docker manifest inspect "$img" >/dev/null 2>&1; then
                   echo "found $img"
                 else
-                  echo "missing $img: testing and building again"
+                  echo "missing $img: building again (tests already passed)"
                   reuse=false
                 fi
               done
+            else
+              # A merge commit whose second parent is the PR head: the same
+              # tree as that head is the same code the PR run tested.
+              commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA")
+              parents=$(jq -r '.parents | length' <<<"$commit")
+              if [ "$parents" = 2 ]; then
+                tree=$(jq -r '.commit.tree.sha' <<<"$commit")
+                head=$(jq -r '.parents[1].sha' <<<"$commit")
+                head_tree=$(gh api "repos/$GITHUB_REPOSITORY/commits/$head" --jq '.commit.tree.sha')
+                head_runs=$(green "$head")
+                echo "merge commit: tree $tree; PR head $head: tree $head_tree, green PR runs: $head_runs"
+                if [ "$tree" = "$head_tree" ] && [ "$head_runs" -gt 0 ]; then
+                  tests_passed=true
+                fi
+              fi
             fi
           fi
           echo "reuse=$reuse" | tee -a "$GITHUB_OUTPUT"
+          echo "tests_passed=$tests_passed" | tee -a "$GITHUB_OUTPUT"
+          if [ "$tests_passed" = true ] && [ "$reuse" != true ]; then
+            echo "Tests skipped: the code of \`$SHA\` passed CI as a PR head; \`ops\` builds and smoke-tests its images for the deploy." >> "$GITHUB_STEP_SUMMARY"
+          fi
           if [ "$reuse" = true ]; then
             echo "Tests skipped: \`$SHA\` passed CI as a PR head; its images are deployed as they are." >> "$GITHUB_STEP_SUMMARY"
           fi
 
   changes:
     needs: tested
-    if: needs.tested.outputs.reuse != 'true'
+    if: needs.tested.outputs.tests_passed != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -83,6 +118,7 @@ jobs:
     outputs:
       backend: ${{ steps.filter.outputs.backend }}
       web: ${{ steps.filter.outputs.web }}
+      ops: ${{ steps.filter.outputs.ops }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -100,6 +136,23 @@ jobs:
               - '.nvmrc'
               - '.github/workflows/web.yml'
               - '.github/workflows/ci.yml'
+            # What only `ops` checks: the images, their startup, and the
+            # linted workflows and scripts.
+            ops:
+              - 'backend/Dockerfile'
+              - 'backend/.dockerignore'
+              - 'backend/captain-definition'
+              - 'backend/go.mod'
+              - 'backend/go.sum'
+              - 'backend/internal/db/migrations/**'
+              - 'web/Dockerfile'
+              - 'web/.dockerignore'
+              - 'web/captain-definition'
+              - 'web/nginx/**'
+              - 'web/package.json'
+              - 'web/package-lock.json'
+              - 'scripts/**'
+              - '.github/workflows/**'
 
   backend:
     needs: changes
@@ -112,16 +165,18 @@ jobs:
     if: needs.changes.outputs.web == 'true' || github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/web.yml
 
-  # Always runs unless `tested` found this commit already tested (cheap
-  # enough, and it covers workflows, scripts and both Dockerfiles whatever
-  # changed): lints workflows and shell scripts, builds both production
+  # Runs on every push to main (unless `tested` found this commit's images
+  # already in GHCR), on manual runs, and on a PR only when `changes` saw a
+  # change in what it checks: lints workflows and shell scripts, builds both production
   # images once and runs them with Postgres 17 the way CapRover does, then
   # scripts/smoke.sh through nginx (scripts/stack-smoke.sh). This proves
   # startup migrations, the API HEALTHCHECK and the proxy. Only images that
   # passed are pushed to GHCR, and those exact images are what deploy ships.
   ops:
-    needs: tested
-    if: needs.tested.outputs.reuse != 'true'
+    needs: [tested, changes]
+    # !cancelled() avoids the implicit success(), which would skip this job
+    # on a push to main where `changes` was skipped (tests already passed).
+    if: ${{ !cancelled() && needs.tested.result == 'success' && needs.tested.outputs.reuse != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.ops == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

@@ -43,14 +43,15 @@ jobs:
       - name: bundle budget
         run: npm run budget
 
-  # The unit tests, in three shards (vitest --shard) run in parallel.
+  # The unit tests, in two shards (vitest --shard) run in parallel. Each
+  # shard repeats checkout and npm ci, so two cost fewer Actions minutes than three.
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2]
     defaults:
       run:
         working-directory: web
@@ -67,7 +68,7 @@ jobs:
 
       - run: npm ci
 
-      - name: test (shard ${{ matrix.shard }} of 3)
-        run: npx vitest run --shard=${{ matrix.shard }}/3
+      - name: test (shard ${{ matrix.shard }} of 2)
+        run: npx vitest run --shard=${{ matrix.shard }}/2
 
       # The image itself is built and run by the ops job in ci.yml.
