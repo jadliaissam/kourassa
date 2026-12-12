@@ -72,6 +72,16 @@ type Account struct {
 	LastNameAr          *string
 }
 
+type AccountEmail struct {
+	ID           uuid.UUID
+	AccountID    uuid.UUID
+	Email        string
+	PasswordHash *string
+	VerifiedAt   *time.Time
+	CreatedBy    *uuid.UUID
+	CreatedAt    time.Time
+}
+
 type AiGeneration struct {
 	RequestID        uuid.UUID
 	OwnerID          uuid.UUID
@@ -1136,13 +1146,14 @@ type ParticipationMark struct {
 }
 
 type PasswordReset struct {
-	ID          uuid.UUID
-	AccountID   uuid.UUID
-	TokenHash   []byte
-	ExpiresAt   time.Time
-	UsedAt      *time.Time
-	RequestedBy *uuid.UUID
-	CreatedAt   time.Time
+	ID             uuid.UUID
+	AccountID      uuid.UUID
+	TokenHash      []byte
+	ExpiresAt      time.Time
+	UsedAt         *time.Time
+	RequestedBy    *uuid.UUID
+	CreatedAt      time.Time
+	AccountEmailID *uuid.UUID
 }
 
 type PhdComment struct {
@@ -1489,6 +1500,7 @@ type Session struct {
 	LastUsedAt          time.Time
 	ReauthenticatedAt   *time.Time
 	ParentSessionID     *uuid.UUID
+	LoginEmailID        *uuid.UUID
 }
 
 type StudentDataRequest struct {

@@ -718,13 +718,16 @@ func (s *Service) googleLogin(ctx context.Context, r *http.Request, f googleFlow
 		}
 		var student, invited bool
 		if err := db.InTx(ctx, s.pool, db.Scope{ReadOnly: true}, func(tx pgx.Tx) error {
-			return tx.QueryRow(ctx, `SELECT app_email_is_student($1), app_email_has_open_invite($1, $2)`, id.Email, s.now()).
+			// A login email of an account (LE-T01s) counts as taken, like a
+			// student of an archived institution: no new student with it.
+			return tx.QueryRow(ctx, `SELECT app_email_is_student($1) OR EXISTS (SELECT 1 FROM account_emails e WHERE lower(e.email) = lower($1)),
+			                                app_email_has_open_invite($1, $2)`, id.Email, s.now()).
 				Scan(&student, &invited)
 		}); err != nil {
 			return Session{}, "", fmt.Errorf("check address: %w", err)
 		}
 		switch {
-		case student: // of an archived institution
+		case student: // of an archived institution, or a login email
 			return refuse(googleNoAccount, "unknown_account")
 		case invited:
 			return refuse(googleInvitePending, "invite_pending")

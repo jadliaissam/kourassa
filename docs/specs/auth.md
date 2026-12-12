@@ -147,12 +147,37 @@ Tests: `internal/auth/google_test.go`, `internal/auth/google_students_test.go`, 
 |---|---|
 | `POST /public/password/forgot` `{email}` | Always `202` with no body, whether or not the address has an account (no enumeration). An email goes only to an **active global** account (professors, the admin), in its language, at most once per minute per account (`ResetCooldown`). Audit `auth.password_reset_requested`. |
 | `POST /public/password/reset` `{token, password}` | `204`: the password is replaced, every open reset link of the account is spent, and **every session of the account ends** (including impersonations); audit `auth.password_reset` (meta `sessions_ended`). `404 reset_not_found`, `410 reset_expired`, `410 reset_used`, `400 invalid_password`. The link is checked before the slow hash and again under a lock. |
-| `POST /app/admin/professors/{accountId}/password-reset` (Platform) | `202`: the admin sends a reset link to an active professor (no cooldown); audit `auth.password_reset_sent`. The console button comes with the professor list (M0-T16). |
+| `POST /app/admin/professors/{accountId}/password-reset` (Platform) | `202`: the admin sends a reset link to an active professor; audit `auth.password_reset_sent`. Same rules as `POST /app/admin/accounts/{accountId}/password-reset` ("Login emails"): one a minute per account (`429`), refused for an account linked to Google (`409 google_account`). |
 
 - Table `password_resets` (migration 00008, platform table, no RLS like `sessions`): SHA-256 of a 256-bit token, 30-minute expiry (`ResetTTL`), single use, `requested_by` (the admin, or NULL). Rows are deleted a day after expiry by the hourly session purge.
 - Email `password_reset` (fr/ar): link `PUBLIC_BASE_URL/reset#<token>` (fragment, never in a log).
 - Both public endpoints share a limit of 5 requests per minute per client IP (`RESET_RATE_PER_MIN`). The forgot answer never comes before 250 ms (`ForgotMinDuration`), so a known address cannot be told from an unknown one by timing.
 - Students: see "Password reset" under the student accounts above.
+
+## Login emails (admin-managed, 2026-12-12)
+
+Code: `internal/auth/login_emails.go`, migration `00175`. The platform admin manages the addresses of a professor's or a student's account (any other kind is `404`); the account keeps one **primary address** (`accounts.email`, the signup address), which nothing removes.
+
+- **Primary address.** The admin can change it or send it a reset link only when the account does not sign in with Google (`google_sub` set: `409 google_account`). A change ends every session and impersonation of the account, spends its open reset links and email verifications, marks the new address unverified, mails the old address a notice (`email_changed`) and, with `send_reset`, mails a reset link to the new one. Reset links: one a minute per account (`ResetCooldown`, `429`).
+- **Login emails** (table `account_emails`, platform table without RLS like `password_resets`): up to 5 per account (`MaxLoginEmails`, `409 too_many_emails`), added by the admin only, also for a Google account. Each signs in with **its own password** (never the address as a password, never the account's primary password). A new one has none: a link mailed to it (`login_email_added`, 72 hours) sets the first password, which also proves the address belongs to the holder (`verified_at`). Later links are ordinary reset links (`password_reset`, 30 minutes), sent by `/public/password/forgot` with the address or by the admin. Setting or resetting a login email's password ends that address's sessions only.
+- **Uniqueness.** An address is one login across primary addresses and login emails, case-insensitive (`account_emails_email_key` on `lower(email)`, and triggers on `accounts` and `account_emails` that raise `23505` under an advisory lock on the address, so two writers cannot race); an address with an open invite is also taken (`409 email_taken`). Invites, student signup and Google sign-in treat a login email as an existing account.
+- **Login.** `POST /app/auth/login` tries global accounts, then students, then login emails (`app_login_email`, SECURITY DEFINER): the account must be active; an unknown address or one without a password spends the same hash work and fails like a wrong password (audit `auth.login_failed`, meta `method: login_email`). The session records the address (`sessions.login_email_id`; removing the address ends its sessions).
+- **The holder** sees the addresses on `/account` (security), changes a login email's password (the current one required, with the re-authentication limit and lock of `POST /app/me/password`) and removes one; the primary address has no remove action.
+- **Merge and deletion.** A merged-away student's login emails go with the absorbed account; a purge deletes them with the account.
+
+| Route | Behaviour |
+|---|---|
+| `GET /app/admin/accounts/{accountId}/logins` (Platform) | `200 {account: {id, kind, org_id, email, email_verified, status, google_linked, has_password}, emails: [LoginEmail]}`; `LoginEmail` is `{id, email, verified, has_password, created_at, verified_at}`. |
+| `PUT /app/admin/accounts/{accountId}/email` `{email, send_reset?}` (Platform) | `200` as above. `400 invalid_email`, `400 same_email`, `409 email_taken`, `409 google_account`, `409 account_disabled`. Audit `account.email_changed` `{sessions_ended, reset_sent}`. |
+| `POST /app/admin/accounts/{accountId}/password-reset` (Platform) | `202`. `409 google_account`, `409 account_disabled`, `429`. Audit `auth.password_reset_sent`. |
+| `POST /app/admin/accounts/{accountId}/emails` `{email}` (Platform) | `201` as the `GET`, the link mailed. `400 invalid_email`, `409 email_taken`, `409 too_many_emails`, `409 account_disabled`. Audit `account.login_email_added`. |
+| `DELETE /app/admin/accounts/{accountId}/emails/{emailId}` (Platform) | `200` as the `GET`. Audit `account.login_email_removed`. |
+| `POST /app/admin/accounts/{accountId}/emails/{emailId}/password-reset` (Platform) | `202`: the first-password link while none is set, else a reset link; one a minute per address (`429`). |
+| `GET /app/me/emails` (Self) | `200 {primary, google_linked, emails: [LoginEmail]}`. |
+| `POST /app/me/emails/{emailId}/password` `{current_password, new_password}` (Self) | `200 {sessions_ended}`: that address's other sessions end. `403 wrong_password`, `401 reauth_locked`, `409 password_not_set`, `409 password_changed`, `400 invalid_password`. Audit `auth.login_email_password_changed`. |
+| `DELETE /app/me/emails/{emailId}` (Self) | `204`. Audit `account.login_email_removed`. The primary address has no id here (`404`). |
+
+Audit meta holds ids and counts only, never an address. Web: the professor page and the org's "Adresses de connexion des étudiants" page (`/admin/orgs/{id}/student-logins`) show the admin card; `/account` shows the holder's list when there is a login email. Tests: `internal/auth/login_emails_test.go`, `web/src/pages/LoginEmails.test.tsx`.
 
 ## Devices (M0-T14)
 
@@ -187,7 +212,7 @@ Unset, every user behind the proxy shares one bucket.
 
 `auth.login`, `auth.logout`, `auth.login_failed` (meta `{reason}`: `unknown_account`,
 `no_password`, `bad_hash`, `bad_password`, `inactive`, `deletion_scheduled`), `auth.reauthenticated`,
-`auth.reauth_failed`, `auth.password_set`, `auth.google_linked`, `auth.google_unlinked`, `auth.account_claimed` and `auth.admin_seeded`, all with `org_id` NULL
+`auth.reauth_failed`, `auth.password_set`, `auth.login_email_password_changed`, `account.email_changed`, `account.login_email_added`, `account.login_email_removed`, `auth.google_linked`, `auth.google_unlinked`, `auth.account_claimed` and `auth.admin_seeded`, all with `org_id` NULL
 (`impersonation.*` rows carry the org). A failed attempt is audited even if the client disconnects mid-request. Meta holds IDs and codes only: never the email tried, the
 password or the IP.
 

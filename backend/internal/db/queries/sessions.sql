@@ -1,6 +1,6 @@
 -- name: CreateSession :one
-INSERT INTO sessions (id, account_id, token_hash, expires_at, active_org_id, ip, user_agent, last_used_at)
-VALUES (@id, @account_id, @token_hash, @expires_at, sqlc.narg(active_org_id), sqlc.narg(ip), sqlc.narg(user_agent), @now)
+INSERT INTO sessions (id, account_id, token_hash, expires_at, active_org_id, ip, user_agent, last_used_at, login_email_id)
+VALUES (@id, @account_id, @token_hash, @expires_at, sqlc.narg(active_org_id), sqlc.narg(ip), sqlc.narg(user_agent), @now, sqlc.narg(login_email_id))
 RETURNING *;
 
 -- name: GetSessionByTokenHash :one

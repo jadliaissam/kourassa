@@ -339,7 +339,9 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 		"institutional_email_codes.account_id": cascade, "notification_prefs.account_id": cascade, "notifications.account_id": cascade,
 		"password_resets.account_id": cascade, "sessions.account_id": cascade, "student_profiles.account_id": cascade,
 		"ws_dedupe.account_id":             cascade,
-		"student_data_requests.student_id": cascade, // DR-T01s: the staff requests about her go with her (reason and note)
+		"account_emails.account_id":        cascade,    // her login emails go with her
+		"account_emails.created_by":        notStudent, // the admin who added a login email
+		"student_data_requests.student_id": cascade,    // DR-T01s: the staff requests about her go with her (reason and note)
 		// Professors' and the admin's (feedback: professors only, M1-T24).
 		"feedback.account_id":               notStudent,
 		"absence_justifications.decided_by": notStudent, "ai_generations.owner_id": notStudent,
@@ -376,9 +378,9 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 		"ai_requests.owner_id": "c", "ai_generations.owner_id": "c", "ai_question_drafts.owner_id": "c",
 		"professor_ai_settings.owner_id": "c", "class_ai_prompts.owner_id": "c", "course_section_ai_prompts.owner_id": "c", "ai_section_drafts.owner_id": "c", "ai_page_generations.owner_id": "c", "office_hours.owner_id": "c", "weekly_summary_sends.account_id": "c",
 		"ai_suggestions.owner_id": "c", "professor_ai_keys.owner_id": "c", "sessions.impersonator_id": "c",
-		"password_resets.requested_by": "n", "chat_reports.handled_by": "n", "chat_pins.pinned_by": "n", "chat_answers.marked_by": "n", "org_ai_keys.created_by": "n", "org_ai_budgets.updated_by": "n",
+		"password_resets.requested_by": "n", "account_emails.created_by": "n", "chat_reports.handled_by": "n", "chat_pins.pinned_by": "n", "chat_answers.marked_by": "n", "org_ai_keys.created_by": "n", "org_ai_budgets.updated_by": "n",
 	}
-	excluded := map[string]bool{"audit_log.impersonator_id": true, "impersonations.admin_id": true, "sessions.parent_session_id": true}
+	excluded := map[string]bool{"audit_log.impersonator_id": true, "impersonations.admin_id": true, "sessions.parent_session_id": true, "password_resets.account_email_id": true}
 	rows, err := pool.Query(ctx, `
 		SELECT c.conrelid::regclass::text || '.' || a.attname, c.confrelid::regclass::text, c.confdeltype::text
 		FROM pg_constraint c

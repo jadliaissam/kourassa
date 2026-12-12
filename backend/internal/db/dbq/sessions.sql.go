@@ -18,7 +18,7 @@ INSERT INTO sessions (id, account_id, token_hash, expires_at, active_org_id, imp
                       parent_session_id, ip, user_agent, last_used_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7,
         $8, $9, $10, $11)
-RETURNING id, account_id, token_hash, expires_at, active_org_id, impersonator_id, impersonation_reason, ip, user_agent, created_at, last_used_at, reauthenticated_at, parent_session_id
+RETURNING id, account_id, token_hash, expires_at, active_org_id, impersonator_id, impersonation_reason, ip, user_agent, created_at, last_used_at, reauthenticated_at, parent_session_id, login_email_id
 `
 
 type CreateImpersonationSessionParams struct {
@@ -64,25 +64,27 @@ func (q *Queries) CreateImpersonationSession(ctx context.Context, arg CreateImpe
 		&i.LastUsedAt,
 		&i.ReauthenticatedAt,
 		&i.ParentSessionID,
+		&i.LoginEmailID,
 	)
 	return i, err
 }
 
 const createSession = `-- name: CreateSession :one
-INSERT INTO sessions (id, account_id, token_hash, expires_at, active_org_id, ip, user_agent, last_used_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-RETURNING id, account_id, token_hash, expires_at, active_org_id, impersonator_id, impersonation_reason, ip, user_agent, created_at, last_used_at, reauthenticated_at, parent_session_id
+INSERT INTO sessions (id, account_id, token_hash, expires_at, active_org_id, ip, user_agent, last_used_at, login_email_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+RETURNING id, account_id, token_hash, expires_at, active_org_id, impersonator_id, impersonation_reason, ip, user_agent, created_at, last_used_at, reauthenticated_at, parent_session_id, login_email_id
 `
 
 type CreateSessionParams struct {
-	ID          uuid.UUID
-	AccountID   uuid.UUID
-	TokenHash   []byte
-	ExpiresAt   time.Time
-	ActiveOrgID *uuid.UUID
-	Ip          *netip.Addr
-	UserAgent   *string
-	Now         time.Time
+	ID           uuid.UUID
+	AccountID    uuid.UUID
+	TokenHash    []byte
+	ExpiresAt    time.Time
+	ActiveOrgID  *uuid.UUID
+	Ip           *netip.Addr
+	UserAgent    *string
+	Now          time.Time
+	LoginEmailID *uuid.UUID
 }
 
 func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (Session, error) {
@@ -95,6 +97,7 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (S
 		arg.Ip,
 		arg.UserAgent,
 		arg.Now,
+		arg.LoginEmailID,
 	)
 	var i Session
 	err := row.Scan(
@@ -111,6 +114,7 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (S
 		&i.LastUsedAt,
 		&i.ReauthenticatedAt,
 		&i.ParentSessionID,
+		&i.LoginEmailID,
 	)
 	return i, err
 }
@@ -303,7 +307,7 @@ func (q *Queries) DeleteSessionByTokenHash(ctx context.Context, tokenHash []byte
 }
 
 const getSessionByTokenHash = `-- name: GetSessionByTokenHash :one
-SELECT id, account_id, token_hash, expires_at, active_org_id, impersonator_id, impersonation_reason, ip, user_agent, created_at, last_used_at, reauthenticated_at, parent_session_id FROM sessions WHERE token_hash = $1 AND expires_at > $2
+SELECT id, account_id, token_hash, expires_at, active_org_id, impersonator_id, impersonation_reason, ip, user_agent, created_at, last_used_at, reauthenticated_at, parent_session_id, login_email_id FROM sessions WHERE token_hash = $1 AND expires_at > $2
 `
 
 type GetSessionByTokenHashParams struct {
@@ -328,12 +332,13 @@ func (q *Queries) GetSessionByTokenHash(ctx context.Context, arg GetSessionByTok
 		&i.LastUsedAt,
 		&i.ReauthenticatedAt,
 		&i.ParentSessionID,
+		&i.LoginEmailID,
 	)
 	return i, err
 }
 
 const listAccountSessions = `-- name: ListAccountSessions :many
-SELECT id, account_id, token_hash, expires_at, active_org_id, impersonator_id, impersonation_reason, ip, user_agent, created_at, last_used_at, reauthenticated_at, parent_session_id FROM sessions
+SELECT id, account_id, token_hash, expires_at, active_org_id, impersonator_id, impersonation_reason, ip, user_agent, created_at, last_used_at, reauthenticated_at, parent_session_id, login_email_id FROM sessions
 WHERE account_id = $1 AND impersonator_id IS NULL AND expires_at > $2
 ORDER BY last_used_at DESC, id
 LIMIT 50
@@ -369,6 +374,7 @@ func (q *Queries) ListAccountSessions(ctx context.Context, arg ListAccountSessio
 			&i.LastUsedAt,
 			&i.ReauthenticatedAt,
 			&i.ParentSessionID,
+			&i.LoginEmailID,
 		); err != nil {
 			return nil, err
 		}

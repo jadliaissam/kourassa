@@ -190,6 +190,12 @@ var RequiredData = map[string][]string{
 	"notification": {"kind", "class", "url"},
 	// A Google identity was linked to the account (G-T02s).
 	"google_linked": {"url"},
+	// A login email was added to an account (LE-T01s): the link that sets
+	// its password, valid hours hours.
+	"login_email_added": {"url", "hours"},
+	// The account's sign-in address was changed by an administrator, to the
+	// old address (LE-T01s); the new one is not printed.
+	"email_changed": {},
 	// A professor's weekly summary (UX12-T07s): counts and titles only;
 	// grading, sessions and deadlines (JSON rows, Rows) and more_* are
 	// optional.

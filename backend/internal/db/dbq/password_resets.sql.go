@@ -14,17 +14,18 @@ import (
 
 const createPasswordReset = `-- name: CreatePasswordReset :one
 
-INSERT INTO password_resets (id, account_id, token_hash, expires_at, requested_by)
-VALUES ($1, $2, $3, $4, $5)
-RETURNING id, account_id, token_hash, expires_at, used_at, requested_by, created_at
+INSERT INTO password_resets (id, account_id, token_hash, expires_at, requested_by, account_email_id)
+VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING id, account_id, token_hash, expires_at, used_at, requested_by, created_at, account_email_id
 `
 
 type CreatePasswordResetParams struct {
-	ID          uuid.UUID
-	AccountID   uuid.UUID
-	TokenHash   []byte
-	ExpiresAt   time.Time
-	RequestedBy *uuid.UUID
+	ID             uuid.UUID
+	AccountID      uuid.UUID
+	TokenHash      []byte
+	ExpiresAt      time.Time
+	RequestedBy    *uuid.UUID
+	AccountEmailID *uuid.UUID
 }
 
 // Password resets: a platform table without RLS (migration 00008).
@@ -35,6 +36,7 @@ func (q *Queries) CreatePasswordReset(ctx context.Context, arg CreatePasswordRes
 		arg.TokenHash,
 		arg.ExpiresAt,
 		arg.RequestedBy,
+		arg.AccountEmailID,
 	)
 	var i PasswordReset
 	err := row.Scan(
@@ -45,6 +47,7 @@ func (q *Queries) CreatePasswordReset(ctx context.Context, arg CreatePasswordRes
 		&i.UsedAt,
 		&i.RequestedBy,
 		&i.CreatedAt,
+		&i.AccountEmailID,
 	)
 	return i, err
 }
@@ -63,7 +66,7 @@ func (q *Queries) DeleteOldPasswordResets(ctx context.Context, before time.Time)
 }
 
 const getPasswordResetForUpdate = `-- name: GetPasswordResetForUpdate :one
-SELECT id, account_id, token_hash, expires_at, used_at, requested_by, created_at FROM password_resets WHERE token_hash = $1 FOR UPDATE
+SELECT id, account_id, token_hash, expires_at, used_at, requested_by, created_at, account_email_id FROM password_resets WHERE token_hash = $1 FOR UPDATE
 `
 
 func (q *Queries) GetPasswordResetForUpdate(ctx context.Context, tokenHash []byte) (PasswordReset, error) {
@@ -77,22 +80,26 @@ func (q *Queries) GetPasswordResetForUpdate(ctx context.Context, tokenHash []byt
 		&i.UsedAt,
 		&i.RequestedBy,
 		&i.CreatedAt,
+		&i.AccountEmailID,
 	)
 	return i, err
 }
 
 const recentPasswordReset = `-- name: RecentPasswordReset :one
-SELECT EXISTS (SELECT 1 FROM password_resets WHERE account_id = $1 AND created_at > $2) AS recent
+SELECT EXISTS (SELECT 1 FROM password_resets WHERE account_id = $1 AND created_at > $2
+               AND account_email_id IS NOT DISTINCT FROM $3::uuid) AS recent
 `
 
 type RecentPasswordResetParams struct {
-	AccountID uuid.UUID
-	Since     time.Time
+	AccountID      uuid.UUID
+	Since          time.Time
+	AccountEmailID *uuid.UUID
 }
 
-// The per-account throttle: was a reset email sent since @since?
+// The per-address throttle: was a reset email sent since @since to the
+// account's primary address (account_email_id NULL) or to that login email?
 func (q *Queries) RecentPasswordReset(ctx context.Context, arg RecentPasswordResetParams) (bool, error) {
-	row := q.db.QueryRow(ctx, recentPasswordReset, arg.AccountID, arg.Since)
+	row := q.db.QueryRow(ctx, recentPasswordReset, arg.AccountID, arg.Since, arg.AccountEmailID)
 	var recent bool
 	err := row.Scan(&recent)
 	return recent, err
@@ -100,15 +107,18 @@ func (q *Queries) RecentPasswordReset(ctx context.Context, arg RecentPasswordRes
 
 const spendPasswordResets = `-- name: SpendPasswordResets :exec
 UPDATE password_resets SET used_at = $1 WHERE account_id = $2 AND used_at IS NULL
+  AND account_email_id IS NOT DISTINCT FROM $3::uuid
 `
 
 type SpendPasswordResetsParams struct {
-	Now       *time.Time
-	AccountID uuid.UUID
+	Now            *time.Time
+	AccountID      uuid.UUID
+	AccountEmailID *uuid.UUID
 }
 
-// Using one link spends every open link of the account.
+// Using one link spends every open link of the same address of the account
+// (the primary: account_email_id NULL, or that login email).
 func (q *Queries) SpendPasswordResets(ctx context.Context, arg SpendPasswordResetsParams) error {
-	_, err := q.db.Exec(ctx, spendPasswordResets, arg.Now, arg.AccountID)
+	_, err := q.db.Exec(ctx, spendPasswordResets, arg.Now, arg.AccountID, arg.AccountEmailID)
 	return err
 }

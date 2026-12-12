@@ -130,6 +130,12 @@ const adminStudentMergeRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/StudentMergePage'), 'StudentMergePage'),
 })
 
+const adminStudentLoginsRoute = createRoute({
+  getParentRoute: () => adminOrgsRoute,
+  path: '$orgId/student-logins',
+  component: lazyRouteComponent(() => import('./pages/StudentLoginsPage'), 'StudentLoginsPage'),
+})
+
 const adminInvitesRoute = createRoute({
   getParentRoute: () => adminOrgsRoute,
   path: '$orgId/invites',
@@ -789,6 +795,7 @@ const routeTree = rootRoute.addChildren([
       adminOrgRoute,
       adminInvitesRoute,
       adminStudentMergeRoute,
+      adminStudentLoginsRoute,
       adminYearsRoute.addChildren([adminYearsListRoute, adminYearRoute, adminSemesterRoute]),
     ]),
     adminProfessorsRoute.addChildren([adminProfessorsListRoute, adminProfessorRoute]),
