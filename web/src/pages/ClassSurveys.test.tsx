@@ -164,7 +164,8 @@ describe('on a desktop', () => {
     expect(screen.getByTestId('surveys-form-submit')).toBeDisabled()
     fireEvent.change(screen.getByTestId('surveys-form-name'), { target: { value: 'Ticket' } })
     await waitFor(() => expect(screen.getByTestId('surveys-form-template-option-exit_ticket')).toBeInTheDocument())
-    fireEvent.change(screen.getByTestId('surveys-form-template'), { target: { value: 'exit_ticket' } })
+    fireEvent.click(screen.getByTestId('surveys-form-template-option-exit_ticket'))
+    expect(screen.getByTestId('surveys-form-template-option-exit_ticket')).toHaveAttribute('aria-checked', 'true')
     fireEvent.click(screen.getByTestId('surveys-form-submit'))
     expect(await screen.findByTestId('survey-title')).toHaveTextContent('Ticket')
     expect(calls[0]!.body).toMatchObject({ title: 'Ticket', template: 'exit_ticket', locale: 'fr', anonymous: false, max_responses: 1 })
@@ -294,16 +295,18 @@ describe('on a desktop', () => {
     })
   })
 
-  test('access: public warns about anonymity, saves the cap, then shows the link, QR, pause and regenerate', async () => {
-    const { calls } = await open()
-    fireEvent.click(screen.getByTestId('survey-access-mode-public'))
+  test('a sign-in poll has no sharing: no access tab, no public link', async () => {
+    await open()
+    expect(screen.getByTestId('survey-tab-form')).toHaveAttribute('aria-current', 'page')
+    expect(screen.queryByTestId('survey-tab-access')).toBeNull()
+    expect(screen.queryByTestId('survey-access')).toBeNull()
+    expect(screen.queryByTestId('survey-link-url')).toBeNull()
+  })
+
+  test('an older public poll keeps its access tab: link, QR, pause and regenerate, and can go back to sign-in', async () => {
+    const { calls } = await open(survey({ access: 'public', public_link: LINK }))
+    fireEvent.click(screen.getByTestId('survey-tab-access'))
     expect(screen.getByTestId('survey-access-anonymity')).toHaveTextContent('anonymes')
-    fireEvent.change(screen.getByTestId('survey-access-cap'), { target: { value: '0' } })
-    expect(screen.getByTestId('survey-access-save')).toBeDisabled()
-    fireEvent.change(screen.getByTestId('survey-access-cap'), { target: { value: '200' } })
-    fireEvent.click(screen.getByTestId('survey-access-save'))
-    await waitFor(() => expect(calls.find((c) => c.key === 'access')).toBeDefined())
-    expect(calls.find((c) => c.key === 'access')!.body).toEqual({ access: 'public', public_cap: 200, proof_of_work: true })
     expect(await screen.findByTestId('survey-link-url')).toHaveValue(`${window.location.origin}/s/tok123`)
     expect(screen.getByTestId('survey-link-copy')).toBeInTheDocument()
     expect(await screen.findByTestId('survey-link-qr')).toHaveAttribute('data-value', `${window.location.origin}/s/tok123`)
@@ -314,20 +317,25 @@ describe('on a desktop', () => {
     fireEvent.click(screen.getByTestId('survey-link-regenerate'))
     fireEvent.click(screen.getByTestId('survey-link-regenerate-confirm-submit'))
     await waitFor(() => expect(screen.getByTestId('survey-link-url')).toHaveValue(`${window.location.origin}/s/newtok`))
+    fireEvent.click(screen.getByTestId('survey-access-mode-signin'))
+    fireEvent.click(screen.getByTestId('survey-access-save'))
+    await waitFor(() => expect(calls.find((c) => c.key === 'access')).toBeDefined())
+    expect(calls.find((c) => c.key === 'access')!.body).toEqual({ access: 'signin', public_cap: null, proof_of_work: true })
   })
 
-  test('access: the public mode is refused while a question asks for the ID', async () => {
+  test('access: an older public poll with a question asking for the ID cannot save its link options', async () => {
     const idForm: SurveyForm = { pages: [{ ...FORM.pages[0]!, questions: [{ ...FORM.pages[0]!.questions[1]!, id: 'q3', key: 'matricule', type: 'short_text', label: 'Matricule', institutional_id: true }] }] }
-    await open(survey({ form: idForm }))
-    fireEvent.click(screen.getByTestId('survey-access-mode-public'))
+    await open(survey({ access: 'public', public_link: LINK, form: idForm }))
+    fireEvent.click(screen.getByTestId('survey-tab-access'))
     expect(screen.getByTestId('survey-access-id-blocked')).toBeInTheDocument()
+    fireEvent.change(screen.getByTestId('survey-access-cap'), { target: { value: '200' } })
     expect(screen.getByTestId('survey-access-save')).toBeDisabled()
   })
 
   test('a survey with responses: the access and the structure are fixed, the wording is not', async () => {
     const { calls } = await open(survey({ locked: true, counts: { class: 4, public: 0, drafts: 0, questions: 2 } }))
     expect(screen.getByTestId('survey-locked')).toBeInTheDocument()
-    expect(screen.getByTestId('survey-access-fixed')).toBeInTheDocument()
+    expect(screen.queryByTestId('survey-tab-access')).toBeNull()
     expect(screen.queryByTestId('survey-palette')).toBeNull()
     expect(screen.queryByTestId('survey-q-q1-remove')).toBeNull()
     fireEvent.click(screen.getByTestId('survey-q-q1-toggle'))
@@ -372,6 +380,7 @@ describe('on a desktop', () => {
   test('the whole detail screen has a test id on every element and no duplicates', async () => {
     const { container } = await open(survey({ access: 'both', public_link: LINK, status: 'open', state: 'open' }))
     fireEvent.click(screen.getByTestId('survey-q-q1-toggle'))
+    fireEvent.click(screen.getByTestId('survey-tab-access'))
     await screen.findByTestId('survey-link-qr')
     expectNoDuplicateTestIds(container)
     expectEveryElementHasTestId(container)
@@ -379,6 +388,7 @@ describe('on a desktop', () => {
 
   test('delete asks for a confirmation', async () => {
     await open()
+    fireEvent.click(screen.getByTestId('survey-more'))
     fireEvent.click(screen.getByTestId('survey-delete'))
     fireEvent.click(screen.getByTestId('survey-delete-confirm-submit'))
     await waitFor(() => expect(screen.queryByTestId('survey-title')).toBeNull())

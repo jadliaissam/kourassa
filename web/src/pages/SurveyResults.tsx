@@ -48,7 +48,8 @@ import { QuestionCard } from "./SurveyResultsCards";
 interface Props {
   scope: SurveyScope;
   s: Survey;
-  onBack: () => void;
+  /** Shown as a back link when the results are a screen of their own. */
+  onBack?: () => void;
   onExport: () => void;
 }
 
@@ -80,19 +81,21 @@ export function SurveyResults({ scope, s, onBack, onExport }: Props) {
   };
   return (
     <div data-testid="results" className="flex min-w-0 flex-col gap-4">
-      <button
-        type="button"
-        data-testid="results-back"
-        onClick={onBack}
-        className="inline-flex min-h-11 items-center gap-1.5 self-start text-body-sm font-medium text-accent"
-      >
-        <Icon
-          testId="results-back-icon"
-          name="chevronLeft"
-          className="size-4 rtl:-scale-x-100"
-        />
-        {t("surveys.results.back")}
-      </button>
+      {onBack && (
+        <button
+          type="button"
+          data-testid="results-back"
+          onClick={onBack}
+          className="inline-flex min-h-11 items-center gap-1.5 self-start text-body-sm font-medium text-accent"
+        >
+          <Icon
+            testId="results-back-icon"
+            name="chevronLeft"
+            className="size-4 rtl:-scale-x-100"
+          />
+          {t("surveys.results.back")}
+        </button>
+      )}
       <div
         data-testid="results-head"
         className="flex flex-wrap items-start justify-between gap-3"

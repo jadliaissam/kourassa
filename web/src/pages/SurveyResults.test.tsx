@@ -343,14 +343,23 @@ describe("the results screens", () => {
     expect(screen.getByTestId("results-count-m2")).toHaveTextContent("0");
   });
 
-  test("goes to the export studio and back to the results", async () => {
+  test("goes to the export tab and back to the results tab", async () => {
     backend();
     await openResults();
+    expect(screen.getByTestId("survey-results")).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
     fireEvent.click(screen.getByTestId("results-export"));
     expect(
       await screen.findByTestId("export-catalog-error"),
     ).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("export-back"));
+    expect(screen.getByTestId("survey-export")).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(screen.queryByTestId("export-back")).toBeNull();
+    fireEvent.click(screen.getByTestId("survey-results"));
     expect(await screen.findByTestId("results-counts")).toBeInTheDocument();
   });
 
