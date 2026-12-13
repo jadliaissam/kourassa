@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -38,6 +40,10 @@ const (
 // document that cannot be fetched or is not valid. The authorization
 // endpoint never redirects on it.
 var errClient = errors.New("oauth: invalid client")
+
+// errCIMDUnreachable marks a document that could not be fetched (network,
+// timeout, a status other than 200), as against one that is not valid.
+var errCIMDUnreachable = errors.New("oauth: client metadata document unreachable")
 
 // isCIMD reports whether a client_id names a Client ID Metadata Document.
 func isCIMD(clientID string) bool { return strings.HasPrefix(clientID, "https://") }
@@ -169,12 +175,16 @@ type clientMeta struct {
 	GrantTypes              []string `json:"grant_types,omitempty"`
 	ResponseTypes           []string `json:"response_types,omitempty"`
 	TokenEndpointAuthMethod string   `json:"token_endpoint_auth_method,omitempty"`
-	ApplicationType         string   `json:"application_type,omitempty"`
-	Scope                   string   `json:"scope,omitempty"`
-	LogoURI                 string   `json:"logo_uri,omitempty"`
-	ClientURI               string   `json:"client_uri,omitempty"`
-	SoftwareID              string   `json:"software_id,omitempty"`
-	SoftwareVersion         string   `json:"software_version,omitempty"`
+	// TokenEndpointAuthMethods lists every method the client can use
+	// (ChatGPT's document: none and private_key_jwt, with the latter as its
+	// legacy singular preference).
+	TokenEndpointAuthMethods []string `json:"token_endpoint_auth_methods_supported,omitempty"`
+	ApplicationType          string   `json:"application_type,omitempty"`
+	Scope                    string   `json:"scope,omitempty"`
+	LogoURI                  string   `json:"logo_uri,omitempty"`
+	ClientURI                string   `json:"client_uri,omitempty"`
+	SoftwareID               string   `json:"software_id,omitempty"`
+	SoftwareVersion          string   `json:"software_version,omitempty"`
 }
 
 // checked is a client's metadata after validation.
@@ -206,17 +216,23 @@ func (m clientMeta) check(allowSecret bool) (checked, string, error) {
 		c.urls = append(c.urls, u)
 	}
 	c.redirects = slices.Clone(m.RedirectURIs)
-	for _, g := range m.GrantTypes {
-		if g != "authorization_code" && g != "refresh_token" {
-			return fail("invalid_client_metadata", "only the authorization_code and refresh_token grant types are supported")
-		}
+	// Grant types Kourassa does not offer (Claude's document also lists
+	// jwt-bearer) are ignored, never granted: the token endpoint answers
+	// authorization_code and refresh_token only. The client must use the
+	// code flow.
+	if len(m.GrantTypes) > 0 && !slices.Contains(m.GrantTypes, "authorization_code") {
+		return fail("invalid_client_metadata", "the authorization_code grant type is required")
 	}
 	for _, rt := range m.ResponseTypes {
 		if rt != "code" {
 			return fail("invalid_client_metadata", "only the code response type is supported")
 		}
 	}
-	switch m.TokenEndpointAuthMethod {
+	method := m.TokenEndpointAuthMethod
+	if method != "" && method != "none" && method != "client_secret_post" && slices.Contains(m.TokenEndpointAuthMethods, "none") {
+		method = "none" // a method Kourassa does not offer, but the client can also be public
+	}
+	switch method {
 	case "", "none":
 		c.authMethod = "none"
 	case "client_secret_post":
@@ -289,7 +305,10 @@ func providerFor(ctx context.Context, q *dbq.Queries, kind string, cimdHost stri
 }
 
 // resolveClient loads client_id: a DCR row, or a CIMD document from its
-// cache (24 h) or fetched now through netguard. errClient for an unknown
+// cache (24 h) or fetched now through netguard. When the document's host
+// cannot be reached (see unreachableStatus), a cached copy fetched within
+// cimdStaleTTL serves instead, and the host is not tried again for that
+// client for cimdRetryAfter. errClient for an unknown
 // DCR client or a document that cannot be used. A CIMD client_id whose host
 // is not the cimd_host of an enabled provider is refused first: nothing is
 // fetched and nothing is cached for it (a loopback redirect and "Local
@@ -334,12 +353,37 @@ func (s *Service) resolveClient(ctx context.Context, clientID string) (dbq.Oauth
 	case c.FetchedAt != nil && s.now().Sub(*c.FetchedAt) < cimdCacheTTL:
 		return c, nil
 	}
-	return s.fetchCIMD(ctx, clientID)
+	// A document host that cannot be reached for a while (a bot wall in
+	// front of it, an outage) does not lock out a client already known: its
+	// cached copy serves up to cimdStaleTTL. An invalid or withdrawn
+	// document never does.
+	stale := c.Kind == "cimd" && c.FetchedAt != nil && s.now().Sub(*c.FetchedAt) < cimdStaleTTL
+	if stale {
+		if last, ok := s.cimdFailed.Load(clientID); ok && s.now().Sub(last.(time.Time)) < cimdRetryAfter {
+			return c, nil
+		}
+	}
+	fresh, ferr := s.fetchCIMD(ctx, clientID)
+	if errors.Is(ferr, errCIMDUnreachable) && stale {
+		s.cimdFailed.Store(clientID, s.now())
+		slog.WarnContext(ctx, "oauth: client metadata document unreachable, serving the cached copy", "client_id", clientID, "err", ferr)
+		return c, nil
+	}
+	s.cimdFailed.Delete(clientID)
+	return fresh, ferr
+}
+
+// unreachableStatus reports whether a document answer means its host cannot
+// serve it now (refused, throttled, failing) rather than that the document
+// is gone or wrong.
+func unreachableStatus(code int) bool {
+	return code == http.StatusForbidden || code == http.StatusRequestTimeout || code == http.StatusTooManyRequests || code >= 500
 }
 
 // fetchCIMD fetches and caches a Client ID Metadata Document: https only,
 // public addresses only (netguard), 3 s, 5 KB, JSON whose client_id is the
-// URL itself and whose client is public.
+// URL itself and whose client is public. A transport failure or an
+// unreachableStatus answer is also marked errCIMDUnreachable.
 func (s *Service) fetchCIMD(ctx context.Context, clientID string) (dbq.OauthClient, error) {
 	var c dbq.OauthClient
 	u, err := cimdURL(clientID)
@@ -353,15 +397,19 @@ func (s *Service) fetchCIMD(ctx context.Context, clientID string) (dbq.OauthClie
 		return c, errClient
 	}
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "Kourassa-OAuth/1 (+"+s.issuer+")")
 	resp, err := s.fetch.Do(req)
 	if err != nil {
 		if errors.Is(err, netguard.ErrAddressRefused) || errors.Is(err, netguard.ErrRedirect) {
 			return c, fmt.Errorf("%w: %v", errClient, err)
 		}
-		return c, fmt.Errorf("%w: fetch: %v", errClient, err)
+		return c, fmt.Errorf("%w: %w: fetch: %v", errClient, errCIMDUnreachable, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		if unreachableStatus(resp.StatusCode) {
+			return c, fmt.Errorf("%w: %w: document answered %d", errClient, errCIMDUnreachable, resp.StatusCode)
+		}
 		return c, fmt.Errorf("%w: document answered %d", errClient, resp.StatusCode)
 	}
 	body, err := netguard.ReadBody(resp.Body, cimdMaxBytes)

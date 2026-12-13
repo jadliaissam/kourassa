@@ -77,9 +77,11 @@ func singleParams(r *http.Request) (map[string]string, bool) {
 }
 
 // sameResource reports whether a resource indicator names our MCP endpoint
-// (a trailing slash aside).
+// (a trailing slash aside), under the issuer's host or its www / bare
+// twin: the site answers on both, so a professor may type either.
 func (s *Service) sameResource(v string) bool {
-	return strings.TrimRight(v, "/") == s.resource
+	v = strings.TrimRight(v, "/")
+	return v == s.resource || v == s.resourceTwin
 }
 
 // authorize answers GET /oauth/authorize. It checks the client (CIMD or
