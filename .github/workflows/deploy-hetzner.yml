@@ -1,0 +1,204 @@
+# Production deploy to the Hetzner server (Docker Compose + Caddy,
+# deploy/hetzner/).
+#
+# Never builds. It deploys the images GHCR already holds for a sha
+# (kourassa-{api,web}:<sha>), which ci.yml's `ops` job pushed only after
+# smoke-testing them.
+# - Called by ci.yml on every push to main once `ci-ok` is green.
+# - Run by hand (Actions -> deploy-hetzner -> Run workflow, or
+#   `gh workflow run deploy-hetzner.yml -f sha=<full sha>`) to redeploy an
+#   earlier sha: this is the rollback path (docs/ops/rollback.md).
+#
+# It copies deploy/hetzner/{compose.yml,Caddyfile,deploy.sh} to /opt/kourassa
+# over SSH and runs deploy.sh there, which pulls the images with this run's
+# GITHUB_TOKEN (logged out right after) and starts them.
+#
+# GitHub environment "production":
+#   secrets.HETZNER_SSH_KEY      private key of the server's deploy user
+#   secrets.HETZNER_KNOWN_HOSTS  the server's line(s) for ~/.ssh/known_hosts
+#   vars.HETZNER_HOST            server address (95.216.217.134)
+#   vars.PUBLIC_BASE_URL         public web origin, e.g. https://kourassa.online
+name: deploy-hetzner
+
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full 40-character commit sha whose images (already in GHCR) to deploy
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Manual runs (rollback) only from main: production secrets never run
+    # workflow code from another branch.
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    environment:
+      name: production
+      url: ${{ vars.PUBLIC_BASE_URL }}
+    permissions:
+      contents: read
+      packages: read
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    env:
+      SHA: ${{ inputs.sha || github.sha }}
+      BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
+      HOST: ${{ vars.HETZNER_HOST }}
+      SSH_KEY: ${{ secrets.HETZNER_SSH_KEY }}
+      KNOWN_HOSTS: ${{ secrets.HETZNER_KNOWN_HOSTS }}
+      DIR: /opt/kourassa
+    steps:
+      - name: check inputs and settings
+        id: ref
+        run: |
+          echo "$SHA" | grep -Eq '^[0-9a-f]{40}$' || { echo "::error::sha must be a full 40-character lowercase commit sha, got '$SHA'"; exit 1; }
+          for v in BASE_URL HOST SSH_KEY KNOWN_HOSTS; do
+            [ -n "${!v}" ] || { echo "::error::$v is not set (see the header of deploy-hetzner.yml)"; exit 1; }
+          done
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          {
+            echo "api=ghcr.io/$owner/kourassa-api"
+            echo "web=ghcr.io/$owner/kourassa-web"
+            echo "base=${BASE_URL%/}"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+          fetch-depth: 0
+
+      # Only a commit that landed on main passed the whole CI.
+      - name: check the sha is a main commit
+        run: |
+          git rev-list --first-parent origin/main | grep -qx "$SHA" ||
+            { echo "::error::$SHA is not a commit on main's first-parent history; only commits that landed on main are deployed"; exit 1; }
+
+      - name: record the currently deployed shas
+        id: prev
+        env:
+          BASE: ${{ steps.ref.outputs.base }}
+        run: |
+          live() {
+            v=$(curl -fsS --max-time 10 "$BASE/$1" 2>/dev/null | tr -d '[:space:]') || v=
+            echo "$v" | grep -Eq '^[0-9a-f]{7,40}$' && echo "$v" || echo none
+          }
+          api=$(live revision.txt); web=$(live web-revision.txt)
+          echo "previously deployed: api=$api web=$web"
+          { echo "api=$api"; echo "web=$web"; } >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: check both images exist
+        env:
+          API_IMAGE: ${{ steps.ref.outputs.api }}:${{ env.SHA }}
+          WEB_IMAGE: ${{ steps.ref.outputs.web }}:${{ env.SHA }}
+        run: |
+          for img in "$API_IMAGE" "$WEB_IMAGE"; do
+            docker manifest inspect "$img" >/dev/null || { echo "::error::$img not found in GHCR (ci.yml's ops job pushes it once its smoke test passed)"; exit 1; }
+          done
+
+      - name: set up SSH
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          {
+            echo "Host kourassa-prod"
+            echo "  HostName $HOST"
+            echo "  User deploy"
+            echo "  IdentityFile ~/.ssh/deploy_key"
+            echo "  IdentitiesOnly yes"
+            echo "  StrictHostKeyChecking yes"
+            echo "  ServerAliveInterval 30"
+          } > ~/.ssh/config
+
+      - name: copy the stack files
+        run: scp -q deploy/hetzner/compose.yml deploy/hetzner/Caddyfile deploy/hetzner/deploy.sh "kourassa-prod:$DIR/"
+
+      # deploy.sh starts the API first (migrations) and waits until it is
+      # healthy, then the web and Caddy.
+      - name: deploy api and web
+        timeout-minutes: 12
+        env:
+          API_IMAGE: ${{ steps.ref.outputs.api }}:${{ env.SHA }}
+          WEB_IMAGE: ${{ steps.ref.outputs.web }}:${{ env.SHA }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # The variables are meant to expand here, on the runner.
+          # shellcheck disable=SC2029
+          printf '%s' "$GHCR_TOKEN" |
+            ssh kourassa-prod "chmod +x $DIR/deploy.sh && GHCR_USER='$GITHUB_ACTOR' $DIR/deploy.sh '$API_IMAGE' '$WEB_IMAGE'"
+
+      - name: wait until both shas are live
+        env:
+          BASE: ${{ steps.ref.outputs.base }}
+        run: |
+          deadline=$((SECONDS + 300))
+          while :; do
+            api=$(curl -fsS --max-time 5 "$BASE/revision.txt" 2>/dev/null | tr -d '[:space:]') || api=
+            web=$(curl -fsS --max-time 5 "$BASE/web-revision.txt" 2>/dev/null | tr -d '[:space:]') || web=
+            if [ "$api" = "$SHA" ] && [ "$web" = "$SHA" ]; then
+              echo "api and web both serve $SHA"
+              break
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::not live after 5 minutes: api='${api:-unreachable}' web='${web:-unreachable}', want $SHA"
+              exit 1
+            fi
+            sleep 5
+          done
+
+      - name: smoke test
+        env:
+          BASE: ${{ steps.ref.outputs.base }}
+        run: scripts/smoke.sh "$BASE" "$SHA"
+
+      - name: summary
+        if: success()
+        env:
+          PREV_API: ${{ steps.prev.outputs.api }}
+          PREV_WEB: ${{ steps.prev.outputs.web }}
+        run: |
+          {
+            echo "### Deployed \`$SHA\` to Hetzner"
+            echo "- deployed the images GHCR holds for this sha (no build)"
+            echo "- previous: api \`$PREV_API\`, web \`$PREV_WEB\`"
+            echo "- roll back: \`gh workflow run deploy-hetzner.yml -f sha=<previous full sha>\` (docs/ops/rollback.md)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: deploy failed - how to roll back
+        if: failure()
+        env:
+          PREV_API: ${{ steps.prev.outputs.api }}
+          PREV_WEB: ${{ steps.prev.outputs.web }}
+        run: |
+          msg() { echo "$1"; echo "$1" >> "$GITHUB_STEP_SUMMARY"; }
+          echo "::error::deploy of $SHA failed; previously deployed: api=${PREV_API:-unknown} web=${PREV_WEB:-unknown}"
+          msg "### Deploy of \`$SHA\` to Hetzner failed"
+          msg ""
+          msg "Previously deployed: api \`${PREV_API:-unknown}\`, web \`${PREV_WEB:-unknown}\`."
+          if [ -n "$PREV_API" ] && [ "$PREV_API" != none ] && [ "$PREV_API" = "$PREV_WEB" ]; then
+            msg ""
+            msg "Roll back (redeploys both images, no rebuild):"
+            msg ""
+            msg "    gh workflow run deploy-hetzner.yml --repo $GITHUB_REPOSITORY -f sha=$PREV_API"
+          fi
+          msg ""
+          msg "Finding other shas: docs/ops/rollback.md."
+
+      - name: remove the SSH key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key
