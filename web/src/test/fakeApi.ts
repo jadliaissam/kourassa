@@ -70,6 +70,9 @@ export function fakeApi({ account = null, routes = {} }: { account?: Account | n
     'GET /app/notifications': () => json(200, { notifications: [], next: '' }),
     // The email preferences on /account (M7-T01d2): none unless a test says so.
     'GET /app/notifications/prefs': () => json(200, { prefs: [] }),
+    // The AI connector (MCP-T04): no connected assistant, no unread admin alert.
+    'GET /app/mcp/grants': () => json(200, { grants: [] }),
+    'GET /app/admin/mcp/alerts/count': () => json(200, { unread: 0 }),
     'POST /app/auth/logout': () => {
       state.account = null
       return new Response(null, { status: 204 })
