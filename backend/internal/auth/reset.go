@@ -307,6 +307,9 @@ func (s *Service) HandleReset(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		if _, err := RevokeMCPGrants(ctx, q, MCPGrantFilter{AccountID: &pr.AccountID}, MCPRevokedPasswordReset, &pr.AccountID); err != nil {
+			return err
+		}
 		// A student frozen for deletion gets the account back (M1-T23b), on
 		// the database's clock like a login; past the grace, the purge may
 		// have begun: the link no longer works.

@@ -444,6 +444,9 @@ func (s *Service) HandleAdminChangeEmail(w http.ResponseWriter, r *http.Request)
 		if err != nil {
 			return err
 		}
+		if _, err := RevokeMCPGrants(ctx, q, MCPGrantFilter{AccountID: &acct.ID}, MCPRevokedEmailChanged, &admin.AccountID); err != nil {
+			return err
+		}
 		if _, err := mailer.Enqueue(ctx, tx, mailer.Payload{Template: "email_changed", To: old, Locale: acct.Locale,
 			Data: map[string]string{}}); err != nil {
 			return err

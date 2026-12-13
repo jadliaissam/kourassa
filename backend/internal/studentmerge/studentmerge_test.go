@@ -275,6 +275,12 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		"rubrics.owner_id": notStudent, "sessions.impersonator_id": notStudent,
 		"account_emails.created_by":          notStudent,                                                 // the admin who added a login email
 		"student_data_requests.requested_by": notStudent, "student_data_requests.decided_by": notStudent, // DR-T01s: the professor, the admin
+		// MCP-T01: the MCP connector's rows are a professor's (grants, tokens,
+		// limits, usage, alerts) or the admin's (providers, settings).
+		"mcp_alerts.account_id": notStudent, "mcp_grants.account_id": notStudent, "mcp_grants.revoked_by": notStudent,
+		"mcp_limit_overrides.account_id": notStudent, "mcp_limit_overrides.updated_by": notStudent, "mcp_providers.created_by": notStudent,
+		"mcp_settings.updated_by": notStudent, "mcp_usage.account_id": notStudent, "mcp_usage_daily.account_id": notStudent,
+		"oauth_auth_requests.account_id": notStudent, "oauth_codes.account_id": notStudent, "oauth_tokens.account_id": notStudent,
 		// History.
 		"audit_log.actor_id": history, "audit_log.target_id": history,
 		// uuid[] columns: none holds an account.
@@ -297,14 +303,19 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		"weekly_summary_sends.account_id":    "c", // UX12-T07s: the professor's weekly summary marker
 		"ai_suggestions.owner_id":            "c", // the professor who asked for a grading suggestion
 		"professor_ai_keys.owner_id":         "c", // a professor's own provider keys
-		"sessions.impersonator_id":           "c", // the admin impersonating: a platform admin, never a student
-		"password_resets.requested_by":       "n", // the admin who sent a professor a reset link
-		"chat_reports.handled_by":            "n", // the class's professor who handled a report
-		"chat_pins.pinned_by":                "n", // the class's owner who pinned a message
-		"chat_answers.marked_by":             "n", // the class's owner who marked an answer
-		"org_ai_keys.created_by":             "n", // the admin who set an org's key
-		"org_ai_budgets.updated_by":          "n", // the admin who set an org's AI budget
-		"account_emails.created_by":          "n", // the admin who added a login email
+		// MCP-T01: a professor's MCP rows go with the professor's account; the
+		// admin who revoked or edited is set null.
+		"mcp_alerts.account_id": "c", "mcp_grants.account_id": "c", "mcp_limit_overrides.account_id": "c", "mcp_usage.account_id": "c",
+		"mcp_usage_daily.account_id": "c", "oauth_auth_requests.account_id": "c", "oauth_codes.account_id": "c", "oauth_tokens.account_id": "c",
+		"mcp_grants.revoked_by": "n", "mcp_limit_overrides.updated_by": "n", "mcp_providers.created_by": "n", "mcp_settings.updated_by": "n",
+		"sessions.impersonator_id":     "c", // the admin impersonating: a platform admin, never a student
+		"password_resets.requested_by": "n", // the admin who sent a professor a reset link
+		"chat_reports.handled_by":      "n", // the class's professor who handled a report
+		"chat_pins.pinned_by":          "n", // the class's owner who pinned a message
+		"chat_answers.marked_by":       "n", // the class's owner who marked an answer
+		"org_ai_keys.created_by":       "n", // the admin who set an org's key
+		"org_ai_budgets.updated_by":    "n", // the admin who set an org's AI budget
+		"account_emails.created_by":    "n", // the admin who added a login email
 	}
 	// Not account references, though named like one: excluded from the scan.
 	excluded := map[string]string{

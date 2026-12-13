@@ -32,6 +32,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/labs"
 	"github.com/jadliaissam/kourassa/backend/internal/materials"
 	"github.com/jadliaissam/kourassa/backend/internal/notify"
+	"github.com/jadliaissam/kourassa/backend/internal/oauth"
 	"github.com/jadliaissam/kourassa/backend/internal/orgs"
 	"github.com/jadliaissam/kourassa/backend/internal/overview"
 	"github.com/jadliaissam/kourassa/backend/internal/participation"
@@ -125,6 +126,9 @@ type Services struct {
 	Projects *projects.Service
 	// PhD serves PhD supervision records, co-supervisors, and comments (M13-T01a).
 	PhD *phd.Service
+	// OAuth is the MCP connector's authorization server, the professors'
+	// grants and the admin's providers, switch and limits (MCP-T01).
+	OAuth *oauth.Service
 }
 
 // New returns the root handler for cfg, using database for health checks.
@@ -315,6 +319,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.PhD != nil {
 		svc.PhD.Routes(reg)
+	}
+	if svc.OAuth != nil {
+		svc.OAuth.Routes(reg)
 	}
 	if svc.Realtime != nil && svc.Attendance != nil {
 		svc.Attendance.Socket(svc.Realtime)

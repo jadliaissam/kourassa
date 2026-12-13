@@ -41,6 +41,9 @@ limit_req_zone $binary_remote_addr zone=cal:10m rate=60r/m;
 # A whole class checks in from one campus address at once: a loose zone.
 limit_req_zone $binary_remote_addr zone=checkin:10m rate=20r/s;
 limit_req_zone $binary_remote_addr zone=pages:10m rate=30r/s;
+# The MCP endpoint (docs/specs/mcp.md): an AI client's tool calls; the API
+# counts each professor's own quotas behind this.
+limit_req_zone $binary_remote_addr zone=mcp:10m rate=300r/m;
 limit_conn_zone $binary_remote_addr zone=perip:10m;
 
 server {
@@ -188,6 +191,45 @@ server {
         include /etc/nginx/snippets/proxy.conf;
         limit_req zone=checkin burst=300 nodelay;
         client_max_body_size 16k;
+        proxy_pass $api;
+    }
+
+    # MCP connector (docs/specs/mcp.md): the OAuth discovery documents, the
+    # authorization server's endpoints and the MCP endpoint go to the API.
+    # /oauth/consent is an SPA page and stays with the location / below.
+    location /.well-known/oauth- {
+        include /etc/nginx/snippets/security.conf;
+        include /etc/nginx/snippets/proxy.conf;
+        limit_req zone=public_read burst=300 nodelay;
+        proxy_pass $api;
+    }
+    # The authorization endpoint: a redirect, its query carries no secret.
+    location = /oauth/authorize {
+        include /etc/nginx/snippets/security.conf;
+        include /etc/nginx/snippets/proxy.conf;
+        limit_req zone=auth burst=30 nodelay;
+        limit_conn perip 50;
+        client_max_body_size 16k;
+        proxy_pass $api;
+    }
+    # Token, registration and revocation: form or JSON bodies of a few KB.
+    location ~ ^/oauth/(token|register|revoke)$ {
+        include /etc/nginx/snippets/security.conf;
+        include /etc/nginx/snippets/proxy.conf;
+        limit_req zone=auth burst=30 nodelay;
+        limit_conn perip 50;
+        client_max_body_size 32k;
+        proxy_pass $api;
+    }
+    # The MCP endpoint (Streamable HTTP; proxy.conf turns buffering off so a
+    # streamed answer flows as it is written).
+    location = /mcp {
+        include /etc/nginx/snippets/security.conf;
+        include /etc/nginx/snippets/proxy.conf;
+        limit_req zone=mcp burst=100 nodelay;
+        limit_conn perip 50;
+        client_max_body_size 1m;
+        proxy_read_timeout 300s;
         proxy_pass $api;
     }
 

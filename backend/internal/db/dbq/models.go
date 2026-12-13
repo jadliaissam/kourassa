@@ -1010,6 +1010,100 @@ type LabSubmission struct {
 	UpdatedAt  time.Time
 }
 
+type McpAlert struct {
+	ID          uuid.UUID
+	AccountID   *uuid.UUID
+	Kind        string
+	LimitName   string
+	LimitValue  int32
+	WindowStart time.Time
+	CreatedAt   time.Time
+	ReadAt      *time.Time
+}
+
+type McpGrant struct {
+	ID            uuid.UUID
+	AccountID     uuid.UUID
+	OrgID         uuid.UUID
+	ClientID      string
+	ProviderID    uuid.UUID
+	Scopes        []string
+	CreatedAt     time.Time
+	LastUsedAt    *time.Time
+	RevokedAt     *time.Time
+	RevokedBy     *uuid.UUID
+	RevokedReason *string
+}
+
+type McpLimitOverride struct {
+	AccountID      uuid.UUID
+	Enabled        *bool
+	CallsPerMinute *int32
+	CallsPerDay    *int32
+	WritesPerHour  *int32
+	Note           *string
+	UpdatedBy      *uuid.UUID
+	UpdatedAt      time.Time
+}
+
+type McpProvider struct {
+	ID        uuid.UUID
+	Name      string
+	LogoUrl   *string
+	Enabled   bool
+	CreatedBy *uuid.UUID
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+type McpProviderMatch struct {
+	ProviderID uuid.UUID
+	MatchKind  string
+	MatchValue string
+}
+
+type McpSession struct {
+	ID              uuid.UUID
+	GrantID         uuid.UUID
+	ProtocolVersion string
+	ClientInfo      []byte
+	CreatedAt       time.Time
+	LastSeenAt      time.Time
+}
+
+type McpSetting struct {
+	ID                   bool
+	Enabled              bool
+	CallsPerMinute       int32
+	CallsPerDay          int32
+	WritesPerHour        int32
+	AlertsEnabled        bool
+	AlertWarnPercent     int32
+	AlertEmail           bool
+	GlobalCapacityPerDay *int32
+	UpdatedBy            *uuid.UUID
+	UpdatedAt            time.Time
+}
+
+type McpUsage struct {
+	AccountID   uuid.UUID
+	Bucket      string
+	WindowStart time.Time
+	Count       int32
+}
+
+type McpUsageDaily struct {
+	AccountID  uuid.UUID
+	OrgID      uuid.UUID
+	Day        time.Time
+	ProviderID uuid.UUID
+	Tool       string
+	Calls      int32
+	Writes     int32
+	Errors     int32
+	Refused    int32
+}
+
 type MemberBadge struct {
 	MemberID uuid.UUID
 	ClassID  uuid.UUID
@@ -1062,6 +1156,66 @@ type NotificationPref struct {
 	Category  string
 	Email     bool
 	UpdatedAt time.Time
+}
+
+type OauthAuthRequest struct {
+	ID            uuid.UUID
+	ClientID      string
+	ProviderID    uuid.UUID
+	RedirectUri   string
+	State         *string
+	CodeChallenge string
+	Scopes        []string
+	Resource      string
+	AccountID     *uuid.UUID
+	CreatedAt     time.Time
+	ExpiresAt     time.Time
+}
+
+type OauthClient struct {
+	ClientID                string
+	Kind                    string
+	Name                    string
+	RedirectUris            []string
+	ApplicationType         string
+	TokenEndpointAuthMethod string
+	ClientSecretHash        []byte
+	Metadata                []byte
+	ProviderID              *uuid.UUID
+	FetchedAt               *time.Time
+	CreatedAt               time.Time
+	LastUsedAt              *time.Time
+}
+
+type OauthCode struct {
+	CodeHash      []byte
+	GrantID       uuid.UUID
+	AccountID     uuid.UUID
+	ClientID      string
+	RedirectUri   string
+	CodeChallenge string
+	Scopes        []string
+	Resource      string
+	CreatedAt     time.Time
+	ExpiresAt     time.Time
+	UsedAt        *time.Time
+}
+
+type OauthToken struct {
+	ID                uuid.UUID
+	TokenHash         []byte
+	Kind              string
+	GrantID           uuid.UUID
+	AccountID         uuid.UUID
+	ClientID          string
+	FamilyID          uuid.UUID
+	Scopes            []string
+	Resource          string
+	CreatedAt         time.Time
+	ExpiresAt         time.Time
+	AbsoluteExpiresAt time.Time
+	UsedAt            *time.Time
+	RevokedAt         *time.Time
 }
 
 type OfficeHour struct {

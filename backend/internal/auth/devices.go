@@ -98,6 +98,10 @@ func (s *Service) HandleRevokeOtherDevices(w http.ResponseWriter, r *http.Reques
 		if n, err = q.DeleteOtherAccountSessions(r.Context(), dbq.DeleteOtherAccountSessionsParams{AccountID: a.AccountID, Keep: a.SessionID}); err != nil {
 			return err
 		}
+		// "Sign out other devices" disconnects the AI clients too (MCP).
+		if _, err := RevokeMCPGrants(r.Context(), q, MCPGrantFilter{AccountID: &a.AccountID}, MCPRevokedSessionsRevoked, &a.AccountID); err != nil {
+			return err
+		}
 		n += int64(imps)
 		return insertAudit(r.Context(), q, &a.AccountID, "auth.sessions_revoked", &a.AccountID, map[string]any{"count": n})
 	})
