@@ -44,7 +44,7 @@ Environment `production` (used by `deploy-hetzner.yml`):
 - secret `HETZNER_KNOWN_HOSTS`: `ssh-keyscan -t ed25519 <host>` output, checked
   against the server's own fingerprint
 - var `HETZNER_HOST`: the server's address
-- var `PUBLIC_BASE_URL`: `https://kourassa.online`
+- var `PUBLIC_BASE_URL`: `https://www.kourassa.online`
 
 Environment `test` (used by `deploy.yml`): var `PUBLIC_BASE_URL` =
 `https://test.kourassa.online`; the CapRover secrets (`CAPROVER_URL`,
@@ -56,7 +56,7 @@ Repository-level values are used where an environment sets none.
 
 Not on an exam day or the evening before (`exam-day.md`).
 
-1. Fill `/opt/kourassa/.env` (`PUBLIC_BASE_URL=https://kourassa.online`,
+1. Fill `/opt/kourassa/.env` (`PUBLIC_BASE_URL=https://www.kourassa.online`,
    `SITE_ADDRESS=kourassa.online, www.kourassa.online`), `api.env` and
    `web.env` from the CapRover apps' settings.
 2. Stop writes: put the CapRover `kourassa-api` app at 0 instances.

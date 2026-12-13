@@ -17,7 +17,7 @@
 #   secrets.HETZNER_SSH_KEY      private key of the server's deploy user
 #   secrets.HETZNER_KNOWN_HOSTS  the server's line(s) for ~/.ssh/known_hosts
 #   vars.HETZNER_HOST            server address (95.216.217.134)
-#   vars.PUBLIC_BASE_URL         public web origin, e.g. https://kourassa.online
+#   vars.PUBLIC_BASE_URL         public web origin, e.g. https://www.kourassa.online
 name: deploy-hetzner
 
 on:
