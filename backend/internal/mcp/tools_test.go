@@ -254,18 +254,20 @@ func TestExports(t *testing.T) {
 func TestToolRegistry(t *testing.T) {
 	f := newFixture(t)
 	tools := f.m.Tools()
-	if len(tools) != 64 || len(readTools(f.m)) != 35 {
+	if len(tools) != 66 || len(readTools(f.m)) != 35 {
 		t.Errorf("%d tools, %d reads", len(tools), len(readTools(f.m)))
 	}
-	destructive := map[string]bool{"class_archive": true, "member_remove": true, "attendance_session_delete": true, "quiz_delete": true}
+	destructive := map[string]bool{"class_archive": true, "member_remove": true, "attendance_session_delete": true, "quiz_delete": true,
+		"roster_import": true}
 	reachStudents := map[string]bool{"students_add": true, "attendance_mark": true, "justification_decide": true,
 		"material_publish": true, "material_update": true, "assignment_update": true, "assignment_publish": true,
 		"extension_grant": true, "quiz_publish": true, "grade_set": true, "grades_release": true,
-		"announcement_publish": true, "chat_reply": true, "survey_open": true}
+		"announcement_publish": true, "chat_reply": true, "survey_open": true, "roster_import": true}
 	overRows := map[string]bool{"students_add": true, "attendance_mark": true, "questions_add": true, "grade_set": true}
 	// conditional: over the rows, or when what the call acts on makes it
 	// risky (grade_set: a released column, a class releasing by itself).
-	conditional := map[string]bool{"grade_set": true}
+	// roster_import: over the rows, or with invite_new or remove_absent.
+	conditional := map[string]bool{"grade_set": true, "roster_import": true}
 	// (C): writes that publish to students, confirmed on every call.
 	published := map[string]bool{"material_publish": true, "assignment_publish": true, "quiz_publish": true,
 		"grades_release": true, "announcement_publish": true, "chat_reply": true, "survey_open": true}
@@ -298,6 +300,13 @@ func TestToolRegistry(t *testing.T) {
 			if !ok || !slices.Contains([]authz.Access{authz.Professor, authz.Self, authz.Academic}, rt.Access) {
 				t.Errorf("%s: route %s: %+v %v", tool.Name, p, rt, ok)
 			}
+			if rt.Mutates && slices.Contains(tool.DryRuns(), p) {
+				// A dry run: a POST in a READ ONLY transaction.
+				if slices.Contains(tool.Writes, p) {
+					t.Errorf("%s: dry run %s among its writes", tool.Name, p)
+				}
+				continue
+			}
 			if rt.Mutates {
 				mutating++
 				if !slices.Contains(tool.Writes, p) {
@@ -324,7 +333,9 @@ func TestToolRegistry(t *testing.T) {
 			t.Errorf("write %s: annotations %+v", tool.Name, a)
 		}
 		want := ""
-		if destructive[tool.Name] || published[tool.Name] {
+		if destructive[tool.Name] && conditional[tool.Name] {
+			want = "conditional"
+		} else if destructive[tool.Name] || published[tool.Name] {
 			want = "always"
 		} else if conditional[tool.Name] {
 			want = "conditional"

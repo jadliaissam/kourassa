@@ -80,6 +80,56 @@ func (q *Queries) AddMcpUsageHourly(ctx context.Context, arg AddMcpUsageHourlyPa
 	return err
 }
 
+const cancelMcpTask = `-- name: CancelMcpTask :one
+UPDATE mcp_tasks SET status = 'cancelled', status_message = 'The task was cancelled by request.', args = '{}', updated_at = now()
+WHERE id = $1 AND grant_id = $2 AND account_id = $3 AND org_id = $4
+  AND expires_at > now() AND status = 'working' AND cancellable
+RETURNING id, grant_id, account_id, org_id, client_id, protocol_version, tool, args, args_sha256, locale, status, status_message, result, error, progress, cancellable, runs, ttl_ms, created_at, updated_at, expires_at
+`
+
+type CancelMcpTaskParams struct {
+	ID        uuid.UUID
+	GrantID   uuid.UUID
+	AccountID uuid.UUID
+	OrgID     uuid.UUID
+}
+
+// Cancels a working task of the grant that has not reached its
+// irreversible write; no row otherwise (the caller reads why).
+func (q *Queries) CancelMcpTask(ctx context.Context, arg CancelMcpTaskParams) (McpTask, error) {
+	row := q.db.QueryRow(ctx, cancelMcpTask,
+		arg.ID,
+		arg.GrantID,
+		arg.AccountID,
+		arg.OrgID,
+	)
+	var i McpTask
+	err := row.Scan(
+		&i.ID,
+		&i.GrantID,
+		&i.AccountID,
+		&i.OrgID,
+		&i.ClientID,
+		&i.ProtocolVersion,
+		&i.Tool,
+		&i.Args,
+		&i.ArgsSha256,
+		&i.Locale,
+		&i.Status,
+		&i.StatusMessage,
+		&i.Result,
+		&i.Error,
+		&i.Progress,
+		&i.Cancellable,
+		&i.Runs,
+		&i.TtlMs,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ExpiresAt,
+	)
+	return i, err
+}
+
 const capMcpSessions = `-- name: CapMcpSessions :execrows
 DELETE FROM mcp_sessions m WHERE m.grant_id = $1::uuid AND m.id NOT IN (
   SELECT s.id FROM mcp_sessions s WHERE s.grant_id = $1::uuid ORDER BY s.created_at DESC, s.id DESC LIMIT $2::integer)
@@ -97,6 +147,20 @@ func (q *Queries) CapMcpSessions(ctx context.Context, arg CapMcpSessionsParams) 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const countWorkingMcpTasks = `-- name: CountWorkingMcpTasks :one
+SELECT count(*)::integer FROM mcp_tasks WHERE account_id = $1 AND status = 'working'
+`
+
+// The professor's tasks still working, every grant and org together (the
+// bound is per professor).
+// scope-exempt: the professor's own tasks in every org (account RLS, account_id)
+func (q *Queries) CountWorkingMcpTasks(ctx context.Context, accountID uuid.UUID) (int32, error) {
+	row := q.db.QueryRow(ctx, countWorkingMcpTasks, accountID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const createMcpConfirmation = `-- name: CreateMcpConfirmation :one
@@ -200,6 +264,68 @@ func (q *Queries) CreateMcpSession(ctx context.Context, arg CreateMcpSessionPara
 	return err
 }
 
+const createMcpTask = `-- name: CreateMcpTask :one
+INSERT INTO mcp_tasks (id, grant_id, account_id, org_id, client_id, protocol_version, tool, args, args_sha256, locale, ttl_ms, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::integer,
+  now() + $11::integer * interval '1 millisecond')
+RETURNING id, grant_id, account_id, org_id, client_id, protocol_version, tool, args, args_sha256, locale, status, status_message, result, error, progress, cancellable, runs, ttl_ms, created_at, updated_at, expires_at
+`
+
+type CreateMcpTaskParams struct {
+	ID              uuid.UUID
+	GrantID         uuid.UUID
+	AccountID       uuid.UUID
+	OrgID           uuid.UUID
+	ClientID        string
+	ProtocolVersion string
+	Tool            string
+	Args            []byte
+	ArgsSha256      []byte
+	Locale          string
+	TtlMs           int32
+}
+
+func (q *Queries) CreateMcpTask(ctx context.Context, arg CreateMcpTaskParams) (McpTask, error) {
+	row := q.db.QueryRow(ctx, createMcpTask,
+		arg.ID,
+		arg.GrantID,
+		arg.AccountID,
+		arg.OrgID,
+		arg.ClientID,
+		arg.ProtocolVersion,
+		arg.Tool,
+		arg.Args,
+		arg.ArgsSha256,
+		arg.Locale,
+		arg.TtlMs,
+	)
+	var i McpTask
+	err := row.Scan(
+		&i.ID,
+		&i.GrantID,
+		&i.AccountID,
+		&i.OrgID,
+		&i.ClientID,
+		&i.ProtocolVersion,
+		&i.Tool,
+		&i.Args,
+		&i.ArgsSha256,
+		&i.Locale,
+		&i.Status,
+		&i.StatusMessage,
+		&i.Result,
+		&i.Error,
+		&i.Progress,
+		&i.Cancellable,
+		&i.Runs,
+		&i.TtlMs,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ExpiresAt,
+	)
+	return i, err
+}
+
 const deleteMcpSession = `-- name: DeleteMcpSession :execrows
 DELETE FROM mcp_sessions WHERE id = $1 AND grant_id = $2
 `
@@ -241,6 +367,54 @@ func (q *Queries) GetMcpSession(ctx context.Context, arg GetMcpSessionParams) (M
 	return i, err
 }
 
+const getMcpTask = `-- name: GetMcpTask :one
+SELECT id, grant_id, account_id, org_id, client_id, protocol_version, tool, args, args_sha256, locale, status, status_message, result, error, progress, cancellable, runs, ttl_ms, created_at, updated_at, expires_at FROM mcp_tasks
+WHERE id = $1 AND grant_id = $2 AND account_id = $3 AND org_id = $4 AND expires_at > now()
+`
+
+type GetMcpTaskParams struct {
+	ID        uuid.UUID
+	GrantID   uuid.UUID
+	AccountID uuid.UUID
+	OrgID     uuid.UUID
+}
+
+// A task as its grant sees it: another grant's, or one past its ttl, is
+// not found.
+func (q *Queries) GetMcpTask(ctx context.Context, arg GetMcpTaskParams) (McpTask, error) {
+	row := q.db.QueryRow(ctx, getMcpTask,
+		arg.ID,
+		arg.GrantID,
+		arg.AccountID,
+		arg.OrgID,
+	)
+	var i McpTask
+	err := row.Scan(
+		&i.ID,
+		&i.GrantID,
+		&i.AccountID,
+		&i.OrgID,
+		&i.ClientID,
+		&i.ProtocolVersion,
+		&i.Tool,
+		&i.Args,
+		&i.ArgsSha256,
+		&i.Locale,
+		&i.Status,
+		&i.StatusMessage,
+		&i.Result,
+		&i.Error,
+		&i.Progress,
+		&i.Cancellable,
+		&i.Runs,
+		&i.TtlMs,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ExpiresAt,
+	)
+	return i, err
+}
+
 const insertMcpAlert = `-- name: InsertMcpAlert :exec
 INSERT INTO mcp_alerts (id, account_id, kind, limit_name, limit_value, window_start)
 VALUES ($1, $2, $3, $4, $5, $6)
@@ -269,6 +443,87 @@ func (q *Queries) InsertMcpAlert(ctx context.Context, arg InsertMcpAlertParams) 
 		arg.LimitValue,
 		arg.WindowStart,
 	)
+	return err
+}
+
+const listMcpTasks = `-- name: ListMcpTasks :many
+SELECT id, grant_id, account_id, org_id, client_id, protocol_version, tool, args, args_sha256, locale, status, status_message, result, error, progress, cancellable, runs, ttl_ms, created_at, updated_at, expires_at FROM mcp_tasks
+WHERE grant_id = $1 AND account_id = $2 AND org_id = $3 AND expires_at > now()
+  AND ($4::timestamptz IS NULL OR created_at < $4::timestamptz
+       OR (created_at = $4::timestamptz AND id < $5::uuid))
+ORDER BY created_at DESC, id DESC
+LIMIT $6::integer
+`
+
+type ListMcpTasksParams struct {
+	GrantID   uuid.UUID
+	AccountID uuid.UUID
+	OrgID     uuid.UUID
+	BeforeAt  *time.Time
+	BeforeID  *uuid.UUID
+	Lim       int32
+}
+
+// The grant's live tasks, newest first, keyset paged.
+func (q *Queries) ListMcpTasks(ctx context.Context, arg ListMcpTasksParams) ([]McpTask, error) {
+	rows, err := q.db.Query(ctx, listMcpTasks,
+		arg.GrantID,
+		arg.AccountID,
+		arg.OrgID,
+		arg.BeforeAt,
+		arg.BeforeID,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []McpTask
+	for rows.Next() {
+		var i McpTask
+		if err := rows.Scan(
+			&i.ID,
+			&i.GrantID,
+			&i.AccountID,
+			&i.OrgID,
+			&i.ClientID,
+			&i.ProtocolVersion,
+			&i.Tool,
+			&i.Args,
+			&i.ArgsSha256,
+			&i.Locale,
+			&i.Status,
+			&i.StatusMessage,
+			&i.Result,
+			&i.Error,
+			&i.Progress,
+			&i.Cancellable,
+			&i.Runs,
+			&i.TtlMs,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ExpiresAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockMcpTasks = `-- name: LockMcpTasks :exec
+
+SELECT pg_advisory_xact_lock(hashtextextended('mcp_tasks:' || $1::uuid::text, 0))
+`
+
+// MCP tasks (MCP-T07): long tool calls answered with a task handle.
+// Serialises one professor's task creations, so parallel calls cannot pass
+// the running-tasks bound together.
+func (q *Queries) LockMcpTasks(ctx context.Context, accountID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockMcpTasks, accountID)
 	return err
 }
 
@@ -443,6 +698,24 @@ func (q *Queries) McpTakeWindow(ctx context.Context, arg McpTakeWindowParams) (M
 	return i, err
 }
 
+const mcpTaskStatus = `-- name: McpTaskStatus :one
+SELECT status FROM mcp_tasks WHERE id = $1 AND account_id = $2 AND org_id = $3
+`
+
+type McpTaskStatusParams struct {
+	ID        uuid.UUID
+	AccountID uuid.UUID
+	OrgID     uuid.UUID
+}
+
+// The job's view of its task now (cancelled meanwhile?).
+func (q *Queries) McpTaskStatus(ctx context.Context, arg McpTaskStatusParams) (string, error) {
+	row := q.db.QueryRow(ctx, mcpTaskStatus, arg.ID, arg.AccountID, arg.OrgID)
+	var status string
+	err := row.Scan(&status)
+	return status, err
+}
+
 const pruneMcpConfirmations = `-- name: PruneMcpConfirmations :one
 SELECT app_prune_mcp_confirmations($1::integer)::integer
 `
@@ -467,6 +740,151 @@ func (q *Queries) PruneMcpFiles(ctx context.Context, lim int32) (int32, error) {
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const pruneMcpTasks = `-- name: PruneMcpTasks :one
+SELECT app_prune_mcp_tasks($1::integer, $2::integer)::integer
+`
+
+type PruneMcpTasksParams struct {
+	Lim    int32
+	StaleS int32
+}
+
+// The housekeeping's bounded batch: tasks working past p_stale_s fail,
+// tasks past their ttl go (sweeper task mcp.prune).
+// scope-exempt: the sweeper's TTL across accounts (a definer, bounded batch)
+func (q *Queries) PruneMcpTasks(ctx context.Context, arg PruneMcpTasksParams) (int32, error) {
+	row := q.db.QueryRow(ctx, pruneMcpTasks, arg.Lim, arg.StaleS)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const sealMcpTask = `-- name: SealMcpTask :execrows
+UPDATE mcp_tasks SET cancellable = false, updated_at = now()
+WHERE id = $1 AND account_id = $2 AND org_id = $3 AND status = 'working'
+`
+
+type SealMcpTaskParams struct {
+	ID        uuid.UUID
+	AccountID uuid.UUID
+	OrgID     uuid.UUID
+}
+
+// Right before an irreversible write: from now on a cancel is refused. No
+// row when the task is no longer working (cancelled meanwhile).
+func (q *Queries) SealMcpTask(ctx context.Context, arg SealMcpTaskParams) (int64, error) {
+	result, err := q.db.Exec(ctx, sealMcpTask, arg.ID, arg.AccountID, arg.OrgID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setMcpTaskProgress = `-- name: SetMcpTaskProgress :execrows
+UPDATE mcp_tasks SET progress = $1, updated_at = now()
+WHERE id = $2 AND account_id = $3 AND org_id = $4 AND status = 'working'
+`
+
+type SetMcpTaskProgressParams struct {
+	Progress  []byte
+	ID        uuid.UUID
+	AccountID uuid.UUID
+	OrgID     uuid.UUID
+}
+
+func (q *Queries) SetMcpTaskProgress(ctx context.Context, arg SetMcpTaskProgressParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setMcpTaskProgress,
+		arg.Progress,
+		arg.ID,
+		arg.AccountID,
+		arg.OrgID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const settleMcpTask = `-- name: SettleMcpTask :execrows
+UPDATE mcp_tasks SET status = $1, status_message = $2, result = $3, error = $4,
+  args = '{}', updated_at = now()
+WHERE id = $5 AND account_id = $6 AND org_id = $7 AND status = 'working'
+`
+
+type SettleMcpTaskParams struct {
+	Status        string
+	StatusMessage *string
+	Result        []byte
+	Error         []byte
+	ID            uuid.UUID
+	AccountID     uuid.UUID
+	OrgID         uuid.UUID
+}
+
+// Settles a working task: completed with its result, or failed with its
+// JSON-RPC error; its arguments go. A task cancelled or failed meanwhile
+// keeps its state.
+func (q *Queries) SettleMcpTask(ctx context.Context, arg SettleMcpTaskParams) (int64, error) {
+	result, err := q.db.Exec(ctx, settleMcpTask,
+		arg.Status,
+		arg.StatusMessage,
+		arg.Result,
+		arg.Error,
+		arg.ID,
+		arg.AccountID,
+		arg.OrgID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const startMcpTask = `-- name: StartMcpTask :one
+UPDATE mcp_tasks t SET runs = t.runs + 1, updated_at = now()
+FROM mcp_grants g
+WHERE t.id = $1 AND t.account_id = $2 AND t.org_id = $3 AND t.status = 'working'
+  AND g.id = t.grant_id AND g.account_id = t.account_id AND g.org_id = t.org_id AND g.revoked_at IS NULL
+RETURNING t.id, t.grant_id, t.account_id, t.org_id, t.client_id, t.protocol_version, t.tool, t.args, t.args_sha256, t.locale, t.status, t.status_message, t.result, t.error, t.progress, t.cancellable, t.runs, t.ttl_ms, t.created_at, t.updated_at, t.expires_at
+`
+
+type StartMcpTaskParams struct {
+	ID        uuid.UUID
+	AccountID uuid.UUID
+	OrgID     uuid.UUID
+}
+
+// The job's start: the task, if still working, with its run counted; the
+// grant must still be active.
+func (q *Queries) StartMcpTask(ctx context.Context, arg StartMcpTaskParams) (McpTask, error) {
+	row := q.db.QueryRow(ctx, startMcpTask, arg.ID, arg.AccountID, arg.OrgID)
+	var i McpTask
+	err := row.Scan(
+		&i.ID,
+		&i.GrantID,
+		&i.AccountID,
+		&i.OrgID,
+		&i.ClientID,
+		&i.ProtocolVersion,
+		&i.Tool,
+		&i.Args,
+		&i.ArgsSha256,
+		&i.Locale,
+		&i.Status,
+		&i.StatusMessage,
+		&i.Result,
+		&i.Error,
+		&i.Progress,
+		&i.Cancellable,
+		&i.Runs,
+		&i.TtlMs,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ExpiresAt,
+	)
+	return i, err
 }
 
 const takeMcpFile = `-- name: TakeMcpFile :one

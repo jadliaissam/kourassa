@@ -48,7 +48,9 @@ type background struct {
 	worker *jobs.Worker
 	// aiWorker runs only AI requests (nil: AI off).
 	aiWorker *jobs.Worker
-	sweeper  *sweeper.Sweeper
+	// mcpWorker runs only MCP tasks.
+	mcpWorker *jobs.Worker
+	sweeper   *sweeper.Sweeper
 	// quick runs the quiz auto-submit alone (M3-T09).
 	quick  *sweeper.Sweeper
 	hub    *realtime.Hub
@@ -79,7 +81,7 @@ func openLockPool(ctx context.Context, cfg config.Config) (*pgxpool.Pool, error)
 }
 
 // listen opens the listener's connection (nil: no listener, in tests).
-func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Service, hub *realtime.Hub, att *attendance.Service, dr *datarights.Service, mat *materials.Service, crs *courses.Service, quizSvc *quizzes.Service, quizAttempts *attempts.Service, grd *grading.Service, cls *classes.Service, fsvc *files.Service, lab *labs.Service, ntf *notify.Service, ann *announcements.Service, aiSvc *ai.Service, eng *engagement.Service, srv *surveys.Service, oauthSvc *oauth.Service, store files.Store, listen realtime.Connect) (*background, error) {
+func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Service, hub *realtime.Hub, att *attendance.Service, dr *datarights.Service, mat *materials.Service, crs *courses.Service, quizSvc *quizzes.Service, quizAttempts *attempts.Service, grd *grading.Service, cls *classes.Service, fsvc *files.Service, lab *labs.Service, ntf *notify.Service, ann *announcements.Service, aiSvc *ai.Service, eng *engagement.Service, srv *surveys.Service, oauthSvc *oauth.Service, mcpSvc *mcp.Service, store files.Store, listen realtime.Connect) (*background, error) {
 	w := jobs.NewWorker(pool, jobs.Options{})
 	w.Register(mailer.KindSendEmail, mailer.Handler(m))
 	// A deleted file's object leaves the bucket (Round 102).
@@ -93,6 +95,11 @@ func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Se
 		aiWorker = jobs.NewWorker(pool, jobs.Options{Concurrency: ai.WorkerConcurrency})
 		aiWorker.Register(ai.KindRequest, aiSvc.RequestHandler())
 	}
+	// MCP tasks run on a worker of their own (MCP-T07): a task may wait
+	// minutes on an AI request, so it never holds the mail and file jobs;
+	// its lease outlasts a task's run limit.
+	mcpWorker := jobs.NewWorker(pool, jobs.Options{Concurrency: mcp.WorkerConcurrency, Lease: mcp.TaskLease})
+	mcpWorker.Register(mcp.KindTask, mcpSvc.TaskHandler())
 
 	// PGLocker makes each task single-run across API replicas; its connections
 	// come from lockPool, at most MaxConcurrent of them.
@@ -154,7 +161,7 @@ func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Se
 		// MCP connector: expired OAuth requests, codes and tokens, idle
 		// sessions, old quota counters, old revoked grants and unused
 		// clients, in bounded batches (MCP-T01); the exports' files past
-		// their life (MCP-T02); expired write confirmations (MCP-T05).
+		// their life (MCP-T02); expired write confirmations (MCP-T05); lost and expired tasks (MCP-T07).
 		{Name: "mcp.prune", Interval: oauth.PruneEvery, Run: func(ctx context.Context) error {
 			if err := oauthSvc.Prune(ctx); err != nil {
 				return err
@@ -162,7 +169,10 @@ func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Se
 			if err := mcp.PruneFiles(ctx, pool); err != nil {
 				return err
 			}
-			return mcp.PruneConfirmations(ctx, pool)
+			if err := mcp.PruneConfirmations(ctx, pool); err != nil {
+				return err
+			}
+			return mcp.PruneTasks(ctx, pool)
 		}},
 		// MCP alerts to the platform admins (MCP-T03): the weekly "refused
 		// on 3 of the last 7 days" suggestion, from Monday 08:00 Casablanca
@@ -190,7 +200,7 @@ func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Se
 			return nil, fmt.Errorf("sweeper: %w", err)
 		}
 	}
-	return &background{worker: w, aiWorker: aiWorker, sweeper: s, quick: quick, hub: hub, listen: listen}, nil
+	return &background{worker: w, aiWorker: aiWorker, mcpWorker: mcpWorker, sweeper: s, quick: quick, hub: hub, listen: listen}, nil
 }
 
 // start runs the worker and the sweeper until ctx ends. The returned channel
@@ -202,6 +212,7 @@ func (b *background) start(ctx context.Context) <-chan struct{} {
 	if b.aiWorker != nil {
 		wg.Go(func() { _ = b.aiWorker.Run(ctx) })
 	}
+	wg.Go(func() { _ = b.mcpWorker.Run(ctx) })
 	wg.Go(func() { _ = b.sweeper.Run(ctx) })
 	wg.Go(func() { _ = b.quick.Run(ctx) })
 	if b.listen != nil {

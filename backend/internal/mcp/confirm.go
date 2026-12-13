@@ -105,7 +105,7 @@ func (q *request) needsConfirm(ctx context.Context, t *Tool, args map[string]any
 	if err != nil {
 		return false, asToolError(ctx, t.Name, err)
 	}
-	risky, err := t.riskyIf(ctx, &Call{s: q.s, Actor: a, P: q.p, tool: t.Name, routes: t.Routes}, args)
+	risky, err := t.riskyIf(ctx, &Call{s: q.s, Actor: a, P: q.p, tool: t.Name, routes: t.Routes, dryRuns: t.dryRuns}, args)
 	if err != nil {
 		return false, asToolError(ctx, t.Name, err)
 	}
@@ -148,7 +148,11 @@ func (q *request) answer() (present, accepted bool) {
 // call then refused by a limit has spent its confirmation (the professor
 // confirms again after the wait). The audit row of a write that runs is
 // written after it.
-func (q *request) callWrite(ctx context.Context, t *Tool, args map[string]any) (map[string]any, error) {
+//
+// A call that runs as a task (asTask) is confirmed first, synchronously, as
+// any other; it is then counted once, as its write, and its run audited
+// again when it ends (method "task").
+func (q *request) callWrite(ctx context.Context, t *Tool, args map[string]any, asTask bool, ttl time.Duration) (map[string]any, error) {
 	verr := validate(t.Input, args)
 	var need bool
 	var cerr *ToolError
@@ -218,6 +222,12 @@ func (q *request) callWrite(ctx context.Context, t *Tool, args map[string]any) (
 			te = toolErr("confirmation_declined", "the professor did not confirm: nothing was changed")
 		}
 	case run:
+		if asTask {
+			if res, te, rerr = q.newTask(ctx, t, args, ttl); te == nil && rerr == nil {
+				code = "task_created"
+			}
+			break
+		}
 		var structured map[string]any
 		var summary string
 		if structured, summary, te = q.execTool(ctx, t, args); te == nil {
@@ -260,7 +270,7 @@ func (q *request) ask(ctx context.Context, t *Tool, args map[string]any) (map[st
 	if err != nil {
 		return nil, asToolError(ctx, t.Name, err), nil
 	}
-	c := &Call{s: q.s, Actor: a, P: q.p, tool: t.Name, routes: t.Routes}
+	c := &Call{s: q.s, Actor: a, P: q.p, tool: t.Name, routes: t.Routes, dryRuns: t.dryRuns}
 	pv, err := t.preview(ctx, c, args)
 	if err != nil {
 		return nil, asToolError(ctx, t.Name, err), nil

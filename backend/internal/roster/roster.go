@@ -66,6 +66,8 @@ func (s *Service) WithBaseURL(u string) *Service { s.baseURL = u; return s }
 // Routes registers the professor's roster routes under a class.
 func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("POST /app/classes/{id}/roster-imports", authz.Professor, s.create)
+	reg.Handle("POST /app/classes/{id}/roster-imports/inline", authz.Professor, s.createInline)
+	reg.Handle("POST /app/classes/{id}/roster-imports/check", authz.Professor, s.run(authz.Read, s.checkInline))
 	reg.Handle("POST /app/classes/{id}/roster-imports/{importId}/preview", authz.Professor, s.run(authz.Read, s.preview))
 	reg.Handle("POST /app/classes/{id}/roster-imports/{importId}/commit", authz.Professor, s.run(authz.Update, s.commit))
 	reg.Handle("POST /app/classes/{id}/roster-imports/{importId}/discard", authz.Professor, s.run(authz.Update, s.discard))
@@ -172,7 +174,7 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) error {
 		if _, err := q.AddOrgFileRef(ctx, dbq.AddOrgFileRefParams{ID: f.ID, OrgID: &c.OrgID, Delta: 1}); err != nil {
 			return err
 		}
-		imp, err = q.CreateRosterImport(ctx, dbq.CreateRosterImportParams{ID: db.NewID(), OrgID: c.OrgID, ClassID: c.ID, FileID: f.ID,
+		imp, err = q.CreateRosterImport(ctx, dbq.CreateRosterImportParams{ID: db.NewID(), OrgID: c.OrgID, ClassID: c.ID, FileID: &f.ID,
 			CreatedBy: a.AccountID, Headers: headers, Rows: rows})
 		return err
 	})
@@ -183,6 +185,130 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) error {
 	return httpx.JSON(w, http.StatusCreated, map[string]ImportView{"import": {
 		ID: imp.ID, FileName: f.Name, Headers: t.Headers, RowCount: len(t.Rows), Sample: sample, Mapping: Suggest(t.Headers, sample),
 	}})
+}
+
+// maxInlineBody bounds an inline import's body: the CSV at
+// files.RosterMaxBytes, plus its JSON escaping and the file name.
+const maxInlineBody = 2*files.RosterMaxBytes + 4096
+
+// createInline answers POST /app/classes/{id}/roster-imports/inline {csv,
+// file_name?} (MCP-T07): the same draft as an uploaded file makes, from a
+// CSV given in the body (UTF-8, as an uploaded CSV, within
+// files.RosterMaxBytes and the parser's caps), with no file behind it. The
+// MCP connector's roster_import runs it, then the preview and the commit.
+// 201 {import}.
+func (s *Service) createInline(w http.ResponseWriter, r *http.Request) error {
+	a, _ := auth.ActorFrom(r.Context())
+	if err := authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: a.ActiveOrgID}, authz.Create); err != nil {
+		return err
+	}
+	var in struct {
+		CSV      string `json:"csv"`
+		FileName string `json:"file_name"`
+	}
+	if err := httpx.DecodeJSONLimit(w, r, &in, maxInlineBody); err != nil {
+		return err
+	}
+	cid, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	if len(in.CSV) > files.RosterMaxBytes {
+		return httpx.BadRequest("roster_too_large", "the list holds more than 2 MiB")
+	}
+	name := strings.TrimSpace(in.FileName)
+	if name == "" {
+		name = "liste.csv"
+	}
+	if len([]rune(name)) > 200 {
+		return httpx.BadRequest("invalid_file_name", "file_name has at most 200 characters")
+	}
+	t, err := Parse(strings.NewReader(in.CSV), "csv")
+	if err != nil {
+		return err
+	}
+	headers, _ := json.Marshal(t.Headers)
+	rows, _ := json.Marshal(t.Rows)
+	ctx := r.Context()
+	var imp dbq.RosterImport
+	err = db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
+		q := dbq.New(tx)
+		c, err := classes.Locked(ctx, q, a, cid)
+		if err != nil {
+			return err
+		}
+		imp, err = q.CreateRosterImport(ctx, dbq.CreateRosterImportParams{ID: db.NewID(), OrgID: c.OrgID, ClassID: c.ID,
+			CreatedBy: a.AccountID, Headers: headers, Rows: rows})
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	sample := t.Rows[:min(5, len(t.Rows))]
+	return httpx.JSON(w, http.StatusCreated, map[string]ImportView{"import": {
+		ID: imp.ID, FileName: name, Headers: t.Headers, RowCount: len(t.Rows), Sample: sample, Mapping: Suggest(t.Headers, sample),
+	}})
+}
+
+// maxCheckRows bounds the rows a check lists: those to check only.
+const maxCheckRows = 50
+
+// checkInline answers POST /app/classes/{id}/roster-imports/check {csv,
+// mapping?}: the preview of a list given inline, without a draft (a dry
+// run, in a READ ONLY transaction): the import's headers, row count and
+// mapping (the one given, else the suggested one), and the preview, whose
+// rows are only the first maxCheckRows to check (errors and near matches).
+// The MCP connector's roster_import shows it before it imports.
+func (s *Service) checkInline(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
+	var in struct {
+		CSV     string   `json:"csv"`
+		Mapping *Mapping `json:"mapping"`
+	}
+	if err := httpx.DecodeJSONLimit(w, r, &in, maxInlineBody); err != nil {
+		return err
+	}
+	cid, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	if len(in.CSV) > files.RosterMaxBytes {
+		return httpx.BadRequest("roster_too_large", "the list holds more than 2 MiB")
+	}
+	t, err := Parse(strings.NewReader(in.CSV), "csv")
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	q := dbq.New(tx)
+	c, err := classes.Owned(ctx, q, a, cid)
+	if err != nil {
+		return err
+	}
+	m := Suggest(t.Headers, t.Rows[:min(5, len(t.Rows))])
+	if in.Mapping != nil {
+		m = *in.Mapping
+	}
+	p, _, err := evaluate(ctx, q, c, t, m)
+	if err != nil {
+		return err
+	}
+	allow, err := allowance(ctx, q, a, c.OrgID)
+	if err != nil {
+		return err
+	}
+	p.Summary.Invitable = min(len(inviteCandidates(p.Rows)), allow)
+	check := []Row{}
+	for _, row := range p.Rows {
+		if (row.Status == "error" || row.NearMatch) && len(check) < maxCheckRows {
+			check = append(check, row)
+		}
+	}
+	p.Rows = check
+	w.Header().Set("Cache-Control", "no-store")
+	return httpx.JSON(w, http.StatusOK, map[string]any{
+		"import":  map[string]any{"headers": t.Headers, "row_count": len(t.Rows), "mapping": m},
+		"preview": p,
+	})
 }
 
 // GroupRef is a group a preview needs: Exists false means the commit
@@ -777,8 +903,11 @@ func (s *Service) discard(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 	if err := q.DiscardRosterImport(ctx, dbq.DiscardRosterImportParams{ID: imp.ID, OrgID: c.OrgID, ClassID: c.ID}); err != nil {
 		return err
 	}
-	if _, err := q.AddOrgFileRef(ctx, dbq.AddOrgFileRefParams{ID: imp.FileID, OrgID: &c.OrgID, Delta: -1}); err != nil {
-		return err
+	// A draft made inline (MCP-T07) has no file.
+	if imp.FileID != nil {
+		if _, err := q.AddOrgFileRef(ctx, dbq.AddOrgFileRefParams{ID: *imp.FileID, OrgID: &c.OrgID, Delta: -1}); err != nil {
+			return err
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil

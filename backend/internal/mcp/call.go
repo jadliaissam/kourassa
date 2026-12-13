@@ -48,7 +48,11 @@ func (q *request) listTools() (map[string]any, error) {
 	ts := q.visibleTools()
 	all := make([]any, len(ts))
 	for i, t := range ts {
-		all[i] = t.descriptor()
+		d := t.descriptor()
+		if t.task && q.version == VersionLegacy {
+			d["execution"] = map[string]any{"taskSupport": "optional"}
+		}
+		all[i] = d
 	}
 	return q.pageOf("tools", all, toolsPageSize)
 }
@@ -85,8 +89,12 @@ func (q *request) callTool(ctx context.Context) (map[string]any, error) {
 			return nil, newErr(codeInvalidParams, "arguments must be an object")
 		}
 	}
+	asTask, ttl, err := q.taskWanted(t)
+	if err != nil {
+		return nil, err
+	}
 	if t.Write() {
-		return q.callWrite(ctx, t, args)
+		return q.callWrite(ctx, t, args, asTask, ttl)
 	}
 	ref, err := q.take(ctx, false)
 	if err != nil {
@@ -95,6 +103,12 @@ func (q *request) callTool(ctx context.Context) (map[string]any, error) {
 	if ref != nil {
 		q.record(ctx, t.Name, t.Write(), false, true)
 		return refusedResult(ref), nil
+	}
+	if asTask {
+		// Its run is audited (method "task"); a refusal here is not.
+		res, te, err := q.newTask(ctx, t, args, ttl)
+		q.record(ctx, t.Name, false, te != nil || err != nil, false)
+		return res, err
 	}
 	structured, summary, terr := q.runTool(ctx, t, args, "tools/call")
 	q.record(ctx, t.Name, t.Write(), terr != nil, false)
@@ -132,7 +146,8 @@ func resourceLink(f map[string]any) map[string]any {
 	return map[string]any{"type": "resource_link", "uri": f["uri"], "name": f["filename"], "mimeType": f["mime_type"], "size": f["size"]}
 }
 
-// execTool validates the arguments and runs the tool as the professor.
+// execTool validates the arguments and runs the tool as the professor; a
+// task-capable tool's synchronous call is bounded by syncLimit.
 func (q *request) execTool(ctx context.Context, t *Tool, args map[string]any) (map[string]any, string, *ToolError) {
 	if err := validate(t.Input, args); err != nil {
 		return nil, "", toolErr("invalid_argument", err.Error())
@@ -141,7 +156,20 @@ func (q *request) execTool(ctx context.Context, t *Tool, args map[string]any) (m
 	if err != nil {
 		return nil, "", asToolError(ctx, t.Name, err)
 	}
-	c := &Call{s: q.s, Actor: a, P: q.p, tool: t.Name, routes: t.Routes, writes: t.Writes}
+	if t.task {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, q.s.syncLimit)
+		defer cancel()
+	}
+	return q.s.execAs(ctx, &Call{s: q.s, Actor: a, P: q.p, tool: t.Name, routes: t.Routes, writes: t.Writes, dryRuns: t.dryRuns}, t, args)
+}
+
+// execAs runs the tool in c (a request's call, or a task's run) and shapes
+// its result as plain JSON.
+func (s *Service) execAs(ctx context.Context, c *Call, t *Tool, args map[string]any) (map[string]any, string, *ToolError) {
+	if err := validate(t.Input, args); err != nil {
+		return nil, "", toolErr("invalid_argument", err.Error())
+	}
 	out, summary, err := t.run(ctx, c, args)
 	if err != nil {
 		return nil, "", asToolError(ctx, t.Name, err)
@@ -165,11 +193,16 @@ func (q *request) execTool(ctx context.Context, t *Tool, args map[string]any) (m
 // A write tool's confirmation_token is left out of the hash (argsHash), so
 // a call and its confirmed retry have the same.
 func (q *request) auditCall(ctx context.Context, tool, method string, args map[string]any, result string) error {
+	return q.s.auditAs(ctx, q.p, tool, method, args, result)
+}
+
+// auditAs writes the mcp.tool_called row of a call by p (auditCall; a
+// task's run, method "task").
+func (s *Service) auditAs(ctx context.Context, p oauth.Principal, tool, method string, args map[string]any, result string) error {
 	sum, err := argsHash(args)
 	if err != nil {
 		return err
 	}
-	p := q.p
 	meta := map[string]any{"tool": tool, "method": method, "client": p.ClientID, "result": result, "args_sha256": hex.EncodeToString(sum)}
 	for _, k := range []string{"class_id", "course_id"} {
 		if id, ok := args[k].(string); ok {
@@ -177,7 +210,7 @@ func (q *request) auditCall(ctx context.Context, tool, method string, args map[s
 		}
 	}
 	a := auth.Actor{AccountID: p.AccountID, Kind: db.RoleProfessor, ActiveOrgID: p.OrgID, Via: auth.ViaMCP, GrantID: p.GrantID}
-	return db.InTx(ctx, q.s.pool, scope(p), func(tx pgx.Tx) error {
+	return db.InTx(ctx, s.pool, scope(p), func(tx pgx.Tx) error {
 		return audit.Org(ctx, dbq.New(tx), a, p.OrgID, "mcp.tool_called", "mcp_grant", p.GrantID,
 			meta)
 	})

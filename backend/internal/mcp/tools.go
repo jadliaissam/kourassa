@@ -66,7 +66,14 @@ type Tool struct {
 	// link: the result is a file's link, also given as a resource_link
 	// content item (the exports).
 	link bool
-	run  func(ctx context.Context, c *Call, args map[string]any) (any, string, error)
+	// task: a call may run as a task (tasks.go), on the job queue; a call
+	// that asks for none runs within syncLimit.
+	task bool
+	// dryRuns are routes of Routes that mutate by their method only: they
+	// run in a READ ONLY transaction (a dry run), so the preview may run
+	// them too (Call.dryRun).
+	dryRuns []string
+	run     func(ctx context.Context, c *Call, args map[string]any) (any, string, error)
 }
 
 // descriptor is the tool as tools/list shows it.
@@ -74,6 +81,12 @@ func (t *Tool) descriptor() map[string]any {
 	return map[string]any{"name": t.Name, "title": t.Title, "description": t.Description,
 		"inputSchema": t.Input, "outputSchema": t.Output, "annotations": t.Annotations}
 }
+
+// DryRuns are the tool's dry-run routes (tests and docs).
+func (t *Tool) DryRuns() []string { return append([]string(nil), t.dryRuns...) }
+
+// TaskCapable reports whether a call may run as a task.
+func (t *Tool) TaskCapable() bool { return t.task }
 
 // Write reports whether a call counts as a write (no readOnlyHint).
 func (t *Tool) Write() bool { return !t.Annotations.ReadOnlyHint }
@@ -102,6 +115,11 @@ func (t *Tool) check() error {
 	for _, w := range t.Writes {
 		if !slices.Contains(t.Routes, w) {
 			return fmt.Errorf("mcp: %s writes with %s, not among its routes", t.Name, w)
+		}
+	}
+	for _, d := range t.dryRuns {
+		if !slices.Contains(t.Routes, d) || slices.Contains(t.Writes, d) {
+			return fmt.Errorf("mcp: %s dry-runs %s, not among its routes or among its writes", t.Name, d)
 		}
 	}
 	switch {
@@ -144,6 +162,10 @@ type Call struct {
 	// routes are the tool's declared Routes: the only ones it may invoke;
 	// writes, its declared Writes: the only ones run with AllowWrite.
 	routes, writes []string
+	// dryRuns are the tool's declared dryRuns.
+	dryRuns []string
+	// task is the running task, when the call runs as one.
+	task *taskCtl
 }
 
 // errUndeclaredRoute: a tool asked for a route it does not declare (a bug,
@@ -195,6 +217,27 @@ func (c *Call) send(ctx context.Context, pattern string, path map[string]string,
 	return out, nil
 }
 
+// dryRun runs one of the tool's dry-run routes (a POST that writes
+// nothing, in a READ ONLY transaction) with body as its JSON body.
+func (c *Call) dryRun(ctx context.Context, pattern string, path map[string]string, body any) (map[string]any, error) {
+	if !slices.Contains(c.dryRuns, pattern) {
+		return nil, fmt.Errorf("%w: %s dry-runs %s", errUndeclaredRoute, c.tool, pattern)
+	}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	ans, err := c.do(ctx, authz.Invocation{Pattern: pattern, Path: path, Body: raw, AllowWrite: true})
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{}
+	if err := json.Unmarshal(ans.Body, &out); err != nil {
+		return nil, fmt.Errorf("mcp: %s: decode: %w", pattern, err)
+	}
+	return out, nil
+}
+
 // do runs a declared route: a write route only from send (AllowWrite).
 func (c *Call) do(ctx context.Context, in authz.Invocation) (authz.Answer, error) {
 	if !slices.Contains(c.routes, in.Pattern) {
@@ -223,6 +266,9 @@ func asToolError(ctx context.Context, tool string, err error) *ToolError {
 	if errors.As(err, &te) {
 		return te
 	}
+	if errors.Is(err, errTaskCancelled) {
+		return toolErr("cancelled", "the task was cancelled")
+	}
 	if errors.Is(err, authz.ErrTooLarge) {
 		return toolErr("too_large", "the result is too large; narrow the request")
 	}
@@ -240,6 +286,9 @@ func asToolError(ctx context.Context, tool string, err error) *ToolError {
 			e.Code = "too_large"
 		case http.StatusConflict:
 			e.Code = "conflict"
+		case http.StatusServiceUnavailable:
+			// A feature the server has not set up (AI): the API's code says which.
+			e.Code = "unavailable"
 		default:
 			if he.Status >= 500 {
 				slog.ErrorContext(ctx, "mcp: tool's route failed", "tool", tool, "status", he.Status, "code", he.Code, "err", err)

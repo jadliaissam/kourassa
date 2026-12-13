@@ -144,7 +144,7 @@ type CreateRosterImportParams struct {
 	ID        uuid.UUID
 	OrgID     uuid.UUID
 	ClassID   uuid.UUID
-	FileID    uuid.UUID
+	FileID    *uuid.UUID
 	CreatedBy uuid.UUID
 	Headers   []byte
 	Rows      []byte

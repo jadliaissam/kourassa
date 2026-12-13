@@ -35,7 +35,7 @@ func exportTool(name, title, desc string, in Schema, route string, query func(ma
 	// An export is not idempotent: each call makes a new file (and the
 	// export's audit row).
 	t.Annotations.IdempotentHint = false
-	t.audited, t.link = true, true
+	t.audited, t.link, t.task = true, true, true
 	t.run = func(ctx context.Context, c *Call, args map[string]any) (any, string, error) {
 		ans, err := c.invoke(ctx, route, class(args), query(args), MaxExportBytes)
 		if err != nil {

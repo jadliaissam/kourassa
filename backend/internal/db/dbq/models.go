@@ -1118,6 +1118,30 @@ type McpSetting struct {
 	AlertCapacityEmail   bool
 }
 
+type McpTask struct {
+	ID              uuid.UUID
+	GrantID         uuid.UUID
+	AccountID       uuid.UUID
+	OrgID           uuid.UUID
+	ClientID        string
+	ProtocolVersion string
+	Tool            string
+	Args            []byte
+	ArgsSha256      []byte
+	Locale          string
+	Status          string
+	StatusMessage   *string
+	Result          []byte
+	Error           []byte
+	Progress        []byte
+	Cancellable     bool
+	Runs            int32
+	TtlMs           int32
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	ExpiresAt       time.Time
+}
+
 type McpUsage struct {
 	AccountID   uuid.UUID
 	Bucket      string
@@ -1645,7 +1669,7 @@ type RosterImport struct {
 	ID          uuid.UUID
 	OrgID       uuid.UUID
 	ClassID     uuid.UUID
-	FileID      uuid.UUID
+	FileID      *uuid.UUID
 	CreatedBy   uuid.UUID
 	State       string
 	Headers     []byte

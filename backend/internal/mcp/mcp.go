@@ -78,13 +78,18 @@ type Service struct {
 	tools   []*Tool
 	byName  map[string]*Tool
 	now     func() time.Time
+	// syncLimit, taskRunLimit: how long a task-capable tool runs within a
+	// request, and as a task; taskWait and aiPoll: how often tasks/result
+	// and questions_generate look again (tests shorten them).
+	syncLimit, taskRunLimit, taskWait, aiPoll time.Duration
 }
 
 // New returns the MCP server: tokens are checked by oa, the professor's
 // actor is built by authn, links point to PUBLIC_BASE_URL.
 func New(cfg config.Config, pool *pgxpool.Pool, authn *auth.Service, oa *oauth.Service) *Service {
-	s := &Service{pool: pool, oauth: oa, authn: authn, base: strings.TrimRight(cfg.PublicBaseURL, "/"), version: cfg.Revision, now: time.Now}
-	s.tools = append(append(append(catalog(), writeCatalog()...), teachingWrites()...), commsWrites()...)
+	s := &Service{pool: pool, oauth: oa, authn: authn, base: strings.TrimRight(cfg.PublicBaseURL, "/"), version: cfg.Revision, now: time.Now,
+		syncLimit: syncLimit, taskRunLimit: TaskRunLimit, taskWait: 250 * time.Millisecond, aiPoll: time.Second}
+	s.tools = append(append(append(append(catalog(), writeCatalog()...), teachingWrites()...), commsWrites()...), taskWrites()...)
 	if len(s.tools) > toolsPageSize {
 		panic("mcp: more tools than one tools/list page")
 	}

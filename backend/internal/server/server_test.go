@@ -446,6 +446,8 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"GET /app/me/classes/{id}/syllabus":                                                  authz.Student,
 		"POST /app/classes/{id}/roster-imports":                                              authz.Professor, "POST /app/classes/{id}/roster-imports/{importId}/preview": authz.Professor,
 		"POST /app/classes/{id}/roster-imports/{importId}/commit": authz.Professor, "POST /app/classes/{id}/roster-imports/{importId}/discard": authz.Professor,
+		// MCP-T07: an inline list (roster_import) and its dry run.
+		"POST /app/classes/{id}/roster-imports/inline": authz.Professor, "POST /app/classes/{id}/roster-imports/check": authz.Professor,
 		"GET /app/classes/{id}/roster":              authz.Professor,
 		"GET /app/classes/{id}/attendance/sessions": authz.Professor, "POST /app/classes/{id}/attendance/sessions": authz.Professor,
 		"PUT /app/classes/{id}/attendance/sessions/{sessionId}": authz.Professor, "DELETE /app/classes/{id}/attendance/sessions/{sessionId}": authz.Professor,
