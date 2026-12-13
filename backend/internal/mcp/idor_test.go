@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 )
@@ -158,5 +160,86 @@ func TestMCPIDORTwoOrgs(t *testing.T) {
 	}
 	if n := f.scalar(`SELECT count(*) FROM mcp_files`); n != 0 {
 		t.Errorf("%d export files", n)
+	}
+}
+
+// The write tools with another professor's ids (same org, other org): each
+// is refused before anything is written or confirmed, whether the id is the
+// class or nested under the professor's own class, and the victim's rows
+// are unchanged.
+func TestMCPIDORWrites(t *testing.T) {
+	f := newFixture(t)
+	orgA, profA := f.w.A.Org.ID, f.w.A.Professor.ID
+	mine := f.seed(orgA, profA, f.w.ProfA, "Mienne")
+	f.extras(orgA, profA, mine, "Note")
+	colleague, cookie := f.professor(orgA, "Collègue")
+	same := f.seed(orgA, colleague.ID, cookie, "Victime A")
+	sameX := f.extras(orgA, colleague.ID, same, "Note A")
+	other := f.seed(f.w.B.Org.ID, f.w.B.Professor.ID, f.w.ProfB, "Victime B")
+	otherX := f.extras(f.w.B.Org.ID, f.w.B.Professor.ID, other, "Note B")
+	tok := f.rw(profA, orgA)
+	clients := []*client{f.elicit(tok), f.legacy(tok)}
+	own := mine.class.String()
+	for i, v := range []world{same, other} {
+		x := []extra{sameX, otherX}[i]
+		class := v.class.String()
+		rec := func(member uuid.UUID) []any {
+			return []any{map[string]any{"member_id": member.String(), "status": "absent"}}
+		}
+		cases := map[string]map[string]any{
+			"class_update":              {"class_id": class, "title": "Piratée"},
+			"class_settings_update":     {"class_id": class, "absence_limit": 1},
+			"class_join_code_rotate":    {"class_id": class},
+			"class_archive":             {"class_id": class},
+			"students_add":              {"class_id": class, "member_ids": []any{x.pending.String()}},
+			"member_remove":             {"class_id": class, "member_id": v.students[0].String()},
+			"attendance_session_create": {"class_id": class, "minutes": 60},
+			"attendance_mark":           {"class_id": class, "session_id": v.sessions[0].String(), "records": rec(v.students[0])},
+			"justification_decide":      {"class_id": class, "justification_id": x.justification.String(), "decision": "approve"},
+			"attendance_session_delete": {"class_id": class, "session_id": x.planned.String()},
+			// Nested under the professor's own class.
+			"students_add ":              {"class_id": own, "member_ids": []any{x.pending.String()}},
+			"member_remove ":             {"class_id": own, "member_id": v.students[0].String()},
+			"attendance_mark ":           {"class_id": own, "session_id": v.sessions[0].String(), "records": rec(mine.students[0])},
+			"attendance_mark  ":          {"class_id": own, "session_id": mine.sessions[0].String(), "records": rec(v.students[0])},
+			"justification_decide ":      {"class_id": own, "justification_id": x.justification.String(), "decision": "reject"},
+			"attendance_session_delete ": {"class_id": own, "session_id": x.planned.String()},
+			"class_create":               {"title": "Piratée", "course_id": v.course.String(), "semester_id": f.semester(orgA).String()},
+		}
+		if i == 1 {
+			cases["class_create "] = map[string]any{"title": "Piratée", "course_id": mine.course.String(), "semester_id": f.semester(f.w.B.Org.ID).String()}
+		}
+		before, mineBefore := f.snapshot(v.class), f.snapshot(mine.class)
+		for name, args := range cases {
+			for _, c := range clients {
+				f.resetQuota()
+				tool := strings.TrimSpace(name)
+				res := c.call(tool, args)
+				code := codeOf(res)
+				// A course or semester that is not the professor's is an
+				// invalid argument of class_create, and a student of another
+				// class one of attendance_mark (the route's invalid_member),
+				// naming nothing of it.
+				nested := tool == "class_create" || name == "attendance_mark  "
+				if code != "not_found" && code != "forbidden" && (code != "invalid_argument" || !nested) {
+					t.Errorf("%s(%v): %.300s", tool, args, textOf(res))
+				}
+				if strings.Contains(textOf(res), v.title) {
+					t.Errorf("%s leaks %q: %s", tool, v.title, textOf(res))
+				}
+			}
+		}
+		if f.snapshot(v.class) != before || f.snapshot(mine.class) != mineBefore {
+			t.Errorf("%s: rows changed", v.title)
+		}
+	}
+	if n := f.scalar(`SELECT count(*) FROM mcp_confirmations`); n != 0 {
+		t.Errorf("%d confirmations issued for others' rows", n)
+	}
+	if n := f.scalar(`SELECT count(*) FROM classes WHERE title = 'Piratée'`); n != 0 {
+		t.Errorf("class created with another's course or semester")
+	}
+	if n := f.scalar(`SELECT count(*) FROM audit_log WHERE meta->>'via' = 'mcp' AND action NOT LIKE 'mcp.%'`); n != 0 {
+		t.Errorf("%d domain actions through MCP", n)
 	}
 }

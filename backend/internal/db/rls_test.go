@@ -2301,6 +2301,41 @@ func TestCrossTenant(t *testing.T) {
 				return tag.RowsAffected(), err
 			},
 		},
+		{
+			// MCP-T05: a write's confirmation is its professor's own
+			// (account_id).
+			Name: "mcp_confirmations",
+			SeedRaw: func(ctx context.Context, owner dbq.DBTX, b testdb.Tenant) (any, error) {
+				g, err := seedMcpGrant(ctx, owner, b)
+				if err != nil {
+					return nil, err
+				}
+				id := db.NewID()
+				_, err = owner.Exec(ctx, `INSERT INTO mcp_confirmations (id, token_hash, grant_id, account_id, org_id, tool, args_sha256, channel, preview, expires_at)
+					VALUES ($1::uuid, sha256(convert_to($1::uuid::text, 'UTF8')), $2, $3, $4, 'class_archive', sha256('x'), 'token', '{}', now() + interval '5 minutes')`,
+					id, g.ID, b.Professor.ID, b.Org.ID)
+				return id, err
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM mcp_confirmations WHERE id = $1", h.(uuid.UUID)).Scan(&n)
+				return n == 1, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				id := db.NewID()
+				_, err := tx.Exec(ctx, `INSERT INTO mcp_confirmations (id, token_hash, grant_id, account_id, org_id, tool, args_sha256, channel, preview, expires_at)
+					VALUES ($1::uuid, sha256(convert_to($1::uuid::text, 'UTF8')), $1::uuid, $2, $3, 'x', sha256('x'), 'token', '{}', now())`, id, b.Professor.ID, b.Org.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE mcp_confirmations SET used_at = now() WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM mcp_confirmations WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+		},
 	})
 }
 

@@ -167,6 +167,13 @@ type client struct {
 	modern  bool
 	session string
 	headers map[string]string
+	// caps are the 2026-07-28 client capabilities (default none).
+	caps map[string]any
+}
+
+// elicit is a 2026-07-28 client that declares form elicitation.
+func (f *fixture) elicit(token string) *client {
+	return &client{f: f, token: token, modern: true, caps: map[string]any{"elicitation": map[string]any{"form": map[string]any{}}}}
 }
 
 func (f *fixture) modern(token string) *client { return &client{f: f, token: token, modern: true} }
@@ -221,8 +228,12 @@ func (c *client) rpc(method string, params map[string]any) (*httptest.ResponseRe
 		params = map[string]any{}
 	}
 	if c.modern {
+		caps := c.caps
+		if caps == nil {
+			caps = map[string]any{}
+		}
 		params["_meta"] = map[string]any{"io.modelcontextprotocol/protocolVersion": mcp.VersionModern,
-			"io.modelcontextprotocol/clientCapabilities": map[string]any{},
+			"io.modelcontextprotocol/clientCapabilities": caps,
 			"io.modelcontextprotocol/clientInfo":         map[string]any{"name": "test", "version": "1"}}
 	}
 	c.f.n++

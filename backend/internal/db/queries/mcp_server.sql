@@ -137,3 +137,23 @@ RETURNING filename, content_type, body;
 -- name: PruneMcpFiles :one
 -- scope-exempt: the sweeper's TTL across accounts (a definer, bounded batch)
 SELECT app_prune_mcp_files(@lim::integer)::integer;
+
+-- name: CreateMcpConfirmation :one
+INSERT INTO mcp_confirmations (id, token_hash, grant_id, account_id, org_id, tool, args_sha256, channel, preview, expires_at)
+VALUES (@id, @token_hash, @grant_id, @account_id, @org_id, @tool, @args_sha256, @channel, @preview,
+  now() + make_interval(secs => @ttl_s::integer))
+RETURNING expires_at;
+
+-- Uses a confirmation once: the grant's own, not used yet (another grant's,
+-- an unknown or a used token finds nothing). The caller checks the rest
+-- (live, tool, arguments, channel): the token is spent either way.
+-- name: UseMcpConfirmation :one
+UPDATE mcp_confirmations SET used_at = now()
+WHERE token_hash = @token_hash AND grant_id = @grant_id AND account_id = @account_id AND org_id = @org_id
+  AND used_at IS NULL
+RETURNING tool, args_sha256, channel, (expires_at > now())::boolean AS live;
+
+-- The housekeeping's bounded batch of expired confirmations (sweeper task mcp.prune).
+-- name: PruneMcpConfirmations :one
+-- scope-exempt: the sweeper's TTL across accounts (a definer, bounded batch)
+SELECT app_prune_mcp_confirmations(@lim::integer)::integer;

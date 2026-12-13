@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -17,17 +16,30 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/oauth"
 )
 
 // visibleTools are the tools the token's scopes allow, in catalog order.
 func (q *request) visibleTools() []*Tool {
 	var out []*Tool
 	for _, t := range q.s.tools {
-		if q.p.HasScope(t.Scope) {
+		if q.missingScope(t) == "" {
 			out = append(out, t)
 		}
 	}
 	return out
+}
+
+// missingScope is the scope the token lacks for the tool, or "": a write
+// tool needs kourassa.read too (its previews and results read).
+func (q *request) missingScope(t *Tool) string {
+	if t.Write() && !q.p.HasScope(oauth.ScopeRead) {
+		return oauth.ScopeRead
+	}
+	if !q.p.HasScope(t.Scope) {
+		return t.Scope
+	}
+	return ""
 }
 
 // listTools answers tools/list: a page of the tools the token may call.
@@ -63,8 +75,8 @@ func (q *request) callTool(ctx context.Context) (map[string]any, error) {
 	if !ok {
 		return nil, newErr(codeInvalidParams, "Unknown tool: "+truncate(name, 64))
 	}
-	if !q.p.HasScope(t.Scope) {
-		return nil, q.insufficientScope(t.Scope)
+	if sc := q.missingScope(t); sc != "" {
+		return nil, q.insufficientScope(sc)
 	}
 	args := map[string]any{}
 	if raw, ok := q.params["arguments"]; ok && raw != nil {
@@ -72,7 +84,10 @@ func (q *request) callTool(ctx context.Context) (map[string]any, error) {
 			return nil, newErr(codeInvalidParams, "arguments must be an object")
 		}
 	}
-	ref, err := q.take(ctx, t.Write())
+	if t.Write() {
+		return q.callWrite(ctx, t, args)
+	}
+	ref, err := q.take(ctx, false)
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +140,7 @@ func (q *request) execTool(ctx context.Context, t *Tool, args map[string]any) (m
 	if err != nil {
 		return nil, "", asToolError(ctx, t.Name, err)
 	}
-	c := &Call{s: q.s, Actor: a, P: q.p, tool: t.Name, routes: t.Routes}
+	c := &Call{s: q.s, Actor: a, P: q.p, tool: t.Name, routes: t.Routes, writes: t.Writes}
 	out, summary, err := t.run(ctx, c, args)
 	if err != nil {
 		return nil, "", asToolError(ctx, t.Name, err)
@@ -145,14 +160,15 @@ func (q *request) execTool(ctx context.Context, t *Tool, args map[string]any) (m
 // auditCall writes the mcp.tool_called row of an audited tool's call: ids
 // and codes only (the tool, the class, the method that ran it, the result),
 // the arguments as their SHA-256; via and grant_id come with the actor.
+// A write tool's confirmation_token is left out of the hash (argsHash), so
+// a call and its confirmed retry have the same.
 func (q *request) auditCall(ctx context.Context, tool, method string, args map[string]any, result string) error {
-	raw, err := json.Marshal(args)
+	sum, err := argsHash(args)
 	if err != nil {
 		return err
 	}
-	sum := sha256.Sum256(raw)
 	p := q.p
-	meta := map[string]any{"tool": tool, "method": method, "client": p.ClientID, "result": result, "args_sha256": hex.EncodeToString(sum[:])}
+	meta := map[string]any{"tool": tool, "method": method, "client": p.ClientID, "result": result, "args_sha256": hex.EncodeToString(sum)}
 	if id, ok := args["class_id"].(string); ok {
 		meta["class_id"] = id
 	}

@@ -41,9 +41,21 @@ type Tool struct {
 	// Scope is the OAuth scope a call needs.
 	Scope string
 	// Routes are the web app's routes the tool runs (its contract with
-	// authz.Registry: each must be registered, Professor or Self, and for
-	// a read tool non-mutating unless it only audits, like an export).
+	// authz.Registry: each must be registered, Professor or Self; a read
+	// tool's are all non-mutating).
 	Routes []string
+	// Writes are the routes of Routes that mutate: a write tool's only
+	// routes Invoke runs with AllowWrite (a read tool has none).
+	Writes []string
+	// risky: a destructive tool (D) or one that reaches students (C),
+	// confirmed on every call ("Confirmation of risky actions").
+	risky bool
+	// rows is how many rows the call would change, when it can be more
+	// than one: over MaxUnconfirmedRows, the call is confirmed too.
+	rows func(args map[string]any) int
+	// preview checks a call to confirm without writing (the routes' reads)
+	// and says, in French, what it would do.
+	preview func(ctx context.Context, c *Call, args map[string]any) (*Preview, error)
 	// audited tools write an mcp.tool_called row per call, through
 	// tools/call or resources/read (the bulk reads and the exports).
 	audited bool
@@ -61,6 +73,43 @@ func (t *Tool) descriptor() map[string]any {
 
 // Write reports whether a call counts as a write (no readOnlyHint).
 func (t *Tool) Write() bool { return !t.Annotations.ReadOnlyHint }
+
+// Confirmed says when a call of the tool is confirmed by the professor:
+// "always" (destructive, or reaches students), "over_rows" (more than
+// MaxUnconfirmedRows rows), or "" (never).
+func (t *Tool) Confirmed() string {
+	switch {
+	case t.risky:
+		return "always"
+	case t.rows != nil:
+		return "over_rows"
+	}
+	return ""
+}
+
+// check is the catalog's contract, enforced when the server is built: a
+// read tool needs kourassa.read and writes nothing; a write tool needs
+// kourassa.write and declares its write routes among its routes; a tool
+// that may be confirmed has a preview and takes confirmation_token.
+func (t *Tool) check() error {
+	for _, w := range t.Writes {
+		if !slices.Contains(t.Routes, w) {
+			return fmt.Errorf("mcp: %s writes with %s, not among its routes", t.Name, w)
+		}
+	}
+	switch {
+	case !t.Write() && (len(t.Writes) > 0 || t.Scope != oauth.ScopeRead || t.confirmable()):
+		return fmt.Errorf("mcp: read tool %s writes, is confirmed or needs %s", t.Name, t.Scope)
+	case t.Write() && (len(t.Writes) == 0 || t.Scope != oauth.ScopeWrite):
+		return fmt.Errorf("mcp: write tool %s declares no write route or needs %s", t.Name, t.Scope)
+	case t.confirmable() && t.preview == nil:
+		return fmt.Errorf("mcp: %s is confirmed without a preview", t.Name)
+	}
+	if props, _ := t.Input["properties"].(Schema); t.confirmable() != (props[ArgConfirmationToken] != nil) {
+		return fmt.Errorf("mcp: %s: confirmation_token only on a tool that may be confirmed", t.Name)
+	}
+	return nil
+}
 
 // ToolError is a tool call's failure as the model sees it: a stable code
 // (not_found, forbidden, invalid_argument, conflict, rate_limited,
@@ -82,8 +131,9 @@ type Call struct {
 	Actor auth.Actor
 	P     oauth.Principal
 	tool  string
-	// routes are the tool's declared Routes: the only ones it may invoke.
-	routes []string
+	// routes are the tool's declared Routes: the only ones it may invoke;
+	// writes, its declared Writes: the only ones run with AllowWrite.
+	routes, writes []string
 }
 
 // errUndeclaredRoute: a tool asked for a route it does not declare (a bug,
@@ -106,13 +156,44 @@ func (c *Call) get(ctx context.Context, pattern string, path map[string]string, 
 // invoke runs a route's handler as the professor; an error answer is
 // returned as an *httpx.Error.
 func (c *Call) invoke(ctx context.Context, pattern string, path map[string]string, query url.Values, maxBytes int) (authz.Answer, error) {
-	if !slices.Contains(c.routes, pattern) {
-		return authz.Answer{}, fmt.Errorf("%w: %s runs %s", errUndeclaredRoute, c.tool, pattern)
+	return c.do(ctx, authz.Invocation{Pattern: pattern, Path: path, Query: query, MaxBytes: maxBytes})
+}
+
+// send runs one of the tool's write routes with body as its JSON body and
+// decodes its JSON answer (an empty answer, a 204, is an empty object).
+func (c *Call) send(ctx context.Context, pattern string, path map[string]string, body any) (map[string]any, error) {
+	if !slices.Contains(c.writes, pattern) {
+		return nil, fmt.Errorf("%w: %s writes with %s", errUndeclaredRoute, c.tool, pattern)
 	}
-	if query == nil {
-		query = url.Values{}
+	raw := []byte("{}")
+	if body != nil {
+		var err error
+		if raw, err = json.Marshal(body); err != nil {
+			return nil, err
+		}
 	}
-	ans, err := c.s.reg.Invoke(ctx, c.Actor, authz.Invocation{Pattern: pattern, Path: path, Query: query, MaxBytes: maxBytes})
+	ans, err := c.do(ctx, authz.Invocation{Pattern: pattern, Path: path, Body: raw, AllowWrite: true})
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{}
+	if len(ans.Body) > 0 {
+		if err := json.Unmarshal(ans.Body, &out); err != nil {
+			return nil, fmt.Errorf("mcp: %s: decode: %w", pattern, err)
+		}
+	}
+	return out, nil
+}
+
+// do runs a declared route: a write route only from send (AllowWrite).
+func (c *Call) do(ctx context.Context, in authz.Invocation) (authz.Answer, error) {
+	if !slices.Contains(c.routes, in.Pattern) {
+		return authz.Answer{}, fmt.Errorf("%w: %s runs %s", errUndeclaredRoute, c.tool, in.Pattern)
+	}
+	if in.Query == nil {
+		in.Query = url.Values{}
+	}
+	ans, err := c.s.reg.Invoke(ctx, c.Actor, in)
 	if err != nil {
 		return ans, err
 	}

@@ -1021,6 +1021,21 @@ type McpAlert struct {
 	ReadAt      *time.Time
 }
 
+type McpConfirmation struct {
+	ID         uuid.UUID
+	TokenHash  []byte
+	GrantID    uuid.UUID
+	AccountID  uuid.UUID
+	OrgID      uuid.UUID
+	Tool       string
+	ArgsSha256 []byte
+	Channel    string
+	Preview    []byte
+	CreatedAt  time.Time
+	ExpiresAt  time.Time
+	UsedAt     *time.Time
+}
+
 type McpFile struct {
 	ID          uuid.UUID
 	TokenHash   []byte

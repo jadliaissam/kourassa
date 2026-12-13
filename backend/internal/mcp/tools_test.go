@@ -50,7 +50,20 @@ func calls(w world) map[string]map[string]any {
 		"calendar_upcoming":        {"days": 30},
 		"export_gradebook":         {"class_id": class},
 		"export_attendance":        {"class_id": class, "lang": "fr"},
+		"join_requests_list":       {"class_id": class},
+		"justifications_list":      {"class_id": class, "status": "pending"},
 	}
+}
+
+// readTools are the tools that only read.
+func readTools(m *mcp.Service) []*mcp.Tool {
+	var out []*mcp.Tool
+	for _, t := range m.Tools() {
+		if !t.Write() {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // Every tool answers on seeded data, in both protocol versions, with
@@ -61,11 +74,11 @@ func TestEveryTool(t *testing.T) {
 	w := f.seed(f.w.A.Org.ID, f.w.A.Professor.ID, f.w.ProfA, "L3 Info")
 	tok := f.token(f.w.A.Professor.ID, f.w.A.Org.ID)
 	cs := calls(w)
-	if len(cs) != len(f.m.Tools()) {
-		t.Fatalf("%d calls for %d tools", len(cs), len(f.m.Tools()))
+	if len(cs) != len(readTools(f.m)) {
+		t.Fatalf("%d calls for %d read tools", len(cs), len(readTools(f.m)))
 	}
 	for _, c := range []*client{f.modern(tok), f.legacy(tok)} {
-		for _, tool := range f.m.Tools() {
+		for _, tool := range readTools(f.m) {
 			args, ok := cs[tool.Name]
 			if !ok {
 				t.Fatalf("no call for %s", tool.Name)
@@ -229,15 +242,23 @@ func TestExports(t *testing.T) {
 	}
 }
 
-// The registry: every tool is described for a model, reads only, needs
-// kourassa.read, takes no org or owner id, and runs only authenticated
-// professor routes of the web app that read.
+// The registry: every tool is described for a model, declares its scope,
+// annotations and schemas, takes no org or owner id, and runs only
+// authenticated professor routes of the web app: a read tool needs
+// kourassa.read and runs no route that mutates; a write tool needs
+// kourassa.write, runs at least one route that mutates and declares every
+// one it runs (its Writes, the only routes run with AllowWrite); the
+// destructive tools (D) are confirmed on every call, those that may change
+// many rows over 20 rows.
 func TestToolRegistry(t *testing.T) {
 	f := newFixture(t)
 	tools := f.m.Tools()
-	if len(tools) != 32 {
-		t.Errorf("%d tools", len(tools))
+	if len(tools) != 45 || len(readTools(f.m)) != 34 {
+		t.Errorf("%d tools, %d reads", len(tools), len(readTools(f.m)))
 	}
+	destructive := map[string]bool{"class_archive": true, "member_remove": true, "attendance_session_delete": true}
+	reachStudents := map[string]bool{"students_add": true, "attendance_mark": true, "justification_decide": true}
+	overRows := map[string]bool{"students_add": true, "attendance_mark": true}
 	seen := map[string]bool{}
 	for _, tool := range tools {
 		if seen[tool.Name] || !validName(tool.Name) || tool.Title == "" || len(tool.Description) < 20 {
@@ -245,12 +266,6 @@ func TestToolRegistry(t *testing.T) {
 		}
 		seen[tool.Name] = true
 		a := tool.Annotations
-		if !a.ReadOnlyHint || a.DestructiveHint || a.OpenWorldHint || tool.Scope != "kourassa.read" {
-			t.Errorf("%s: annotations %+v scope %s", tool.Name, a, tool.Scope)
-		}
-		if strings.HasPrefix(tool.Name, "export_") == a.IdempotentHint {
-			t.Errorf("%s: idempotent %v", tool.Name, a.IdempotentHint)
-		}
 		for _, s := range []mcp.Schema{tool.Input, tool.Output} {
 			if s["$schema"] != "https://json-schema.org/draft/2020-12/schema" || s["type"] != "object" {
 				t.Errorf("%s: schema %v", tool.Name, s)
@@ -267,11 +282,46 @@ func TestToolRegistry(t *testing.T) {
 		if len(tool.Routes) == 0 {
 			t.Errorf("%s: no route", tool.Name)
 		}
+		mutating := 0
 		for _, p := range tool.Routes {
 			rt, ok := f.reg.HasRoute(p)
-			if !ok || rt.Mutates || !slices.Contains([]authz.Access{authz.Professor, authz.Self, authz.Academic}, rt.Access) {
+			if !ok || !slices.Contains([]authz.Access{authz.Professor, authz.Self, authz.Academic}, rt.Access) {
 				t.Errorf("%s: route %s: %+v %v", tool.Name, p, rt, ok)
 			}
+			if rt.Mutates {
+				mutating++
+				if !slices.Contains(tool.Writes, p) {
+					t.Errorf("%s: mutating route %s not among its writes", tool.Name, p)
+				}
+			} else if slices.Contains(tool.Writes, p) {
+				t.Errorf("%s: write %s does not mutate", tool.Name, p)
+			}
+		}
+		if !tool.Write() {
+			if !a.ReadOnlyHint || a.DestructiveHint || a.OpenWorldHint || tool.Scope != "kourassa.read" || mutating != 0 ||
+				len(tool.Writes) != 0 || tool.Confirmed() != "" {
+				t.Errorf("read %s: annotations %+v scope %s, %d mutating routes", tool.Name, a, tool.Scope, mutating)
+			}
+			if strings.HasPrefix(tool.Name, "export_") == a.IdempotentHint {
+				t.Errorf("%s: idempotent %v", tool.Name, a.IdempotentHint)
+			}
+			continue
+		}
+		if a.ReadOnlyHint || tool.Scope != "kourassa.write" || mutating == 0 || len(tool.Writes) != mutating {
+			t.Errorf("write %s: annotations %+v scope %s, %d mutating routes, writes %v", tool.Name, a, tool.Scope, mutating, tool.Writes)
+		}
+		if a.DestructiveHint != destructive[tool.Name] || a.OpenWorldHint != reachStudents[tool.Name] {
+			t.Errorf("write %s: annotations %+v", tool.Name, a)
+		}
+		want := ""
+		if destructive[tool.Name] {
+			want = "always"
+		} else if overRows[tool.Name] {
+			want = "over_rows"
+		}
+		_, token := tool.Input["properties"].(map[string]any)[mcp.ArgConfirmationToken]
+		if tool.Confirmed() != want || token != (want != "") {
+			t.Errorf("write %s: confirmed %q, confirmation_token %v", tool.Name, tool.Confirmed(), token)
 		}
 	}
 }

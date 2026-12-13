@@ -99,6 +99,44 @@ func (q *Queries) CapMcpSessions(ctx context.Context, arg CapMcpSessionsParams) 
 	return result.RowsAffected(), nil
 }
 
+const createMcpConfirmation = `-- name: CreateMcpConfirmation :one
+INSERT INTO mcp_confirmations (id, token_hash, grant_id, account_id, org_id, tool, args_sha256, channel, preview, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
+  now() + make_interval(secs => $10::integer))
+RETURNING expires_at
+`
+
+type CreateMcpConfirmationParams struct {
+	ID         uuid.UUID
+	TokenHash  []byte
+	GrantID    uuid.UUID
+	AccountID  uuid.UUID
+	OrgID      uuid.UUID
+	Tool       string
+	ArgsSha256 []byte
+	Channel    string
+	Preview    []byte
+	TtlS       int32
+}
+
+func (q *Queries) CreateMcpConfirmation(ctx context.Context, arg CreateMcpConfirmationParams) (time.Time, error) {
+	row := q.db.QueryRow(ctx, createMcpConfirmation,
+		arg.ID,
+		arg.TokenHash,
+		arg.GrantID,
+		arg.AccountID,
+		arg.OrgID,
+		arg.Tool,
+		arg.ArgsSha256,
+		arg.Channel,
+		arg.Preview,
+		arg.TtlS,
+	)
+	var expires_at time.Time
+	err := row.Scan(&expires_at)
+	return expires_at, err
+}
+
 const createMcpFile = `-- name: CreateMcpFile :one
 INSERT INTO mcp_files (id, token_hash, grant_id, account_id, org_id, tool, filename, content_type, body, expires_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now() + make_interval(secs => $10::integer))
@@ -405,6 +443,19 @@ func (q *Queries) McpTakeWindow(ctx context.Context, arg McpTakeWindowParams) (M
 	return i, err
 }
 
+const pruneMcpConfirmations = `-- name: PruneMcpConfirmations :one
+SELECT app_prune_mcp_confirmations($1::integer)::integer
+`
+
+// The housekeeping's bounded batch of expired confirmations (sweeper task mcp.prune).
+// scope-exempt: the sweeper's TTL across accounts (a definer, bounded batch)
+func (q *Queries) PruneMcpConfirmations(ctx context.Context, lim int32) (int32, error) {
+	row := q.db.QueryRow(ctx, pruneMcpConfirmations, lim)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const pruneMcpFiles = `-- name: PruneMcpFiles :one
 SELECT app_prune_mcp_files($1::integer)::integer
 `
@@ -466,4 +517,45 @@ type TouchMcpSessionParams struct {
 func (q *Queries) TouchMcpSession(ctx context.Context, arg TouchMcpSessionParams) error {
 	_, err := q.db.Exec(ctx, touchMcpSession, arg.ID, arg.GrantID)
 	return err
+}
+
+const useMcpConfirmation = `-- name: UseMcpConfirmation :one
+UPDATE mcp_confirmations SET used_at = now()
+WHERE token_hash = $1 AND grant_id = $2 AND account_id = $3 AND org_id = $4
+  AND used_at IS NULL
+RETURNING tool, args_sha256, channel, (expires_at > now())::boolean AS live
+`
+
+type UseMcpConfirmationParams struct {
+	TokenHash []byte
+	GrantID   uuid.UUID
+	AccountID uuid.UUID
+	OrgID     uuid.UUID
+}
+
+type UseMcpConfirmationRow struct {
+	Tool       string
+	ArgsSha256 []byte
+	Channel    string
+	Live       bool
+}
+
+// Uses a confirmation once: the grant's own, not used yet (another grant's,
+// an unknown or a used token finds nothing). The caller checks the rest
+// (live, tool, arguments, channel): the token is spent either way.
+func (q *Queries) UseMcpConfirmation(ctx context.Context, arg UseMcpConfirmationParams) (UseMcpConfirmationRow, error) {
+	row := q.db.QueryRow(ctx, useMcpConfirmation,
+		arg.TokenHash,
+		arg.GrantID,
+		arg.AccountID,
+		arg.OrgID,
+	)
+	var i UseMcpConfirmationRow
+	err := row.Scan(
+		&i.Tool,
+		&i.ArgsSha256,
+		&i.Channel,
+		&i.Live,
+	)
+	return i, err
 }

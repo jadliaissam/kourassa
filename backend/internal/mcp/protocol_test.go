@@ -39,7 +39,7 @@ func TestModernProtocol(t *testing.T) {
 	}
 	list := c.result("tools/list", nil)
 	tools := list["tools"].([]any)
-	if len(tools) != len(f.m.Tools()) || list["nextCursor"] != nil || list["ttlMs"] == nil || list["resultType"] != "complete" {
+	if len(tools) != len(readTools(f.m)) || list["nextCursor"] != nil || list["ttlMs"] == nil || list["resultType"] != "complete" {
 		t.Errorf("tools/list: %d tools, %v", len(tools), list["nextCursor"])
 	}
 	first := tools[0].(map[string]any)
@@ -201,7 +201,7 @@ func TestLegacyProtocol(t *testing.T) {
 	w := f.seed(f.w.A.Org.ID, f.w.A.Professor.ID, f.w.ProfA, "L3 Info")
 	tok := f.token(f.w.A.Professor.ID, f.w.A.Org.ID)
 	c := f.legacy(tok)
-	if l := c.result("tools/list", nil); len(l["tools"].([]any)) != len(f.m.Tools()) || l["resultType"] != nil || l["ttlMs"] != nil {
+	if l := c.result("tools/list", nil); len(l["tools"].([]any)) != len(readTools(f.m)) || l["resultType"] != nil || l["ttlMs"] != nil {
 		t.Errorf("tools/list: %v", l["nextCursor"])
 	}
 	if sc := c.ok("class_get", map[string]any{"class_id": w.class.String()}); sc["class"].(map[string]any)["title"] != "L3 Info" {

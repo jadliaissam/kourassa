@@ -371,7 +371,7 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 		"student_data_requests.requested_by": notStudent, "student_data_requests.decided_by": notStudent, // DR-T01s: the professor, the admin
 		// MCP-T01: the MCP connector's rows are a professor's (grants, tokens,
 		// limits, usage, alerts) or the admin's (providers, settings).
-		"mcp_alerts.account_id": notStudent, "mcp_files.account_id": notStudent, "mcp_grants.account_id": notStudent, "mcp_grants.revoked_by": notStudent,
+		"mcp_alerts.account_id": notStudent, "mcp_confirmations.account_id": notStudent, "mcp_files.account_id": notStudent, "mcp_grants.account_id": notStudent, "mcp_grants.revoked_by": notStudent,
 		"mcp_limit_overrides.account_id": notStudent, "mcp_limit_overrides.updated_by": notStudent, "mcp_providers.created_by": notStudent,
 		"mcp_settings.updated_by": notStudent, "mcp_usage.account_id": notStudent, "mcp_usage_daily.account_id": notStudent, "mcp_usage_hourly.account_id": notStudent,
 		"oauth_auth_requests.account_id": notStudent, "oauth_codes.account_id": notStudent, "oauth_tokens.account_id": notStudent,
@@ -386,7 +386,7 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 		"ai_suggestions.owner_id": "c", "professor_ai_keys.owner_id": "c", "sessions.impersonator_id": "c",
 		// MCP-T01: a professor's MCP rows go with the professor's account; the
 		// admin who revoked or edited is set null.
-		"mcp_alerts.account_id": "c", "mcp_files.account_id": "c", "mcp_grants.account_id": "c", "mcp_limit_overrides.account_id": "c", "mcp_usage.account_id": "c",
+		"mcp_alerts.account_id": "c", "mcp_confirmations.account_id": "c", "mcp_files.account_id": "c", "mcp_grants.account_id": "c", "mcp_limit_overrides.account_id": "c", "mcp_usage.account_id": "c",
 		"mcp_usage_daily.account_id": "c", "mcp_usage_hourly.account_id": "c", "oauth_auth_requests.account_id": "c", "oauth_codes.account_id": "c", "oauth_tokens.account_id": "c",
 		"mcp_grants.revoked_by": "n", "mcp_limit_overrides.updated_by": "n", "mcp_providers.created_by": "n", "mcp_settings.updated_by": "n",
 		"password_resets.requested_by": "n", "account_emails.created_by": "n", "chat_reports.handled_by": "n", "chat_pins.pinned_by": "n", "chat_answers.marked_by": "n", "org_ai_keys.created_by": "n", "org_ai_budgets.updated_by": "n",

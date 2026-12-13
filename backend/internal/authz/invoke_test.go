@@ -31,6 +31,15 @@ func TestInvokeRefusals(t *testing.T) {
 		}
 	}
 	reg.Handle("POST /app/t/write", authz.Professor, handler("write"))
+	reg.Handle("POST /app/t/echo", authz.Professor, func(w http.ResponseWriter, r *http.Request) error {
+		var in struct {
+			Title string `json:"title"`
+		}
+		if err := httpx.DecodeJSON(w, r, &in); err != nil {
+			return err
+		}
+		return httpx.JSON(w, http.StatusOK, map[string]string{"title": in.Title})
+	})
 	reg.Handle("GET /app/t/prefs", authz.Self, handler("prefs"))
 	reg.Handle("GET /app/me", authz.Self, handler("me"))
 	reg.Handle("GET /app/t/read", authz.Professor, handler("read"))
@@ -56,6 +65,14 @@ func TestInvokeRefusals(t *testing.T) {
 	}
 	if _, err := reg.Invoke(ctx, a, authz.Invocation{Pattern: "GET /app/t/read"}); err != nil {
 		t.Errorf("read: %v", err)
+	}
+	// A write's JSON body reaches the handler as a web request's would.
+	if ans, err := reg.Invoke(ctx, a, authz.Invocation{Pattern: "POST /app/t/echo", AllowWrite: true, Body: []byte(`{"title":"Été"}`)}); err != nil ||
+		ans.Status != http.StatusOK || !strings.Contains(string(ans.Body), `"title":"Été"`) {
+		t.Errorf("body: %v %s", err, ans.Body)
+	}
+	if ans, err := reg.Invoke(ctx, a, authz.Invocation{Pattern: "POST /app/t/echo", AllowWrite: true, Body: []byte(`{"title":"x","other":1}`)}); err == nil && ans.Status == http.StatusOK {
+		t.Errorf("unknown field accepted: %s", ans.Body)
 	}
 	if ran["write"] != 1 || ran["prefs"] != 0 || ran["me"] != 1 || ran["read"] != 1 {
 		t.Errorf("handlers run: %v", ran)

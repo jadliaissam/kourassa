@@ -153,13 +153,16 @@ func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Se
 		{Name: "notifications.prune", Interval: notify.PruneEvery, Run: ntf.Prune},
 		// MCP connector: expired OAuth requests, codes and tokens, idle
 		// sessions, old quota counters, old revoked grants and unused
-		// clients, in bounded batches (MCP-T01); and the exports' files
-		// past their life (MCP-T02).
+		// clients, in bounded batches (MCP-T01); the exports' files past
+		// their life (MCP-T02); expired write confirmations (MCP-T05).
 		{Name: "mcp.prune", Interval: oauth.PruneEvery, Run: func(ctx context.Context) error {
 			if err := oauthSvc.Prune(ctx); err != nil {
 				return err
 			}
-			return mcp.PruneFiles(ctx, pool)
+			if err := mcp.PruneFiles(ctx, pool); err != nil {
+				return err
+			}
+			return mcp.PruneConfirmations(ctx, pool)
 		}},
 		// MCP alerts to the platform admins (MCP-T03): the weekly "refused
 		// on 3 of the last 7 days" suggestion, from Monday 08:00 Casablanca

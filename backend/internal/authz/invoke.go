@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -42,9 +43,12 @@ type Invocation struct {
 	// MaxBytes bounds the answer's body (0: 8 MiB).
 	MaxBytes int
 	// AllowWrite lets Invoke run a route that mutates (POST, PUT, PATCH,
-	// DELETE). Without it such a route is refused with ErrNotInvocable
-	// (the MCP connector's phase 1 sets it nowhere).
+	// DELETE). Without it such a route is refused with ErrNotInvocable (the
+	// MCP connector sets it only for a write tool's declared write routes).
 	AllowWrite bool
+	// Body is the request's JSON body (nil: none), sent as
+	// application/json.
+	Body []byte
 }
 
 // Answer is what the handler wrote.
@@ -85,9 +89,16 @@ func (g *Registry) Invoke(ctx context.Context, a auth.Actor, in Invocation) (Ans
 		path = strings.ReplaceAll(path, "{"+k+"}", url.PathEscape(v))
 	}
 	u := &url.URL{Path: path, RawQuery: in.Query.Encode()}
-	r, err := http.NewRequestWithContext(db.WithLocale(auth.WithActor(ctx, a), a.ViewLocale), e.rt.Method, u.String(), http.NoBody)
+	var body io.Reader = http.NoBody
+	if in.Body != nil {
+		body = bytes.NewReader(in.Body)
+	}
+	r, err := http.NewRequestWithContext(db.WithLocale(auth.WithActor(ctx, a), a.ViewLocale), e.rt.Method, u.String(), body)
 	if err != nil {
 		return Answer{}, err
+	}
+	if in.Body != nil {
+		r.Header.Set("Content-Type", "application/json")
 	}
 	r.Pattern = in.Pattern
 	for k, v := range in.Path {

@@ -7,8 +7,11 @@
 // grant, in the grant's org, through the very handlers of the web app's
 // routes (authz.Registry.Invoke), so authorization, RLS, validation and
 // audit are the web app's. The phase 1 tools only read; the exports return a
-// short-lived link. Each professor's calls are counted in Postgres against
-// the admin's limits (limits.go).
+// short-lived link. The phase 2 write tools (writes.go) run only their
+// declared mutating routes, and the destructive ones, those that reach
+// students and large writes are confirmed by the professor first
+// (confirm.go). Each professor's calls are counted in Postgres against the
+// admin's limits (limits.go).
 package mcp
 
 import (
@@ -78,9 +81,12 @@ type Service struct {
 // actor is built by authn, links point to PUBLIC_BASE_URL.
 func New(cfg config.Config, pool *pgxpool.Pool, authn *auth.Service, oa *oauth.Service) *Service {
 	s := &Service{pool: pool, oauth: oa, authn: authn, base: strings.TrimRight(cfg.PublicBaseURL, "/"), version: cfg.Revision, now: time.Now}
-	s.tools = catalog()
+	s.tools = append(catalog(), writeCatalog()...)
 	s.byName = map[string]*Tool{}
 	for _, t := range s.tools {
+		if err := t.check(); err != nil {
+			panic(err)
+		}
 		s.byName[t.Name] = t
 	}
 	return s
