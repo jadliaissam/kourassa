@@ -2241,6 +2241,33 @@ func TestCrossTenant(t *testing.T) {
 			},
 		},
 		{
+			// MCP-T03: the hourly usage of the admin's load chart.
+			Name: "mcp_usage_hourly",
+			SeedRaw: func(ctx context.Context, owner dbq.DBTX, b testdb.Tenant) (any, error) {
+				_, err := owner.Exec(ctx, "INSERT INTO mcp_usage_hourly (account_id, org_id, provider_id, hour, calls) VALUES ($1, $2, $3, '2026-01-01 10:00Z', 3)",
+					b.Professor.ID, b.Org.ID, db.NewID())
+				return b.Professor.ID, err
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM mcp_usage_hourly WHERE account_id = $1", h.(uuid.UUID)).Scan(&n)
+				return n == 1, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, "INSERT INTO mcp_usage_hourly (account_id, org_id, provider_id, hour) VALUES ($1, $2, $3, '2026-01-02 10:00Z')",
+					b.Professor.ID, b.Org.ID, db.NewID())
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE mcp_usage_hourly SET calls = 0 WHERE account_id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM mcp_usage_hourly WHERE account_id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+		},
+		{
 			// MCP-T02: an export's file is its professor's own (account_id).
 			Name: "mcp_files",
 			SeedRaw: func(ctx context.Context, owner dbq.DBTX, b testdb.Tenant) (any, error) {

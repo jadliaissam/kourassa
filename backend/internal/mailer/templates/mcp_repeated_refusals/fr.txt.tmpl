@@ -1,0 +1,8 @@
+{{define "content" -}}
+Les appels MCP de {{isolate .Data.professor}} ont été refusés {{.Data.days}} jours sur 7 la semaine du {{.Data.week}}. Envisagez une limite personnalisée sur sa fiche.
+
+Fiche du professeur : {{.Data.url}}
+{{- end}}
+{{define "footer" -}}
+Vous recevez ce message parce que vous administrez Kourassa. Les alertes se règlent sur la page Connecteur IA (MCP).
+{{- end}}

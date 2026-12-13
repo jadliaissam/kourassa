@@ -13,7 +13,10 @@ import (
 // Reasons a grant of an AI client (MCP connector, docs/specs/mcp.md) is
 // revoked, stored on the grant and in the audit row's meta.
 const (
-	MCPRevokedByProfessor       = "professor_revoked"
+	MCPRevokedByProfessor = "professor_revoked"
+	// MCPRevokedByAdmin: the platform admin revoked it from the
+	// professor's MCP usage card (MCP-T03).
+	MCPRevokedByAdmin           = "admin"
 	MCPRevokedPasswordChanged   = "password_changed"
 	MCPRevokedPasswordReset     = "password_reset"
 	MCPRevokedSessionsRevoked   = "sessions_revoked"

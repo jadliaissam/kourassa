@@ -121,7 +121,7 @@ func (q *request) take(ctx context.Context, write bool) (*Refusal, error) {
 		if err != nil {
 			return err
 		}
-		if !set.AlertsEnabled {
+		if !alertsOn(set, AlertWarning) {
 			return nil
 		}
 		// The warning, once per window: the day's calls and the hour's
@@ -191,7 +191,8 @@ func warns(used, limit, warn int) bool {
 }
 
 // refused records a refusal: the window's "reached" alert (when alerts are
-// on) and, once per window, an mcp.rate_limited audit row.
+// on) with the admins' email, and, once per window, an mcp.rate_limited
+// audit row.
 func (q *request) refused(ctx context.Context, ref *Refusal) error {
 	p := q.p
 	return db.InTx(ctx, q.s.pool, scope(p), func(tx pgx.Tx) error {
@@ -208,10 +209,18 @@ func (q *request) refused(ctx context.Context, ref *Refusal) error {
 		}
 		// The day's and the hour's writes' first refusal is an alert (the
 		// minute's is not).
-		if set.AlertsEnabled && ref.Limit > 0 && ref.Window != WindowMinute {
-			if _, err := insertAlert(ctx, tx, dbq.InsertMcpAlertParams{ID: db.NewID(), AccountID: &p.AccountID, Kind: AlertReached,
-				LimitName: ref.Window, LimitValue: int32(ref.Limit), WindowStart: start}); err != nil {
+		// A new reached alert emails the platform admins (their switch),
+		// once per professor and day.
+		if alertsOn(set, AlertReached) && ref.Limit > 0 && ref.Window != WindowMinute {
+			fresh, err := insertAlert(ctx, tx, dbq.InsertMcpAlertParams{ID: db.NewID(), AccountID: &p.AccountID, Kind: AlertReached,
+				LimitName: ref.Window, LimitValue: int32(ref.Limit), WindowStart: start})
+			if err != nil {
 				return err
+			}
+			if fresh && set.AlertEmail {
+				if err := q.mailReached(ctx, tx, ref, st.DayStart); err != nil {
+					return err
+				}
 			}
 		}
 		bucket := map[string]string{WindowMinute: "limited_minute", WindowDay: "limited_day", WindowWrites: "limited_writes"}[ref.Window]
@@ -227,7 +236,8 @@ func (q *request) refused(ctx context.Context, ref *Refusal) error {
 	})
 }
 
-// usage adds one call to the day's usage of the tool (or method).
+// usage adds one call to the day's usage of the tool (or method) and to
+// the hour's usage (the admin's load chart).
 func (q *request) usage(ctx context.Context, tool string, write, failed, refused bool) error {
 	one := func(b bool) int32 {
 		if b {
@@ -237,8 +247,14 @@ func (q *request) usage(ctx context.Context, tool string, write, failed, refused
 	}
 	p := q.p
 	return db.InTx(ctx, q.s.pool, scope(p), func(tx pgx.Tx) error {
-		return dbq.New(tx).AddMcpUsageDaily(ctx, dbq.AddMcpUsageDailyParams{AccountID: p.AccountID, OrgID: p.OrgID, ProviderID: p.ProviderID,
-			Tool: tool, Calls: 1, Writes: one(write && !refused), Errors: one(failed), Refused: one(refused)})
+		qq := dbq.New(tx)
+		w, f, r := one(write && !refused), one(failed), one(refused)
+		if err := qq.AddMcpUsageDaily(ctx, dbq.AddMcpUsageDailyParams{AccountID: p.AccountID, OrgID: p.OrgID, ProviderID: p.ProviderID,
+			Tool: tool, Calls: 1, Writes: w, Errors: f, Refused: r}); err != nil {
+			return err
+		}
+		return qq.AddMcpUsageHourly(ctx, dbq.AddMcpUsageHourlyParams{AccountID: p.AccountID, OrgID: p.OrgID, ProviderID: p.ProviderID,
+			Calls: 1, Writes: w, Errors: f, Refused: r})
 	})
 }
 

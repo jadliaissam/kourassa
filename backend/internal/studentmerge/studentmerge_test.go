@@ -279,7 +279,7 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		// limits, usage, alerts) or the admin's (providers, settings).
 		"mcp_alerts.account_id": notStudent, "mcp_files.account_id": notStudent, "mcp_grants.account_id": notStudent, "mcp_grants.revoked_by": notStudent,
 		"mcp_limit_overrides.account_id": notStudent, "mcp_limit_overrides.updated_by": notStudent, "mcp_providers.created_by": notStudent,
-		"mcp_settings.updated_by": notStudent, "mcp_usage.account_id": notStudent, "mcp_usage_daily.account_id": notStudent,
+		"mcp_settings.updated_by": notStudent, "mcp_usage.account_id": notStudent, "mcp_usage_daily.account_id": notStudent, "mcp_usage_hourly.account_id": notStudent,
 		"oauth_auth_requests.account_id": notStudent, "oauth_codes.account_id": notStudent, "oauth_tokens.account_id": notStudent,
 		// History.
 		"audit_log.actor_id": history, "audit_log.target_id": history,
@@ -306,7 +306,7 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		// MCP-T01: a professor's MCP rows go with the professor's account; the
 		// admin who revoked or edited is set null.
 		"mcp_alerts.account_id": "c", "mcp_files.account_id": "c", "mcp_grants.account_id": "c", "mcp_limit_overrides.account_id": "c", "mcp_usage.account_id": "c",
-		"mcp_usage_daily.account_id": "c", "oauth_auth_requests.account_id": "c", "oauth_codes.account_id": "c", "oauth_tokens.account_id": "c",
+		"mcp_usage_daily.account_id": "c", "mcp_usage_hourly.account_id": "c", "oauth_auth_requests.account_id": "c", "oauth_codes.account_id": "c", "oauth_tokens.account_id": "c",
 		"mcp_grants.revoked_by": "n", "mcp_limit_overrides.updated_by": "n", "mcp_providers.created_by": "n", "mcp_settings.updated_by": "n",
 		"sessions.impersonator_id":     "c", // the admin impersonating: a platform admin, never a student
 		"password_resets.requested_by": "n", // the admin who sent a professor a reset link

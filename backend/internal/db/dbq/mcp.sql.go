@@ -456,7 +456,7 @@ func (q *Queries) GetMcpProviderForUpdate(ctx context.Context, id uuid.UUID) (Mc
 
 const getMcpSettings = `-- name: GetMcpSettings :one
 
-SELECT id, enabled, calls_per_minute, calls_per_day, writes_per_hour, alerts_enabled, alert_warn_percent, alert_email, global_capacity_per_day, updated_by, updated_at FROM mcp_settings WHERE id
+SELECT id, enabled, calls_per_minute, calls_per_day, writes_per_hour, alerts_enabled, alert_warn_percent, alert_email, global_capacity_per_day, updated_by, updated_at, alert_warning, alert_repeated_email, alert_capacity_email FROM mcp_settings WHERE id
 `
 
 // MCP connector: the OAuth authorization server, grants, providers, settings
@@ -479,6 +479,9 @@ func (q *Queries) GetMcpSettings(ctx context.Context) (McpSetting, error) {
 		&i.GlobalCapacityPerDay,
 		&i.UpdatedBy,
 		&i.UpdatedAt,
+		&i.AlertWarning,
+		&i.AlertRepeatedEmail,
+		&i.AlertCapacityEmail,
 	)
 	return i, err
 }
@@ -1055,9 +1058,10 @@ const updateMcpSettings = `-- name: UpdateMcpSettings :one
 UPDATE mcp_settings SET enabled = $1, calls_per_minute = $2, calls_per_day = $3,
   writes_per_hour = $4, alerts_enabled = $5, alert_warn_percent = $6,
   alert_email = $7, global_capacity_per_day = $8,
-  updated_by = $9, updated_at = now()
+  alert_warning = $9, alert_repeated_email = $10, alert_capacity_email = $11,
+  updated_by = $12, updated_at = now()
 WHERE id
-RETURNING id, enabled, calls_per_minute, calls_per_day, writes_per_hour, alerts_enabled, alert_warn_percent, alert_email, global_capacity_per_day, updated_by, updated_at
+RETURNING id, enabled, calls_per_minute, calls_per_day, writes_per_hour, alerts_enabled, alert_warn_percent, alert_email, global_capacity_per_day, updated_by, updated_at, alert_warning, alert_repeated_email, alert_capacity_email
 `
 
 type UpdateMcpSettingsParams struct {
@@ -1069,6 +1073,9 @@ type UpdateMcpSettingsParams struct {
 	AlertWarnPercent     int32
 	AlertEmail           bool
 	GlobalCapacityPerDay *int32
+	AlertWarning         bool
+	AlertRepeatedEmail   bool
+	AlertCapacityEmail   bool
 	UpdatedBy            *uuid.UUID
 }
 
@@ -1082,6 +1089,9 @@ func (q *Queries) UpdateMcpSettings(ctx context.Context, arg UpdateMcpSettingsPa
 		arg.AlertWarnPercent,
 		arg.AlertEmail,
 		arg.GlobalCapacityPerDay,
+		arg.AlertWarning,
+		arg.AlertRepeatedEmail,
+		arg.AlertCapacityEmail,
 		arg.UpdatedBy,
 	)
 	var i McpSetting
@@ -1097,6 +1107,9 @@ func (q *Queries) UpdateMcpSettings(ctx context.Context, arg UpdateMcpSettingsPa
 		&i.GlobalCapacityPerDay,
 		&i.UpdatedBy,
 		&i.UpdatedAt,
+		&i.AlertWarning,
+		&i.AlertRepeatedEmail,
+		&i.AlertCapacityEmail,
 	)
 	return i, err
 }

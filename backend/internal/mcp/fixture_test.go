@@ -56,6 +56,7 @@ type fixture struct {
 	h     http.Handler
 	reg   *authz.Registry
 	owner *pgxpool.Pool
+	api   *pgxpool.Pool
 	as    *auth.Service
 	m     *mcp.Service
 	w     *authztest.World
@@ -81,7 +82,7 @@ func newFixture(t *testing.T) *fixture {
 		Attendance: attendance.New(api, attendance.Config{}), Materials: materials.New(api), Assignments: assignments.New(api),
 		Grading: grading.New(api), Rubrics: rubrics.New(api), Quizzes: quizzes.New(api), Announcements: announcements.New(api), Chat: chatSvc,
 		Surveys: surveys.New(api, surveys.Config{}), Calendar: calendar.New(api), OAuth: oa, MCP: m})
-	f := &fixture{t: t, h: mux, reg: reg, owner: owner, as: as, m: m, w: authztest.NewWorld(t, as, owner), sem: map[uuid.UUID]uuid.UUID{}}
+	f := &fixture{t: t, h: mux, reg: reg, owner: owner, api: api, as: as, m: m, w: authztest.NewWorld(t, as, owner), sem: map[uuid.UUID]uuid.UUID{}}
 	// Room for the suite's calls; the limit tests set their own.
 	f.exec(`UPDATE mcp_settings SET calls_per_minute = 100000, calls_per_day = 1000000`)
 	return f

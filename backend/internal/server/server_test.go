@@ -598,6 +598,10 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"GET /app/admin/mcp/settings": authz.Platform, "PUT /app/admin/mcp/settings": authz.Platform,
 		"GET /app/admin/professors/{id}/mcp-limits": authz.Platform, "PUT /app/admin/professors/{id}/mcp-limits": authz.Platform,
 		"DELETE /app/admin/professors/{id}/mcp-limits": authz.Platform,
+		"GET /app/admin/mcp/usage":                     authz.Platform, "GET /app/admin/professors/{id}/mcp-usage": authz.Platform, // MCP-T03
+		"POST /app/admin/professors/{id}/mcp-grants/{grantId}/revoke": authz.Platform,
+		"GET /app/admin/mcp/alerts":                                   authz.Platform, "POST /app/admin/mcp/alerts/read": authz.Platform,
+		"GET /app/admin/mcp/alerts/count": authz.Platform,
 	}
 	got := map[string]authz.Access{}
 	for _, r := range reg.Routes() {

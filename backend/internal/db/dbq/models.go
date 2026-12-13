@@ -1098,6 +1098,9 @@ type McpSetting struct {
 	GlobalCapacityPerDay *int32
 	UpdatedBy            *uuid.UUID
 	UpdatedAt            time.Time
+	AlertWarning         bool
+	AlertRepeatedEmail   bool
+	AlertCapacityEmail   bool
 }
 
 type McpUsage struct {
@@ -1113,6 +1116,17 @@ type McpUsageDaily struct {
 	Day        time.Time
 	ProviderID uuid.UUID
 	Tool       string
+	Calls      int32
+	Writes     int32
+	Errors     int32
+	Refused    int32
+}
+
+type McpUsageHourly struct {
+	AccountID  uuid.UUID
+	OrgID      uuid.UUID
+	ProviderID uuid.UUID
+	Hour       time.Time
 	Calls      int32
 	Writes     int32
 	Errors     int32

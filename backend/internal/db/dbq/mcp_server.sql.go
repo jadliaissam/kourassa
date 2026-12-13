@@ -47,6 +47,39 @@ func (q *Queries) AddMcpUsageDaily(ctx context.Context, arg AddMcpUsageDailyPara
 	return err
 }
 
+const addMcpUsageHourly = `-- name: AddMcpUsageHourly :exec
+INSERT INTO mcp_usage_hourly (account_id, org_id, provider_id, hour, calls, writes, errors, refused)
+VALUES ($1, $2, $3, date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
+  $4::integer, $5::integer, $6::integer, $7::integer)
+ON CONFLICT (account_id, org_id, provider_id, hour) DO UPDATE SET
+  calls = mcp_usage_hourly.calls + excluded.calls, writes = mcp_usage_hourly.writes + excluded.writes,
+  errors = mcp_usage_hourly.errors + excluded.errors, refused = mcp_usage_hourly.refused + excluded.refused
+`
+
+type AddMcpUsageHourlyParams struct {
+	AccountID  uuid.UUID
+	OrgID      uuid.UUID
+	ProviderID uuid.UUID
+	Calls      int32
+	Writes     int32
+	Errors     int32
+	Refused    int32
+}
+
+// One call in the hour's usage (UTC hour), for the admin's load chart.
+func (q *Queries) AddMcpUsageHourly(ctx context.Context, arg AddMcpUsageHourlyParams) error {
+	_, err := q.db.Exec(ctx, addMcpUsageHourly,
+		arg.AccountID,
+		arg.OrgID,
+		arg.ProviderID,
+		arg.Calls,
+		arg.Writes,
+		arg.Errors,
+		arg.Refused,
+	)
+	return err
+}
+
 const capMcpSessions = `-- name: CapMcpSessions :execrows
 DELETE FROM mcp_sessions m WHERE m.grant_id = $1::uuid AND m.id NOT IN (
   SELECT s.id FROM mcp_sessions s WHERE s.grant_id = $1::uuid ORDER BY s.created_at DESC, s.id DESC LIMIT $2::integer)
@@ -222,6 +255,24 @@ func (q *Queries) McpMarkLimited(ctx context.Context, arg McpMarkLimitedParams) 
 	var window_start time.Time
 	err := row.Scan(&window_start)
 	return window_start, err
+}
+
+const mcpProfessorName = `-- name: McpProfessorName :one
+SELECT display_name, display_name_ar FROM accounts WHERE id = $1
+`
+
+type McpProfessorNameRow struct {
+	DisplayName   string
+	DisplayNameAr *string
+}
+
+// The professor's name for the admin's alert email (their own account).
+// scope-exempt: the professor's own global account (id; RLS accounts own row)
+func (q *Queries) McpProfessorName(ctx context.Context, accountID uuid.UUID) (McpProfessorNameRow, error) {
+	row := q.db.QueryRow(ctx, mcpProfessorName, accountID)
+	var i McpProfessorNameRow
+	err := row.Scan(&i.DisplayName, &i.DisplayNameAr)
+	return i, err
 }
 
 const mcpQuotaState = `-- name: McpQuotaState :one

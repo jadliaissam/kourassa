@@ -11,6 +11,7 @@ SELECT * FROM mcp_settings WHERE id;
 UPDATE mcp_settings SET enabled = @enabled, calls_per_minute = @calls_per_minute, calls_per_day = @calls_per_day,
   writes_per_hour = @writes_per_hour, alerts_enabled = @alerts_enabled, alert_warn_percent = @alert_warn_percent,
   alert_email = @alert_email, global_capacity_per_day = sqlc.narg(global_capacity_per_day),
+  alert_warning = @alert_warning, alert_repeated_email = @alert_repeated_email, alert_capacity_email = @alert_capacity_email,
   updated_by = @updated_by, updated_at = now()
 WHERE id
 RETURNING *;

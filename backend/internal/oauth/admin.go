@@ -328,6 +328,15 @@ type Settings struct {
 	AlertWarnPercent     *int  `json:"alert_warn_percent"`
 	AlertEmail           *bool `json:"alert_email"`
 	GlobalCapacityPerDay *int  `json:"global_capacity_per_day"`
+	// One switch per alert kind (MCP-T03): the console warning, the weekly
+	// "refused on 3 of 7 days" email and the capacity email (alert_email is
+	// the reached email). Optional on PUT: omitted keeps the current value.
+	AlertWarning       *bool `json:"alert_warning"`
+	AlertRepeatedEmail *bool `json:"alert_repeated_email"`
+	AlertCapacityEmail *bool `json:"alert_capacity_email"`
+	// Read only: the capacity the global alert uses, the admin's figure or
+	// else the sum of the connected professors' effective daily quotas.
+	EffectiveCapacityPerDay *int `json:"effective_capacity_per_day,omitempty"`
 	// Read only.
 	UpdatedAt *time.Time `json:"updated_at,omitempty"`
 }
@@ -338,7 +347,8 @@ func settingsOf(st dbq.McpSetting) Settings {
 	i := func(v int32) *int { x := int(v); return &x }
 	out := Settings{Enabled: &st.Enabled, CallsPerMinute: i(st.CallsPerMinute), CallsPerDay: i(st.CallsPerDay),
 		WritesPerHour: i(st.WritesPerHour), AlertsEnabled: &st.AlertsEnabled, AlertWarnPercent: i(st.AlertWarnPercent),
-		AlertEmail: &st.AlertEmail, UpdatedAt: &st.UpdatedAt}
+		AlertEmail: &st.AlertEmail, AlertWarning: &st.AlertWarning, AlertRepeatedEmail: &st.AlertRepeatedEmail,
+		AlertCapacityEmail: &st.AlertCapacityEmail, UpdatedAt: &st.UpdatedAt}
 	if st.GlobalCapacityPerDay != nil {
 		out.GlobalCapacityPerDay = i(*st.GlobalCapacityPerDay)
 	}
@@ -350,8 +360,11 @@ func (s *Service) getSettings(w http.ResponseWriter, r *http.Request) error {
 	var out Settings
 	err := s.adminTx(r, authz.Read, func(_ auth.Actor, q *dbq.Queries) error {
 		st, err := q.GetMcpSettings(r.Context())
+		if err != nil {
+			return err
+		}
 		out = settingsOf(st)
-		return err
+		return withCapacity(r.Context(), q, &out)
 	})
 	if err != nil {
 		return err
@@ -362,7 +375,8 @@ func (s *Service) getSettings(w http.ResponseWriter, r *http.Request) error {
 
 func inRange(v *int, lo, hi int) bool { return v != nil && *v >= lo && *v <= hi }
 
-// putSettings answers PUT /app/admin/mcp/settings (every field;
+// putSettings answers PUT /app/admin/mcp/settings (every field but the
+// three alert switches, which keep their value when omitted;
 // global_capacity_per_day may be null). Turning the switch off revokes
 // nothing: every token is refused at use until it is on again. Audited
 // mcp.kill_switch, mcp.limits_changed and mcp.alert_settings_changed, each
@@ -372,7 +386,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) error {
 	if err := httpx.DecodeJSON(w, r, &in); err != nil {
 		return err
 	}
-	in.UpdatedAt = nil
+	in.UpdatedAt, in.EffectiveCapacityPerDay = nil, nil
 	if in.Enabled == nil || in.AlertsEnabled == nil || in.AlertEmail == nil ||
 		!inRange(in.CallsPerMinute, 0, maxLimit) || !inRange(in.CallsPerDay, 0, maxLimit) || !inRange(in.WritesPerHour, 0, maxLimit) ||
 		!inRange(in.AlertWarnPercent, 1, 100) || (in.GlobalCapacityPerDay != nil && !inRange(in.GlobalCapacityPerDay, 1, 100_000_000)) {
@@ -385,6 +399,12 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		keep := func(v *bool, cur bool) bool {
+			if v == nil {
+				return cur
+			}
+			return *v
+		}
 		var capacity *int32
 		if in.GlobalCapacityPerDay != nil {
 			c := int32(*in.GlobalCapacityPerDay)
@@ -394,6 +414,8 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) error {
 			Enabled: *in.Enabled, CallsPerMinute: int32(*in.CallsPerMinute), CallsPerDay: int32(*in.CallsPerDay),
 			WritesPerHour: int32(*in.WritesPerHour), AlertsEnabled: *in.AlertsEnabled, AlertWarnPercent: int32(*in.AlertWarnPercent),
 			AlertEmail: *in.AlertEmail, GlobalCapacityPerDay: capacity, UpdatedBy: &a.AccountID,
+			AlertWarning: keep(in.AlertWarning, before.AlertWarning), AlertRepeatedEmail: keep(in.AlertRepeatedEmail, before.AlertRepeatedEmail),
+			AlertCapacityEmail: keep(in.AlertCapacityEmail, before.AlertCapacityEmail),
 		})
 		if err != nil {
 			return err
@@ -419,7 +441,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 		out = settingsOf(after)
-		return nil
+		return withCapacity(ctx, q, &out)
 	})
 	if err != nil {
 		return err
@@ -429,7 +451,19 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) error {
 
 func alertSettings(st dbq.McpSetting) map[string]any {
 	return map[string]any{"enabled": st.AlertsEnabled, "warn_percent": st.AlertWarnPercent, "email": st.AlertEmail,
-		"capacity_per_day": st.GlobalCapacityPerDay}
+		"capacity_per_day": st.GlobalCapacityPerDay, "warning": st.AlertWarning, "repeated_email": st.AlertRepeatedEmail,
+		"capacity_email": st.AlertCapacityEmail}
+}
+
+// withCapacity fills the read-only effective capacity.
+func withCapacity(ctx context.Context, q *dbq.Queries, out *Settings) error {
+	c, err := q.McpCapacity(ctx)
+	if err != nil {
+		return err
+	}
+	n := int(c)
+	out.EffectiveCapacityPerDay = &n
+	return nil
 }
 
 func alertsEqual(a, b map[string]any) bool {
@@ -483,6 +517,9 @@ func overrideOf(o *dbq.McpLimitOverride) Override {
 	return Override{Enabled: o.Enabled, CallsPerMinute: i(o.CallsPerMinute), CallsPerDay: i(o.CallsPerDay),
 		WritesPerHour: i(o.WritesPerHour), Note: o.Note, UpdatedAt: &o.UpdatedAt}
 }
+
+// LimitsViewOf is the limits view of a professor's override (nil: none).
+func LimitsViewOf(st dbq.McpSetting, o *dbq.McpLimitOverride) LimitsView { return limitsView(st, o) }
 
 func limitsView(st dbq.McpSetting, o *dbq.McpLimitOverride) LimitsView {
 	v := LimitsView{Override: overrideOf(o), Global: EffectiveLimits(st, nil), Effective: EffectiveLimits(st, o), Enabled: true}

@@ -161,6 +161,18 @@ func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Se
 			}
 			return mcp.PruneFiles(ctx, pool)
 		}},
+		// MCP alerts to the platform admins (MCP-T03): the weekly "refused
+		// on 3 of the last 7 days" suggestion, from Monday 08:00 Casablanca
+		// once a week, and the global capacity check, at most an alert an
+		// hour (each throttled by its alert row).
+		{Name: "mcp.alerts_repeated", Interval: mcp.RepeatedEvery, Run: func(ctx context.Context) error {
+			_, err := mcp.RepeatedAlerts(ctx, pool, oauthSvc.Issuer(), time.Now())
+			return err
+		}},
+		{Name: "mcp.alerts_capacity", Interval: mcp.CapacityEvery, Run: func(ctx context.Context) error {
+			_, err := mcp.CapacityAlerts(ctx, pool, oauthSvc.Issuer(), time.Now())
+			return err
+		}},
 		// Professors who turned it on: the weekly summary, Monday from 07:00 org time, once a week (UX12-T07s).
 		{Name: "notifications.weekly_summary", Interval: notify.WeeklyEvery, Run: ntf.SendWeeklySummaries},
 		{Name: "jobs.prune_dead", Interval: time.Hour, Run: func(ctx context.Context) error {

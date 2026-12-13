@@ -101,4 +101,5 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET "+PathMCP, authz.Public, s.get, cors)
 	reg.Handle("DELETE "+PathMCP, authz.Public, s.del, cors)
 	reg.Handle("GET "+PathFiles+"{token}", authz.Public, s.download, cors)
+	s.adminRoutes(reg)
 }

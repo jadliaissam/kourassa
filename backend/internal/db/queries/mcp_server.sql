@@ -77,6 +77,20 @@ ON CONFLICT (account_id, org_id, day, provider_id, tool) DO UPDATE SET
   calls = mcp_usage_daily.calls + excluded.calls, writes = mcp_usage_daily.writes + excluded.writes,
   errors = mcp_usage_daily.errors + excluded.errors, refused = mcp_usage_daily.refused + excluded.refused;
 
+-- One call in the hour's usage (UTC hour), for the admin's load chart.
+-- name: AddMcpUsageHourly :exec
+INSERT INTO mcp_usage_hourly (account_id, org_id, provider_id, hour, calls, writes, errors, refused)
+VALUES (@account_id, @org_id, @provider_id, date_trunc('hour', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC',
+  @calls::integer, @writes::integer, @errors::integer, @refused::integer)
+ON CONFLICT (account_id, org_id, provider_id, hour) DO UPDATE SET
+  calls = mcp_usage_hourly.calls + excluded.calls, writes = mcp_usage_hourly.writes + excluded.writes,
+  errors = mcp_usage_hourly.errors + excluded.errors, refused = mcp_usage_hourly.refused + excluded.refused;
+
+-- The professor's name for the admin's alert email (their own account).
+-- name: McpProfessorName :one
+-- scope-exempt: the professor's own global account (id; RLS accounts own row)
+SELECT display_name, display_name_ar FROM accounts WHERE id = @account_id;
+
 -- An alert for the admin, once per professor, kind, limit and window: the
 -- unique key (mcp_alerts_throttle_key) throttles. A professor may insert but
 -- not read alerts, so ON CONFLICT (which reads the conflicting row) is not
