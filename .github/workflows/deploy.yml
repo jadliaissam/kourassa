@@ -1,19 +1,23 @@
-# Production deploy to CapRover.
+# Test environment deploy to CapRover (test.kourassa.online). Production is
+# deploy-hetzner.yml.
 #
 # Never builds. It deploys the images GHCR already holds for a sha
 # (kourassa-{api,web}:<sha>), which ci.yml's `ops` job pushed only after
 # smoke-testing them.
-# - Called by ci.yml on every push to main once `ci-ok` is green: deploys the
-#   pushed commit's images (built in that run, or in the commit's PR run when
-#   the tests were skipped).
-# - Run by hand (Actions -> deploy -> Run workflow, or
-#   `gh workflow run deploy.yml -f sha=<full sha>`) to redeploy an earlier
-#   sha: this is the rollback path (docs/ops/rollback.md).
+# - Called by ci.yml on every push to the test branch once `ci-ok` is green:
+#   deploys the pushed commit's images (built in that run, or in the commit's
+#   PR run when the tests were skipped).
+# - Run by hand from the test branch (Actions -> deploy -> Run workflow, or
+#   `gh workflow run deploy.yml --ref test -f sha=<full sha>`) to redeploy an
+#   earlier sha of the test branch.
 #
 # CapRover pulls the private GHCR images itself (ghcr.io is registered on the
-# server). Repository settings used:
+# server). Settings used (GitHub environment "test", falling back to the
+# repository's):
 #   secrets.CAPROVER_URL, secrets.CAPROVER_APP_TOKEN_API, secrets.CAPROVER_APP_TOKEN_WEB
-#   vars.PUBLIC_BASE_URL (public web origin; nginx there proxies the API)
+#   vars.PUBLIC_BASE_URL (public web origin, https://test.kourassa.online)
+#   vars.CAPROVER_APP_API, vars.CAPROVER_APP_WEB (app names; default
+#   kourassa-api, kourassa-web)
 name: deploy
 
 on:
@@ -32,15 +36,17 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # Manual runs (rollback) only from main: production secrets never run
-    # workflow code from another branch.
-    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    # Manual runs only from the test branch, the one this environment follows.
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/test'
+    environment:
+      name: test
+      url: ${{ vars.PUBLIC_BASE_URL }}
     permissions:
       contents: read
       packages: read
     # Never two deploys at once (a merge and a manual rollback included).
     concurrency:
-      group: deploy-production
+      group: deploy-test
       cancel-in-progress: false
     env:
       # Empty for the ci.yml call: deploy the pushed commit.
@@ -49,6 +55,8 @@ jobs:
       CAPROVER_URL: ${{ secrets.CAPROVER_URL }}
       API_TOKEN: ${{ secrets.CAPROVER_APP_TOKEN_API }}
       WEB_TOKEN: ${{ secrets.CAPROVER_APP_TOKEN_WEB }}
+      APP_API: ${{ vars.CAPROVER_APP_API || 'kourassa-api' }}
+      APP_WEB: ${{ vars.CAPROVER_APP_WEB || 'kourassa-web' }}
       CAPROVER_CLI: caprover@2.4.4
     steps:
       - name: check inputs and settings
@@ -73,11 +81,11 @@ jobs:
 
       # GHCR also holds images of PR commits (pushed once their smoke test
       # passed, even when their unit tests failed). Only a commit that landed
-      # on main passed the whole CI, so only those are deployable.
-      - name: check the sha is a main commit
+      # on the test branch passed the whole CI there, so only those deploy.
+      - name: check the sha is a test branch commit
         run: |
-          git rev-list --first-parent origin/main | grep -qx "$SHA" ||
-            { echo "::error::$SHA is not a commit on main's first-parent history; only commits that landed on main are deployed"; exit 1; }
+          git rev-list --first-parent origin/test | grep -qx "$SHA" ||
+            { echo "::error::$SHA is not a commit on test's first-parent history; only commits that landed on test are deployed here"; exit 1; }
 
       - name: record the currently deployed shas
         id: prev
@@ -114,21 +122,21 @@ jobs:
       # API first, so the new web never talks to an older API than it was
       # built with. The CLI returns once CapRover accepted the image; the
       # containers switch over shortly after, hence the wait below.
-      - name: deploy kourassa-api
+      - name: deploy the API app
         timeout-minutes: 8
         env:
           IMAGE: ${{ steps.ref.outputs.api }}:${{ env.SHA }}
         run: |
           npx --yes "$CAPROVER_CLI" deploy --caproverUrl "$CAPROVER_URL" \
-            --appToken "$API_TOKEN" --appName kourassa-api --imageName "$IMAGE"
+            --appToken "$API_TOKEN" --appName "$APP_API" --imageName "$IMAGE"
 
-      - name: deploy kourassa-web
+      - name: deploy the web app
         timeout-minutes: 8
         env:
           IMAGE: ${{ steps.ref.outputs.web }}:${{ env.SHA }}
         run: |
           npx --yes "$CAPROVER_CLI" deploy --caproverUrl "$CAPROVER_URL" \
-            --appToken "$WEB_TOKEN" --appName kourassa-web --imageName "$IMAGE"
+            --appToken "$WEB_TOKEN" --appName "$APP_WEB" --imageName "$IMAGE"
 
       - name: wait until both shas are live
         env:
@@ -161,10 +169,10 @@ jobs:
           PREV_WEB: ${{ steps.prev.outputs.web }}
         run: |
           {
-            echo "### Deployed \`$SHA\`"
+            echo "### Deployed \`$SHA\` to test"
             echo "- deployed the images GHCR holds for this sha (no build)"
             echo "- previous: api \`$PREV_API\`, web \`$PREV_WEB\`"
-            echo "- roll back: \`gh workflow run deploy.yml -f sha=<previous full sha>\` (docs/ops/rollback.md)"
+            echo "- roll back: \`gh workflow run deploy.yml --ref test -f sha=<previous full sha>\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: deploy failed - how to roll back
@@ -184,12 +192,12 @@ jobs:
           if [ -n "$PREV_API" ] && [ "$PREV_API" != none ] && [ "$PREV_API" = "$PREV_WEB" ]; then
             msg "Roll back (redeploys both images, no rebuild):"
             msg ""
-            msg "    gh workflow run deploy.yml --repo $GITHUB_REPOSITORY -f sha=$PREV_API"
+            msg "    gh workflow run deploy.yml --repo $GITHUB_REPOSITORY --ref test -f sha=$PREV_API"
             msg ""
           fi
           msg "Or per app with the CapRover CLI (app tokens from CapRover -> app -> Deployment):"
           msg ""
-          msg "    npx $CAPROVER_CLI deploy --caproverUrl \"\$CAPROVER_URL\" --appToken \"\$CAPROVER_APP_TOKEN_API\" --appName kourassa-api --imageName $API_REPO:${PREV_API:-<sha>}"
-          msg "    npx $CAPROVER_CLI deploy --caproverUrl \"\$CAPROVER_URL\" --appToken \"\$CAPROVER_APP_TOKEN_WEB\" --appName kourassa-web --imageName $WEB_REPO:${PREV_WEB:-<sha>}"
+          msg "    npx $CAPROVER_CLI deploy --caproverUrl \"\$CAPROVER_URL\" --appToken \"\$CAPROVER_APP_TOKEN_API\" --appName $APP_API --imageName $API_REPO:${PREV_API:-<sha>}"
+          msg "    npx $CAPROVER_CLI deploy --caproverUrl \"\$CAPROVER_URL\" --appToken \"\$CAPROVER_APP_TOKEN_WEB\" --appName $APP_WEB --imageName $WEB_REPO:${PREV_WEB:-<sha>}"
           msg ""
           msg "Finding other shas: docs/ops/rollback.md."

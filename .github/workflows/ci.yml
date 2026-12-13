@@ -21,14 +21,17 @@
 #   dependencies, migrations, scripts, workflows). It always runs on a push
 #   to main before the deploy, so a commit that breaks the image or its
 #   startup is caught there at the latest.
-# - `deploy` (deploy.yml) never builds: it deploys the existing :<sha>.
+# - Deploys never build: they deploy the existing :<sha>. A push to main
+#   deploys production on the Hetzner server (deploy-hetzner.yml); a push to
+#   test deploys the test environment on CapRover (deploy.yml,
+#   test.kourassa.online).
 # e2e.yml runs by hand only.
 name: ci
 
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, test]
   workflow_dispatch:
 
 permissions:
@@ -152,6 +155,7 @@ jobs:
               - 'web/package.json'
               - 'web/package-lock.json'
               - 'scripts/**'
+              - 'deploy/**'
               - '.github/workflows/**'
 
   backend:
@@ -196,7 +200,7 @@ jobs:
         run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -color
 
       - name: shellcheck
-        run: shellcheck scripts/*.sh
+        run: shellcheck scripts/*.sh deploy/hetzner/*.sh
 
       - name: image names
         id: ref
@@ -283,12 +287,24 @@ jobs:
 
   # Push to main only, after a green ci-ok (a red CI blocks the deploy).
   # Deploys both images of this commit (pushed by `ops` in this run or in the
-  # commit's PR run) on every merge, whatever paths changed. No build.
+  # commit's PR run) to production on the Hetzner server, on every merge,
+  # whatever paths changed. No build.
   deploy:
     needs: ci-ok
     # !cancelled() avoids the implicit success(), which would skip the deploy
     # when a path-filtered backend/web job was skipped upstream of ci-ok.
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.ci-ok.result == 'success' }}
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/deploy-hetzner.yml
+    secrets: inherit
+
+  # Push to test only, after a green ci-ok: the same images, to the test
+  # environment on CapRover (test.kourassa.online). No build.
+  deploy-test:
+    needs: ci-ok
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/test' && needs.ci-ok.result == 'success' }}
     permissions:
       contents: read
       packages: read

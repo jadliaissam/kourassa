@@ -65,10 +65,12 @@ Images are built once, in CI, and what was tested is what ships (H3):
   `ops` then builds and smoke-tests its images. Anything else (main moved
   since the PR, a direct push, a PR from a fork) runs every check and the
   build first.
-- `deploy.yml` never builds: it deploys the existing `:<sha>` images to
-  CapRover (api, then web), waits until `/revision.txt` (API) and
-  `/web-revision.txt` (web) report the sha, and runs `scripts/smoke.sh`. Run
-  by hand with a sha, it is the rollback path.
+- Deploys never build: they deploy the existing `:<sha>` images (api, then
+  web), wait until `/revision.txt` (API) and `/web-revision.txt` (web) report
+  the sha, and run `scripts/smoke.sh`. A push to `main` deploys production on
+  the Hetzner server (`deploy-hetzner.yml`); a push to `test` deploys the test
+  environment on CapRover (`deploy.yml`, `test.kourassa.online`). Run by hand
+  with a sha, each is its rollback path. Details: `docs/ops/hetzner.md`.
 - `ghcr-cleanup.yml` deletes, weekly, images older than 14 days of commits
   that are neither on `main` nor an open PR's head
   (`scripts/ghcr-cleanup.sh`). Every `main` commit's images are kept.
