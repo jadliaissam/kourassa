@@ -73,7 +73,7 @@ func (q *request) listTemplates() (map[string]any, error) {
 	for i, t := range templates {
 		all[i] = map[string]any{"uriTemplate": t.uri, "name": t.name, "title": t.title, "description": t.desc, "mimeType": "application/json"}
 	}
-	return q.pageOf("resourceTemplates", all)
+	return q.pageOf("resourceTemplates", all, pageSize)
 }
 
 func (q *request) notFound(uri string) *rpcError {

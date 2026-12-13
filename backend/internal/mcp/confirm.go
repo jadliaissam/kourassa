@@ -88,12 +88,28 @@ func argsHash(args map[string]any) ([]byte, error) {
 }
 
 // confirmable reports whether calls of t may need a confirmation.
-func (t *Tool) confirmable() bool { return t.risky || t.rows != nil }
+func (t *Tool) confirmable() bool { return t.risky || t.rows != nil || t.riskyIf != nil }
 
 // needsConfirm reports whether this call of t (valid arguments) is
-// confirmed.
-func (t *Tool) needsConfirm(args map[string]any) bool {
-	return t.risky || (t.rows != nil && t.rows(args) > MaxUnconfirmedRows)
+// confirmed: always, over MaxUnconfirmedRows rows, or when t's riskyIf
+// reads, in the database as the professor, that what the call acts on
+// makes it risky now. A refusal of that read is the call's.
+func (q *request) needsConfirm(ctx context.Context, t *Tool, args map[string]any) (bool, *ToolError) {
+	if t.risky || (t.rows != nil && t.rows(args) > MaxUnconfirmedRows) {
+		return true, nil
+	}
+	if t.riskyIf == nil {
+		return false, nil
+	}
+	a, err := q.actorOf(ctx)
+	if err != nil {
+		return false, asToolError(ctx, t.Name, err)
+	}
+	risky, err := t.riskyIf(ctx, &Call{s: q.s, Actor: a, P: q.p, tool: t.Name, routes: t.Routes}, args)
+	if err != nil {
+		return false, asToolError(ctx, t.Name, err)
+	}
+	return risky, nil
 }
 
 // elicitForm reports whether the 2026-07-28 client declared form
@@ -134,7 +150,11 @@ func (q *request) answer() (present, accepted bool) {
 // written after it.
 func (q *request) callWrite(ctx context.Context, t *Tool, args map[string]any) (map[string]any, error) {
 	verr := validate(t.Input, args)
-	need := verr == nil && t.needsConfirm(args)
+	var need bool
+	var cerr *ToolError
+	if verr == nil {
+		need, cerr = q.needsConfirm(ctx, t, args)
+	}
 	_, hasToken := args[ArgConfirmationToken]
 	state, _ := q.params["requestState"].(string)
 	_, stated := q.params["requestState"]
@@ -154,6 +174,8 @@ func (q *request) callWrite(ctx context.Context, t *Tool, args map[string]any) (
 	case q.modern && hasToken:
 		step, te = refuse, toolErr("confirmation_invalid",
 			"confirmation_token is not used with protocol 2026-07-28: the professor confirms in the client's form")
+	case cerr != nil:
+		step, te = refuse, cerr
 	case !need:
 	case q.modern && (!stated || !answered):
 		// No answer yet (or a retry without it): ask, again if need be.

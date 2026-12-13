@@ -53,6 +53,10 @@ type Tool struct {
 	// rows is how many rows the call would change, when it can be more
 	// than one: over MaxUnconfirmedRows, the call is confirmed too.
 	rows func(args map[string]any) int
+	// riskyIf reads, before the call runs, whether what it acts on makes
+	// it risky now (grade_set: a released column, or a class whose grades
+	// release by themselves): then it is confirmed whatever its rows.
+	riskyIf func(ctx context.Context, c *Call, args map[string]any) (bool, error)
 	// preview checks a call to confirm without writing (the routes' reads)
 	// and says, in French, what it would do.
 	preview func(ctx context.Context, c *Call, args map[string]any) (*Preview, error)
@@ -75,12 +79,15 @@ func (t *Tool) descriptor() map[string]any {
 func (t *Tool) Write() bool { return !t.Annotations.ReadOnlyHint }
 
 // Confirmed says when a call of the tool is confirmed by the professor:
-// "always" (destructive, or reaches students), "over_rows" (more than
-// MaxUnconfirmedRows rows), or "" (never).
+// "always" (destructive, or reaches students), "conditional" (over
+// MaxUnconfirmedRows rows, or when what it acts on makes it risky),
+// "over_rows" (more than MaxUnconfirmedRows rows), or "" (never).
 func (t *Tool) Confirmed() string {
 	switch {
 	case t.risky:
 		return "always"
+	case t.riskyIf != nil:
+		return "conditional"
 	case t.rows != nil:
 		return "over_rows"
 	}
@@ -104,6 +111,9 @@ func (t *Tool) check() error {
 		return fmt.Errorf("mcp: write tool %s declares no write route or needs %s", t.Name, t.Scope)
 	case t.confirmable() && t.preview == nil:
 		return fmt.Errorf("mcp: %s is confirmed without a preview", t.Name)
+	}
+	if err := compilePatterns(t.Input); err != nil {
+		return fmt.Errorf("mcp: %s: %w", t.Name, err)
 	}
 	if props, _ := t.Input["properties"].(Schema); t.confirmable() != (props[ArgConfirmationToken] != nil) {
 		return fmt.Errorf("mcp: %s: confirmation_token only on a tool that may be confirmed", t.Name)

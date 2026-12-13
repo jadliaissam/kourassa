@@ -95,6 +95,9 @@ func commsWrites() []*Tool {
 					return nil, "", err
 				}
 				msg := untrustedFiles(untrusted(minimize(keep(m, "message")), untrustedChat)).(map[string]any)
+				// The parent is not read here: its author is taken for a
+				// student's (untrusted_author).
+				replyAuthors([]any{msg["message"]})
 				return msg, "Message envoyé.", nil
 			}),
 			chatPreview),

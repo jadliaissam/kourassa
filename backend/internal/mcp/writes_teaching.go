@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -91,6 +92,14 @@ func localOf(v any, loc *time.Location) string {
 		return ""
 	}
 	return t.In(loc).Format(localLayout)
+}
+
+// wholeMinute reports whether an RFC 3339 instant (or none) is on a whole
+// minute, as the routes' local layout keeps it.
+func wholeMinute(v any) bool {
+	s, _ := v.(string)
+	t, err := time.Parse(time.RFC3339Nano, s)
+	return err != nil || t.Equal(t.Truncate(time.Minute))
 }
 
 // localFR is a local YYYY-MM-DDTHH:MM argument as a French date.
@@ -277,7 +286,7 @@ func teachingWrites() []*Tool {
 				return keep(m, "assignment"), "Devoir « " + argStr(args, "title") + " » créé en brouillon : les étudiants ne le voient pas avant sa publication.", nil
 			}),
 		write("assignment_update", "Update an assignment",
-			"Change an assignment's title, points, category, opening or due date, or instructions. Only the fields given change. An open assignment's students see the change at once; a due date moved ahead reopens one closed by hand.",
+			"Change an assignment's title, points, category, opening or due date, or instructions. Only the fields given change (a due date not on a whole minute, as after a manual close, must be given again: conflict date_not_whole_minute). An open assignment's students see the change at once; a due date moved ahead reopens one closed by hand.",
 			input(Schema{"class_id": classArg, "assignment_id": assignmentArg, "title": titleArg("The new title."),
 				"max_points":  Schema{"type": "number", "exclusiveMinimum": 0, "maximum": 1000, "description": "Points the assignment is graded on."},
 				"category_id": nullableID("The gradebook category (from gradebook_get), or null."),
@@ -301,6 +310,15 @@ func teachingWrites() []*Tool {
 					return nil, "", err
 				}
 				a, _ := cur["assignment"].(map[string]any)
+				// The route takes dates to the minute: a date left as it is
+				// must be on a whole minute (a manual close sets the due
+				// date to its second), or the update would move it.
+				for _, k := range []string{"opens_at", "closes_at"} {
+					if _, given := change[k]; !given && !wholeMinute(a[k]) {
+						return nil, "", &ToolError{Code: "conflict", APICode: "date_not_whole_minute",
+							Message: "the assignment's " + k + " is not on a whole minute, which the update cannot keep: give " + k + " too (YYYY-MM-DDTHH:MM)"}
+					}
+				}
 				body := map[string]any{"title": a["title"], "max_points": a["max_points"], "category_id": a["category_id"],
 					"opens_at": localOf(a["opens_at"], loc), "closes_at": localOf(a["closes_at"], loc), "body_md": a["body_md"]}
 				for k, v := range change {
@@ -422,12 +440,17 @@ func teachingWrites() []*Tool {
 			func(ctx context.Context, c *Call, args map[string]any) (any, string, error) {
 				path := ids2(args, "id", "class_id", "qid", "quiz_id")
 				var applied []string
+				cur, err := c.get(ctx, rQuiz, path, nil)
+				if err != nil {
+					return nil, "", err
+				}
+				q, _ := cur["quiz"].(map[string]any)
+				// What the publish would refuse is refused before any setting
+				// is saved.
+				if err := publishable(ctx, c, args, q); err != nil {
+					return nil, "", err
+				}
 				if len(pick(args, "opens_at", "closes_at", "time_limit_minutes")) > 0 {
-					cur, err := c.get(ctx, rQuiz, path, nil)
-					if err != nil {
-						return nil, "", err
-					}
-					q, _ := cur["quiz"].(map[string]any)
 					if _, err := quizSettings(ctx, c, args, q); err != nil {
 						return nil, "", err
 					}
@@ -449,8 +472,8 @@ func teachingWrites() []*Tool {
 					return nil, err
 				}
 				q, _ := m["quiz"].(map[string]any)
-				if q["state"] != "draft" {
-					return nil, httpx.Conflict("already_published", "the quiz is already published")
+				if err := publishable(ctx, c, args, q); err != nil {
+					return nil, err
 				}
 				loc, err := zoneOf(ctx, c)
 				if err != nil {
@@ -498,8 +521,8 @@ func teachingWrites() []*Tool {
 					map[string]string{"draft": "brouillon", "scheduled": "programmé"}[state] + ") de la classe « " + title + " ». Les questions restent dans la banque du cours.",
 					Details: map[string]any{"class_id": argStr(args, "class_id"), "quiz_id": argStr(args, "quiz_id"), "state": state}}, nil
 			}),
-		bulky(write("grade_set", "Enter grades",
-			"Enter students' grades in a gradebook column: an assignment's (with an optional comment to the student; the class's late penalty applies as in the grading queue) or another manual column's. null empties a cell. A quiz's grades are not set here. If the column's grades are released, students see the change at once. More than 20 grades at once is confirmed by the professor first.",
+		gradesRisky(bulky(write("grade_set", "Enter grades",
+			"Enter students' grades in a gradebook column: an assignment's (with an optional comment to the student; the class's late penalty applies as in the grading queue) or another manual column's. null empties a cell. A quiz's grades are not set here. If the column's grades are released, students see the change at once. A grade graded with a rubric keeps its rubric scores: its new points must be their total (else it is refused, rubric_graded). Confirmed by the professor first when the column is released, when the class releases grades automatically, or for more than 20 grades.",
 			input(Schema{"class_id": classArg, "column_id": columnArg,
 				"grades": Schema{"type": "array", "minItems": 1, "maxItems": maxGrades, "description": "The grades (1 to 200).",
 					"items": Schema{"type": "object", "additionalProperties": false, "required": []string{"member_id", "value"},
@@ -518,17 +541,21 @@ func teachingWrites() []*Tool {
 				if err != nil {
 					return nil, err
 				}
-				col, err := gradebookColumn(ctx, c, args)
+				col, gb, err := gradebookColumn(ctx, c, args)
 				if err != nil {
 					return nil, err
 				}
 				msg := "Saisir " + plural(length(args, "grades"), "note", "notes") + " dans la colonne « " + argStr(col, "title") + " » de la classe « " + title + " »."
-				if col["published_at"] != nil {
+				auto := autoReleases(gb, col)
+				switch {
+				case col["published_at"] != nil:
 					msg += " Les notes de cette colonne sont publiées : les étudiants verront ces changements immédiatement."
+				case auto:
+					msg += " La classe publie les notes automatiquement : une fois la colonne complète, ces notes deviendront visibles des étudiants sans autre confirmation."
 				}
 				return &Preview{Message: msg, Details: map[string]any{"class_id": argStr(args, "class_id"), "column_id": argStr(args, "column_id"),
-					"grades": length(args, "grades"), "released": col["published_at"] != nil}}, nil
-			}),
+					"grades": length(args, "grades"), "released": col["published_at"] != nil, "auto_release": auto}}, nil
+			})),
 		confirmed(write("grades_release", "Release grades to students",
 			"Release (publish) the grades of gradebook columns to the class's students: each student with something to see is notified, and e-mailed when the institution sends it (never a grade in the e-mail). Columns already released are left alone. A column with work still to grade is refused unless include_ungraded is true. Always confirmed by the professor first.",
 			input(Schema{"class_id": classArg,
@@ -582,6 +609,55 @@ func quizSettings(ctx context.Context, c *Call, args, q map[string]any) (map[str
 		body[k] = v
 	}
 	return c.send(ctx, rQuizUpdate, map[string]string{"id": argStr(args, "class_id"), "qid": argStr(q, "id")}, body)
+}
+
+// publishable checks quiz q (as the route answers it) as its publish route
+// would once the call's dates are saved: a draft (409 already_published),
+// with at least one question or draw (409 no_questions), no draw with fewer
+// candidates than it draws (409 pool_too_small), and both dates, in order,
+// the closing in the future (400 invalid_window).
+func publishable(ctx context.Context, c *Call, args, q map[string]any) error {
+	if q["state"] != "draft" {
+		return httpx.Conflict("already_published", "the quiz is already published")
+	}
+	if len(list(q, "items"))+len(list(q, "pools")) == 0 {
+		return httpx.Conflict("no_questions", "a quiz needs at least one question to be published")
+	}
+	for _, pl := range list(q, "pools") {
+		pm, _ := pl.(map[string]any)
+		if n, _ := pm["pick_count"].(float64); float64(len(list(pm, "questions"))) < n {
+			return httpx.Conflict("pool_too_small", "a draw has fewer questions than it draws")
+		}
+	}
+	loc, err := zoneOf(ctx, c)
+	if err != nil {
+		return err
+	}
+	at := func(k string) *time.Time {
+		if s := argStr(args, k); s != "" {
+			t, err := time.ParseInLocation(localLayout, s, loc)
+			if err != nil {
+				return nil
+			}
+			return &t
+		}
+		s, _ := q[k].(string)
+		t, err := time.Parse(time.RFC3339Nano, s)
+		if err != nil {
+			return nil
+		}
+		return &t
+	}
+	opens, closes := at("opens_at"), at("closes_at")
+	switch {
+	case opens == nil || closes == nil:
+		return httpx.BadRequest("invalid_window", "a published quiz has an opening and a closing date: give opens_at and closes_at")
+	case !closes.After(*opens):
+		return httpx.BadRequest("invalid_window", "the quiz closes after it opens")
+	case !closes.After(c.s.now()):
+		return httpx.BadRequest("invalid_window", "the quiz closes in the future")
+	}
+	return nil
 }
 
 // questionSchema is one new question of questions_add (the bank's form).
@@ -691,7 +767,24 @@ func questionsAdd(ctx context.Context, c *Call, args map[string]any) (any, strin
 		}
 		items = append(items, map[string]any{"question_id": qm["id"], "points": pts})
 	}
-	m, err := c.send(ctx, rQuizItems, ids2(args, "id", "class_id", "qid", "quiz_id"), map[string]any{"items": items})
+	if beforeLayoutWrite != nil {
+		beforeLayoutWrite()
+	}
+	// The layout route takes the whole layout and checks no version: a quiz
+	// edited meanwhile (its layout or its updated_at moved) is not
+	// overwritten. This narrows the window to the time between this read
+	// and the write; it does not close it.
+	again, err := c.get(ctx, rQuiz, ids2(args, "id", "class_id", "qid", "quiz_id"), nil)
+	if err == nil {
+		now, _ := again["quiz"].(map[string]any)
+		if fingerprint(now) != fingerprint(q) {
+			err = httpx.Conflict("quiz_changed", "the quiz was edited meanwhile: read it again with quiz_get and add the questions (question_ids are already in the bank)")
+		}
+	}
+	var m map[string]any
+	if err == nil {
+		m, err = c.send(ctx, rQuizItems, ids2(args, "id", "class_id", "qid", "quiz_id"), map[string]any{"items": items})
+	}
 	if err != nil {
 		return nil, "", withDetail(ctx, c.tool, partial(ctx, c.tool, err, []string{plural(len(created), "question written to the bank", "questions written to the bank") + " (question_ids), not added to the quiz"}), "question_ids", created)
 	}
@@ -700,19 +793,56 @@ func questionsAdd(ctx context.Context, c *Call, args map[string]any) (any, strin
 	return out, plural(len(created), "question ajoutée au quiz.", "questions ajoutées au quiz."), nil
 }
 
+// beforeLayoutWrite, set by tests only, runs in questions_add between the
+// questions' writes and the quiz's second read.
+var beforeLayoutWrite func()
+
+// fingerprint is what questions_add keeps of a quiz to see whether it was
+// edited between its read and its layout's write.
+func fingerprint(q map[string]any) string {
+	b, _ := json.Marshal(map[string]any{"state": q["state"], "updated_at": q["updated_at"], "items": q["items"], "pools": q["pools"]})
+	return string(b)
+}
+
 // gradebookColumn is the call's column (column_id) in the class's
-// gradebook: not_found when it is not one of its columns.
-func gradebookColumn(ctx context.Context, c *Call, args map[string]any) (map[string]any, error) {
+// gradebook, with the gradebook: not_found when it is not one of its
+// columns.
+func gradebookColumn(ctx context.Context, c *Call, args map[string]any) (map[string]any, map[string]any, error) {
 	gb, err := c.get(ctx, rGradebook, class(args), nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, x := range list(gb, "columns") {
 		if xm, ok := x.(map[string]any); ok && xm["id"] == argStr(args, "column_id") {
-			return xm, nil
+			return xm, gb, nil
 		}
 	}
-	return nil, httpx.NotFound("not_found")
+	return nil, nil, httpx.NotFound("not_found")
+}
+
+// autoReleases reports whether a grade written in column col may set off
+// the class's automatic release (grading.ArmAutoRelease): the class
+// releases its grades by itself and col is a draft manual column (an
+// assignment's included) that is not a rattrapage. A withdrawn column,
+// which the gradebook does not mark, counts too: it is confirmed for
+// nothing rather than missed.
+func autoReleases(gb, col map[string]any) bool {
+	rules, _ := gb["rules"].(map[string]any)
+	return rules["grade_release"] == "auto" && col["kind"] == "manual" && col["replaces_id"] == nil && col["published_at"] == nil
+}
+
+// gradesRisky makes grade_set confirmed, whatever its rows, when its
+// column's grades are released (students see the change at once) or the
+// write may release them (the class's automatic release).
+func gradesRisky(t *Tool) *Tool {
+	t.riskyIf = func(ctx context.Context, c *Call, args map[string]any) (bool, error) {
+		col, gb, err := gradebookColumn(ctx, c, args)
+		if err != nil {
+			return false, err
+		}
+		return col["published_at"] != nil || autoReleases(gb, col), nil
+	}
+	return t
 }
 
 // gradeSet writes each grade with the route the web app uses for the
@@ -727,22 +857,28 @@ func gradeSet(ctx context.Context, c *Call, args map[string]any) (any, string, e
 	if err != nil && !isNotFound(err) {
 		return nil, "", err
 	}
-	comments := map[string]any{}
+	// Each student's row as the queue reads it: its comment, and its
+	// rubric scores, which the route's whole grade would otherwise drop.
+	rows := map[string]map[string]any{}
 	for _, s := range list(queue, "students") {
 		if sm, ok := s.(map[string]any); ok {
-			comments[argStr(sm, "member_id")] = sm["comment"]
+			rows[argStr(sm, "member_id")] = sm
 		}
 	}
 	grades := list(args, "grades")
 	if !assignment {
 		// Another column of the class's gradebook (not_found otherwise): a
 		// manual one, as the cell's route takes no other.
-		col, err := gradebookColumn(ctx, c, args)
+		col, _, err := gradebookColumn(ctx, c, args)
 		if err != nil {
 			return nil, "", err
 		}
-		if col["kind"] != "manual" {
-			return nil, "", toolErr("invalid_argument", "a quiz's grades are not set here: only an assignment's or a manual column's")
+		switch col["kind"] {
+		case "manual":
+		case "quiz":
+			return nil, "", toolErr("invalid_argument", "a quiz's grades are not set here (its overrides are not exposed): only an assignment's or a manual column's")
+		default:
+			return nil, "", toolErr("invalid_argument", "this column's grades are not set here: only an assignment's or a manual column's")
 		}
 		for _, g := range grades {
 			if _, ok := g.(map[string]any)["comment"]; ok {
@@ -757,15 +893,31 @@ func gradeSet(ctx context.Context, c *Call, args map[string]any) (any, string, e
 		var m map[string]any
 		var err error
 		if assignment {
+			row := rows[mid]
 			comment, ok := gm["comment"]
 			if !ok {
-				comment = comments[mid]
+				comment = row["comment"]
 			}
 			if comment == nil {
 				comment = ""
 			}
-			m, err = c.send(ctx, rAssignmentGrade, map[string]string{"id": path["id"], "aid": path["aid"], "memberId": mid},
-				map[string]any{"points": gm["value"], "comment": comment})
+			body := map[string]any{"points": gm["value"], "comment": comment}
+			if rs := row["rubric_scores"]; rs != nil {
+				// Graded with a rubric: the scores are sent again unchanged,
+				// so the points must be their total (the route's rule); an
+				// emptied cell would keep the total. Otherwise the row is
+				// refused, its scores untouched.
+				if gm["value"] == nil {
+					refused = append(refused, rubricGraded(mid, row))
+					continue
+				}
+				body["rubric_scores"] = rs
+			}
+			m, err = c.send(ctx, rAssignmentGrade, map[string]string{"id": path["id"], "aid": path["aid"], "memberId": mid}, body)
+			if he := (*httpx.Error)(nil); errors.As(err, &he) && he.Code == "points_mismatch" {
+				refused = append(refused, rubricGraded(mid, row))
+				continue
+			}
 		} else {
 			m, err = c.send(ctx, rCellGrade, map[string]string{"id": path["id"], "aid": path["aid"], "mid": mid}, map[string]any{"value": gm["value"]})
 		}
@@ -789,6 +941,18 @@ func gradeSet(ctx context.Context, c *Call, args map[string]any) (any, string, e
 	}
 	return map[string]any{"grades": done, "errors": refused, "updated": len(done)},
 		plural(len(done), "note enregistrée", "notes enregistrées") + "; " + plural(len(refused), "refusée.", "refusées."), nil
+}
+
+// rubricGraded is a grade_set row refused because the student's grade was
+// made with a rubric whose total its points are not: the scores stay, and
+// the rubric's total (before any late penalty) is given.
+func rubricGraded(mid string, row map[string]any) map[string]any {
+	total := row["value"]
+	if row["points_before"] != nil {
+		total = row["points_before"]
+	}
+	return map[string]any{"member_id": mid, "code": "conflict", "api_code": "rubric_graded", "rubric_total": total,
+		"message": "graded with a rubric: the points must be the rubric's total; change the rubric scores in Kourassa"}
 }
 
 // releasePreview checks a release as the route would (every id a column of

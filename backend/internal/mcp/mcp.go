@@ -55,8 +55,11 @@ const (
 	MaxExportBytes = 10 << 20
 	// listTTL is the caching hint of the lists (ttlMs).
 	listTTL = 5 * time.Minute
-	// pageSize is the page of tools/list, resources/list and prompts/list.
+	// pageSize is the page of resources/list and prompts/list.
 	pageSize = 50
+	// toolsPageSize is the page of tools/list: every tool on one page (the
+	// catalog has fewer), as some clients read only the first page.
+	toolsPageSize = 200
 	// maxSessionsPerGrant: a grant keeps its newest sessions only.
 	maxSessionsPerGrant = 20
 	// MaxLimit bounds every list tool's page.
@@ -82,6 +85,9 @@ type Service struct {
 func New(cfg config.Config, pool *pgxpool.Pool, authn *auth.Service, oa *oauth.Service) *Service {
 	s := &Service{pool: pool, oauth: oa, authn: authn, base: strings.TrimRight(cfg.PublicBaseURL, "/"), version: cfg.Revision, now: time.Now}
 	s.tools = append(append(append(catalog(), writeCatalog()...), teachingWrites()...), commsWrites()...)
+	if len(s.tools) > toolsPageSize {
+		panic("mcp: more tools than one tools/list page")
+	}
 	s.byName = map[string]*Tool{}
 	for _, t := range s.tools {
 		if err := t.check(); err != nil {

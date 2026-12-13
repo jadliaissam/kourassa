@@ -263,6 +263,9 @@ func TestToolRegistry(t *testing.T) {
 		"extension_grant": true, "quiz_publish": true, "grade_set": true, "grades_release": true,
 		"announcement_publish": true, "chat_reply": true, "survey_open": true}
 	overRows := map[string]bool{"students_add": true, "attendance_mark": true, "questions_add": true, "grade_set": true}
+	// conditional: over the rows, or when what the call acts on makes it
+	// risky (grade_set: a released column, a class releasing by itself).
+	conditional := map[string]bool{"grade_set": true}
 	// (C): writes that publish to students, confirmed on every call.
 	published := map[string]bool{"material_publish": true, "assignment_publish": true, "quiz_publish": true,
 		"grades_release": true, "announcement_publish": true, "chat_reply": true, "survey_open": true}
@@ -323,6 +326,8 @@ func TestToolRegistry(t *testing.T) {
 		want := ""
 		if destructive[tool.Name] || published[tool.Name] {
 			want = "always"
+		} else if conditional[tool.Name] {
+			want = "conditional"
 		} else if overRows[tool.Name] {
 			want = "over_rows"
 		}

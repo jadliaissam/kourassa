@@ -42,20 +42,21 @@ func (q *request) missingScope(t *Tool) string {
 	return ""
 }
 
-// listTools answers tools/list: a page of the tools the token may call.
+// listTools answers tools/list: the tools the token may call, all on one
+// page (toolsPageSize), as some clients read only the first.
 func (q *request) listTools() (map[string]any, error) {
 	ts := q.visibleTools()
 	all := make([]any, len(ts))
 	for i, t := range ts {
 		all[i] = t.descriptor()
 	}
-	return q.pageOf("tools", all)
+	return q.pageOf("tools", all, toolsPageSize)
 }
 
 // pageOf pages a list method's items by the params' cursor.
-func (q *request) pageOf(key string, all []any) (map[string]any, error) {
+func (q *request) pageOf(key string, all []any, size int) (map[string]any, error) {
 	cursor, _ := q.params["cursor"].(string)
-	items, next, err := page(all, cursor, pageSize)
+	items, next, err := page(all, cursor, size)
 	if err != nil {
 		return nil, newErr(codeInvalidParams, "invalid cursor")
 	}
@@ -158,8 +159,9 @@ func (q *request) execTool(ctx context.Context, t *Tool, args map[string]any) (m
 }
 
 // auditCall writes the mcp.tool_called row of an audited tool's call: ids
-// and codes only (the tool, the class, the method that ran it, the result),
-// the arguments as their SHA-256; via and grant_id come with the actor.
+// and codes only (the tool, the class or course, the method that ran it,
+// the result), the arguments as their SHA-256; via and grant_id come with
+// the actor.
 // A write tool's confirmation_token is left out of the hash (argsHash), so
 // a call and its confirmed retry have the same.
 func (q *request) auditCall(ctx context.Context, tool, method string, args map[string]any, result string) error {
@@ -169,8 +171,10 @@ func (q *request) auditCall(ctx context.Context, tool, method string, args map[s
 	}
 	p := q.p
 	meta := map[string]any{"tool": tool, "method": method, "client": p.ClientID, "result": result, "args_sha256": hex.EncodeToString(sum)}
-	if id, ok := args["class_id"].(string); ok {
-		meta["class_id"] = id
+	for _, k := range []string{"class_id", "course_id"} {
+		if id, ok := args[k].(string); ok {
+			meta[k] = id
+		}
 	}
 	a := auth.Actor{AccountID: p.AccountID, Kind: db.RoleProfessor, ActiveOrgID: p.OrgID, Via: auth.ViaMCP, GrantID: p.GrantID}
 	return db.InTx(ctx, q.s.pool, scope(p), func(tx pgx.Tx) error {

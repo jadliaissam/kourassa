@@ -58,7 +58,7 @@ func (q *request) listPrompts() (map[string]any, error) {
 		}
 		all[i] = map[string]any{"name": p.name, "title": p.title, "description": p.desc, "arguments": args}
 	}
-	return q.pageOf("prompts", all)
+	return q.pageOf("prompts", all, pageSize)
 }
 
 // getPrompt answers prompts/get: the prompt's text for one of the

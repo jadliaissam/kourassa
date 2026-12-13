@@ -9,6 +9,7 @@ import (
 
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/oauth"
 )
 
 // A tool reaches only the routes it declares: any other is refused before
@@ -51,5 +52,27 @@ func TestPartialRefusal(t *testing.T) {
 	orig := toolErr("conflict", "x")
 	if partial(ctx, "class_settings_update", orig, []string{"email"}); orig.Message != "x" || orig.Extra != nil {
 		t.Errorf("original changed: %+v", orig)
+	}
+}
+
+// SetBeforeLayoutWrite sets questions_add's test hook (nil: none), for the
+// external tests.
+func SetBeforeLayoutWrite(f func()) { beforeLayoutWrite = f }
+
+// A tool's patterns are compiled when it is checked: a bad one fails the
+// check (start-up), and a checked one is ready before any call.
+func TestPatternsCompiledAtCheck(t *testing.T) {
+	tool := func(p string) *Tool {
+		return &Tool{Name: "x_get", Scope: oauth.ScopeRead, Routes: []string{rMe}, Annotations: Annotations{ReadOnlyHint: true},
+			Input: input(Schema{"items": Schema{"type": "array", "items": Schema{"type": "string", "pattern": p}}})}
+	}
+	if err := tool(`^(a`).check(); err == nil {
+		t.Errorf("a bad pattern passed the check")
+	}
+	if patternOf(`^zz\d+$`) != nil {
+		t.Fatalf("compiled before the check")
+	}
+	if err := tool(`^zz\d+$`).check(); err != nil || patternOf(`^zz\d+$`) == nil {
+		t.Errorf("a nested pattern not compiled at the check: %v", err)
 	}
 }
