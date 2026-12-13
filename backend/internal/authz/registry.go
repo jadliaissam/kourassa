@@ -99,6 +99,14 @@ type Registry struct {
 	// cors: the cross-origin routes' methods and headers by path, for their
 	// preflight.
 	cors map[string]*corsPath
+	// handlers: each authenticated route's own handler by pattern, for
+	// Invoke.
+	handlers map[string]invocable
+}
+
+type invocable struct {
+	rt Route
+	h  httpx.HandlerFunc
 }
 
 type corsPath struct {
@@ -154,6 +162,12 @@ func (g *Registry) Handle(pattern string, access Access, h httpx.HandlerFunc, op
 		panic(fmt.Sprintf("authz: %s needs authentication but the registry has none", pattern))
 	}
 	g.routes = append(g.routes, rt)
+	if access != Public {
+		if g.handlers == nil {
+			g.handlers = map[string]invocable{}
+		}
+		g.handlers[rt.Pattern()] = invocable{rt: rt, h: h}
+	}
 	inner := g.wrap(rt, h)
 	if rt.Access == Public && !rt.Ungated {
 		// The gate is read per request: SetPublicGates may come after.

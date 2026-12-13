@@ -22,6 +22,12 @@ func ActorFrom(ctx context.Context) (Actor, bool) {
 	return a, ok
 }
 
+// WithActor returns ctx carrying a as the request's actor, as RequireSession
+// stores it: for in-process calls of a route's handler (authz.Registry.Invoke).
+func WithActor(ctx context.Context, a Actor) context.Context {
+	return context.WithValue(ctx, actorKey{}, a)
+}
+
 // The auth endpoints, registered by the server through authz.Registry:
 //
 //	POST /app/auth/login   HandleLogin   {email, password} -> 200 {account} + session cookie

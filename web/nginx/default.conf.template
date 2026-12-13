@@ -238,6 +238,17 @@ server {
         proxy_read_timeout 300s;
         proxy_pass $api;
     }
+    # The MCP exports' one-time links (MCP-T02): a secret token in the path,
+    # so no access log line keeps it.
+    location /mcp/files/ {
+        include /etc/nginx/snippets/security.conf;
+        include /etc/nginx/snippets/proxy.conf;
+        limit_req zone=mcp burst=100 nodelay;
+        limit_conn perip 50;
+        access_log off;
+        client_max_body_size 16k;
+        proxy_pass $api;
+    }
 
     # The iCal feeds (M7-T05b): a secret token in the path, so no access log
     # line keeps it.

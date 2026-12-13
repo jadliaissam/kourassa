@@ -1,0 +1,102 @@
+package mcp_test
+
+import (
+	"strings"
+	"testing"
+)
+
+// The tools run as the professor of the grant, in the grant's org: ids of
+// another professor of the same org, or of another org, are not found (or
+// forbidden) and nothing of theirs shows, whichever tool and argument
+// carries them; the lists show only the professor's own.
+func TestMCPIDOR(t *testing.T) {
+	f := newFixture(t)
+	mine := f.seed(f.w.A.Org.ID, f.w.A.Professor.ID, f.w.ProfA, "Mienne")
+	colleague, cookie := f.professor(f.w.A.Org.ID, "Collègue")
+	same := f.seed(f.w.A.Org.ID, colleague.ID, cookie, "Victime A")
+	other := f.seed(f.w.B.Org.ID, f.w.B.Professor.ID, f.w.ProfB, "Victime B")
+	c := f.modern(f.token(f.w.A.Professor.ID, f.w.A.Org.ID))
+
+	for _, v := range []world{same, other} {
+		victim := calls(v)
+		// Every tool with the victim's ids (its own class's, the whole set).
+		for name, args := range victim {
+			if _, takesID := firstID(args); !takesID {
+				continue
+			}
+			f.resetQuota()
+			assertRefused(t, c, name, args, v.title)
+		}
+		// The victim's nested ids under the professor's own class.
+		own := mine.class.String()
+		for name, args := range map[string]map[string]any{
+			"student_profile_get":    {"class_id": own, "member_id": v.students[0].String()},
+			"attendance_session_get": {"class_id": own, "session_id": v.sessions[0].String()},
+			"submissions_list":       {"class_id": own, "assignment_id": v.assignment.String()},
+			"submission_get":         {"class_id": own, "assignment_id": v.assignment.String(), "submission_id": v.submission.String()},
+			"submission_get ":        {"class_id": own, "assignment_id": mine.assignment.String(), "submission_id": v.submission.String()},
+			"grading_queue":          {"class_id": own, "assignment_id": v.assignment.String()},
+			"quiz_get":               {"class_id": own, "quiz_id": v.quiz.String()},
+			"quiz_results":           {"class_id": own, "quiz_id": v.quiz.String()},
+			"survey_results":         {"class_id": own, "survey_id": v.survey.String()},
+			"students_list":          {"class_id": own, "group_id": v.class.String()},
+			"export_attendance":      {"class_id": own, "group_id": v.class.String()},
+		} {
+			f.resetQuota()
+			assertRefused(t, c, strings.TrimSpace(name), args, v.title)
+		}
+	}
+	if n := f.scalar(`SELECT count(*) FROM mcp_files`); n != 0 {
+		t.Errorf("%d export files made for others' classes", n)
+	}
+	// The lists and the search show only the professor's own.
+	f.resetQuota()
+	for name, args := range map[string]map[string]any{
+		"classes_list": {}, "courses_list": {}, "courses_list ": {"shared": true}, "students_find": {"query": "Victime"},
+		"calendar_upcoming": {}, "orgs_list": {}, "me_get": {},
+	} {
+		text := mustJSON(t, c.ok(strings.TrimSpace(name), args))
+		if strings.Contains(text, "Victime") || strings.Contains(text, "world-b") {
+			t.Errorf("%s shows another's: %s", name, text)
+		}
+	}
+	if l := c.ok("students_find", map[string]any{"query": "Victime"})["students"].([]any); len(l) != 0 {
+		t.Errorf("search: %v", l)
+	}
+	// Professor B's own connection sees B's class, not A's.
+	cb := f.modern(f.token(f.w.B.Professor.ID, f.w.B.Org.ID))
+	if l := cb.ok("classes_list", nil)["classes"].([]any); len(l) != 1 || l[0].(map[string]any)["title"] != "Victime B" {
+		t.Errorf("B's classes: %v", l)
+	}
+	assertRefused(t, cb, "class_get", map[string]any{"class_id": mine.class.String()}, "Mienne")
+}
+
+func firstID(args map[string]any) (string, bool) {
+	for k, v := range args {
+		if strings.HasSuffix(k, "_id") {
+			s, _ := v.(string)
+			return s, true
+		}
+	}
+	return "", false
+}
+
+func assertRefused(t *testing.T, c *client, tool string, args map[string]any, title string) {
+	t.Helper()
+	res := c.call(tool, args)
+	text := textOf(res)
+	if res["isError"] != true {
+		t.Errorf("%s(%v) answered: %.300s", tool, args, text)
+		return
+	}
+	code, _ := c.fail(tool, args)
+	// A group of another class is refused as an invalid argument (the
+	// route's invalid_group), which names nothing of it.
+	_, group := args["group_id"]
+	if code != "not_found" && code != "forbidden" && (code != "invalid_argument" || !group) {
+		t.Errorf("%s(%v): %s", tool, args, text)
+	}
+	if strings.Contains(text, title) {
+		t.Errorf("%s leaks %q: %s", tool, title, text)
+	}
+}

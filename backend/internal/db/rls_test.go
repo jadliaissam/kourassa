@@ -2240,6 +2240,40 @@ func TestCrossTenant(t *testing.T) {
 				return tag.RowsAffected(), err
 			},
 		},
+		{
+			// MCP-T02: an export's file is its professor's own (account_id).
+			Name: "mcp_files",
+			SeedRaw: func(ctx context.Context, owner dbq.DBTX, b testdb.Tenant) (any, error) {
+				g, err := seedMcpGrant(ctx, owner, b)
+				if err != nil {
+					return nil, err
+				}
+				id := db.NewID()
+				_, err = owner.Exec(ctx, `INSERT INTO mcp_files (id, token_hash, grant_id, account_id, org_id, tool, filename, content_type, body, expires_at)
+					VALUES ($1::uuid, sha256(convert_to($1::uuid::text, 'UTF8')), $2, $3, $4, 'export_gradebook', 'notes.xlsx', 'application/octet-stream', '\x00', now() + interval '10 minutes')`,
+					id, g.ID, b.Professor.ID, b.Org.ID)
+				return id, err
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM mcp_files WHERE id = $1", h.(uuid.UUID)).Scan(&n)
+				return n == 1, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				id := db.NewID()
+				_, err := tx.Exec(ctx, `INSERT INTO mcp_files (id, token_hash, grant_id, account_id, org_id, tool, filename, content_type, body, expires_at)
+					VALUES ($1::uuid, sha256(convert_to($1::uuid::text, 'UTF8')), $1::uuid, $2, $3, 'x', 'x', 'x', '\x00', now())`, id, b.Professor.ID, b.Org.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE mcp_files SET used_at = now() WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM mcp_files WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+		},
 	})
 }
 

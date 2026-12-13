@@ -26,6 +26,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/labs"
 	"github.com/jadliaissam/kourassa/backend/internal/mailer"
 	"github.com/jadliaissam/kourassa/backend/internal/materials"
+	"github.com/jadliaissam/kourassa/backend/internal/mcp"
 	"github.com/jadliaissam/kourassa/backend/internal/notify"
 	"github.com/jadliaissam/kourassa/backend/internal/oauth"
 	"github.com/jadliaissam/kourassa/backend/internal/quizzes"
@@ -152,8 +153,14 @@ func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Se
 		{Name: "notifications.prune", Interval: notify.PruneEvery, Run: ntf.Prune},
 		// MCP connector: expired OAuth requests, codes and tokens, idle
 		// sessions, old quota counters, old revoked grants and unused
-		// clients, in bounded batches (MCP-T01).
-		{Name: "mcp.prune", Interval: oauth.PruneEvery, Run: oauthSvc.Prune},
+		// clients, in bounded batches (MCP-T01); and the exports' files
+		// past their life (MCP-T02).
+		{Name: "mcp.prune", Interval: oauth.PruneEvery, Run: func(ctx context.Context) error {
+			if err := oauthSvc.Prune(ctx); err != nil {
+				return err
+			}
+			return mcp.PruneFiles(ctx, pool)
+		}},
 		// Professors who turned it on: the weekly summary, Monday from 07:00 org time, once a week (UX12-T07s).
 		{Name: "notifications.weekly_summary", Interval: notify.WeeklyEvery, Run: ntf.SendWeeklySummaries},
 		{Name: "jobs.prune_dead", Interval: time.Hour, Run: func(ctx context.Context) error {

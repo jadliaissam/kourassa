@@ -1,0 +1,119 @@
+-- MCP connector's endpoint (MCP-T02, docs/specs/mcp.md "Rate limiting"):
+-- the per-professor quota counters (mcp_usage), the daily usage
+-- (mcp_usage_daily), the admin's alerts (mcp_alerts), the sessions of
+-- 2025-11-25 clients (mcp_sessions, a platform table) and the exports
+-- (mcp_files). Every window comes from the database's clock; the day is
+-- Africa/Casablanca's.
+
+-- Takes one call of the minute quota when the sliding window (this minute
+-- plus the previous one weighted by the part of it still in the last 60 s)
+-- stays within lim: no row when refused. Concurrent calls serialise on the
+-- counter's row.
+-- name: McpTakeMinute :one
+WITH w AS (
+  SELECT date_trunc('minute', now()) AS cur,
+         (extract(epoch FROM now() - date_trunc('minute', now())) / 60)::float8 AS elapsed
+), p AS (
+  SELECT coalesce((SELECT u.count FROM mcp_usage u, w
+    WHERE u.account_id = @account_id AND u.bucket = 'minute' AND u.window_start = w.cur - interval '1 minute'), 0)::float8 AS n
+)
+INSERT INTO mcp_usage AS m (account_id, bucket, window_start, count)
+SELECT @account_id, 'minute', w.cur, 1 FROM w, p
+WHERE floor(p.n * (1 - w.elapsed)) + 1 <= @lim::integer
+ON CONFLICT (account_id, bucket, window_start) DO UPDATE SET count = m.count + 1
+WHERE (SELECT floor(p.n * (1 - w.elapsed)) FROM w, p) + m.count + 1 <= @lim::integer
+RETURNING m.count, (SELECT floor(p.n * (1 - w.elapsed)) FROM w, p)::integer AS carried;
+
+-- Takes one call of a fixed-window quota (bucket day: the Casablanca day;
+-- writes_hour: the hour; protocol: the minute) when it stays within lim: no
+-- row when refused.
+-- name: McpTakeWindow :one
+INSERT INTO mcp_usage (account_id, bucket, window_start, count)
+SELECT @account_id, @bucket::text,
+  CASE @bucket::text
+    WHEN 'day' THEN (date_trunc('day', now() AT TIME ZONE 'Africa/Casablanca') AT TIME ZONE 'Africa/Casablanca')
+    WHEN 'writes_hour' THEN date_trunc('hour', now())
+    ELSE date_trunc('minute', now()) END, 1
+WHERE @lim::integer >= 1
+ON CONFLICT (account_id, bucket, window_start) DO UPDATE SET count = mcp_usage.count + 1
+WHERE mcp_usage.count < @lim::integer
+RETURNING mcp_usage.count, mcp_usage.window_start;
+
+-- The quota windows as of now: the minute's count and the previous minute's
+-- carried part, the day's and the hour's writes, with their starts and the
+-- seconds left in each (RateLimit headers, retry hints, alerts).
+-- name: McpQuotaState :one
+WITH w AS (
+  SELECT date_trunc('minute', now()) AS minute_start,
+         (date_trunc('day', now() AT TIME ZONE 'Africa/Casablanca') AT TIME ZONE 'Africa/Casablanca') AS day_start,
+         date_trunc('hour', now()) AS hour_start,
+         (extract(epoch FROM now() - date_trunc('minute', now())) / 60)::float8 AS elapsed
+)
+SELECT w.minute_start::timestamptz AS minute_start, w.day_start::timestamptz AS day_start, w.hour_start::timestamptz AS hour_start,
+  coalesce((SELECT u.count FROM mcp_usage u WHERE u.account_id = @account_id AND u.bucket = 'minute' AND u.window_start = w.minute_start), 0)::integer AS minute_count,
+  floor(coalesce((SELECT u.count FROM mcp_usage u WHERE u.account_id = @account_id AND u.bucket = 'minute' AND u.window_start = w.minute_start - interval '1 minute'), 0) * (1 - w.elapsed))::integer AS minute_carried,
+  coalesce((SELECT u.count FROM mcp_usage u WHERE u.account_id = @account_id AND u.bucket = 'day' AND u.window_start = w.day_start), 0)::integer AS day_count,
+  coalesce((SELECT u.count FROM mcp_usage u WHERE u.account_id = @account_id AND u.bucket = 'writes_hour' AND u.window_start = w.hour_start), 0)::integer AS writes_count,
+  ceil(extract(epoch FROM w.minute_start + interval '1 minute' - now()))::integer AS minute_left_s,
+  ceil(extract(epoch FROM (date_trunc('day', now() AT TIME ZONE 'Africa/Casablanca') + interval '1 day') AT TIME ZONE 'Africa/Casablanca' - now()))::integer AS day_left_s,
+  ceil(extract(epoch FROM w.hour_start + interval '1 hour' - now()))::integer AS hour_left_s
+FROM w;
+
+-- Records the first refusal of a window (bucket limited_minute,
+-- limited_day or limited_writes, window_start the refused window): a row
+-- only the first time, which throttles the mcp.rate_limited audit.
+-- name: McpMarkLimited :one
+INSERT INTO mcp_usage (account_id, bucket, window_start, count)
+VALUES (@account_id, @bucket, @window_start, 1)
+ON CONFLICT (account_id, bucket, window_start) DO NOTHING
+RETURNING window_start;
+
+-- One call in the day's usage (Casablanca day), counted by tool.
+-- name: AddMcpUsageDaily :exec
+INSERT INTO mcp_usage_daily (account_id, org_id, day, provider_id, tool, calls, writes, errors, refused)
+VALUES (@account_id, @org_id, (now() AT TIME ZONE 'Africa/Casablanca')::date, @provider_id, @tool,
+  @calls::integer, @writes::integer, @errors::integer, @refused::integer)
+ON CONFLICT (account_id, org_id, day, provider_id, tool) DO UPDATE SET
+  calls = mcp_usage_daily.calls + excluded.calls, writes = mcp_usage_daily.writes + excluded.writes,
+  errors = mcp_usage_daily.errors + excluded.errors, refused = mcp_usage_daily.refused + excluded.refused;
+
+-- An alert for the admin, once per professor, kind, limit and window: the
+-- unique key (mcp_alerts_throttle_key) throttles. A professor may insert but
+-- not read alerts, so ON CONFLICT (which reads the conflicting row) is not
+-- available: the caller runs it in a savepoint and ignores the unique
+-- violation.
+-- name: InsertMcpAlert :exec
+INSERT INTO mcp_alerts (id, account_id, kind, limit_name, limit_value, window_start)
+VALUES (@id, @account_id, @kind, @limit_name, @limit_value, @window_start);
+
+-- name: CreateMcpSession :exec
+INSERT INTO mcp_sessions (id, grant_id, protocol_version, client_info) VALUES (@id, @grant_id, @protocol_version, @client_info);
+
+-- A session of the grant (another grant's id finds nothing).
+-- name: GetMcpSession :one
+SELECT * FROM mcp_sessions WHERE id = @id AND grant_id = @grant_id;
+
+-- At most once a minute.
+-- name: TouchMcpSession :exec
+UPDATE mcp_sessions SET last_seen_at = now()
+WHERE id = @id AND grant_id = @grant_id AND last_seen_at < now() - interval '1 minute';
+
+-- name: DeleteMcpSession :execrows
+DELETE FROM mcp_sessions WHERE id = @id AND grant_id = @grant_id;
+
+-- name: CreateMcpFile :one
+INSERT INTO mcp_files (id, token_hash, grant_id, account_id, org_id, tool, filename, content_type, body, expires_at)
+VALUES (@id, @token_hash, @grant_id, @account_id, @org_id, @tool, @filename, @content_type, @body, now() + make_interval(secs => @ttl_s::integer))
+RETURNING id, expires_at;
+
+-- Takes a file once: the grant's, not used, not expired.
+-- name: TakeMcpFile :one
+UPDATE mcp_files SET used_at = now()
+WHERE token_hash = @token_hash AND grant_id = @grant_id AND account_id = @account_id AND org_id = @org_id
+  AND used_at IS NULL AND expires_at > now()
+RETURNING filename, content_type, body;
+
+-- The housekeeping's bounded batch of expired exports (sweeper task mcp.prune).
+-- name: PruneMcpFiles :one
+-- scope-exempt: the sweeper's TTL across accounts (a definer, bounded batch)
+SELECT app_prune_mcp_files(@lim::integer)::integer;

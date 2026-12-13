@@ -1,0 +1,124 @@
+package authz
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/jadliaissam/kourassa/backend/internal/auth"
+	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+)
+
+// ErrNoRoute: Invoke was asked for a pattern no authenticated route has.
+var ErrNoRoute = errors.New("authz: no such authenticated route")
+
+// ErrTooLarge: the handler's answer passed Invocation's byte limit.
+var ErrTooLarge = errors.New("authz: response too large")
+
+// Invocation is an in-process call of an authenticated route's handler.
+type Invocation struct {
+	// Pattern is the route's registered pattern ("GET /app/classes/{id}").
+	Pattern string
+	// Path holds the path wildcards' values ({id} -> "…").
+	Path map[string]string
+	// Query is the request's query string.
+	Query url.Values
+	// MaxBytes bounds the answer's body (0: 8 MiB).
+	MaxBytes int
+}
+
+// Answer is what the handler wrote.
+type Answer struct {
+	Status int
+	Header http.Header
+	Body   []byte
+}
+
+const defaultInvokeMax = 8 << 20
+
+// Invoke runs, in process, the handler an authenticated route was registered
+// with, as actor a: the route's access class and Guard first (a kind it does
+// not permit is 403 forbidden, a write under impersonation is refused), then
+// the handler itself with a in the request context, exactly as
+// RequireSession would leave it, so the handler's own authorization, scope
+// (RLS), validation and audit all apply. Nothing goes over the network and no
+// cookie or session is involved: this is how the MCP connector's tools reach
+// the same code the web app's routes run (docs/specs/mcp.md). The handler's
+// error is returned as is (an *httpx.Error for the API's refusals).
+func (g *Registry) Invoke(ctx context.Context, a auth.Actor, in Invocation) (Answer, error) {
+	e, ok := g.handlers[in.Pattern]
+	if !ok {
+		return Answer{}, fmt.Errorf("%w: %s", ErrNoRoute, in.Pattern)
+	}
+	if err := Guard(a, e.rt.Access, e.rt.Mutates, e.rt.ImpersonationWrite); err != nil {
+		return Answer{}, err
+	}
+	path := e.rt.Path
+	for k, v := range in.Path {
+		path = strings.ReplaceAll(path, "{"+k+"}", url.PathEscape(v))
+	}
+	u := &url.URL{Path: path, RawQuery: in.Query.Encode()}
+	r, err := http.NewRequestWithContext(db.WithLocale(auth.WithActor(ctx, a), a.ViewLocale), e.rt.Method, u.String(), http.NoBody)
+	if err != nil {
+		return Answer{}, err
+	}
+	r.Pattern = in.Pattern
+	for k, v := range in.Path {
+		r.SetPathValue(k, v)
+	}
+	max := in.MaxBytes
+	if max <= 0 {
+		max = defaultInvokeMax
+	}
+	rec := &recorder{header: http.Header{}, max: max}
+	if err := ReadOnlyRefusal(ctx, a, in.Pattern, e.h(rec, r)); err != nil {
+		return Answer{}, err
+	}
+	if rec.over {
+		return Answer{}, ErrTooLarge
+	}
+	if rec.status == 0 {
+		rec.status = http.StatusOK
+	}
+	return Answer{Status: rec.status, Header: rec.header, Body: rec.body.Bytes()}, nil
+}
+
+// HasRoute reports whether pattern is a registered authenticated route, and
+// its access class and whether it mutates.
+func (g *Registry) HasRoute(pattern string) (Route, bool) {
+	e, ok := g.handlers[pattern]
+	return e.rt, ok
+}
+
+// recorder is the ResponseWriter of an invocation, bounded.
+type recorder struct {
+	header http.Header
+	status int
+	body   bytes.Buffer
+	max    int
+	over   bool
+}
+
+func (w *recorder) Header() http.Header { return w.header }
+
+func (w *recorder) WriteHeader(status int) {
+	if w.status == 0 {
+		w.status = status
+	}
+}
+
+func (w *recorder) Write(p []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	if w.body.Len()+len(p) > w.max {
+		w.over = true
+		return 0, httpx.BadRequest("too_large", "the answer is too large")
+	}
+	return w.body.Write(p)
+}
