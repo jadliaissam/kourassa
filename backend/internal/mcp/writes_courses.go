@@ -158,7 +158,7 @@ func itemProps() Schema {
 			"description": "The main way to attach a file: its bytes in standard base64, at most 5 MB decoded. Kourassa stores it."},
 		"content_text": Schema{"type": "string", "maxLength": maxInlineFile,
 			"description": "A text file's content (UTF-8, at most 5 MB), in place of content_base64."},
-		"source_url": textArg("For a file too large to send in the call (a video): a public https address Kourassa downloads and stores (public hosts only, the institution's size limit).", 2000),
+		"source_url": textArg("For a file too large to send in the call (a video): a public https address (port 443) Kourassa downloads and stores: public hosts only, at most 100 MB (or the institution's lower limit) within 20 seconds; larger or slower: a signed upload.", 2000),
 		"file_size":  integer("With file_name alone: the file's size in bytes, for a signed upload (upload_required): PUT the bytes to the upload, then call item_file_confirm.", 1, 1<<31-1),
 		"file_id":    id("A file already uploaded and confirmed for this course."),
 	}
@@ -256,16 +256,71 @@ func addTarget(_ context.Context, _ *Call, args map[string]any) (string, error) 
 	return argStr(args, "section_id"), nil
 }
 
-func moveTarget(ctx context.Context, c *Call, args map[string]any) (string, error) {
-	m, err := c.get(ctx, rCourseItem, map[string]string{"id": argStr(args, "course_id"), "iid": argStr(args, "item_id")}, nil)
+// moveSides reads a move: the item, and how many classes released the
+// section it leaves and the one it goes to (0 and 0 within its own section,
+// where students lose and gain nothing; -1 when the caller cannot see).
+func moveSides(ctx context.Context, c *Call, args map[string]any) (map[string]any, int, int, error) {
+	cid := argStr(args, "course_id")
+	m, err := c.get(ctx, rCourseItem, map[string]string{"id": cid, "iid": argStr(args, "item_id")}, nil)
 	if err != nil {
-		return "", err
+		return nil, 0, 0, err
 	}
 	it, _ := m["item"].(map[string]any)
-	if argStr(it, "section_id") == argStr(args, "section_id") {
-		return "", nil
+	from, to := argStr(it, "section_id"), argStr(args, "section_id")
+	if from == to {
+		return it, 0, 0, nil
 	}
-	return argStr(args, "section_id"), nil
+	nf, err := releases(ctx, c, cid, from)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	nt, err := releases(ctx, c, cid, to)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	return it, nf, nt, nil
+}
+
+// moveRisky: a move between sections is confirmed when either is released
+// (students lose the item, or see it at once).
+func moveRisky(ctx context.Context, c *Call, args map[string]any) (bool, error) {
+	_, nf, nt, err := moveSides(ctx, c, args)
+	return nf != 0 || nt != 0, err
+}
+
+// movePreview says where the item goes and who loses or gains it.
+func movePreview(ctx context.Context, c *Call, args map[string]any) (*Preview, error) {
+	cid := argStr(args, "course_id")
+	it, nf, nt, err := moveSides(ctx, c, args)
+	if err != nil {
+		return nil, err
+	}
+	from, err := sectionNode(ctx, c, cid, argStr(it, "section_id"))
+	if err != nil {
+		return nil, err
+	}
+	to, err := sectionNode(ctx, c, cid, argStr(args, "section_id"))
+	if err != nil {
+		return nil, err
+	}
+	msg := "Déplacer l'élément « " + argStr(it, "title") + " » de « " + argStr(from, "title") + " » vers « " + argStr(to, "title") + " »."
+	switch {
+	case nf < 0:
+		msg += " Sa section est peut-être publiée dans des classes du propriétaire du cours : leurs étudiants ne l'y verraient plus."
+	case nf > 0:
+		msg += " Sa section est publiée dans " + plural(nf, "classe", "classes") + " : leurs étudiants ne l'y verront plus."
+	}
+	if nf != 0 {
+		msg += " Une section publiée après cet élément (« après un élément ») peut aussi leur être masquée."
+	}
+	switch {
+	case nt < 0:
+		msg += " « " + argStr(to, "title") + " » est peut-être publiée dans des classes du propriétaire du cours : leurs étudiants le verraient immédiatement."
+	case nt > 0:
+		msg += " « " + argStr(to, "title") + " » est publiée dans " + plural(nt, "classe", "classes") + " : leurs étudiants le verront immédiatement."
+	}
+	return &Preview{Message: msg, Details: map[string]any{"course_id": cid, "item_id": argStr(args, "item_id"),
+		"from_section_id": argStr(it, "section_id"), "section_id": argStr(args, "section_id"), "from_classes": nf, "classes": nt}}, nil
 }
 
 // outlineNode is course_outline_apply's section (chapters: true) or
@@ -557,13 +612,13 @@ func courseWrites() []*Tool {
 				}
 				return &Preview{Message: msg, Details: map[string]any{"course_id": cid, "section_id": sid, "chapters": len(chapters), "items": int(items), "classes": k}}, nil
 			}),
-		write("sections_reorder", "Reorder sections or chapters",
-			"Put a course's sections (parent_id left out) or one section's chapters (parent_id) in a new order. section_ids must list exactly those sections or chapters, each once; a list read before another change is refused (invalid_order).",
+		bulky(write("sections_reorder", "Reorder sections or chapters",
+			"Put a course's sections (parent_id left out) or one section's chapters (parent_id) in a new order. section_ids must list exactly those sections or chapters, each once; a list read before another change is refused (invalid_order). More than 20 is confirmed by the professor first.",
 			input(Schema{"course_id": courseIDArg, "parent_id": id("The section whose chapters are reordered; left out: the course's sections."),
 				"section_ids": Schema{"type": "array", "minItems": 1, "maxItems": 100, "items": sectionArg, "description": "The ids in their new order."}},
 				"course_id", "section_ids"),
 			output(Schema{"sections": objects("The course's outline, in its new order.")}, "sections"),
-			[]string{rSectionsOrder}, []string{rSectionsOrder}, Annotations{IdempotentHint: true, OpenWorldHint: true},
+			[]string{rCourse, rSectionsOrder}, []string{rSectionsOrder}, Annotations{IdempotentHint: true, OpenWorldHint: true},
 			func(ctx context.Context, c *Call, args map[string]any) (any, string, error) {
 				body := map[string]any{"ids": args["section_ids"], "parent_id": nil}
 				if p := argStr(args, "parent_id"); p != "" {
@@ -574,6 +629,19 @@ func courseWrites() []*Tool {
 					return nil, "", err
 				}
 				return keep(m, "sections"), "Ordre enregistré.", nil
+			}),
+			func(args map[string]any) int { return length(args, "section_ids") },
+			func(ctx context.Context, c *Call, args map[string]any) (*Preview, error) {
+				title, err := courseTitle(ctx, c, argStr(args, "course_id"))
+				if err != nil {
+					return nil, err
+				}
+				what := plural(length(args, "section_ids"), "section", "sections")
+				if argStr(args, "parent_id") != "" {
+					what = plural(length(args, "section_ids"), "chapitre", "chapitres")
+				}
+				return &Preview{Message: "Réordonner " + what + " du cours « " + title + " ». Les étudiants des classes qui suivent ce cours verront le nouvel ordre.",
+					Details: map[string]any{"course_id": argStr(args, "course_id"), "sections": length(args, "section_ids")}}, nil
 			}),
 		intoReleased(withPreview(write("item_create", "Add an item to a section",
 			"Add an item to a section or chapter of a course, at position (default: last): a page (body_md, Markdown), a link or a video (url), or a file. A file goes, in order of preference: in the call (content_base64 or content_text, with file_name; at most 5 MB); by a public https address Kourassa downloads (source_url, for a large file such as a video); or by a signed upload (file_name and file_size: the answer is upload_required with the upload; PUT the bytes, then call item_file_confirm). File items are the course owner's. An item added to a section a class released is seen by its students at once: that call is confirmed by the professor first. Returns the item's id (and the file's).",
@@ -598,8 +666,8 @@ func courseWrites() []*Tool {
 				}
 				return itemOut(m, argStr(args, "file_id")), "Fichier ajouté au cours.", nil
 			}), itemPreview("Ajouter")), addTarget),
-		intoReleased(withPreview(write("item_move", "Move an item",
-			"Move a course item to another section or chapter of the same course, or to another position in its own (position, default: last). Moving it into a section a class released is confirmed by the professor first, since its students see it at once.",
+		withRisk(withPreview(write("item_move", "Move an item",
+			"Move a course item to another section or chapter of the same course, or to another position in its own (position, default: last). Moving it out of or into a section a class released is confirmed by the professor first: its students lose it, or see it at once.",
 			input(Schema{"course_id": courseIDArg, "item_id": itemArg, "section_id": id("The section or chapter it goes to (its own to reorder it)."),
 				"position": positionArg}, "course_id", "item_id", "section_id"),
 			output(Schema{"item": object("The item where it now is.")}, "item"),
@@ -610,7 +678,7 @@ func courseWrites() []*Tool {
 					return nil, "", err
 				}
 				return keep(m, "item"), "Élément déplacé.", nil
-			}), itemPreview("Déplacer")), moveTarget),
+			}), movePreview), moveRisky),
 		confirmed(write("item_delete", "Delete a course item",
 			"Delete an item of a course (a file item's file is released). Classes that released its section lose it. Always confirmed by the professor first.",
 			input(Schema{"course_id": courseIDArg, "item_id": itemArg}, "course_id", "item_id"),

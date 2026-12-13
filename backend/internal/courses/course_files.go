@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -35,8 +36,10 @@ func (s *Service) fileRoutes(reg *authz.Registry) {
 // whatever the env allows for an upload.
 const MaxInlineFileBytes = 5 << 20
 
-// inlineLimit bounds inlineFile's body: base64 grows by a third.
-const inlineLimit = MaxInlineFileBytes*4/3 + 64<<10
+// inlineLimit bounds inlineFile's body: base64 grows by a third, and text
+// in a JSON string grows by its escapes (quotes, backslashes, newlines);
+// the 5 MB decoded check is the real bound.
+const inlineLimit = MaxInlineFileBytes*2 + 64<<10
 
 // inlineFile answers POST /app/courses/{id}/files/inline {name,
 // content_base64 | content_text} (MCP-T09): the API stores the bytes sent
@@ -96,10 +99,21 @@ func (s *Service) fetchFile(w http.ResponseWriter, r *http.Request) error {
 	if _, _, err := s.fileCourse(r, true); err != nil {
 		return err
 	}
+	name := strings.TrimSpace(in.Name)
+	if name != "" {
+		// A type the institution refuses is refused before downloading.
+		if _, _, err := s.files.CheckCourseFile(name, 1); err != nil {
+			return err
+		}
+	}
 	res, err := s.fetch.Get(r.Context(), in.URL, s.files.MaxCourseFileBytes())
 	switch {
 	case errors.Is(err, safefetch.ErrURL):
-		return httpx.BadRequest("invalid_url", "an https address of at most 2000 characters, without credentials, is required")
+		return httpx.BadRequest("invalid_url", "an https address on the standard port (443), of at most 2000 characters, without credentials, is required")
+	case errors.Is(err, safefetch.ErrRedirect):
+		return httpx.BadRequest("invalid_url", "the address redirected to one that is not https on the standard port")
+	case errors.Is(err, safefetch.ErrBusy):
+		return httpx.Overloaded(5 * time.Second)
 	case errors.Is(err, safefetch.ErrBlocked):
 		return httpx.BadRequest("blocked_url", "the address is not a public one")
 	case errors.Is(err, safefetch.ErrTooLarge):
@@ -107,7 +121,6 @@ func (s *Service) fetchFile(w http.ResponseWriter, r *http.Request) error {
 	case err != nil:
 		return httpx.BadRequest("fetch_failed", "the address did not answer a file")
 	}
-	name := strings.TrimSpace(in.Name)
 	if name == "" {
 		name = res.Name
 	}

@@ -248,9 +248,18 @@ func TestCourseBuilderReleasedAndRights(t *testing.T) {
 	draft := c.ok("item_create", with(add, "section_id", hidden))
 	mv := map[string]any{"course_id": cid, "item_id": draft["item_id"], "section_id": sid}
 	res, _ = ask(t, c, "item_move", mv)
-	if msg := mustJSON(t, res); !strings.Contains(msg, "Déplacer l'élément « Nouveau » dans « Chapitre 1 »") {
+	if msg := mustJSON(t, res); !strings.Contains(msg, "Déplacer l'élément « Nouveau » de « Brouillon » vers « Chapitre 1 ». « Chapitre 1 » est publiée dans 1 classe") {
 		t.Errorf("item_move preview: %s", msg)
 	}
+	// Out of the released section: students lose it, so confirmed too;
+	// within it, at once.
+	out := map[string]any{"course_id": cid, "item_id": w.item.String(), "section_id": hidden}
+	res, _ = ask(t, c, "item_move", out)
+	if msg := mustJSON(t, res); !strings.Contains(msg, "Sa section est publiée dans 1 classe : leurs étudiants ne l'y verront plus.") ||
+		f.scalar(`SELECT count(*) FROM course_items WHERE id = $1 AND section_id = $2`, w.item, w.section) != 1 {
+		t.Errorf("item_move out preview: %s", msg)
+	}
+	c.ok("item_move", map[string]any{"course_id": cid, "item_id": w.item.String(), "section_id": sid, "position": 0})
 
 	// Collaborators.
 	base := "/app/courses/" + cid + "/collaborators/" + f.w.B.Professor.ID.String()
@@ -314,6 +323,19 @@ func TestQuestionAndQuizTools(t *testing.T) {
 	if f.scalar(`SELECT count(*) FROM questions WHERE id = $1 AND prompt_md = 'Vraiment vrai ?' AND default_points = 3 AND kind = 'true_false'
 		AND answer_key = '{"value": true}'`, qa) != 1 {
 		t.Errorf("questions_update did not merge")
+	}
+
+	// A choice question keeps its choices (and their ids) when only its
+	// prompt changes.
+	key := func() string {
+		var s string
+		_ = f.owner.QueryRow(context.Background(), `SELECT data::text || answer_key::text FROM questions WHERE id = $1`, qb).Scan(&s)
+		return s
+	}
+	before := key()
+	c.ok("questions_update", map[string]any{"course_id": cid, "question_id": qb, "prompt_md": "Combien font 2 + 2 ?"})
+	if key() != before || f.scalar(`SELECT count(*) FROM questions WHERE id = $1 AND prompt_md = 'Combien font 2 + 2 ?'`, qb) != 1 {
+		t.Errorf("questions_update changed the choices: %s then %s", before, key())
 	}
 
 	// quiz_questions_add: the bank's points by default.

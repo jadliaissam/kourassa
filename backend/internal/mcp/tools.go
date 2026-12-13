@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -206,9 +207,15 @@ func (c *Call) send(ctx context.Context, pattern string, path map[string]string,
 	raw := []byte("{}")
 	if body != nil {
 		var err error
-		if raw, err = json.Marshal(body); err != nil {
+		// Without HTML escaping: a text file or Markdown keeps its size
+		// (json.Marshal writes each <, > and & on 6 bytes).
+		var b bytes.Buffer
+		enc := json.NewEncoder(&b)
+		enc.SetEscapeHTML(false)
+		if err = enc.Encode(body); err != nil {
 			return nil, err
 		}
+		raw = bytes.TrimRight(b.Bytes(), "\n")
 	}
 	ans, err := c.do(ctx, authz.Invocation{Pattern: pattern, Path: path, Body: raw, AllowWrite: true})
 	if err != nil {

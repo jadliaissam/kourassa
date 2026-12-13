@@ -266,7 +266,7 @@ func TestToolRegistry(t *testing.T) {
 		"course_update": true, "section_update": true, "section_delete": true, "sections_reorder": true, "item_create": true,
 		"item_file_confirm": true, "item_move": true, "item_delete": true, "questions_update": true, "quiz_update": true, "assignment_delete": true}
 	overRows := map[string]bool{"students_add": true, "attendance_mark": true, "questions_add": true, "grade_set": true,
-		"quiz_questions_add": true, "course_outline_apply": true}
+		"quiz_questions_add": true, "course_outline_apply": true, "sections_reorder": true}
 	// conditional: over the rows, or when what the call acts on makes it
 	// risky (grade_set: a released column, a class releasing by itself).
 	// roster_import: over the rows, or with invite_new or remove_absent.

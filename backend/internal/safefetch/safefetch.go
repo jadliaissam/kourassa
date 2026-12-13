@@ -1,12 +1,15 @@
 // Package safefetch downloads a file from a public address for the server
 // (MCP-T09: a course file fetched by Kourassa), guarded against SSRF: https
-// only, every address dialed (redirects included) must be a public unicast
-// one, checked at connect time so a DNS answer cannot swap in a private one
-// after the check; no proxy, no credentials in the address, a few
-// redirects, a timeout and a size cap.
+// only on port 443, every address dialed (redirects included) must be a
+// public unicast one, checked at connect time so a DNS answer cannot swap
+// in a private one after the check; no proxy, no credentials in the
+// address, a few redirects, no transparent decompression, a timeout that
+// keeps the request under the server's write timeout, a size cap and a
+// bound on concurrent downloads (the file is held in memory).
 package safefetch
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -28,12 +31,25 @@ var (
 	ErrBlocked  = errors.New("safefetch: the address is not a public one")
 	ErrTooLarge = errors.New("safefetch: the file is larger than allowed")
 	ErrStatus   = errors.New("safefetch: the server did not answer the file")
+	// ErrRedirect: a redirect to an address the guard refuses (not https,
+	// another port, credentials).
+	ErrRedirect = errors.New("safefetch: the address redirected to a refused address")
+	// ErrBusy: too many downloads run at once.
+	ErrBusy = errors.New("safefetch: too many downloads at once")
 )
 
 // Defaults of a Fetcher.
 const (
-	DefaultTimeout   = 2 * time.Minute
+	// DefaultTimeout keeps a fetch, and the request that runs it, under
+	// the server's 30 s write timeout: a longer one would lose its answer
+	// and be retried.
+	DefaultTimeout   = 20 * time.Second
 	DefaultRedirects = 3
+	// MaxBytes bounds a fetch whatever the caller allows: the file is held
+	// in memory.
+	MaxBytes = 100 << 20
+	// MaxConcurrent bounds the downloads running at once in a process.
+	MaxConcurrent = 2
 )
 
 // Fetcher downloads with the guard. The zero value is not usable: New.
@@ -42,6 +58,9 @@ type Fetcher struct {
 	// allow, when set (tests only), admits the addresses it reports true
 	// for besides the public ones.
 	allow func(netip.Addr) bool
+	// anyPort (tests only) admits a port other than 443.
+	anyPort bool
+	slots   chan struct{}
 }
 
 // New returns a Fetcher that allows public addresses only.
@@ -54,15 +73,17 @@ func NewForTest(allow func(netip.Addr) bool, tr *http.Transport) *Fetcher {
 }
 
 func newFetcher(allow func(netip.Addr) bool, base *http.Transport) *Fetcher {
-	f := &Fetcher{allow: allow}
-	d := &net.Dialer{Timeout: 15 * time.Second, Control: f.control}
+	f := &Fetcher{allow: allow, anyPort: allow != nil, slots: make(chan struct{}, MaxConcurrent)}
+	d := &net.Dialer{Timeout: 10 * time.Second, Control: f.control}
 	tr := &http.Transport{
 		// Never through a proxy: the guard checks the address dialed.
-		Proxy:                 nil,
-		DialContext:           d.DialContext,
-		ForceAttemptHTTP2:     true,
-		TLSHandshakeTimeout:   15 * time.Second,
-		ResponseHeaderTimeout: 30 * time.Second,
+		Proxy:             nil,
+		DialContext:       d.DialContext,
+		ForceAttemptHTTP2: true,
+		// The file is stored as served: a gzip file stays one.
+		DisableCompression:    true,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 15 * time.Second,
 		MaxIdleConns:          4,
 		IdleConnTimeout:       30 * time.Second,
 	}
@@ -74,7 +95,10 @@ func newFetcher(allow func(netip.Addr) bool, base *http.Transport) *Fetcher {
 			if len(via) > DefaultRedirects {
 				return fmt.Errorf("%w: too many redirects", ErrStatus)
 			}
-			return checkURL(req.URL)
+			if f.checkURL(req.URL) != nil {
+				return ErrRedirect
+			}
+			return nil
 		}}
 	return f
 }
@@ -89,7 +113,7 @@ func (f *Fetcher) control(network, address string, _ syscall.RawConn) error {
 	if f.allow != nil && f.allow(a) {
 		return nil
 	}
-	if !Public(a) {
+	if ap.Port() != 443 || !Public(a) {
 		return ErrBlocked
 	}
 	return nil
@@ -99,7 +123,8 @@ func (f *Fetcher) control(network, address string, _ syscall.RawConn) error {
 // (private, loopback, link-local, multicast, unspecified).
 var blocked = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
-	netip.MustParsePrefix("100.64.0.0/10"), // carrier-grade NAT
+	netip.MustParsePrefix("192.88.99.0/24"), // 6to4 relay anycast
+	netip.MustParsePrefix("100.64.0.0/10"),  // carrier-grade NAT
 	netip.MustParsePrefix("192.0.0.0/24"),
 	netip.MustParsePrefix("192.0.2.0/24"),
 	netip.MustParsePrefix("198.18.0.0/15"),
@@ -113,6 +138,9 @@ var blocked = []netip.Prefix{
 	netip.MustParsePrefix("2002::/16"), // 6to4
 	netip.MustParsePrefix("2001::/32"), // Teredo
 	netip.MustParsePrefix("100::/64"),
+	netip.MustParsePrefix("::/96"),           // IPv4-compatible
+	netip.MustParsePrefix("::ffff:0:0:0/96"), // SIIT
+	netip.MustParsePrefix("fec0::/10"),       // site-local
 }
 
 // Public reports whether a is a public unicast address a fetch may reach.
@@ -130,9 +158,13 @@ func Public(a netip.Addr) bool {
 	return true
 }
 
-// checkURL admits an https URL with a host and no credentials.
-func checkURL(u *url.URL) error {
-	if u == nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Opaque != "" {
+// checkURL admits an https URL with a host, on port 443, and no
+// credentials.
+func (f *Fetcher) checkURL(u *url.URL) error {
+	if u == nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Opaque != "" {
+		return ErrURL
+	}
+	if p := u.Port(); p != "" && p != "443" && !f.anyPort {
 		return ErrURL
 	}
 	return nil
@@ -146,13 +178,23 @@ type Result struct {
 	Name string
 }
 
-// Get downloads raw (an https URL) and its body up to max bytes: more is
+// Get downloads raw (an https URL) and its body up to limit bytes (and
+// MaxBytes): more is
 // ErrTooLarge, read no further.
-func (f *Fetcher) Get(ctx context.Context, raw string, max int64) (Result, error) {
+func (f *Fetcher) Get(ctx context.Context, raw string, limit int64) (Result, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || checkURL(u) != nil || len(raw) > 2000 {
+	if err != nil || f.checkURL(u) != nil || len(raw) > 2000 {
 		return Result{}, ErrURL
 	}
+	limit = min(limit, MaxBytes)
+	select {
+	case f.slots <- struct{}{}:
+		defer func() { <-f.slots }()
+	default:
+		return Result{}, ErrBusy
+	}
+	ctx, cancel := context.WithTimeout(ctx, DefaultTimeout)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return Result{}, ErrURL
@@ -163,6 +205,8 @@ func (f *Fetcher) Get(ctx context.Context, raw string, max int64) (Result, error
 		switch {
 		case errors.Is(err, ErrBlocked):
 			return Result{}, ErrBlocked
+		case errors.Is(err, ErrRedirect):
+			return Result{}, ErrRedirect
 		case errors.Is(err, ErrURL):
 			return Result{}, ErrURL
 		}
@@ -172,14 +216,18 @@ func (f *Fetcher) Get(ctx context.Context, raw string, max int64) (Result, error
 	if resp.StatusCode != http.StatusOK {
 		return Result{}, fmt.Errorf("%w: HTTP %d", ErrStatus, resp.StatusCode)
 	}
-	if resp.ContentLength > max {
+	if resp.ContentLength > limit {
 		return Result{}, ErrTooLarge
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, max+1))
+	// One buffer of the announced size when there is one (ReadAll would
+	// double its way up).
+	buf := bytes.NewBuffer(make([]byte, 0, max(0, min(resp.ContentLength, limit)+1)))
+	_, err = buf.ReadFrom(io.LimitReader(resp.Body, limit+1))
+	data := buf.Bytes()
 	if err != nil {
 		return Result{}, fmt.Errorf("%w: %v", ErrStatus, err)
 	}
-	if int64(len(data)) > max {
+	if int64(len(data)) > limit {
 		return Result{}, ErrTooLarge
 	}
 	return Result{Data: data, Name: nameOf(resp)}, nil

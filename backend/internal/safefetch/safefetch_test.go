@@ -17,6 +17,7 @@ func TestPublic(t *testing.T) {
 		"100.64.0.1": false, "0.0.0.0": false, "224.0.0.1": false, "255.255.255.255": false, "198.18.0.1": false,
 		"::1": false, "fc00::1": false, "fe80::1": false, "::ffff:127.0.0.1": false, "::ffff:10.0.0.1": false,
 		"64:ff9b::a00:1": false, "2002:a00:1::": false, "2001:db8::1": false,
+		"::7f00:1": false, "::a00:1": false, "::ffff:0:a00:1": false, "fec0::1": false, "192.88.99.1": false,
 	} {
 		if got := Public(netip.MustParseAddr(a)); got != want {
 			t.Errorf("%s: %v", a, got)
@@ -48,8 +49,14 @@ func TestGet(t *testing.T) {
 	tr := srv.Client().Transport.(*http.Transport)
 	ctx := context.Background()
 
-	// The real guard refuses the local server.
-	if _, err := New().Get(ctx, srv.URL+"/named", 1000); !errors.Is(err, ErrBlocked) {
+	// The real guard refuses another port than 443, and the local server
+	// on any port.
+	if _, err := New().Get(ctx, srv.URL+"/named", 1000); !errors.Is(err, ErrURL) {
+		t.Errorf("port: %v", err)
+	}
+	g := newFetcher(nil, tr)
+	g.anyPort = true
+	if _, err := g.Get(ctx, srv.URL+"/named", 1000); !errors.Is(err, ErrBlocked) {
 		t.Errorf("loopback: %v", err)
 	}
 	f := NewForTest(loopback, tr)
@@ -72,7 +79,7 @@ func TestGet(t *testing.T) {
 			t.Errorf("%s: %v", p, err)
 		}
 	}
-	if _, err := f.Get(ctx, srv.URL+"/to-http", 100); !errors.Is(err, ErrURL) {
+	if _, err := f.Get(ctx, srv.URL+"/to-http", 100); !errors.Is(err, ErrRedirect) {
 		t.Errorf("redirect to http: %v", err)
 	}
 	httpURL := strings.Replace(srv.URL, "https://", "http://", 1)
@@ -81,5 +88,12 @@ func TestGet(t *testing.T) {
 		if _, err := f.Get(ctx, raw, 100); !errors.Is(err, ErrURL) {
 			t.Errorf("%q: %v", raw, err)
 		}
+	}
+	// Downloads at once are bounded.
+	for range MaxConcurrent {
+		f.slots <- struct{}{}
+	}
+	if _, err := f.Get(ctx, srv.URL+"/named", 100); !errors.Is(err, ErrBusy) {
+		t.Errorf("busy: %v", err)
 	}
 }
