@@ -100,6 +100,9 @@ type request struct {
 	// confirmed is the Bind of the preview this call's confirmation was
 	// given for (nil: not confirmed): the run holds to it.
 	confirmed map[string]any
+	// ui: the session's client declared the MCP Apps extension at
+	// initialize (2026-07-28 reads it per request: clientUI).
+	ui bool
 }
 
 // checkOrigin enforces the transport's DNS-rebinding rule: an Origin, when
@@ -358,6 +361,10 @@ func (q *request) era() *rpcError {
 		return newErr(codeInvalidRequest, "MCP-Protocol-Version does not match the session")
 	}
 	q.session, q.version = sess.ID, sess.ProtocolVersion
+	var info map[string]any
+	if json.Unmarshal(sess.ClientInfo, &info) == nil {
+		q.ui = info[sessionUIKey] == true
+	}
 	return nil
 }
 
@@ -420,17 +427,25 @@ const instructions = "Kourassa is a learning management system. These tools act 
 	"The exports, roster_import and questions_generate may run as tasks (the tasks extension, or params.task with 2025-11-25): poll the task until it ends; " +
 	"at most 3 tasks run at once for a professor."
 
-// capabilities are the server's: tasks as the 2026-07-28 extension, or as
+// capabilities are the server's (MCP Apps only for a client that
+// declared it): tasks as the 2026-07-28 extension, or as
 // 2025-11-25's tasks capability (tools/call only; list and cancel).
 func (q *request) capabilities() map[string]any {
 	if q.modern {
+		ext := map[string]any{ExtTasks: map[string]any{}}
+		if q.clientUI() {
+			ext[ExtUI] = map[string]any{}
+		}
 		return map[string]any{"tools": map[string]any{}, "resources": map[string]any{}, "prompts": map[string]any{},
-			"extensions": map[string]any{ExtTasks: map[string]any{}}}
+			"extensions": ext}
 	}
 	c := map[string]any{
 		"tools":     map[string]any{"listChanged": false},
 		"resources": map[string]any{"subscribe": false, "listChanged": false},
 		"prompts":   map[string]any{"listChanged": false},
+	}
+	if q.ui {
+		c["extensions"] = map[string]any{ExtUI: map[string]any{}}
 	}
 	if q.version == VersionLegacy {
 		c["tasks"] = map[string]any{"list": map[string]any{}, "cancel": map[string]any{},
@@ -456,7 +471,9 @@ func (q *request) dispatch(ctx context.Context) (map[string]any, error) {
 	case "tools/list":
 		return q.listTools()
 	case "tools/call":
-		return q.callTool(ctx)
+		res, err := q.callTool(ctx)
+		q.tagView(res)
+		return res, err
 	case "resources/list":
 		return q.listResources(ctx)
 	case "resources/templates/list":
@@ -487,6 +504,12 @@ func (q *request) initialize(ctx context.Context) (map[string]any, error) {
 				info[k] = s
 			}
 		}
+	}
+	// The session keeps whether the client declared MCP Apps (its later
+	// requests carry no capabilities).
+	caps, _ := q.params["capabilities"].(map[string]any)
+	if q.ui = declaresUI(caps); q.ui {
+		info[sessionUIKey] = true
 	}
 	raw, err := json.Marshal(info)
 	if err != nil {

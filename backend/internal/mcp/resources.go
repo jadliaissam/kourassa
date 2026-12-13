@@ -53,6 +53,9 @@ func (q *request) listResources(ctx context.Context) (map[string]any, error) {
 		return nil, newErr(codeInternal, terr.Message)
 	}
 	res := []any{}
+	if q.clientUI() && args["cursor"] == nil {
+		res = append(res, viewResources()...)
+	}
 	for _, c := range list(out, "classes") {
 		cm, _ := c.(map[string]any)
 		id, _ := cm["id"].(string)
@@ -93,6 +96,10 @@ func (q *request) readResource(ctx context.Context) (map[string]any, error) {
 	}
 	if !q.p.HasScope(q.s.byName["class_get"].Scope) {
 		return nil, q.insufficientScope(q.s.byName["class_get"].Scope)
+	}
+	// A view: static HTML, no professor data; not counted.
+	if v := viewOf(uri); v != nil {
+		return q.readView(uri, v), nil
 	}
 	var tool *Tool
 	args := map[string]any{}

@@ -46,9 +46,13 @@ func (q *request) missingScope(t *Tool) string {
 // page (toolsPageSize), as some clients read only the first.
 func (q *request) listTools() (map[string]any, error) {
 	ts := q.visibleTools()
+	ui := q.clientUI()
 	all := make([]any, len(ts))
 	for i, t := range ts {
 		d := t.descriptor()
+		if v := viewFor(t); ui && v != nil {
+			withView(d, v)
+		}
 		if t.task && q.version == VersionLegacy {
 			d["execution"] = map[string]any{"taskSupport": "optional"}
 		}

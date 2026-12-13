@@ -335,7 +335,13 @@ func catalog() []*Tool {
 						}
 					}
 				}
-				return map[string]any{"session": session, "records": records, "flags": list(f, "flags")},
+				flags := list(f, "flags")
+				for _, fl := range flags {
+					if fm, ok := fl.(map[string]any); ok {
+						studentRows(fm["members"])
+					}
+				}
+				return map[string]any{"session": session, "records": records, "flags": flags},
 					count(len(records), "student record", "student records"), nil
 			}),
 		read("attendance_stats", "Attendance statistics",
