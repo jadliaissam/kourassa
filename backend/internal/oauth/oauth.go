@@ -21,8 +21,10 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -66,6 +68,12 @@ const (
 	cimdMaxBytes = 5 << 10
 	cimdTimeout  = 3 * time.Second
 	cimdCacheTTL = 24 * time.Hour
+	// cimdStaleTTL is how long a cached document serves when its host
+	// cannot be reached.
+	cimdStaleTTL = 7 * 24 * time.Hour
+	// cimdRetryAfter is how long a stale copy serves without trying its
+	// host again after a failed fetch.
+	cimdRetryAfter = 10 * time.Minute
 )
 
 // endpointLimit is a public endpoint's limits (docs/specs/rate-limits.md):
@@ -136,13 +144,15 @@ const (
 
 // Service serves the authorization server on the request pool.
 type Service struct {
-	pool       *pgxpool.Pool
-	issuer     string
-	resource   string
-	trustProxy bool
-	fetch      *http.Client
-	now        func() time.Time
-	limits     limits
+	pool         *pgxpool.Pool
+	issuer       string
+	resource     string
+	resourceTwin string // the resource under the www / bare twin host
+	trustProxy   bool
+	cimdFailed   sync.Map // CIMD client_id -> time of its last unreachable fetch
+	fetch        *http.Client
+	now          func() time.Time
+	limits       limits
 }
 
 // New returns the service for cfg: the issuer is PUBLIC_BASE_URL and the
@@ -151,11 +161,31 @@ type Service struct {
 func New(cfg config.Config, pool *pgxpool.Pool) *Service {
 	issuer := strings.TrimRight(cfg.PublicBaseURL, "/")
 	return &Service{
-		pool: pool, issuer: issuer, resource: issuer + PathMCP, trustProxy: cfg.TrustProxyHeaders,
+		pool: pool, issuer: issuer, resource: issuer + PathMCP, resourceTwin: twinHost(issuer) + PathMCP, trustProxy: cfg.TrustProxyHeaders,
 		fetch:  netguard.New(netguard.Options{Timeout: cimdTimeout}),
 		now:    time.Now,
 		limits: newLimits(cfg),
 	}
+}
+
+// twinHost returns an https base URL under its www twin (www.x.y for x.y,
+// x.y for www.x.y), or the URL itself for anything but a plain https
+// two-label host name (a subdomain such as staging.x.y gets no twin).
+func twinHost(base string) string {
+	u, err := url.Parse(base)
+	if err != nil || u.Scheme != "https" || u.Path != "" || u.Port() != "" {
+		return base
+	}
+	bare, www := strings.CutPrefix(u.Host, "www.")
+	if strings.Count(bare, ".") != 1 || strings.HasPrefix(bare, ".") || strings.HasSuffix(bare, ".") {
+		return base
+	}
+	if www {
+		u.Host = bare
+	} else {
+		u.Host = "www." + bare
+	}
+	return u.String()
 }
 
 // WithFetcher replaces the client that fetches Client ID Metadata Documents
