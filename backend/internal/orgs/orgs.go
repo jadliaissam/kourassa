@@ -460,6 +460,11 @@ func (s *Service) handleSetArchived(archived bool) httpx.HandlerFunc {
 			if org, err = q.SetOrgArchived(r.Context(), dbq.SetOrgArchivedParams{ID: id, Archived: archived}); err != nil {
 				return err
 			}
+			if archived { // the AI clients bound to the org lose access (MCP)
+				if _, err := auth.RevokeMCPGrants(r.Context(), q, auth.MCPGrantFilter{OrgID: &id}, auth.MCPRevokedOrgArchived, &a.AccountID); err != nil {
+					return err
+				}
+			}
 			return audit.Org(r.Context(), q, a, id, action, "org", id, nil)
 		})
 		if err != nil {

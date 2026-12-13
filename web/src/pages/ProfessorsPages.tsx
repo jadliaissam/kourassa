@@ -19,6 +19,7 @@ import {
 import { errorMessageKey } from '../api/messages'
 import { startImpersonation } from '../auth/impersonation-api'
 import { GoogleReauthButton } from '../auth/GoogleSignIn'
+import { McpProfessorCard } from './AdminMcpPage'
 import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import { InZone } from '../i18n/InZone'
@@ -238,6 +239,9 @@ function ProfessorDetail({ data }: { data: { professor: Professor; orgs: Members
       </dl>
 
       <AccountLogins accountId={p.id} testId="professor-logins" />
+
+      {/* The AI connector's use and limits (MCP-T04); the alert emails link here. */}
+      <McpProfessorCard professorId={p.id} />
 
       <h2 data-testid="professor-orgs-title" className="mb-3 text-heading-lg text-fg">
         {t('professor.orgs')}

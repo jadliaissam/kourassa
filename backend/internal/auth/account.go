@@ -103,6 +103,10 @@ func (s *Service) HandleChangePassword(w http.ResponseWriter, r *http.Request) e
 		if err != nil {
 			return err
 		}
+		// The AI clients connected to the account lose access too (MCP).
+		if _, err := RevokeMCPGrants(ctx, q, MCPGrantFilter{AccountID: &a.AccountID}, MCPRevokedPasswordChanged, &a.AccountID); err != nil {
+			return err
+		}
 		ended = n + int64(imps)
 		return insertAudit(ctx, q, &a.AccountID, "auth.password_changed", &a.AccountID, map[string]any{"sessions_ended": ended})
 	})
@@ -140,6 +144,10 @@ func (s *Service) setFirstPassword(w http.ResponseWriter, r *http.Request, a Act
 		}
 		n, err := q.DeleteOtherAccountSessions(ctx, dbq.DeleteOtherAccountSessionsParams{AccountID: a.AccountID, Keep: a.SessionID})
 		if err != nil {
+			return err
+		}
+		// The AI clients connected to the account lose access too (MCP).
+		if _, err := RevokeMCPGrants(ctx, q, MCPGrantFilter{AccountID: &a.AccountID}, MCPRevokedPasswordChanged, &a.AccountID); err != nil {
 			return err
 		}
 		ended = n + int64(imps)

@@ -1,0 +1,8 @@
+{{define "content" -}}
+Les appels MCP d'aujourd'hui ({{.Data.used}}) atteignent {{.Data.percent}} % de la capacité quotidienne ({{.Data.capacity}}) à {{.Data.time}}, heure de Casablanca.
+
+Utilisation : {{.Data.url}}
+{{- end}}
+{{define "footer" -}}
+Vous recevez ce message parce que vous administrez Kourassa. Les alertes se règlent sur la page Connecteur IA (MCP).
+{{- end}}

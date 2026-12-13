@@ -16,6 +16,7 @@ import { forgetSession, homePath, meQuery, safeReturnTo, type Account, type Acco
 import type { InviteFilter } from './admin/invites-api'
 import type { OrgStatus } from './admin/orgs-api'
 import type { ProfessorFilter } from './admin/professors-api'
+import { MCP_TABS, type McpTab } from './admin/mcp-tabs'
 import type { QuestionKind } from './workspace/questions-api'
 import { PROJECT_KINDS, PROJECT_TABS, projectSearchTerm, type ProjectKind, type ProjectListState, type ProjectTab } from './workspace/projects-api'
 import { PHD_STATES, type PhdState } from './workspace/phd-api'
@@ -168,6 +169,24 @@ const adminProfessorRoute = createRoute({
   getParentRoute: () => adminProfessorsRoute,
   path: '$professorId',
   component: lazyRouteComponent(() => import('./pages/ProfessorsPages'), 'ProfessorPage'),
+})
+
+// A professor's AI connector usage, limits and connections (MCP-T04).
+const adminProfessorMcpRoute = createRoute({
+  getParentRoute: () => adminProfessorsRoute,
+  path: '$professorId/mcp',
+  component: lazyRouteComponent(() => import('./pages/AdminMcpPage'), 'ProfessorMcpPage'),
+})
+
+// The AI connector (MCP-T04): usage, alerts, settings and providers.
+const adminMcpRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: 'mcp',
+  // Every key is returned (see the login route): the router merges this over the raw query.
+  validateSearch: (search: Record<string, unknown>): { tab?: McpTab } => ({
+    tab: MCP_TABS.includes(search.tab as McpTab) ? (search.tab as McpTab) : undefined,
+  }),
+  component: lazyRouteComponent(() => import('./pages/AdminMcpPage'), 'AdminMcpPage'),
 })
 
 const adminFeedbackRoute = createRoute({
@@ -354,6 +373,31 @@ const resetRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/reset',
   component: lazyRouteComponent(() => import('./pages/PasswordPages'), 'ResetPage'),
+})
+
+export interface ConsentSearch {
+  /** The authorization request to answer (signed in). */
+  request?: string
+  /** Why the authorization endpoint could not go back to the AI client. */
+  error?: string
+}
+
+// The AI connector's consent page (MCP-T04): public for its errors; a request
+// needs a session, so a visitor signs in first and comes back here.
+const consentRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/oauth/consent',
+  // Every key is returned (see the login route): the router merges this over the raw query.
+  validateSearch: (search: Record<string, unknown>): ConsentSearch => ({
+    request: typeof search.request === 'string' && /^[A-Za-z0-9-]{1,100}$/.test(search.request) ? search.request : undefined,
+    error: typeof search.error === 'string' && /^[a-z_]{1,64}$/.test(search.error) ? search.error : undefined,
+  }),
+  beforeLoad: async ({ context, location, search }) => {
+    if (!search.request) return
+    const me = await context.queryClient.ensureQueryData(meQuery)
+    if (!me) throw redirect({ to: '/login', search: { returnTo: location.href } })
+  },
+  component: lazyRouteComponent(() => import('./pages/OAuthConsentPage'), 'OAuthConsentPage'),
 })
 
 // Any signed-in account: its devices.
@@ -798,7 +842,8 @@ const routeTree = rootRoute.addChildren([
       adminStudentLoginsRoute,
       adminYearsRoute.addChildren([adminYearsListRoute, adminYearRoute, adminSemesterRoute]),
     ]),
-    adminProfessorsRoute.addChildren([adminProfessorsListRoute, adminProfessorRoute]),
+    adminProfessorsRoute.addChildren([adminProfessorsListRoute, adminProfessorRoute, adminProfessorMcpRoute]),
+    adminMcpRoute,
     adminAuditRoute,
     adminFeedbackRoute,
   ]),
@@ -822,6 +867,7 @@ const routeTree = rootRoute.addChildren([
   publicSurveyRoute,
   forgotRoute,
   resetRoute,
+  consentRoute,
   accountRoute,
   workspaceRoute.addChildren([
     workspaceIndexRoute,

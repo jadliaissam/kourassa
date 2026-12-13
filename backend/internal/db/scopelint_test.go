@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -95,6 +96,11 @@ func checkScope(file, src string, scoped scopeColumn) []string {
 	return out
 }
 
+// roleOnlyRLSTables have RLS on the role alone: every scope reads every row,
+// only the platform admin writes (the MCP providers, their matches and the
+// settings, migration 00176). Their queries carry no scope column.
+var roleOnlyRLSTables = []string{"mcp_providers", "mcp_provider_matches", "mcp_settings"}
+
 func TestQueriesCarryOrgScope(t *testing.T) {
 	pool := testdb.New(t)
 	rows, err := pool.Query(ctx, `
@@ -122,6 +128,8 @@ func TestQueriesCarryOrgScope(t *testing.T) {
 		case hasAccount:
 			// One account's own rows (notification_prefs, M7-T01d1).
 			scoped[name] = "account_id"
+		case slices.Contains(roleOnlyRLSTables, name):
+			// Shared configuration: no rows to scope, only who writes.
 		default:
 			t.Errorf("%s has RLS but no org_id, owner_id or account_id: the lint cannot scope-check its queries", name)
 		}

@@ -1,0 +1,436 @@
+package mcp
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/jadliaissam/kourassa/backend/internal/auth"
+	"github.com/jadliaissam/kourassa/backend/internal/authz"
+	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/oauth"
+)
+
+// Annotations are a tool's behaviour hints (MCP ToolAnnotations).
+type Annotations struct {
+	ReadOnlyHint    bool `json:"readOnlyHint"`
+	DestructiveHint bool `json:"destructiveHint"`
+	IdempotentHint  bool `json:"idempotentHint"`
+	OpenWorldHint   bool `json:"openWorldHint"`
+}
+
+// Schema is a JSON Schema (2020-12) object.
+type Schema = map[string]any
+
+// Tool is one MCP tool: its descriptor and how it runs.
+type Tool struct {
+	Name        string
+	Title       string
+	Description string
+	Input       Schema
+	Output      Schema
+	Annotations Annotations
+	// Scope is the OAuth scope a call needs.
+	Scope string
+	// Routes are the web app's routes the tool runs (its contract with
+	// authz.Registry: each must be registered, Professor or Self, and for
+	// a read tool non-mutating unless it only audits, like an export).
+	Routes []string
+	// audited tools write an mcp.tool_called row per call, through
+	// tools/call or resources/read (the bulk reads and the exports).
+	audited bool
+	// link: the result is a file's link, also given as a resource_link
+	// content item (the exports).
+	link bool
+	run  func(ctx context.Context, c *Call, args map[string]any) (any, string, error)
+}
+
+// descriptor is the tool as tools/list shows it.
+func (t *Tool) descriptor() map[string]any {
+	return map[string]any{"name": t.Name, "title": t.Title, "description": t.Description,
+		"inputSchema": t.Input, "outputSchema": t.Output, "annotations": t.Annotations}
+}
+
+// Write reports whether a call counts as a write (no readOnlyHint).
+func (t *Tool) Write() bool { return !t.Annotations.ReadOnlyHint }
+
+// ToolError is a tool call's failure as the model sees it: a stable code
+// (not_found, forbidden, invalid_argument, conflict, rate_limited,
+// too_large, internal), the API's own code when it gave one, a message.
+type ToolError struct {
+	Code    string         `json:"code"`
+	APICode string         `json:"api_code,omitempty"`
+	Message string         `json:"message"`
+	Extra   map[string]any `json:"-"`
+}
+
+func (e *ToolError) Error() string { return e.Code + ": " + e.Message }
+
+func toolErr(code, msg string) *ToolError { return &ToolError{Code: code, Message: msg} }
+
+// Call is one tool call's context: the professor's actor and grant.
+type Call struct {
+	s     *Service
+	Actor auth.Actor
+	P     oauth.Principal
+	tool  string
+	// routes are the tool's declared Routes: the only ones it may invoke.
+	routes []string
+}
+
+// errUndeclaredRoute: a tool asked for a route it does not declare (a bug,
+// refused before anything runs).
+var errUndeclaredRoute = errors.New("mcp: route not declared by the tool")
+
+// get runs a route's handler as the professor and decodes its JSON answer.
+func (c *Call) get(ctx context.Context, pattern string, path map[string]string, query url.Values) (map[string]any, error) {
+	ans, err := c.invoke(ctx, pattern, path, query, 0)
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	if err := json.Unmarshal(ans.Body, &out); err != nil {
+		return nil, fmt.Errorf("mcp: %s: decode: %w", pattern, err)
+	}
+	return out, nil
+}
+
+// invoke runs a route's handler as the professor; an error answer is
+// returned as an *httpx.Error.
+func (c *Call) invoke(ctx context.Context, pattern string, path map[string]string, query url.Values, maxBytes int) (authz.Answer, error) {
+	if !slices.Contains(c.routes, pattern) {
+		return authz.Answer{}, fmt.Errorf("%w: %s runs %s", errUndeclaredRoute, c.tool, pattern)
+	}
+	if query == nil {
+		query = url.Values{}
+	}
+	ans, err := c.s.reg.Invoke(ctx, c.Actor, authz.Invocation{Pattern: pattern, Path: path, Query: query, MaxBytes: maxBytes})
+	if err != nil {
+		return ans, err
+	}
+	if ans.Status >= 400 {
+		var body struct {
+			Error struct{ Code, Message string } `json:"error"`
+		}
+		_ = json.Unmarshal(ans.Body, &body)
+		return ans, &httpx.Error{Status: ans.Status, Code: body.Error.Code, Message: body.Error.Message}
+	}
+	return ans, nil
+}
+
+// asToolError maps a handler's error to the tool error the model sees.
+func asToolError(ctx context.Context, tool string, err error) *ToolError {
+	var te *ToolError
+	if errors.As(err, &te) {
+		return te
+	}
+	if errors.Is(err, authz.ErrTooLarge) {
+		return toolErr("too_large", "the result is too large; narrow the request")
+	}
+	var he *httpx.Error
+	if errors.As(err, &he) {
+		e := &ToolError{APICode: he.Code, Message: he.Message}
+		switch he.Status {
+		case http.StatusNotFound:
+			e.Code, e.Message = "not_found", "not found"
+		case http.StatusForbidden:
+			e.Code = "forbidden"
+		case http.StatusTooManyRequests:
+			e.Code = "rate_limited"
+		case http.StatusRequestEntityTooLarge:
+			e.Code = "too_large"
+		case http.StatusConflict:
+			e.Code = "conflict"
+		default:
+			if he.Status >= 500 {
+				slog.ErrorContext(ctx, "mcp: tool's route failed", "tool", tool, "status", he.Status, "code", he.Code, "err", err)
+				e.Code, e.APICode, e.Message = "internal", "", "internal error"
+			} else {
+				e.Code = "invalid_argument"
+			}
+		}
+		if e.APICode == e.Code {
+			e.APICode = ""
+		}
+		return e
+	}
+	if errors.Is(err, auth.ErrNoSession) {
+		return toolErr("forbidden", "the connection no longer acts for an active professor of this institution")
+	}
+	slog.ErrorContext(ctx, "mcp: tool failed", "tool", tool, "err", err)
+	return toolErr("internal", "internal error")
+}
+
+// Arguments.
+
+func argStr(args map[string]any, k string) string {
+	s, _ := args[k].(string)
+	return s
+}
+
+func argInt(args map[string]any, k string, def int) int {
+	switch v := args[k].(type) {
+	case float64:
+		return int(v)
+	case json.Number:
+		n, _ := v.Int64()
+		return int(n)
+	}
+	return def
+}
+
+func argBool(args map[string]any, k string) (bool, bool) {
+	b, ok := args[k].(bool)
+	return b, ok
+}
+
+// Paging over a list a route answers whole: an opaque offset cursor.
+
+func encodeOffset(n int) string {
+	return base64.RawURLEncoding.EncodeToString([]byte("o:" + strconv.Itoa(n)))
+}
+
+func decodeOffset(c string) (int, error) {
+	if c == "" {
+		return 0, nil
+	}
+	b, err := base64.RawURLEncoding.DecodeString(c)
+	n, err2 := strconv.Atoi(strings.TrimPrefix(string(b), "o:"))
+	if err != nil || err2 != nil || !strings.HasPrefix(string(b), "o:") || n < 0 {
+		return 0, toolErr("invalid_argument", "invalid cursor")
+	}
+	return n, nil
+}
+
+// page cuts list to the page of cursor and limit: the page and the next
+// cursor ("" at the end).
+func page(list []any, cursor string, limit int) ([]any, any, error) {
+	off, err := decodeOffset(cursor)
+	if err != nil {
+		return nil, nil, err
+	}
+	off = min(off, len(list))
+	end := min(off+limit, len(list))
+	var next any
+	if end < len(list) {
+		next = encodeOffset(end)
+	}
+	out := list[off:end]
+	if out == nil {
+		out = []any{}
+	}
+	return out, next, nil
+}
+
+// orNil is a REST "next" cursor as next_cursor: null at the end.
+func orNil(v any) any {
+	if s, ok := v.(string); ok && s != "" {
+		return s
+	}
+	return nil
+}
+
+// Output shaping.
+
+// contactKeys are the fields that hold a person's contact data: only
+// student_profile_get keeps them (docs/specs/mcp.md "Student data
+// minimised").
+var contactKeys = map[string]bool{"email": true, "institutional_email": true, "phone": true, "emails": true,
+	"pending_email": true, "author_email": true, "actor_email": true}
+
+// minimize removes contact data (string, null or list of strings values
+// under a contact key) everywhere in v.
+func minimize(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, e := range x {
+			if contactKeys[k] && isContactValue(e) {
+				delete(x, k)
+				continue
+			}
+			x[k] = minimize(e)
+		}
+	case []any:
+		for i := range x {
+			x[i] = minimize(x[i])
+		}
+	}
+	return v
+}
+
+func isContactValue(v any) bool {
+	switch x := v.(type) {
+	case nil, string:
+		return true
+	case []any:
+		for _, e := range x {
+			if _, ok := e.(string); !ok {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// untrusted renames, everywhere in v, the fields that hold text written by
+// students (from: to): the model reads them as data, never as orders.
+func untrusted(v any, rename map[string]string) any {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, e := range x {
+			x[k] = untrusted(e, rename)
+		}
+		for from, to := range rename {
+			if e, ok := x[from]; ok {
+				if _, isStr := e.(string); isStr || isStrings(e) || e == nil {
+					delete(x, from)
+					x[to] = e
+				}
+			}
+		}
+	case []any:
+		for i := range x {
+			x[i] = untrusted(x[i], rename)
+		}
+	}
+	return v
+}
+
+func isStrings(v any) bool {
+	l, ok := v.([]any)
+	if !ok {
+		return false
+	}
+	for _, e := range l {
+		if _, ok := e.(string); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// list is a JSON array under k, never nil.
+func list(m map[string]any, k string) []any {
+	l, _ := m[k].([]any)
+	if l == nil {
+		return []any{}
+	}
+	return l
+}
+
+// keep is m with only the keys named.
+func keep(m map[string]any, keys ...string) map[string]any {
+	out := make(map[string]any, len(keys))
+	for _, k := range keys {
+		if v, ok := m[k]; ok {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// studentNameKeys are a student row's name fields: the student sets them
+// (their profile), so they are marked untrusted like the student's text.
+var studentNameKeys = map[string]string{"name": "untrusted_name", "display_name": "untrusted_display_name",
+	"display_name_ar": "untrusted_display_name_ar", "alt_name": "untrusted_alt_name",
+	"first_name": "untrusted_first_name", "last_name": "untrusted_last_name",
+	"first_name_ar": "untrusted_first_name_ar", "last_name_ar": "untrusted_last_name_ar"}
+
+// studentRow renames the name fields of one student's row (its top level
+// only: a group's name inside it is the professor's).
+func studentRow(v any) any {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return v
+	}
+	for from, to := range studentNameKeys {
+		if e, ok := m[from]; ok {
+			if _, isStr := e.(string); isStr || e == nil {
+				delete(m, from)
+				m[to] = e
+			}
+		}
+	}
+	return m
+}
+
+// studentRows is studentRow on each row of a list.
+func studentRows(v any) any {
+	if l, ok := v.([]any); ok {
+		for i := range l {
+			l[i] = studentRow(l[i])
+		}
+	}
+	return v
+}
+
+// studentRowsOf marks the rows under key of m.
+func studentRowsOf(m map[string]any, key string) {
+	if m != nil {
+		studentRows(m[key])
+	}
+}
+
+// untrustedFiles renames, everywhere in v, the name of an uploaded file (an
+// object under "file", or in a "files" list): its uploader chose it.
+func untrustedFiles(v any) any {
+	rename := func(f any) {
+		if fm, ok := f.(map[string]any); ok {
+			if n, ok := fm["name"].(string); ok {
+				delete(fm, "name")
+				fm["untrusted_name"] = n
+			}
+		}
+	}
+	switch x := v.(type) {
+	case map[string]any:
+		for k, e := range x {
+			switch k {
+			case "file":
+				rename(e)
+			case "files":
+				if l, ok := e.([]any); ok {
+					for _, f := range l {
+						rename(f)
+					}
+				}
+			default:
+				untrustedFiles(e)
+			}
+		}
+	case []any:
+		for _, e := range x {
+			untrustedFiles(e)
+		}
+	}
+	return v
+}
+
+// stripSecrets removes, everywhere in v, what an agent never needs and a
+// leak would misuse: a class's join code (join_code, and code under join).
+func stripSecrets(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		delete(x, "join_code")
+		if j, ok := x["join"].(map[string]any); ok {
+			delete(j, "code")
+		}
+		for _, e := range x {
+			stripSecrets(e)
+		}
+	case []any:
+		for _, e := range x {
+			stripSecrets(e)
+		}
+	}
+	return v
+}

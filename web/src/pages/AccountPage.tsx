@@ -9,6 +9,7 @@ import { CalendarFeed } from '../app/CalendarFeed'
 import { AiKeys } from '../app/AiKeys'
 import { ProfessorPromptCard } from '../app/AiPromptField'
 import { AiUsage } from '../app/AiUsage'
+import { McpGrants } from '../app/McpGrants'
 import type { KeyScope } from '../app/ai-api'
 import { StudentProfile } from './StudentProfile'
 import GoogleNotice from '../auth/GoogleNotice'
@@ -167,6 +168,8 @@ export function AccountPage() {
               <ProfessorPromptCard testId="account-ai-prompt" />
               {/* The professor's AI usage this month and the limits (M9-T06b). */}
               <AiUsage testId="account-ai-usage" />
+              {/* The AI assistants connected through the MCP connector (MCP-T04). */}
+              <McpGrants testId="account-mcp" />
             </div>
           )}
       {on('appareils') && <section id="appareils" data-testid="account-devices" className={ACCOUNT_CARD}>

@@ -200,6 +200,13 @@ var RequiredData = map[string][]string{
 	// grading, sessions and deadlines (JSON rows, Rows) and more_* are
 	// optional.
 	"weekly_summary": {"org", "week", "to_grade", "sessions_count", "url", "prefs_url"},
+	// The MCP connector's alerts to the platform admins (MCP-T03): the
+	// professor's name and org, never a tool's arguments. limit is the
+	// window's code (day or writes_hour), time a Casablanca HH:MM, week the
+	// Monday (DD/MM/YYYY).
+	"mcp_limit_reached":     {"professor", "org", "limit", "value", "time", "url"},
+	"mcp_repeated_refusals": {"professor", "days", "week", "url"},
+	"mcp_capacity":          {"used", "capacity", "percent", "time", "url"},
 }
 
 // HasTemplate reports whether name exists.

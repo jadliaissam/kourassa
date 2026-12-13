@@ -268,6 +268,10 @@ func (s *Service) resetLoginEmail(ctx context.Context, tx pgx.Tx, pr dbq.Passwor
 	if err != nil {
 		return "", err
 	}
+	// A password of the account changed: its AI clients lose access (MCP).
+	if _, err := RevokeMCPGrants(ctx, q, MCPGrantFilter{AccountID: &pr.AccountID}, MCPRevokedPasswordReset, &pr.AccountID); err != nil {
+		return "", err
+	}
 	return e.Email, insertAuditIn(ctx, q, a.OrgID, &pr.AccountID, "auth.password_reset", &pr.AccountID,
 		map[string]any{"login_email": e.ID, "sessions_ended": n})
 }
@@ -444,6 +448,9 @@ func (s *Service) HandleAdminChangeEmail(w http.ResponseWriter, r *http.Request)
 		if err != nil {
 			return err
 		}
+		if _, err := RevokeMCPGrants(ctx, q, MCPGrantFilter{AccountID: &acct.ID}, MCPRevokedEmailChanged, &admin.AccountID); err != nil {
+			return err
+		}
 		if _, err := mailer.Enqueue(ctx, tx, mailer.Payload{Template: "email_changed", To: old, Locale: acct.Locale,
 			Data: map[string]string{}}); err != nil {
 			return err
@@ -587,6 +594,10 @@ func (s *Service) HandleAdminRemoveEmail(w http.ResponseWriter, r *http.Request)
 	var out AccountLogins
 	err := s.adminEmail(r, func(_ pgx.Tx, q *dbq.Queries, admin Actor, acct dbq.Account, e dbq.AccountEmail) error {
 		if _, err := q.DeleteAccountEmail(ctx, dbq.DeleteAccountEmailParams{ID: e.ID, AccountID: acct.ID}); err != nil {
+			return err
+		}
+		// A way in went: the account's AI clients lose access (MCP).
+		if _, err := RevokeMCPGrants(ctx, q, MCPGrantFilter{AccountID: &acct.ID}, MCPRevokedLoginEmailRemoved, &admin.AccountID); err != nil {
 			return err
 		}
 		if err := insertAuditIn(ctx, q, acct.OrgID, &admin.AccountID, "account.login_email_removed", &acct.ID, map[string]any{"login_email": e.ID}); err != nil {
@@ -748,6 +759,10 @@ func (s *Service) HandleMyEmailPassword(w http.ResponseWriter, r *http.Request) 
 			return err
 		}
 		ended = n
+		// A password of the account changed: its AI clients lose access (MCP).
+		if _, err := RevokeMCPGrants(ctx, q, MCPGrantFilter{AccountID: &a.AccountID}, MCPRevokedPasswordChanged, &a.AccountID); err != nil {
+			return err
+		}
 		return insertAuditIn(ctx, q, a.orgOfOwn(), &a.AccountID, "auth.login_email_password_changed", &a.AccountID,
 			map[string]any{"login_email": e.ID, "sessions_ended": n})
 	})
@@ -775,6 +790,10 @@ func (s *Service) HandleMyEmailRemove(w http.ResponseWriter, r *http.Request) er
 		}
 		if n == 0 {
 			return httpx.NotFound("not_found")
+		}
+		// A way in went: the account's AI clients lose access (MCP).
+		if _, err := RevokeMCPGrants(ctx, q, MCPGrantFilter{AccountID: &a.AccountID}, MCPRevokedLoginEmailRemoved, &a.AccountID); err != nil {
+			return err
 		}
 		return insertAuditIn(ctx, q, a.orgOfOwn(), &a.AccountID, "account.login_email_removed", &a.AccountID,
 			map[string]any{"login_email": id, "by": "self"})

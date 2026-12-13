@@ -131,6 +131,16 @@ type Config struct {
 	// Argon2MaxWait (ARGON2_MAX_WAIT): how long a request waits for a
 	// password-hash slot before 503 rate_limited.
 	Argon2MaxWait time.Duration
+	// OAuth endpoints of the MCP connector (docs/specs/mcp.md, rate-limits.md):
+	// per client IP (an AI provider calls from few shared addresses, so the
+	// token, registration and revocation limits are generous), and a
+	// per-process ceiling per endpoint (requests per second; burst five
+	// seconds' worth). OAUTH_AUTHORIZE_PER_IP_MIN, OAUTH_TOKEN_PER_IP_MIN,
+	// OAUTH_REVOKE_PER_IP_MIN, OAUTH_REGISTER_PER_IP_HOUR,
+	// OAUTH_TOKEN_GLOBAL_PER_SEC, OAUTH_REVOKE_GLOBAL_PER_SEC,
+	// OAUTH_REGISTER_GLOBAL_PER_SEC.
+	OAuthAuthorizePerIPMin, OAuthTokenPerIPMin, OAuthRevokePerIPMin, OAuthRegisterPerIPHour int
+	OAuthTokenGlobalPerSec, OAuthRevokeGlobalPerSec, OAuthRegisterGlobalPerSec              int
 	// RateLimitMaxKeys (RATE_LIMIT_MAX_KEYS): keys (IPs, links, addresses)
 	// each in-memory limiter keeps at most; the least recently seen is
 	// evicted past it.
@@ -236,7 +246,7 @@ func Default() Config {
 	return Config{
 		Port: 8080, Revision: DefaultRevision, DBMaxConns: 10,
 		SessionTTL: 168 * time.Hour, AdminSessionTTL: 12 * time.Hour,
-		CookieSecure: true, LoginRatePerMin: 30, ResetRatePerMin: 5, CheckinWrongRatePerMin: 5, FeedbackRatePerHour: 10, ContactRatePerHour: 3, CalendarFeedRatePerHour: 60, CalendarFeedIPRatePerHour: 300, ChatSendRate: 20, ReportRatePerMin: 30, InviteLookupRatePerMin: 30, SurveyReadPerIPMin: 60, SurveyReadPerLinkMin: 600, SurveySubmitPerIPMin: 10, SurveySubmitPerLinkMin: 120, SurveySubmitGlobalPerLinkMin: 60, SurveyMissPerIPMin: 20, SurveyPublicRatePerSec: 50, SurveyPublicBurst: 100, SurveyPublicMaxInFlight: 32, PublicRatePerSec: 50, PublicBurst: 200, PublicMaxInFlight: 64, LoginEmailFailures: 10, LoginEmailWindow: 15 * time.Minute, LoginEmailAllIPsFailures: 50, LoginFailureDelayMaxMS: 2000, EmailRequestPerHour: 20, EmailRequestPerIPHour: 5, SignupRatePerMin: 10, GoogleStartRatePerMin: 60, AuthRatePerSec: 50, AuthBurst: 200, AuthMaxInFlight: 256, Argon2MaxWait: 5 * time.Second, RateLimitMaxKeys: 100000, ContactMaxPerDay: 100, Argon2Concurrency: 2, AIMonthlyRequests: 300, AIRatePerMinute: 10,
+		CookieSecure: true, LoginRatePerMin: 30, ResetRatePerMin: 5, CheckinWrongRatePerMin: 5, FeedbackRatePerHour: 10, ContactRatePerHour: 3, CalendarFeedRatePerHour: 60, CalendarFeedIPRatePerHour: 300, ChatSendRate: 20, ReportRatePerMin: 30, InviteLookupRatePerMin: 30, SurveyReadPerIPMin: 60, SurveyReadPerLinkMin: 600, SurveySubmitPerIPMin: 10, SurveySubmitPerLinkMin: 120, SurveySubmitGlobalPerLinkMin: 60, SurveyMissPerIPMin: 20, SurveyPublicRatePerSec: 50, SurveyPublicBurst: 100, SurveyPublicMaxInFlight: 32, PublicRatePerSec: 50, PublicBurst: 200, PublicMaxInFlight: 64, LoginEmailFailures: 10, LoginEmailWindow: 15 * time.Minute, LoginEmailAllIPsFailures: 50, LoginFailureDelayMaxMS: 2000, EmailRequestPerHour: 20, EmailRequestPerIPHour: 5, SignupRatePerMin: 10, GoogleStartRatePerMin: 60, AuthRatePerSec: 50, AuthBurst: 200, AuthMaxInFlight: 256, Argon2MaxWait: 5 * time.Second, RateLimitMaxKeys: 100000, OAuthAuthorizePerIPMin: 60, OAuthTokenPerIPMin: 600, OAuthRevokePerIPMin: 600, OAuthRegisterPerIPHour: 300, OAuthTokenGlobalPerSec: 100, OAuthRevokeGlobalPerSec: 50, OAuthRegisterGlobalPerSec: 5, ContactMaxPerDay: 100, Argon2Concurrency: 2, AIMonthlyRequests: 300, AIRatePerMinute: 10,
 		Mailer: MailerLog, SMTPPort: 587,
 		PublicBaseURL: "http://localhost:5173",
 		S3Region:      "auto", UploadMaxBytes: 25 << 20, UploadTypes: DefaultUploadTypes, VideoProviders: []string{"youtube", "vimeo", "drive"},
@@ -328,6 +338,13 @@ func (l *loader) config() (Config, error) {
 	c.AuthMaxInFlight = l.intRange("AUTH_MAX_INFLIGHT", c.AuthMaxInFlight, 1, 10000)
 	c.Argon2MaxWait = l.duration("ARGON2_MAX_WAIT", c.Argon2MaxWait)
 	c.RateLimitMaxKeys = l.intRange("RATE_LIMIT_MAX_KEYS", c.RateLimitMaxKeys, 1000, 10000000)
+	c.OAuthAuthorizePerIPMin = l.intRange("OAUTH_AUTHORIZE_PER_IP_MIN", c.OAuthAuthorizePerIPMin, 1, 100000)
+	c.OAuthTokenPerIPMin = l.intRange("OAUTH_TOKEN_PER_IP_MIN", c.OAuthTokenPerIPMin, 1, 100000)
+	c.OAuthRevokePerIPMin = l.intRange("OAUTH_REVOKE_PER_IP_MIN", c.OAuthRevokePerIPMin, 1, 100000)
+	c.OAuthRegisterPerIPHour = l.intRange("OAUTH_REGISTER_PER_IP_HOUR", c.OAuthRegisterPerIPHour, 1, 100000)
+	c.OAuthTokenGlobalPerSec = l.intRange("OAUTH_TOKEN_GLOBAL_PER_SEC", c.OAuthTokenGlobalPerSec, 1, 100000)
+	c.OAuthRevokeGlobalPerSec = l.intRange("OAUTH_REVOKE_GLOBAL_PER_SEC", c.OAuthRevokeGlobalPerSec, 1, 100000)
+	c.OAuthRegisterGlobalPerSec = l.intRange("OAUTH_REGISTER_GLOBAL_PER_SEC", c.OAuthRegisterGlobalPerSec, 1, 100000)
 	c.SeedAdminEmail = l.str("SEED_ADMIN_EMAIL", c.SeedAdminEmail)
 	c.SeedAdminPassword = l.str("SEED_ADMIN_PASSWORD", c.SeedAdminPassword)
 	if (c.SeedAdminEmail == "") != (c.SeedAdminPassword == "") {

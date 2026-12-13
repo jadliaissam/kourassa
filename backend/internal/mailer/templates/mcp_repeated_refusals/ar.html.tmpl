@@ -1,0 +1,9 @@
+{{define "title"}}النظر في حدّ مخصّص{{end}}
+{{define "content" -}}
+<p style="margin:0 0 16px;">رُفضت طلبات MCP الخاصة بـ <strong><bdi>{{.Data.professor}}</bdi></strong> في <span dir="ltr">{{.Data.days}}</span> أيام من أصل 7 خلال أسبوع <span dir="ltr">{{.Data.week}}</span>.</p>
+<p style="margin:0 0 24px;">فكّر في وضع حدّ مخصّص من بطاقته.</p>
+<p style="margin:0;"><a href="{{.Data.url}}" style="display:inline-block;padding:12px 22px;border-radius:10px;background:#5b4ee6;color:#ffffff;font-weight:bold;text-decoration:none;">عرض بطاقة الأستاذ</a></p>
+{{- end}}
+{{define "footer" -}}
+تتلقى هذه الرسالة لأنك تدير Kourassa. تُضبط التنبيهات في صفحة موصل الذكاء الاصطناعي (MCP).
+{{- end}}

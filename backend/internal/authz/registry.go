@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
@@ -26,6 +27,14 @@ type Route struct {
 	// Ungated keeps a public route out of the per-process public gates
 	// (health checks, logout): SG-T02h.
 	Ungated bool
+	// CrossOrigin: a public, cookie-less route other sites' scripts may call
+	// (CORS for any origin, no credentials; no Origin check; the Cookie
+	// header is dropped before the handler). Its OPTIONS preflight is
+	// registered with it.
+	CrossOrigin bool
+	// CORSHeaders are the request headers a cross-origin caller may send
+	// (CrossOrigin routes).
+	CORSHeaders []string
 }
 
 // Pattern is the net/http mux pattern, "METHOD /path".
@@ -44,6 +53,21 @@ func AllowNullOrigin() Option { return func(r *Route) { r.NullOrigin = true } }
 // check-in tickets (a whole class at once; the edge and the failure limit
 // cover them).
 func Ungated() Option { return func(r *Route) { r.Ungated = true } }
+
+// CrossOrigin opens a public route to browser-based clients of other sites
+// (the MCP connector's OAuth endpoints and discovery documents; later /mcp):
+// any Origin is accepted and answered with Access-Control-Allow-Origin: *
+// and no credentials; the request's Cookie header is dropped, so a session
+// cookie can never act on it; an OPTIONS preflight for the path is
+// registered too. headers are request headers allowed besides
+// Authorization and Content-Type. Only for routes that carry no cookie and
+// change nothing a cookie would authorize.
+func CrossOrigin(headers ...string) Option {
+	return func(r *Route) {
+		r.CrossOrigin = true
+		r.CORSHeaders = append(append([]string(nil), httpx.CORSDefaultHeaders...), headers...)
+	}
+}
 
 // PublicGates are the per-process ceilings of the unauthenticated routes
 // (SG-T02h): Surveys for the public survey links (/public/surveys/...), Auth
@@ -72,6 +96,21 @@ type Registry struct {
 	authn  *auth.Service
 	routes []Route
 	gates  PublicGates
+	// cors: the cross-origin routes' methods and headers by path, for their
+	// preflight.
+	cors map[string]*corsPath
+	// handlers: each authenticated route's own handler by pattern, for
+	// Invoke.
+	handlers map[string]invocable
+}
+
+type invocable struct {
+	rt Route
+	h  httpx.HandlerFunc
+}
+
+type corsPath struct {
+	methods, headers []string
 }
 
 // SetPublicGates puts the public routes behind gates (before serving).
@@ -116,10 +155,19 @@ func (g *Registry) Handle(pattern string, access Access, h httpx.HandlerFunc, op
 	if rt.Ungated && access != Public {
 		panic(fmt.Sprintf("authz: %s: Ungated only applies to public routes", pattern))
 	}
+	if rt.CrossOrigin && (access != Public || rt.NullOrigin || method == http.MethodOptions) {
+		panic(fmt.Sprintf("authz: %s: CrossOrigin only applies to public routes (not OPTIONS, not with AllowNullOrigin)", pattern))
+	}
 	if access != Public && g.authn == nil {
 		panic(fmt.Sprintf("authz: %s needs authentication but the registry has none", pattern))
 	}
 	g.routes = append(g.routes, rt)
+	if access != Public {
+		if g.handlers == nil {
+			g.handlers = map[string]invocable{}
+		}
+		g.handlers[rt.Pattern()] = invocable{rt: rt, h: h}
+	}
 	inner := g.wrap(rt, h)
 	if rt.Access == Public && !rt.Ungated {
 		// The gate is read per request: SetPublicGates may come after.
@@ -128,7 +176,55 @@ func (g *Registry) Handle(pattern string, access Access, h httpx.HandlerFunc, op
 			return g.gate(rt).Wrap(wrapped)(w, r)
 		}
 	}
+	if rt.CrossOrigin {
+		inner = crossOrigin(inner)
+		g.preflight(rt)
+	}
 	g.mux.Handle(pattern, httpx.Handle(inner))
+}
+
+// crossOrigin answers h's responses, errors included, readable from any
+// origin, and drops the request's cookies first.
+func crossOrigin(h httpx.HandlerFunc) httpx.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		r.Header.Del("Cookie")
+		httpx.SetCORS(w, "WWW-Authenticate")
+		return h(w, r)
+	}
+}
+
+// preflight registers, once per path, the OPTIONS answer of the
+// cross-origin route rt (public, gated like rt).
+func (g *Registry) preflight(rt Route) {
+	if g.cors == nil {
+		g.cors = map[string]*corsPath{}
+	}
+	cp, ok := g.cors[rt.Path]
+	if !ok {
+		cp = &corsPath{}
+		g.cors[rt.Path] = cp
+	}
+	cp.methods = append(cp.methods, rt.Method)
+	for _, h := range rt.CORSHeaders {
+		if !slices.Contains(cp.headers, h) {
+			cp.headers = append(cp.headers, h)
+		}
+	}
+	if ok {
+		return
+	}
+	opt := Route{Method: http.MethodOptions, Path: rt.Path, Access: Public, Ungated: rt.Ungated}
+	g.routes = append(g.routes, opt)
+	inner := func(w http.ResponseWriter, r *http.Request) error {
+		return httpx.CORSPreflight(cp.methods, cp.headers)(w, r)
+	}
+	if !opt.Ungated {
+		answer := inner
+		inner = func(w http.ResponseWriter, r *http.Request) error {
+			return g.gate(opt).Wrap(answer)(w, r)
+		}
+	}
+	g.mux.Handle(opt.Pattern(), httpx.Handle(inner))
 }
 
 func (g *Registry) wrap(rt Route, h httpx.HandlerFunc) httpx.HandlerFunc {
@@ -148,6 +244,10 @@ func (g *Registry) wrap(rt Route, h httpx.HandlerFunc) httpx.HandlerFunc {
 		inner = g.authn.RequireSession(guarded)
 	}
 	if !rt.Mutates {
+		return inner
+	}
+	if rt.CrossOrigin {
+		// Any origin: the route reads no cookie (crossOrigin drops them).
 		return inner
 	}
 	return func(w http.ResponseWriter, r *http.Request) error {

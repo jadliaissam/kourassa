@@ -180,6 +180,58 @@ func TestAllowNullOrigin(t *testing.T) {
 	}
 }
 
+// CrossOrigin (the OAuth endpoints): any Origin passes, the response is
+// readable from any origin without credentials, the session cookie never
+// reaches the handler, and OPTIONS answers the preflight for every method
+// of the path. A route without the option keeps the Origin check.
+func TestCrossOrigin(t *testing.T) {
+	_, api := testdb.NewAPI(t)
+	mux := http.NewServeMux()
+	reg := authz.NewRegistry(mux, auth.New(config.Default(), api))
+	var cookies int
+	seen := func(w http.ResponseWriter, r *http.Request) error {
+		cookies = len(r.Cookies())
+		return ok(w, r)
+	}
+	reg.Handle("POST /x", authz.Public, seen, authz.CrossOrigin())
+	reg.Handle("GET /x", authz.Public, seen, authz.CrossOrigin("X-Extra"))
+	reg.Handle("POST /plain", authz.Public, seen)
+	send := func(method, path string, hdr ...string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, nil)
+		r.AddCookie(&http.Cookie{Name: "kourassa_session", Value: "anything"})
+		for i := 0; i+1 < len(hdr); i += 2 {
+			r.Header.Set(hdr[i], hdr[i+1])
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, r)
+		return rec
+	}
+	for _, m := range []string{"POST", "GET"} {
+		cookies = -1
+		rec := send(m, "/x", "Origin", "https://evil.example")
+		if rec.Code != 200 || rec.Header().Get("Access-Control-Allow-Origin") != "*" || rec.Header().Get("Access-Control-Allow-Credentials") != "" || cookies != 0 {
+			t.Errorf("%s /x: %d %v cookies %d", m, rec.Code, rec.Header(), cookies)
+		}
+	}
+	rec := send("OPTIONS", "/x", "Origin", "https://evil.example", "Access-Control-Request-Method", "POST")
+	if h := rec.Header(); rec.Code != http.StatusNoContent || h.Get("Access-Control-Allow-Origin") != "*" ||
+		h.Get("Access-Control-Allow-Methods") != "POST, GET, OPTIONS" || h.Get("Access-Control-Allow-Headers") != "Authorization, Content-Type, X-Extra" {
+		t.Errorf("preflight: %d %v", rec.Code, h)
+	}
+	if rec := send("POST", "/plain", "Origin", "https://evil.example"); rec.Code != http.StatusForbidden || rec.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Errorf("POST /plain: %d %v", rec.Code, rec.Header())
+	}
+	var options int
+	for _, rt := range reg.Routes() {
+		if rt.Method == http.MethodOptions && rt.Path == "/x" && rt.Access == authz.Public {
+			options++
+		}
+	}
+	if options != 1 {
+		t.Errorf("OPTIONS /x registered %d times", options)
+	}
+}
+
 func TestRegisterPanics(t *testing.T) {
 	mux := http.NewServeMux()
 	reg := authz.NewRegistry(mux, nil)
@@ -189,6 +241,9 @@ func TestRegisterPanics(t *testing.T) {
 		"authenticated without auth": func() { reg.Handle("GET /x", authz.Self, ok) },
 		"allow-list on a read":       func() { reg.Handle("GET /x", authz.Public, ok, authz.AllowDuringImpersonation()) },
 		"null origin, not public":    func() { reg.Handle("POST /y", authz.Self, ok, authz.AllowNullOrigin()) },
+		"cross-origin, not public":   func() { reg.Handle("POST /z", authz.Self, ok, authz.CrossOrigin()) },
+		"cross-origin OPTIONS":       func() { reg.Handle("OPTIONS /z", authz.Public, ok, authz.CrossOrigin()) },
+		"cross-origin, null origin":  func() { reg.Handle("POST /z", authz.Public, ok, authz.CrossOrigin(), authz.AllowNullOrigin()) },
 	} {
 		func() {
 			defer func() {

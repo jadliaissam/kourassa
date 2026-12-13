@@ -4,6 +4,7 @@ package audit
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"time"
 
 	"github.com/google/uuid"
@@ -56,6 +57,15 @@ func OrgSystem(ctx context.Context, q *dbq.Queries, org uuid.UUID, action, targe
 func write(ctx context.Context, q *dbq.Queries, a auth.Actor, org *uuid.UUID, action, targetType string, target uuid.UUID, meta map[string]any) error {
 	if meta == nil {
 		meta = map[string]any{}
+	}
+	if a.Via != "" {
+		// A call through an MCP client (docs/specs/mcp.md "Audit"): the
+		// channel and the grant, beside the action's own meta.
+		meta = maps.Clone(meta)
+		meta["via"] = a.Via
+		if a.GrantID != uuid.Nil {
+			meta["grant_id"] = a.GrantID
+		}
 	}
 	b, err := json.Marshal(meta)
 	if err != nil {

@@ -26,7 +26,9 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/labs"
 	"github.com/jadliaissam/kourassa/backend/internal/mailer"
 	"github.com/jadliaissam/kourassa/backend/internal/materials"
+	"github.com/jadliaissam/kourassa/backend/internal/mcp"
 	"github.com/jadliaissam/kourassa/backend/internal/notify"
+	"github.com/jadliaissam/kourassa/backend/internal/oauth"
 	"github.com/jadliaissam/kourassa/backend/internal/quizzes"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 	"github.com/jadliaissam/kourassa/backend/internal/surveys"
@@ -77,7 +79,7 @@ func openLockPool(ctx context.Context, cfg config.Config) (*pgxpool.Pool, error)
 }
 
 // listen opens the listener's connection (nil: no listener, in tests).
-func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Service, hub *realtime.Hub, att *attendance.Service, dr *datarights.Service, mat *materials.Service, crs *courses.Service, quizSvc *quizzes.Service, quizAttempts *attempts.Service, grd *grading.Service, cls *classes.Service, fsvc *files.Service, lab *labs.Service, ntf *notify.Service, ann *announcements.Service, aiSvc *ai.Service, eng *engagement.Service, srv *surveys.Service, store files.Store, listen realtime.Connect) (*background, error) {
+func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Service, hub *realtime.Hub, att *attendance.Service, dr *datarights.Service, mat *materials.Service, crs *courses.Service, quizSvc *quizzes.Service, quizAttempts *attempts.Service, grd *grading.Service, cls *classes.Service, fsvc *files.Service, lab *labs.Service, ntf *notify.Service, ann *announcements.Service, aiSvc *ai.Service, eng *engagement.Service, srv *surveys.Service, oauthSvc *oauth.Service, store files.Store, listen realtime.Connect) (*background, error) {
 	w := jobs.NewWorker(pool, jobs.Options{})
 	w.Register(mailer.KindSendEmail, mailer.Handler(m))
 	// A deleted file's object leaves the bucket (Round 102).
@@ -149,6 +151,28 @@ func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Se
 		{Name: "ai.fail_stale", Interval: ai.SweepEvery, Run: aiSvc.FailStale},
 		{Name: "ai.purge_drafts", Interval: ai.PurgeEvery, Run: aiSvc.PurgeDrafts},
 		{Name: "notifications.prune", Interval: notify.PruneEvery, Run: ntf.Prune},
+		// MCP connector: expired OAuth requests, codes and tokens, idle
+		// sessions, old quota counters, old revoked grants and unused
+		// clients, in bounded batches (MCP-T01); and the exports' files
+		// past their life (MCP-T02).
+		{Name: "mcp.prune", Interval: oauth.PruneEvery, Run: func(ctx context.Context) error {
+			if err := oauthSvc.Prune(ctx); err != nil {
+				return err
+			}
+			return mcp.PruneFiles(ctx, pool)
+		}},
+		// MCP alerts to the platform admins (MCP-T03): the weekly "refused
+		// on 3 of the last 7 days" suggestion, from Monday 08:00 Casablanca
+		// once a week, and the global capacity check, at most an alert an
+		// hour (each throttled by its alert row).
+		{Name: "mcp.alerts_repeated", Interval: mcp.RepeatedEvery, Run: func(ctx context.Context) error {
+			_, err := mcp.RepeatedAlerts(ctx, pool, oauthSvc.Issuer(), time.Now())
+			return err
+		}},
+		{Name: "mcp.alerts_capacity", Interval: mcp.CapacityEvery, Run: func(ctx context.Context) error {
+			_, err := mcp.CapacityAlerts(ctx, pool, oauthSvc.Issuer(), time.Now())
+			return err
+		}},
 		// Professors who turned it on: the weekly summary, Monday from 07:00 org time, once a week (UX12-T07s).
 		{Name: "notifications.weekly_summary", Interval: notify.WeeklyEvery, Run: ntf.SendWeeklySummaries},
 		{Name: "jobs.prune_dead", Interval: time.Hour, Run: func(ctx context.Context) error {

@@ -31,7 +31,9 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/invites"
 	"github.com/jadliaissam/kourassa/backend/internal/labs"
 	"github.com/jadliaissam/kourassa/backend/internal/materials"
+	"github.com/jadliaissam/kourassa/backend/internal/mcp"
 	"github.com/jadliaissam/kourassa/backend/internal/notify"
+	"github.com/jadliaissam/kourassa/backend/internal/oauth"
 	"github.com/jadliaissam/kourassa/backend/internal/orgs"
 	"github.com/jadliaissam/kourassa/backend/internal/overview"
 	"github.com/jadliaissam/kourassa/backend/internal/participation"
@@ -125,6 +127,12 @@ type Services struct {
 	Projects *projects.Service
 	// PhD serves PhD supervision records, co-supervisors, and comments (M13-T01a).
 	PhD *phd.Service
+	// OAuth is the MCP connector's authorization server, the professors'
+	// grants and the admin's providers, switch and limits (MCP-T01).
+	OAuth *oauth.Service
+	// MCP is the MCP connector's endpoint, /mcp (MCP-T02). Its tools run
+	// the handlers registered here, in process.
+	MCP *mcp.Service
 }
 
 // New returns the root handler for cfg, using database for health checks.
@@ -316,6 +324,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	if svc.PhD != nil {
 		svc.PhD.Routes(reg)
 	}
+	if svc.OAuth != nil {
+		svc.OAuth.Routes(reg)
+	}
 	if svc.Realtime != nil && svc.Attendance != nil {
 		svc.Attendance.Socket(svc.Realtime)
 	}
@@ -337,6 +348,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	if svc.Realtime != nil {
 		// Any signed-in account; the hub guards each client message itself.
 		reg.Handle("GET /app/ws", authz.Self, svc.Realtime.Serve)
+	}
+	if svc.MCP != nil {
+		svc.MCP.Routes(reg)
 	}
 }
 

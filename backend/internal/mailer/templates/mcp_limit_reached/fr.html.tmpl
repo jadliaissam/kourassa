@@ -1,0 +1,9 @@
+{{define "title"}}Limite MCP atteinte{{end}}
+{{define "content" -}}
+<p style="margin:0 0 16px;"><strong><bdi>{{.Data.professor}}</bdi></strong> (<bdi>{{.Data.org}}</bdi>) a atteint sa limite {{if eq .Data.limit "day"}}d'appels par jour{{else}}d'écritures par heure{{end}} (<span dir="ltr">{{.Data.value}}</span>) à <span dir="ltr">{{.Data.time}}</span>, heure de Casablanca.</p>
+<p style="margin:0 0 24px;">Ses appels suivants sont refusés jusqu'à la fin de la période.</p>
+<p style="margin:0;"><a href="{{.Data.url}}" style="display:inline-block;padding:12px 22px;border-radius:10px;background:#5b4ee6;color:#ffffff;font-weight:bold;text-decoration:none;">Voir la fiche du professeur</a></p>
+{{- end}}
+{{define "footer" -}}
+Vous recevez ce message parce que vous administrez Kourassa. Les alertes se règlent sur la page Connecteur IA (MCP).
+{{- end}}
