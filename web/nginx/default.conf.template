@@ -237,7 +237,8 @@ server {
         include /etc/nginx/snippets/proxy.conf;
         limit_req zone=mcp burst=400 nodelay;
         limit_conn perip 50;
-        client_max_body_size 1m;
+        # 8 MB: a course file sent in a tool call (MCP-T09, 5 MB base64-encoded).
+        client_max_body_size 8m;
         proxy_read_timeout 300s;
         proxy_pass $api;
     }

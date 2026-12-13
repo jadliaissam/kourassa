@@ -714,35 +714,9 @@ func questionsAdd(ctx context.Context, c *Call, args map[string]any) (any, strin
 		return nil, "", err
 	}
 	// The layout as it stands, in its order: questions and draws.
-	type entry struct {
-		pos  float64
-		body map[string]any
-	}
-	var layout []entry
-	for _, it := range list(q, "items") {
-		im := it.(map[string]any)
-		p, _ := im["position"].(float64)
-		layout = append(layout, entry{p, map[string]any{"question_id": im["question_id"], "points": im["points"]}})
-	}
-	for _, pl := range list(q, "pools") {
-		pm := pl.(map[string]any)
-		p, _ := pm["position"].(float64)
-		var qids []any
-		for _, x := range list(pm, "questions") {
-			qids = append(qids, x.(map[string]any)["question_id"])
-		}
-		layout = append(layout, entry{p, map[string]any{"pool": map[string]any{"title": pm["title"], "pick_count": pm["pick_count"],
-			"points": pm["points"], "question_ids": qids}}})
-	}
-	for i := 1; i < len(layout); i++ {
-		for j := i; j > 0 && layout[j].pos < layout[j-1].pos; j-- {
-			layout[j], layout[j-1] = layout[j-1], layout[j]
-		}
-	}
+	layout := quizLayout(q)
 	items := make([]any, 0, len(layout)+length(args, "questions"))
-	for _, e := range layout {
-		items = append(items, e.body)
-	}
+	items = append(items, layout...)
 	created := []any{}
 	for _, x := range list(args, "questions") {
 		xm := x.(map[string]any)

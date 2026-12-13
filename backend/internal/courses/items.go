@@ -1,7 +1,9 @@
 package courses
 
 import (
+	"context"
 	"errors"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -40,6 +42,7 @@ func (s *Service) itemRoutes(reg *authz.Registry) {
 	reg.Handle("GET /app/courses/{id}/items/{iid}", authz.Professor, s.course(needRead, authz.Read, s.getItem))
 	reg.Handle("PUT /app/courses/{id}/items/{iid}", authz.Professor, s.course(needEdit, authz.Update, s.updateItem))
 	reg.Handle("DELETE /app/courses/{id}/items/{iid}", authz.Professor, s.course(needEdit, authz.Delete, s.deleteItem))
+	reg.Handle("POST /app/courses/{id}/items/{iid}/move", authz.Professor, s.course(needEdit, authz.Update, s.moveItem))
 }
 
 // Item is a course item as the API returns it. BodyMD is on one item's
@@ -91,7 +94,10 @@ type itemInput struct {
 	// FileID is a file item's file (create only): one of the course's
 	// files, uploaded and confirmed.
 	FileID *uuid.UUID `json:"file_id"`
-	body   string     // the normalized body
+	// Position places a new item among the section's (0 first); absent or
+	// past the end: last (MCP-T09).
+	Position *int32 `json:"position"`
+	body     string // the normalized body
 }
 
 // normalize checks the fields for kind and returns the URL to store (nil for
@@ -192,6 +198,9 @@ func (s *Service) createItem(w http.ResponseWriter, r *http.Request, a auth.Acto
 	if (in.Kind == "file") != (in.FileID != nil) {
 		return httpx.BadRequest("invalid_file", "a file item names one of the course's files (file_id), and only a file item")
 	}
+	if in.Position != nil && *in.Position < 0 {
+		return httpx.BadRequest("invalid_position", "position is 0 or more")
+	}
 	u, err := in.normalize(in.Kind, s.providers)
 	if err != nil {
 		return err
@@ -226,6 +235,11 @@ func (s *Service) createItem(w http.ResponseWriter, r *http.Request, a auth.Acto
 		Kind: in.Kind, Title: in.Title, BodyMd: in.body, Url: u, FileID: in.FileID, Position: n})
 	if err != nil {
 		return err
+	}
+	if in.Position != nil && *in.Position < n {
+		if x.Position, err = placeItem(ctx, q, ca, c.ID, sec.ID, x.ID, int(*in.Position)); err != nil {
+			return err
+		}
 	}
 	v := itemView(x)
 	if file != nil {
@@ -404,4 +418,92 @@ func (s *Service) deleteItem(w http.ResponseWriter, r *http.Request, a auth.Acto
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
+}
+
+// placeItem puts item id at position pos among its section's items (last
+// when pos is past the end) and returns where it is.
+func placeItem(ctx context.Context, q *dbq.Queries, ca Access, course, section, id uuid.UUID, pos int) (int32, error) {
+	ids, err := q.SectionItemIDs(ctx, dbq.SectionItemIDsParams{SectionID: section, CourseID: course, OwnerID: ca.Owner})
+	if err != nil {
+		return 0, err
+	}
+	order := placeAt(ids, id, pos)
+	if _, err := q.ReorderItems(ctx, dbq.ReorderItemsParams{Ids: order, CourseID: course, OwnerID: ca.Owner}); err != nil {
+		return 0, err
+	}
+	return int32(slices.Index(order, id)), nil
+}
+
+// moveItem answers POST /app/courses/{id}/items/{iid}/move {section_id,
+// position?} (MCP-T09): the item, with its id, file and students' progress,
+// goes to another section or chapter of the course (or another place in
+// its own), at position (last when absent or past the end). The section it
+// leaves closes its gap. 200 {item}. 400 invalid_section, 409 too_many.
+func (s *Service) moveItem(w http.ResponseWriter, r *http.Request, a auth.Actor, ca Access, q *dbq.Queries) error {
+	iid, err := pathUUID(r, "iid")
+	if err != nil {
+		return err
+	}
+	var in struct {
+		SectionID uuid.UUID `json:"section_id"`
+		Position  *int32    `json:"position"`
+	}
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		return err
+	}
+	if in.Position != nil && *in.Position < 0 {
+		return httpx.BadRequest("invalid_position", "position is 0 or more")
+	}
+	ctx := r.Context()
+	c, err := lockedCourse(r, ca, q)
+	if err != nil {
+		return err
+	}
+	x, err := q.GetItemForUpdate(ctx, dbq.GetItemForUpdateParams{ID: iid, CourseID: c.ID, OwnerID: ca.Owner})
+	if err != nil {
+		return notFoundIfNoRows(err)
+	}
+	to, err := q.GetSectionForUpdate(ctx, dbq.GetSectionForUpdateParams{ID: in.SectionID, CourseID: c.ID, OwnerID: ca.Owner})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return httpx.BadRequest("invalid_section", "section_id is a section or chapter of this course")
+	} else if err != nil {
+		return err
+	}
+	pos := math.MaxInt32
+	if in.Position != nil {
+		pos = int(*in.Position)
+	}
+	from := x.SectionID
+	if to.ID != from {
+		n, err := q.CountSectionItems(ctx, dbq.CountSectionItemsParams{SectionID: to.ID, CourseID: c.ID, OwnerID: ca.Owner})
+		if err != nil {
+			return err
+		}
+		if int(n) >= MaxItems {
+			return httpx.Conflict("too_many", "this section has too many items")
+		}
+		old := x.Position
+		if x, err = q.MoveItem(ctx, dbq.MoveItemParams{ID: iid, CourseID: c.ID, OwnerID: ca.Owner, SectionID: to.ID, Position: n}); err != nil {
+			return err
+		}
+		if err := q.CloseItemGap(ctx, dbq.CloseItemGapParams{SectionID: from, CourseID: c.ID, OwnerID: ca.Owner, Position: old}); err != nil {
+			return err
+		}
+	}
+	if x.Position, err = placeItem(ctx, q, ca, c.ID, to.ID, iid, pos); err != nil {
+		return err
+	}
+	if err := audit.Platform(ctx, q, a, "course.item_moved", "course", c.ID, map[string]any{"item": iid, "from": from, "to": to.ID}); err != nil {
+		return err
+	}
+	if err := contentChanged(ctx, q, ca); err != nil {
+		return err
+	}
+	v := itemView(x)
+	if x.FileID != nil {
+		if f, err := q.GetOwnFile(ctx, dbq.GetOwnFileParams{ID: *x.FileID, OwnerID: ca.Owner}); err == nil {
+			v.File = itemFile(&f.ID, &f.Name, &f.Mime, &f.Size)
+		}
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]Item{"item": v})
 }

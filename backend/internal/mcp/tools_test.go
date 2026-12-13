@@ -254,20 +254,27 @@ func TestExports(t *testing.T) {
 func TestToolRegistry(t *testing.T) {
 	f := newFixture(t)
 	tools := f.m.Tools()
-	if len(tools) != 66 || len(readTools(f.m)) != 35 {
+	if len(tools) != 82 || len(readTools(f.m)) != 35 {
 		t.Errorf("%d tools, %d reads", len(tools), len(readTools(f.m)))
 	}
 	destructive := map[string]bool{"class_archive": true, "member_remove": true, "attendance_session_delete": true, "quiz_delete": true,
-		"roster_import": true}
+		"roster_import": true, "section_delete": true, "item_delete": true, "questions_delete": true, "assignment_delete": true}
 	reachStudents := map[string]bool{"students_add": true, "attendance_mark": true, "justification_decide": true,
 		"material_publish": true, "material_update": true, "assignment_update": true, "assignment_publish": true,
 		"extension_grant": true, "quiz_publish": true, "grade_set": true, "grades_release": true,
-		"announcement_publish": true, "chat_reply": true, "survey_open": true, "roster_import": true}
-	overRows := map[string]bool{"students_add": true, "attendance_mark": true, "questions_add": true, "grade_set": true}
+		"announcement_publish": true, "chat_reply": true, "survey_open": true, "roster_import": true,
+		"course_update": true, "section_update": true, "section_delete": true, "sections_reorder": true, "item_create": true,
+		"item_file_confirm": true, "item_move": true, "item_delete": true, "questions_update": true, "quiz_update": true, "assignment_delete": true}
+	overRows := map[string]bool{"students_add": true, "attendance_mark": true, "questions_add": true, "grade_set": true,
+		"quiz_questions_add": true, "course_outline_apply": true, "sections_reorder": true}
 	// conditional: over the rows, or when what the call acts on makes it
 	// risky (grade_set: a released column, a class releasing by itself).
 	// roster_import: over the rows, or with invite_new or remove_absent.
-	conditional := map[string]bool{"grade_set": true, "roster_import": true}
+	// item_create, item_file_confirm, item_move: into a released section;
+	// questions_update: a question of an opened quiz; quiz_update: a quiz
+	// that is no longer a draft.
+	conditional := map[string]bool{"grade_set": true, "roster_import": true, "item_create": true, "item_file_confirm": true,
+		"item_move": true, "questions_update": true, "quiz_update": true}
 	// (C): writes that publish to students, confirmed on every call.
 	published := map[string]bool{"material_publish": true, "assignment_publish": true, "quiz_publish": true,
 		"grades_release": true, "announcement_publish": true, "chat_reply": true, "survey_open": true}
