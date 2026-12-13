@@ -7,14 +7,19 @@
 // grant, in the grant's org, through the very handlers of the web app's
 // routes (authz.Registry.Invoke), so authorization, RLS, validation and
 // audit are the web app's. The phase 1 tools only read; the exports return a
-// short-lived link. Each professor's calls are counted in Postgres against
-// the admin's limits (limits.go).
+// short-lived link. The phase 2 write tools (writes.go) run only their
+// declared mutating routes, and the destructive ones, those that reach
+// students and large writes are confirmed by the professor first
+// (confirm.go). Each professor's calls are counted in Postgres against the
+// admin's limits (limits.go).
 package mcp
 
 import (
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
@@ -52,8 +57,11 @@ const (
 	MaxExportBytes = 10 << 20
 	// listTTL is the caching hint of the lists (ttlMs).
 	listTTL = 5 * time.Minute
-	// pageSize is the page of tools/list, resources/list and prompts/list.
+	// pageSize is the page of resources/list and prompts/list.
 	pageSize = 50
+	// toolsPageSize is the page of tools/list: every tool on one page (the
+	// catalog has fewer), as some clients read only the first page.
+	toolsPageSize = 200
 	// maxSessionsPerGrant: a grant keeps its newest sessions only.
 	maxSessionsPerGrant = 20
 	// MaxLimit bounds every list tool's page.
@@ -72,15 +80,40 @@ type Service struct {
 	tools   []*Tool
 	byName  map[string]*Tool
 	now     func() time.Time
+	// syncLimit, taskRunLimit: how long a task-capable tool runs within a
+	// request, and as a task; taskWait and aiPoll: how often tasks/result
+	// and questions_generate look again; taskDefer: how long a task waits
+	// behind the professor's running ones (tests shorten them).
+	syncLimit, taskRunLimit, taskWait, aiPoll, taskDefer time.Duration
+	// waits counts each grant's tasks/result calls waiting now.
+	waitMu sync.Mutex
+	waits  map[uuid.UUID]int
+	// hook, when set (tests), runs at named points of a task's run.
+	hook func(point string)
+}
+
+// at runs the test hook at point (no-op in production).
+func (s *Service) at(point string) {
+	if s.hook != nil {
+		s.hook(point)
+	}
 }
 
 // New returns the MCP server: tokens are checked by oa, the professor's
 // actor is built by authn, links point to PUBLIC_BASE_URL.
 func New(cfg config.Config, pool *pgxpool.Pool, authn *auth.Service, oa *oauth.Service) *Service {
-	s := &Service{pool: pool, oauth: oa, authn: authn, base: strings.TrimRight(cfg.PublicBaseURL, "/"), version: cfg.Revision, now: time.Now}
-	s.tools = catalog()
+	s := &Service{pool: pool, oauth: oa, authn: authn, base: strings.TrimRight(cfg.PublicBaseURL, "/"), version: cfg.Revision, now: time.Now,
+		syncLimit: syncLimit, taskRunLimit: TaskRunLimit, taskWait: time.Second, aiPoll: time.Second, taskDefer: taskDeferDelay,
+		waits: map[uuid.UUID]int{}}
+	s.tools = append(append(append(append(catalog(), writeCatalog()...), teachingWrites()...), commsWrites()...), taskWrites()...)
+	if len(s.tools) > toolsPageSize {
+		panic("mcp: more tools than one tools/list page")
+	}
 	s.byName = map[string]*Tool{}
 	for _, t := range s.tools {
+		if err := t.check(); err != nil {
+			panic(err)
+		}
 		s.byName[t.Name] = t
 	}
 	return s

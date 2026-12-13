@@ -50,10 +50,12 @@ func setting(id uuid.UUID) string {
 // round trip. fn's error (or a
 // panic) rolls back; otherwise the transaction commits.
 //
+// A ctx from WithReadOnly makes it READ ONLY whatever s says.
+//
 // Every request-path query runs through InTx. Using the pool directly runs as
 // the owner and bypasses RLS: that is for migrations, startup and tests only.
 func InTx(ctx context.Context, pool *pgxpool.Pool, s Scope, fn func(pgx.Tx) error) error {
-	return pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{AccessMode: accessMode(s.ReadOnly)}, func(tx pgx.Tx) error {
+	return pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{AccessMode: accessMode(s.ReadOnly || readOnlyFrom(ctx))}, func(tx pgx.Tx) error {
 		// set_config('role', r, true) is SET LOCAL ROLE r.
 		if _, err := tx.Exec(ctx, `SELECT set_config('role', $1, true),
 			set_config('app.org_id', $2, true),
@@ -79,6 +81,19 @@ const (
 	LocaleFr = "fr"
 	LocaleAr = "ar"
 )
+
+type readOnlyKey struct{}
+
+// WithReadOnly returns ctx under which every InTx runs READ ONLY, whatever
+// its scope says: an invocation run as a dry run (authz.Invocation.ReadOnly).
+func WithReadOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, readOnlyKey{}, true)
+}
+
+func readOnlyFrom(ctx context.Context) bool {
+	ro, _ := ctx.Value(readOnlyKey{}).(bool)
+	return ro
+}
 
 type localeKey struct{}
 

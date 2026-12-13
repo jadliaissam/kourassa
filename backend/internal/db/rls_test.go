@@ -2301,6 +2301,74 @@ func TestCrossTenant(t *testing.T) {
 				return tag.RowsAffected(), err
 			},
 		},
+		{
+			// MCP-T05: a write's confirmation is its professor's own
+			// (account_id).
+			Name: "mcp_confirmations",
+			SeedRaw: func(ctx context.Context, owner dbq.DBTX, b testdb.Tenant) (any, error) {
+				g, err := seedMcpGrant(ctx, owner, b)
+				if err != nil {
+					return nil, err
+				}
+				id := db.NewID()
+				_, err = owner.Exec(ctx, `INSERT INTO mcp_confirmations (id, token_hash, grant_id, account_id, org_id, tool, args_sha256, channel, preview, expires_at)
+					VALUES ($1::uuid, sha256(convert_to($1::uuid::text, 'UTF8')), $2, $3, $4, 'class_archive', sha256('x'), 'token', '{}', now() + interval '5 minutes')`,
+					id, g.ID, b.Professor.ID, b.Org.ID)
+				return id, err
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM mcp_confirmations WHERE id = $1", h.(uuid.UUID)).Scan(&n)
+				return n == 1, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				id := db.NewID()
+				_, err := tx.Exec(ctx, `INSERT INTO mcp_confirmations (id, token_hash, grant_id, account_id, org_id, tool, args_sha256, channel, preview, expires_at)
+					VALUES ($1::uuid, sha256(convert_to($1::uuid::text, 'UTF8')), $1::uuid, $2, $3, 'x', sha256('x'), 'token', '{}', now())`, id, b.Professor.ID, b.Org.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE mcp_confirmations SET used_at = now() WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM mcp_confirmations WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+		},
+		{
+			// MCP-T07: a task is its professor's own (account_id).
+			Name: "mcp_tasks",
+			SeedRaw: func(ctx context.Context, owner dbq.DBTX, b testdb.Tenant) (any, error) {
+				g, err := seedMcpGrant(ctx, owner, b)
+				if err != nil {
+					return nil, err
+				}
+				id := db.NewID()
+				_, err = owner.Exec(ctx, `INSERT INTO mcp_tasks (id, grant_id, account_id, org_id, client_id, protocol_version, tool, args, args_sha256, locale, ttl_ms, expires_at)
+					VALUES ($1, $2, $3, $4, 'kc_rls_client', '2026-07-28', 'export_gradebook', '{}', sha256('x'), 'fr', 3600000, now() + interval '1 hour')`,
+					id, g.ID, b.Professor.ID, b.Org.ID)
+				return id, err
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM mcp_tasks WHERE id = $1", h.(uuid.UUID)).Scan(&n)
+				return n == 1, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO mcp_tasks (id, grant_id, account_id, org_id, client_id, protocol_version, tool, args, args_sha256, locale, ttl_ms, expires_at)
+					VALUES ($1, $1, $2, $3, 'x', '2026-07-28', 'x', '{}', sha256('x'), 'fr', 3600000, now())`, db.NewID(), b.Professor.ID, b.Org.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE mcp_tasks SET status = 'cancelled' WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM mcp_tasks WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+		},
 	})
 }
 
@@ -3030,7 +3098,7 @@ func seedRosterImport(ctx context.Context, q *dbq.Queries, tn testdb.Tenant) (db
 		ObjectKey: "orgs/" + tn.Org.ID.String() + "/" + fid.String(), Name: "l.csv", Mime: "text/csv", Size: 10}); err != nil {
 		return dbq.RosterImport{}, err
 	}
-	return q.CreateRosterImport(ctx, dbq.CreateRosterImportParams{ID: db.NewID(), OrgID: tn.Org.ID, ClassID: c.ID, FileID: fid, CreatedBy: tn.Professor.ID,
+	return q.CreateRosterImport(ctx, dbq.CreateRosterImportParams{ID: db.NewID(), OrgID: tn.Org.ID, ClassID: c.ID, FileID: &fid, CreatedBy: tn.Professor.ID,
 		Headers: []byte(`["Nom"]`), Rows: []byte(`[["Victim"]]`)})
 }
 

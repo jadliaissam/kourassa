@@ -60,6 +60,26 @@ func (q *Queries) CommitRosterImport(ctx context.Context, arg CommitRosterImport
 	return err
 }
 
+const countInlineRosterDrafts = `-- name: CountInlineRosterDrafts :one
+SELECT count(*)::integer FROM roster_imports
+WHERE org_id = $1 AND class_id = $2 AND file_id IS NULL AND state = 'draft' AND created_at > $3
+`
+
+type CountInlineRosterDraftsParams struct {
+	OrgID   uuid.UUID
+	ClassID uuid.UUID
+	Since   time.Time
+}
+
+// A class's open inline drafts (roster_import, no file) made since a time:
+// the inline route refuses one more past its cap.
+func (q *Queries) CountInlineRosterDrafts(ctx context.Context, arg CountInlineRosterDraftsParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countInlineRosterDrafts, arg.OrgID, arg.ClassID, arg.Since)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countRosterEntries = `-- name: CountRosterEntries :one
 SELECT count(*) FILTER (WHERE state = 'active') AS entries,
        count(*) FILTER (WHERE state = 'active' AND claimed_by IS NOT NULL) AS claimed
@@ -144,7 +164,7 @@ type CreateRosterImportParams struct {
 	ID        uuid.UUID
 	OrgID     uuid.UUID
 	ClassID   uuid.UUID
-	FileID    uuid.UUID
+	FileID    *uuid.UUID
 	CreatedBy uuid.UUID
 	Headers   []byte
 	Rows      []byte

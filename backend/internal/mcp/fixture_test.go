@@ -16,6 +16,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jadliaissam/kourassa/backend/internal/ai"
+	"github.com/jadliaissam/kourassa/backend/internal/ai/keyring"
 	"github.com/jadliaissam/kourassa/backend/internal/announcements"
 	"github.com/jadliaissam/kourassa/backend/internal/assignments"
 	"github.com/jadliaissam/kourassa/backend/internal/attendance"
@@ -36,6 +38,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/overview"
 	"github.com/jadliaissam/kourassa/backend/internal/quizzes"
 	"github.com/jadliaissam/kourassa/backend/internal/risk"
+	"github.com/jadliaissam/kourassa/backend/internal/roster"
 	"github.com/jadliaissam/kourassa/backend/internal/rubrics"
 	"github.com/jadliaissam/kourassa/backend/internal/search"
 	"github.com/jadliaissam/kourassa/backend/internal/server"
@@ -48,6 +51,9 @@ func TestMain(m *testing.M) { testdb.Main(m) }
 
 const testBase = "https://kourassa.test"
 
+// testRing is the AI keys' keyring of the tests.
+const testRing = "1:AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+
 // claudeProvider is the provider seeded by migration 00176.
 var claudeProvider = uuid.MustParse("01940000-0000-7000-8000-000000000001")
 
@@ -59,6 +65,7 @@ type fixture struct {
 	api   *pgxpool.Pool
 	as    *auth.Service
 	m     *mcp.Service
+	ai    *ai.Service
 	w     *authztest.World
 	sem   map[uuid.UUID]uuid.UUID
 	n     int
@@ -77,12 +84,17 @@ func newFixture(t *testing.T) *fixture {
 	oa := oauth.New(cfg, api)
 	m := mcp.New(cfg, api, as, oa)
 	chatSvc := chat.New(api, chat.Config{})
-	server.Routes(reg, cfg, api, server.Services{Auth: as, Classes: classes.New(api), Courses: courses.New(api),
+	ring, err := keyring.Parse(testRing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aiSvc := ai.New(api, ring)
+	server.Routes(reg, cfg, api, server.Services{Roster: roster.New(api, nil), AI: aiSvc, Auth: as, Classes: classes.New(api), Courses: courses.New(api),
 		Students: students.New(api, chatSvc), Search: search.New(api), Risk: risk.New(api), Overview: overview.New(api),
 		Attendance: attendance.New(api, attendance.Config{}), Materials: materials.New(api), Assignments: assignments.New(api),
 		Grading: grading.New(api), Rubrics: rubrics.New(api), Quizzes: quizzes.New(api), Announcements: announcements.New(api), Chat: chatSvc,
 		Surveys: surveys.New(api, surveys.Config{}), Calendar: calendar.New(api), OAuth: oa, MCP: m})
-	f := &fixture{t: t, h: mux, reg: reg, owner: owner, api: api, as: as, m: m, w: authztest.NewWorld(t, as, owner), sem: map[uuid.UUID]uuid.UUID{}}
+	f := &fixture{t: t, h: mux, reg: reg, owner: owner, api: api, as: as, m: m, ai: aiSvc, w: authztest.NewWorld(t, as, owner), sem: map[uuid.UUID]uuid.UUID{}}
 	// Room for the suite's calls; the limit tests set their own.
 	f.exec(`UPDATE mcp_settings SET calls_per_minute = 100000, calls_per_day = 1000000`)
 	return f
@@ -167,6 +179,13 @@ type client struct {
 	modern  bool
 	session string
 	headers map[string]string
+	// caps are the 2026-07-28 client capabilities (default none).
+	caps map[string]any
+}
+
+// elicit is a 2026-07-28 client that declares form elicitation.
+func (f *fixture) elicit(token string) *client {
+	return &client{f: f, token: token, modern: true, caps: map[string]any{"elicitation": map[string]any{"form": map[string]any{}}}}
 }
 
 func (f *fixture) modern(token string) *client { return &client{f: f, token: token, modern: true} }
@@ -221,8 +240,12 @@ func (c *client) rpc(method string, params map[string]any) (*httptest.ResponseRe
 		params = map[string]any{}
 	}
 	if c.modern {
+		caps := c.caps
+		if caps == nil {
+			caps = map[string]any{}
+		}
 		params["_meta"] = map[string]any{"io.modelcontextprotocol/protocolVersion": mcp.VersionModern,
-			"io.modelcontextprotocol/clientCapabilities": map[string]any{},
+			"io.modelcontextprotocol/clientCapabilities": caps,
 			"io.modelcontextprotocol/clientInfo":         map[string]any{"name": "test", "version": "1"}}
 	}
 	c.f.n++
@@ -230,6 +253,9 @@ func (c *client) rpc(method string, params map[string]any) (*httptest.ResponseRe
 	name, _ := params["name"].(string)
 	if u, ok := params["uri"].(string); ok {
 		name = u
+	}
+	if id, ok := params["taskId"].(string); ok {
+		name = id
 	}
 	if name != "" && !isASCII(name) {
 		name = "=?base64?" + base64.StdEncoding.EncodeToString([]byte(name)) + "?="

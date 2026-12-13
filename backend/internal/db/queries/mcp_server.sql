@@ -137,3 +137,116 @@ RETURNING filename, content_type, body;
 -- name: PruneMcpFiles :one
 -- scope-exempt: the sweeper's TTL across accounts (a definer, bounded batch)
 SELECT app_prune_mcp_files(@lim::integer)::integer;
+
+-- name: CreateMcpConfirmation :one
+INSERT INTO mcp_confirmations (id, token_hash, grant_id, account_id, org_id, tool, args_sha256, channel, preview, expires_at)
+VALUES (@id, @token_hash, @grant_id, @account_id, @org_id, @tool, @args_sha256, @channel, @preview,
+  now() + make_interval(secs => @ttl_s::integer))
+RETURNING expires_at;
+
+-- Uses a confirmation once: the grant's own, not used yet (another grant's,
+-- an unknown or a used token finds nothing). The caller checks the rest
+-- (live, tool, arguments, channel): the token is spent either way.
+-- name: UseMcpConfirmation :one
+UPDATE mcp_confirmations SET used_at = now()
+WHERE token_hash = @token_hash AND grant_id = @grant_id AND account_id = @account_id AND org_id = @org_id
+  AND used_at IS NULL
+RETURNING tool, args_sha256, channel, (expires_at > now())::boolean AS live, preview;
+
+-- The housekeeping's bounded batch of expired confirmations (sweeper task mcp.prune).
+-- name: PruneMcpConfirmations :one
+-- scope-exempt: the sweeper's TTL across accounts (a definer, bounded batch)
+SELECT app_prune_mcp_confirmations(@lim::integer)::integer;
+
+-- MCP tasks (MCP-T07): long tool calls answered with a task handle.
+
+-- Serialises one professor's task creations, so parallel calls cannot pass
+-- the running-tasks bound together.
+-- name: LockMcpTasks :exec
+SELECT pg_advisory_xact_lock(hashtextextended('mcp_tasks:' || sqlc.arg(account_id)::uuid::text, 0));
+
+-- The professor's tasks still working, every grant and org together (the
+-- bound is per professor).
+-- name: CountWorkingMcpTasks :one
+-- scope-exempt: the professor's own tasks in every org (account RLS, account_id)
+SELECT count(*)::integer FROM mcp_tasks WHERE account_id = @account_id AND status = 'working';
+
+-- name: CreateMcpTask :one
+INSERT INTO mcp_tasks (id, grant_id, account_id, org_id, client_id, protocol_version, tool, args, args_sha256, locale, progress, ttl_ms, expires_at)
+VALUES (@id, @grant_id, @account_id, @org_id, @client_id, @protocol_version, @tool, @args, @args_sha256, @locale, @progress, sqlc.arg(ttl_ms)::integer,
+  now() + sqlc.arg(ttl_ms)::integer * interval '1 millisecond')
+RETURNING *;
+
+-- A task as its grant sees it: another grant's, or one past its ttl, is
+-- not found.
+-- name: GetMcpTask :one
+SELECT * FROM mcp_tasks
+WHERE id = @id AND grant_id = @grant_id AND account_id = @account_id AND org_id = @org_id AND expires_at > now();
+
+-- The grant's live tasks, newest first, keyset paged.
+-- name: ListMcpTasks :many
+SELECT * FROM mcp_tasks
+WHERE grant_id = @grant_id AND account_id = @account_id AND org_id = @org_id AND expires_at > now()
+  AND (sqlc.narg(before_at)::timestamptz IS NULL OR created_at < sqlc.narg(before_at)::timestamptz
+       OR (created_at = sqlc.narg(before_at)::timestamptz AND id < sqlc.narg(before_id)::uuid))
+ORDER BY created_at DESC, id DESC
+LIMIT @lim::integer;
+
+-- Cancels a working task of the grant that has not reached its
+-- irreversible write; no row otherwise (the caller reads why).
+-- name: CancelMcpTask :one
+UPDATE mcp_tasks SET status = 'cancelled', status_message = 'The task was cancelled by request.', args = '{}', updated_at = now()
+WHERE id = @id AND grant_id = @grant_id AND account_id = @account_id AND org_id = @org_id
+  AND expires_at > now() AND status = 'working' AND cancellable
+RETURNING *;
+
+-- The job's look at its task before it starts it.
+-- name: PeekMcpTask :one
+SELECT * FROM mcp_tasks WHERE id = @id AND account_id = @account_id AND org_id = @org_id;
+
+-- The professor's tasks running now (started, still working), other than
+-- this one: a run waits while MaxRunningPerProfessor run.
+-- name: CountStartedMcpTasks :one
+-- scope-exempt: the professor's own tasks in every org (account RLS, account_id)
+SELECT count(*)::integer FROM mcp_tasks
+WHERE account_id = @account_id AND status = 'working' AND runs > 0 AND id <> @id;
+
+-- The job's start: the task, if still working, with its run counted; the
+-- grant's validity is checked by the caller (oauth.GrantRefusal).
+-- name: StartMcpTask :one
+UPDATE mcp_tasks t SET runs = t.runs + 1, updated_at = now()
+WHERE t.id = @id AND t.account_id = @account_id AND t.org_id = @org_id AND t.status = 'working'
+RETURNING t.*;
+
+-- The job's view of its task now (cancelled meanwhile?).
+-- name: McpTaskStatus :one
+SELECT status FROM mcp_tasks WHERE id = @id AND account_id = @account_id AND org_id = @org_id;
+
+-- name: SetMcpTaskProgress :execrows
+UPDATE mcp_tasks SET progress = @progress, updated_at = now()
+WHERE id = @id AND account_id = @account_id AND org_id = @org_id AND status = 'working';
+
+-- Right before an irreversible write: from now on a cancel is refused. No
+-- row when the task is no longer working (cancelled meanwhile).
+-- name: SealMcpTask :execrows
+UPDATE mcp_tasks SET cancellable = false, updated_at = now()
+WHERE id = @id AND account_id = @account_id AND org_id = @org_id AND status = 'working';
+
+-- Settles a working task: completed with its result, or failed with its
+-- JSON-RPC error; its arguments go. A task cancelled or failed meanwhile
+-- keeps its state.
+-- name: SettleMcpTask :execrows
+UPDATE mcp_tasks SET status = @status, status_message = sqlc.narg(status_message), result = sqlc.narg(result), error = sqlc.narg(error),
+  args = '{}', updated_at = now()
+WHERE id = @id AND account_id = @account_id AND org_id = @org_id AND status = 'working';
+
+-- The housekeeping's bounded batch: tasks working past p_stale_s fail,
+-- tasks past their ttl go (sweeper task mcp.prune).
+-- name: PruneMcpTasks :one
+-- scope-exempt: the sweeper's TTL across accounts (a definer, bounded batch)
+SELECT app_prune_mcp_tasks(@lim::integer, @stale_s::integer, @unstarted_s::integer)::integer;
+
+-- roster_import's inline drafts left unused (sweeper task mcp.prune).
+-- name: PruneRosterDrafts :one
+-- scope-exempt: the sweeper's TTL across orgs (a definer, bounded batch)
+SELECT app_prune_roster_drafts(@lim::integer, @age_s::integer)::integer;

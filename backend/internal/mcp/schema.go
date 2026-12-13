@@ -3,8 +3,10 @@ package mcp
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -66,8 +68,9 @@ var (
 )
 
 // validate checks v against the subset of JSON Schema the tools use: type,
-// properties, required, additionalProperties false, items, enum, minimum,
-// maximum, minLength, maxLength, format uuid and date-time.
+// properties, required, additionalProperties false, items, minItems,
+// maxItems, enum, minimum, maximum, exclusiveMinimum, minLength, maxLength,
+// pattern, format uuid and date-time.
 func validate(s Schema, v any) error { return validateAt(s, v, "") }
 
 func validateAt(s Schema, v any, path string) error {
@@ -118,6 +121,11 @@ func validateAt(s Schema, v any, path string) error {
 		if m, ok := num(s["maxLength"]); ok && float64(n) > m {
 			return at("must have at most %v characters", m)
 		}
+		if p, ok := s["pattern"].(string); ok {
+			if r := patternOf(p); r == nil || !r.MatchString(x) {
+				return at("must match %s", p)
+			}
+		}
 		switch s["format"] {
 		case "uuid":
 			if _, err := uuid.Parse(x); err != nil || len(x) != 36 {
@@ -134,6 +142,9 @@ func validateAt(s Schema, v any, path string) error {
 		}
 		if m, ok := num(s["maximum"]); ok && x > m {
 			return at("must be at most %v", m)
+		}
+		if m, ok := num(s["exclusiveMinimum"]); ok && x <= m {
+			return at("must be more than %v", m)
 		}
 	case map[string]any:
 		props, _ := s["properties"].(Schema)
@@ -155,6 +166,12 @@ func validateAt(s Schema, v any, path string) error {
 			}
 		}
 	case []any:
+		if m, ok := num(s["minItems"]); ok && float64(len(x)) < m {
+			return at("must have at least %v items", m)
+		}
+		if m, ok := num(s["maxItems"]); ok && float64(len(x)) > m {
+			return at("must have at most %v items", m)
+		}
 		if is, ok := s["items"].(Schema); ok {
 			for i, e := range x {
 				if err := validateAt(is, e, fmt.Sprintf("%s[%d]", path, i)); err != nil {
@@ -162,6 +179,45 @@ func validateAt(s Schema, v any, path string) error {
 				}
 			}
 		}
+	}
+	return nil
+}
+
+// patterns holds the compiled patterns of the tools' schemas, compiled
+// when each tool is checked (compilePatterns, at start-up).
+var patterns sync.Map
+
+// compilePatterns compiles every pattern of schema s (its properties and
+// items, at any depth): a bad one fails the tool's check, not a call.
+func compilePatterns(s Schema) error {
+	if p, ok := s["pattern"].(string); ok {
+		if _, loaded := patterns.Load(p); !loaded {
+			r, err := regexp.Compile(p)
+			if err != nil {
+				return fmt.Errorf("pattern %q: %w", p, err)
+			}
+			patterns.Store(p, r)
+		}
+	}
+	if props, ok := s["properties"].(Schema); ok {
+		for _, ps := range props {
+			if sub, ok := ps.(Schema); ok {
+				if err := compilePatterns(sub); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if is, ok := s["items"].(Schema); ok {
+		return compilePatterns(is)
+	}
+	return nil
+}
+
+// patternOf is a pattern compiled by compilePatterns (nil: not compiled).
+func patternOf(p string) *regexp.Regexp {
+	if r, ok := patterns.Load(p); ok {
+		return r.(*regexp.Regexp)
 	}
 	return nil
 }

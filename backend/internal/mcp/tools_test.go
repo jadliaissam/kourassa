@@ -50,7 +50,21 @@ func calls(w world) map[string]map[string]any {
 		"calendar_upcoming":        {"days": 30},
 		"export_gradebook":         {"class_id": class},
 		"export_attendance":        {"class_id": class, "lang": "fr"},
+		"join_requests_list":       {"class_id": class},
+		"justifications_list":      {"class_id": class, "status": "pending"},
+		"groups_list":              {"class_id": class},
 	}
+}
+
+// readTools are the tools that only read.
+func readTools(m *mcp.Service) []*mcp.Tool {
+	var out []*mcp.Tool
+	for _, t := range m.Tools() {
+		if !t.Write() {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // Every tool answers on seeded data, in both protocol versions, with
@@ -61,11 +75,11 @@ func TestEveryTool(t *testing.T) {
 	w := f.seed(f.w.A.Org.ID, f.w.A.Professor.ID, f.w.ProfA, "L3 Info")
 	tok := f.token(f.w.A.Professor.ID, f.w.A.Org.ID)
 	cs := calls(w)
-	if len(cs) != len(f.m.Tools()) {
-		t.Fatalf("%d calls for %d tools", len(cs), len(f.m.Tools()))
+	if len(cs) != len(readTools(f.m)) {
+		t.Fatalf("%d calls for %d read tools", len(cs), len(readTools(f.m)))
 	}
 	for _, c := range []*client{f.modern(tok), f.legacy(tok)} {
-		for _, tool := range f.m.Tools() {
+		for _, tool := range readTools(f.m) {
 			args, ok := cs[tool.Name]
 			if !ok {
 				t.Fatalf("no call for %s", tool.Name)
@@ -229,15 +243,34 @@ func TestExports(t *testing.T) {
 	}
 }
 
-// The registry: every tool is described for a model, reads only, needs
-// kourassa.read, takes no org or owner id, and runs only authenticated
-// professor routes of the web app that read.
+// The registry: every tool is described for a model, declares its scope,
+// annotations and schemas, takes no org or owner id, and runs only
+// authenticated professor routes of the web app: a read tool needs
+// kourassa.read and runs no route that mutates; a write tool needs
+// kourassa.write, runs at least one route that mutates and declares every
+// one it runs (its Writes, the only routes run with AllowWrite); the
+// destructive tools (D) are confirmed on every call, those that may change
+// many rows over 20 rows.
 func TestToolRegistry(t *testing.T) {
 	f := newFixture(t)
 	tools := f.m.Tools()
-	if len(tools) != 32 {
-		t.Errorf("%d tools", len(tools))
+	if len(tools) != 66 || len(readTools(f.m)) != 35 {
+		t.Errorf("%d tools, %d reads", len(tools), len(readTools(f.m)))
 	}
+	destructive := map[string]bool{"class_archive": true, "member_remove": true, "attendance_session_delete": true, "quiz_delete": true,
+		"roster_import": true}
+	reachStudents := map[string]bool{"students_add": true, "attendance_mark": true, "justification_decide": true,
+		"material_publish": true, "material_update": true, "assignment_update": true, "assignment_publish": true,
+		"extension_grant": true, "quiz_publish": true, "grade_set": true, "grades_release": true,
+		"announcement_publish": true, "chat_reply": true, "survey_open": true, "roster_import": true}
+	overRows := map[string]bool{"students_add": true, "attendance_mark": true, "questions_add": true, "grade_set": true}
+	// conditional: over the rows, or when what the call acts on makes it
+	// risky (grade_set: a released column, a class releasing by itself).
+	// roster_import: over the rows, or with invite_new or remove_absent.
+	conditional := map[string]bool{"grade_set": true, "roster_import": true}
+	// (C): writes that publish to students, confirmed on every call.
+	published := map[string]bool{"material_publish": true, "assignment_publish": true, "quiz_publish": true,
+		"grades_release": true, "announcement_publish": true, "chat_reply": true, "survey_open": true}
 	seen := map[string]bool{}
 	for _, tool := range tools {
 		if seen[tool.Name] || !validName(tool.Name) || tool.Title == "" || len(tool.Description) < 20 {
@@ -245,12 +278,6 @@ func TestToolRegistry(t *testing.T) {
 		}
 		seen[tool.Name] = true
 		a := tool.Annotations
-		if !a.ReadOnlyHint || a.DestructiveHint || a.OpenWorldHint || tool.Scope != "kourassa.read" {
-			t.Errorf("%s: annotations %+v scope %s", tool.Name, a, tool.Scope)
-		}
-		if strings.HasPrefix(tool.Name, "export_") == a.IdempotentHint {
-			t.Errorf("%s: idempotent %v", tool.Name, a.IdempotentHint)
-		}
 		for _, s := range []mcp.Schema{tool.Input, tool.Output} {
 			if s["$schema"] != "https://json-schema.org/draft/2020-12/schema" || s["type"] != "object" {
 				t.Errorf("%s: schema %v", tool.Name, s)
@@ -267,11 +294,89 @@ func TestToolRegistry(t *testing.T) {
 		if len(tool.Routes) == 0 {
 			t.Errorf("%s: no route", tool.Name)
 		}
+		mutating := 0
 		for _, p := range tool.Routes {
 			rt, ok := f.reg.HasRoute(p)
-			if !ok || rt.Mutates || !slices.Contains([]authz.Access{authz.Professor, authz.Self, authz.Academic}, rt.Access) {
+			if !ok || !slices.Contains([]authz.Access{authz.Professor, authz.Self, authz.Academic}, rt.Access) {
 				t.Errorf("%s: route %s: %+v %v", tool.Name, p, rt, ok)
 			}
+			if rt.Mutates && slices.Contains(tool.DryRuns(), p) {
+				// A dry run: a POST in a READ ONLY transaction.
+				if slices.Contains(tool.Writes, p) {
+					t.Errorf("%s: dry run %s among its writes", tool.Name, p)
+				}
+				continue
+			}
+			if rt.Mutates {
+				mutating++
+				if !slices.Contains(tool.Writes, p) {
+					t.Errorf("%s: mutating route %s not among its writes", tool.Name, p)
+				}
+			} else if slices.Contains(tool.Writes, p) {
+				t.Errorf("%s: write %s does not mutate", tool.Name, p)
+			}
+		}
+		if !tool.Write() {
+			if !a.ReadOnlyHint || a.DestructiveHint || a.OpenWorldHint || tool.Scope != "kourassa.read" || mutating != 0 ||
+				len(tool.Writes) != 0 || tool.Confirmed() != "" {
+				t.Errorf("read %s: annotations %+v scope %s, %d mutating routes", tool.Name, a, tool.Scope, mutating)
+			}
+			if strings.HasPrefix(tool.Name, "export_") == a.IdempotentHint {
+				t.Errorf("%s: idempotent %v", tool.Name, a.IdempotentHint)
+			}
+			continue
+		}
+		if a.ReadOnlyHint || tool.Scope != "kourassa.write" || mutating == 0 || len(tool.Writes) != mutating {
+			t.Errorf("write %s: annotations %+v scope %s, %d mutating routes, writes %v", tool.Name, a, tool.Scope, mutating, tool.Writes)
+		}
+		if a.DestructiveHint != destructive[tool.Name] || a.OpenWorldHint != reachStudents[tool.Name] {
+			t.Errorf("write %s: annotations %+v", tool.Name, a)
+		}
+		want := ""
+		if destructive[tool.Name] && conditional[tool.Name] {
+			want = "conditional"
+		} else if destructive[tool.Name] || published[tool.Name] {
+			want = "always"
+		} else if conditional[tool.Name] {
+			want = "conditional"
+		} else if overRows[tool.Name] {
+			want = "over_rows"
+		}
+		_, token := tool.Input["properties"].(map[string]any)[mcp.ArgConfirmationToken]
+		if tool.Confirmed() != want || token != (want != "") {
+			t.Errorf("write %s: confirmed %q, confirmation_token %v", tool.Name, tool.Confirmed(), token)
+		}
+	}
+}
+
+// attendance_session_get marks the names its check-in anomalies name as
+// student content: flags[].members[] carry untrusted_name, never name.
+func TestAttendanceFlagsUntrusted(t *testing.T) {
+	f := newFixture(t)
+	w := f.seed(f.w.A.Org.ID, f.w.A.Professor.ID, f.w.ProfA, "L3 Info")
+	tok := f.token(f.w.A.Professor.ID, f.w.A.Org.ID)
+	// Both students checked in from one browser: a same_device flag.
+	f.exec(`UPDATE attendance_records SET status = 'present', source = 'qr', check_in_device = decode('0102', 'hex'),
+		checked_in_at = now() - interval '1 hour' WHERE session_id = $1`, w.sessions[2])
+	args := map[string]any{"class_id": w.class.String(), "session_id": w.sessions[2].String()}
+	for _, c := range []*client{f.modern(tok), f.legacy(tok)} {
+		s := c.ok("attendance_session_get", args)
+		flags, _ := s["flags"].([]any)
+		if len(flags) == 0 {
+			t.Fatalf("no flags: %v", s)
+		}
+		n := 0
+		for _, fl := range flags {
+			for _, m := range fl.(map[string]any)["members"].([]any) {
+				mm := m.(map[string]any)
+				if _, ok := mm["name"]; ok || mm["untrusted_name"] == nil || mm["untrusted_name"] == "" {
+					t.Errorf("flag member: %v", mm)
+				}
+				n++
+			}
+		}
+		if n != 2 {
+			t.Errorf("%d flag members: %v", n, flags)
 		}
 	}
 }

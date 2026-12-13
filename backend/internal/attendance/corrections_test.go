@@ -229,8 +229,13 @@ func TestFlagsNeverBlock(t *testing.T) {
 	}
 	path := sessionsPath(class) + "/" + x.ID.String() + "/flags"
 	rec := f.do("GET", path, "", w.ProfA)
-	got := decode[struct{ Flags []attendance.Flag }](t, rec).Flags
-	if rec.Code != http.StatusOK || len(got) != 1 || got[0].Kind != "same_device" || len(got[0].Members) != 3 {
+	body := decode[struct {
+		Flags   []attendance.Flag
+		Session attendance.Session
+	}](t, rec)
+	got := body.Flags
+	if rec.Code != http.StatusOK || len(got) != 1 || got[0].Kind != "same_device" || len(got[0].Members) != 3 ||
+		body.Session.ID != x.ID || body.Session.Status != x.Status {
 		t.Errorf("flags: %d %s", rec.Code, rec.Body)
 	}
 	if rec := f.do("GET", path, "", w.ProfB); rec.Code != http.StatusNotFound {

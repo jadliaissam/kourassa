@@ -405,3 +405,32 @@ func TestV2IDOR(t *testing.T) {
 	authztest.RunIDOR(t, v.f.h, v.f.world.ProfB, cases)
 	authztest.RunIDOR(t, v.f.h, v.f.world.StudentAC, cases)
 }
+
+// expected_absent_digest: a commit removes only the people its preview
+// listed; the same count of absent people but another set is refused.
+func TestCommitAbsentDigest(t *testing.T) {
+	v := newV2(t)
+	imp := v.start(t, v2File)
+	p := v.preview(t, imp)
+	// An absent member leaves and a late one joins: the count holds.
+	if _, err := v.f.owner.Exec(context.Background(), `UPDATE class_members SET status = 'removed' WHERE id = $1`, v.m[3]); err != nil {
+		t.Fatal(err)
+	}
+	late, _ := v.f.member(t, "Late Joiner", "", "")
+	opts := fmt.Sprintf(`,"remove_absent":true,"expected_absent":%d,"expected_absent_digest":%q`, p.Summary.Absent, p.AbsentDigest)
+	if code, ec, _ := v.commit(imp, opts); code != http.StatusConflict || ec != "absent_changed" {
+		t.Fatalf("another set: %d %s", code, ec)
+	}
+	if v.status(t, late) != "active" || v.status(t, v.m[2]) != "active" {
+		t.Fatal("a refused commit removed someone")
+	}
+	// The preview of now commits.
+	p = v.preview(t, imp)
+	opts = fmt.Sprintf(`,"remove_absent":true,"expected_absent":%d,"expected_absent_digest":%q`, p.Summary.Absent, p.AbsentDigest)
+	if code, ec, _ := v.commit(imp, opts); code != http.StatusOK {
+		t.Fatalf("current digest: %d %s", code, ec)
+	}
+	if v.status(t, late) != "removed" {
+		t.Error("the late member was not removed")
+	}
+}

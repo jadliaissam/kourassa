@@ -335,7 +335,13 @@ func catalog() []*Tool {
 						}
 					}
 				}
-				return map[string]any{"session": session, "records": records, "flags": list(f, "flags")},
+				flags := list(f, "flags")
+				for _, fl := range flags {
+					if fm, ok := fl.(map[string]any); ok {
+						studentRows(fm["members"])
+					}
+				}
+				return map[string]any{"session": session, "records": records, "flags": flags},
 					count(len(records), "student record", "student records"), nil
 			}),
 		read("attendance_stats", "Attendance statistics",
@@ -458,7 +464,7 @@ func catalog() []*Tool {
 				if err != nil {
 					return nil, "", err
 				}
-				return keep(m, "quiz"), "The quiz.", nil
+				return quizOut(m), "The quiz.", nil
 			}),
 		read("quiz_results", "Quiz results",
 			"A quiz's results: summary statistics, per-question success rates and each student's score.",
@@ -584,6 +590,7 @@ func catalog() []*Tool {
 						studentRow(sender)
 					}
 				}
+				replyAuthors(l)
 				var next any
 				if more, _ := m["more"].(bool); more && len(l) > 0 {
 					next, _ = l[len(l)-1].(map[string]any)["id"].(string)
@@ -684,4 +691,35 @@ func minimizeMap(m map[string]any) map[string]any {
 		return nil
 	}
 	return minimize(m).(map[string]any)
+}
+
+// replyAuthors renames the author of each message's quoted parent
+// (reply_to.author) to untrusted_author, as a student sets their name,
+// unless the parent is among msgs with a sender who is not a student. A
+// parent out of msgs, or of a deleted account, is taken for a student's.
+func replyAuthors(msgs []any) {
+	roles := map[string]any{}
+	for _, x := range msgs {
+		if m, ok := x.(map[string]any); ok {
+			if sender, ok := m["sender"].(map[string]any); ok {
+				roles[argStr(m, "id")] = sender["role"]
+			}
+		}
+	}
+	for _, x := range msgs {
+		m, _ := x.(map[string]any)
+		r, ok := m["reply_to"].(map[string]any)
+		if !ok {
+			continue
+		}
+		a, has := r["author"]
+		if !has {
+			continue
+		}
+		if role, known := roles[argStr(r, "id")]; known && role != nil && role != "student" {
+			continue
+		}
+		delete(r, "author")
+		r["untrusted_author"] = a
+	}
 }
