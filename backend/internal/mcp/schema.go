@@ -3,8 +3,10 @@ package mcp
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -66,8 +68,9 @@ var (
 )
 
 // validate checks v against the subset of JSON Schema the tools use: type,
-// properties, required, additionalProperties false, items, enum, minimum,
-// maximum, minLength, maxLength, format uuid and date-time.
+// properties, required, additionalProperties false, items, minItems,
+// maxItems, enum, minimum, maximum, exclusiveMinimum, minLength, maxLength,
+// pattern, format uuid and date-time.
 func validate(s Schema, v any) error { return validateAt(s, v, "") }
 
 func validateAt(s Schema, v any, path string) error {
@@ -118,6 +121,9 @@ func validateAt(s Schema, v any, path string) error {
 		if m, ok := num(s["maxLength"]); ok && float64(n) > m {
 			return at("must have at most %v characters", m)
 		}
+		if p, ok := s["pattern"].(string); ok && !patternOf(p).MatchString(x) {
+			return at("must match %s", p)
+		}
 		switch s["format"] {
 		case "uuid":
 			if _, err := uuid.Parse(x); err != nil || len(x) != 36 {
@@ -134,6 +140,9 @@ func validateAt(s Schema, v any, path string) error {
 		}
 		if m, ok := num(s["maximum"]); ok && x > m {
 			return at("must be at most %v", m)
+		}
+		if m, ok := num(s["exclusiveMinimum"]); ok && x <= m {
+			return at("must be more than %v", m)
 		}
 	case map[string]any:
 		props, _ := s["properties"].(Schema)
@@ -155,6 +164,12 @@ func validateAt(s Schema, v any, path string) error {
 			}
 		}
 	case []any:
+		if m, ok := num(s["minItems"]); ok && float64(len(x)) < m {
+			return at("must have at least %v items", m)
+		}
+		if m, ok := num(s["maxItems"]); ok && float64(len(x)) > m {
+			return at("must have at most %v items", m)
+		}
 		if is, ok := s["items"].(Schema); ok {
 			for i, e := range x {
 				if err := validateAt(is, e, fmt.Sprintf("%s[%d]", path, i)); err != nil {
@@ -164,6 +179,18 @@ func validateAt(s Schema, v any, path string) error {
 		}
 	}
 	return nil
+}
+
+// patterns caches the compiled patterns of the schemas (a fixed set).
+var patterns sync.Map
+
+func patternOf(p string) *regexp.Regexp {
+	if r, ok := patterns.Load(p); ok {
+		return r.(*regexp.Regexp)
+	}
+	r := regexp.MustCompile(p)
+	patterns.Store(p, r)
+	return r
 }
 
 func join(path, k string) string {

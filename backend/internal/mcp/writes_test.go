@@ -347,8 +347,22 @@ func TestWriteScope(t *testing.T) {
 		t.Errorf("a read-only connection changed something")
 	}
 	// A connection with both scopes lists every tool.
-	if l := f.elicit(f.rw(prof, org)).result("tools/list", nil)["tools"].([]any); len(l) != len(f.m.Tools()) {
-		t.Errorf("read and write: %d tools", len(l))
+	rw := f.elicit(f.rw(prof, org))
+	var all []any
+	var cursor any
+	for pages := 0; pages < 5; pages++ {
+		var params map[string]any
+		if cursor != nil {
+			params = map[string]any{"cursor": cursor}
+		}
+		l := rw.result("tools/list", params)
+		all = append(all, l["tools"].([]any)...)
+		if cursor = l["nextCursor"]; cursor == nil {
+			break
+		}
+	}
+	if len(all) != len(f.m.Tools()) {
+		t.Errorf("read and write: %d tools", len(all))
 	}
 }
 

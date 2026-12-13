@@ -458,7 +458,7 @@ func catalog() []*Tool {
 				if err != nil {
 					return nil, "", err
 				}
-				return keep(m, "quiz"), "The quiz.", nil
+				return quizOut(m), "The quiz.", nil
 			}),
 		read("quiz_results", "Quiz results",
 			"A quiz's results: summary statistics, per-question success rates and each student's score.",

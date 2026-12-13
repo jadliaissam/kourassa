@@ -81,7 +81,7 @@ type Service struct {
 // actor is built by authn, links point to PUBLIC_BASE_URL.
 func New(cfg config.Config, pool *pgxpool.Pool, authn *auth.Service, oa *oauth.Service) *Service {
 	s := &Service{pool: pool, oauth: oa, authn: authn, base: strings.TrimRight(cfg.PublicBaseURL, "/"), version: cfg.Revision, now: time.Now}
-	s.tools = append(catalog(), writeCatalog()...)
+	s.tools = append(append(append(catalog(), writeCatalog()...), teachingWrites()...), commsWrites()...)
 	s.byName = map[string]*Tool{}
 	for _, t := range s.tools {
 		if err := t.check(); err != nil {

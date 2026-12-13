@@ -52,6 +52,7 @@ func calls(w world) map[string]map[string]any {
 		"export_attendance":        {"class_id": class, "lang": "fr"},
 		"join_requests_list":       {"class_id": class},
 		"justifications_list":      {"class_id": class, "status": "pending"},
+		"groups_list":              {"class_id": class},
 	}
 }
 
@@ -253,12 +254,18 @@ func TestExports(t *testing.T) {
 func TestToolRegistry(t *testing.T) {
 	f := newFixture(t)
 	tools := f.m.Tools()
-	if len(tools) != 45 || len(readTools(f.m)) != 34 {
+	if len(tools) != 64 || len(readTools(f.m)) != 35 {
 		t.Errorf("%d tools, %d reads", len(tools), len(readTools(f.m)))
 	}
-	destructive := map[string]bool{"class_archive": true, "member_remove": true, "attendance_session_delete": true}
-	reachStudents := map[string]bool{"students_add": true, "attendance_mark": true, "justification_decide": true}
-	overRows := map[string]bool{"students_add": true, "attendance_mark": true}
+	destructive := map[string]bool{"class_archive": true, "member_remove": true, "attendance_session_delete": true, "quiz_delete": true}
+	reachStudents := map[string]bool{"students_add": true, "attendance_mark": true, "justification_decide": true,
+		"material_publish": true, "material_update": true, "assignment_update": true, "assignment_publish": true,
+		"extension_grant": true, "quiz_publish": true, "grade_set": true, "grades_release": true,
+		"announcement_publish": true, "chat_reply": true, "survey_open": true}
+	overRows := map[string]bool{"students_add": true, "attendance_mark": true, "questions_add": true, "grade_set": true}
+	// (C): writes that publish to students, confirmed on every call.
+	published := map[string]bool{"material_publish": true, "assignment_publish": true, "quiz_publish": true,
+		"grades_release": true, "announcement_publish": true, "chat_reply": true, "survey_open": true}
 	seen := map[string]bool{}
 	for _, tool := range tools {
 		if seen[tool.Name] || !validName(tool.Name) || tool.Title == "" || len(tool.Description) < 20 {
@@ -314,7 +321,7 @@ func TestToolRegistry(t *testing.T) {
 			t.Errorf("write %s: annotations %+v", tool.Name, a)
 		}
 		want := ""
-		if destructive[tool.Name] {
+		if destructive[tool.Name] || published[tool.Name] {
 			want = "always"
 		} else if overRows[tool.Name] {
 			want = "over_rows"
