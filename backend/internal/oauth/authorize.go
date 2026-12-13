@@ -82,17 +82,16 @@ func (s *Service) sameResource(v string) bool {
 	return strings.TrimRight(v, "/") == s.resource
 }
 
-// authorize answers GET /oauth/authorize: it checks the client (CIMD or
-// DCR) and its redirect URI first, and answers a bad one on the consent page
-// (never redirecting to an unchecked URI); then PKCE S256, the response
-// type, the scopes, the resource, the switch and the provider list, each
-// refused by a redirect to the client. A valid request is stored for 10
-// minutes and the browser goes to the consent page.
+// authorize answers GET /oauth/authorize. It checks the client (CIMD or
+// DCR), its redirect URI and its provider first, and answers a bad one on
+// the consent page: the browser goes back to a client only once the client
+// is known, the redirect URI is one it registered and both match an enabled
+// provider. Then PKCE S256, the response type, the scopes, the resource and
+// the switch, each refused by a redirect to the client. A valid request is
+// stored for 10 minutes and the browser goes to the consent page.
 func (s *Service) authorize(w http.ResponseWriter, r *http.Request) error {
-	if ok, retry := s.authorizeLimiter.Allow(s.clientKey(r)); !ok {
-		e := httpx.TooManyRequests()
-		e.RetryAfter = retry
-		return e
+	if err := s.limits.authorize.allow(s.clientKey(r)); err != nil {
+		return err
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	p, ok := singleParams(r)
@@ -111,16 +110,38 @@ func (s *Service) authorize(w http.ResponseWriter, r *http.Request) error {
 	} else if err != nil {
 		return err
 	}
-	redirect := p["redirect_uri"]
+	redirect, redirectSent := p["redirect_uri"]
 	switch {
-	case redirect == "" && len(client.RedirectUris) == 1:
+	case !redirectSent && len(client.RedirectUris) == 1:
 		redirect = client.RedirectUris[0]
-	case redirect == "" || !redirectMatches(client.RedirectUris, redirect):
+	case !redirectSent || !redirectMatches(client.RedirectUris, redirect):
 		return consentError(w, r, "invalid_redirect_uri")
 	}
 	ru, err := url.Parse(redirect)
 	if err != nil {
 		return consentError(w, r, "invalid_redirect_uri")
+	}
+	// The provider before any redirect: an unknown or disabled one never
+	// gets the browser back.
+	var prov dbq.McpProvider
+	var found, enabled bool
+	err = db.InTx(ctx, s.pool, db.Scope{ReadOnly: true}, func(tx pgx.Tx) error {
+		q := dbq.New(tx)
+		settings, err := q.GetMcpSettings(ctx)
+		if err != nil {
+			return err
+		}
+		enabled = settings.Enabled
+		kind, value := matchKey(client.Kind, cimdHostOf(client), ru)
+		prov, found, err = findProvider(ctx, q, kind, value)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if !found || !prov.Enabled {
+		slog.InfoContext(ctx, "oauth authorize: provider refused", "client", client.ClientID)
+		return consentError(w, r, "unauthorized_client")
 	}
 	state := p["state"]
 	if len(state) > 1024 {
@@ -129,6 +150,9 @@ func (s *Service) authorize(w http.ResponseWriter, r *http.Request) error {
 	fail := func(code, description string) error {
 		http.Redirect(w, r, s.errorRedirect(redirect, state, code, description), http.StatusFound)
 		return nil
+	}
+	if !enabled {
+		return fail("access_denied", "AI clients are turned off on Kourassa")
 	}
 	if p["response_type"] != "code" {
 		return fail("unsupported_response_type", "only response_type=code is supported")
@@ -147,26 +171,8 @@ func (s *Service) authorize(w http.ResponseWriter, r *http.Request) error {
 		return fail("invalid_target", "the resource must be "+s.resource)
 	}
 	id := uuid.New() // random: the request id is a capability until a professor binds it
-	refusal := ""
 	err = db.InTx(ctx, s.pool, db.Scope{}, func(tx pgx.Tx) error {
 		q := dbq.New(tx)
-		settings, err := q.GetMcpSettings(ctx)
-		if err != nil {
-			return err
-		}
-		if !settings.Enabled {
-			refusal = "disabled"
-			return nil
-		}
-		kind, value := matchKey(client.Kind, cimdHostOf(client), ru)
-		prov, found, err := findProvider(ctx, q, kind, value)
-		if err != nil {
-			return err
-		}
-		if !found || !prov.Enabled {
-			refusal = "provider"
-			return nil
-		}
 		now := s.now()
 		if err := q.TouchOAuthClient(ctx, dbq.TouchOAuthClientParams{ClientID: client.ClientID, At: &now}); err != nil {
 			return err
@@ -176,18 +182,12 @@ func (s *Service) authorize(w http.ResponseWriter, r *http.Request) error {
 			st = &state
 		}
 		return q.CreateOAuthAuthRequest(ctx, dbq.CreateOAuthAuthRequestParams{
-			ID: id, ClientID: client.ClientID, ProviderID: prov.ID, RedirectUri: redirect, State: st,
-			CodeChallenge: challenge, Scopes: scopes, Resource: s.resource, ExpiresAt: now.Add(AuthRequestTTL),
+			ID: id, ClientID: client.ClientID, ProviderID: prov.ID, RedirectUri: redirect, RedirectUriSent: redirectSent,
+			State: st, CodeChallenge: challenge, Scopes: scopes, Resource: s.resource, ExpiresAt: now.Add(AuthRequestTTL),
 		})
 	})
 	if err != nil {
 		return err
-	}
-	switch refusal {
-	case "disabled":
-		return fail("access_denied", "AI clients are turned off on Kourassa")
-	case "provider":
-		return fail("unauthorized_client", "this AI provider is not allowed on Kourassa")
 	}
 	http.Redirect(w, r, PathConsent+"?request="+id.String(), http.StatusFound)
 	return nil

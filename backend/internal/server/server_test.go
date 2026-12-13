@@ -583,6 +583,10 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"GET /.well-known/oauth-protected-resource": authz.Public, "GET /.well-known/oauth-protected-resource/mcp": authz.Public,
 		"GET /.well-known/oauth-authorization-server": authz.Public, "GET /oauth/authorize": authz.Public,
 		"POST /oauth/token": authz.Public, "POST /oauth/register": authz.Public, "POST /oauth/revoke": authz.Public,
+		// The CORS preflights of the cross-origin OAuth endpoints (authz.CrossOrigin).
+		"OPTIONS /.well-known/oauth-protected-resource": authz.Public, "OPTIONS /.well-known/oauth-protected-resource/mcp": authz.Public,
+		"OPTIONS /.well-known/oauth-authorization-server": authz.Public, "OPTIONS /oauth/token": authz.Public,
+		"OPTIONS /oauth/register": authz.Public, "OPTIONS /oauth/revoke": authz.Public,
 		"GET /app/oauth/requests/{id}": authz.Self, "POST /app/oauth/requests/{id}/approve": authz.Self,
 		"POST /app/oauth/requests/{id}/deny": authz.Self,
 		"GET /app/mcp/grants":                authz.Professor, "DELETE /app/mcp/grants/{id}": authz.Professor,

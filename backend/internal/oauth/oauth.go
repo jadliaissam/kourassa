@@ -19,6 +19,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -34,6 +35,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/config"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 )
 
 // The two scopes (docs/specs/mcp.md "Scopes").
@@ -66,13 +68,58 @@ const (
 	cimdCacheTTL = 24 * time.Hour
 )
 
-// Per-IP limits of the public endpoints (docs/specs/rate-limits.md, layer 4).
-const (
-	authorizePerMin = 60
-	tokenPerMin     = 60
-	revokePerMin    = 60
-	registerPerHour = 20
-)
+// endpointLimit is a public endpoint's limits (docs/specs/rate-limits.md):
+// a sliding window per client IP (layer 4) and a per-process ceiling of the
+// endpoint (nil: none).
+type endpointLimit struct {
+	perIP  *auth.Limiter
+	global *httpx.Gate
+}
+
+// allow admits one request from key: the IP's window first (429), then the
+// endpoint's ceiling (503), both rate_limited with Retry-After.
+func (l endpointLimit) allow(key string) error {
+	if ok, retry := l.perIP.Allow(key); !ok {
+		return httpx.RateLimited(retry)
+	}
+	release, err := l.global.Enter()
+	if err != nil {
+		return err
+	}
+	release()
+	return nil
+}
+
+type limits struct {
+	authorize, token, revoke, register endpointLimit
+}
+
+// orDefault is v, or def when v is not positive (a zero Config in tests).
+func orDefault(v, def int) int {
+	if v <= 0 {
+		return def
+	}
+	return v
+}
+
+// newLimits builds the endpoints' limits from cfg (defaults for unset
+// values). A ceiling's burst is five seconds' worth of its rate.
+func newLimits(cfg config.Config) limits {
+	d := config.Default()
+	gate := func(perSec, def int) *httpx.Gate {
+		r := orDefault(perSec, def)
+		return httpx.NewGate(r, 5*r, 0)
+	}
+	return limits{
+		authorize: endpointLimit{perIP: auth.NewLimiter(orDefault(cfg.OAuthAuthorizePerIPMin, d.OAuthAuthorizePerIPMin), time.Minute)},
+		token: endpointLimit{perIP: auth.NewLimiter(orDefault(cfg.OAuthTokenPerIPMin, d.OAuthTokenPerIPMin), time.Minute),
+			global: gate(cfg.OAuthTokenGlobalPerSec, d.OAuthTokenGlobalPerSec)},
+		revoke: endpointLimit{perIP: auth.NewLimiter(orDefault(cfg.OAuthRevokePerIPMin, d.OAuthRevokePerIPMin), time.Minute),
+			global: gate(cfg.OAuthRevokeGlobalPerSec, d.OAuthRevokeGlobalPerSec)},
+		register: endpointLimit{perIP: auth.NewLimiter(orDefault(cfg.OAuthRegisterPerIPHour, d.OAuthRegisterPerIPHour), time.Hour),
+			global: gate(cfg.OAuthRegisterGlobalPerSec, d.OAuthRegisterGlobalPerSec)},
+	}
+}
 
 // Paths.
 const (
@@ -95,8 +142,7 @@ type Service struct {
 	trustProxy bool
 	fetch      *http.Client
 	now        func() time.Time
-
-	authorizeLimiter, tokenLimiter, revokeLimiter, registerLimiter *auth.Limiter
+	limits     limits
 }
 
 // New returns the service for cfg: the issuer is PUBLIC_BASE_URL and the
@@ -106,13 +152,9 @@ func New(cfg config.Config, pool *pgxpool.Pool) *Service {
 	issuer := strings.TrimRight(cfg.PublicBaseURL, "/")
 	return &Service{
 		pool: pool, issuer: issuer, resource: issuer + PathMCP, trustProxy: cfg.TrustProxyHeaders,
-		fetch: netguard.New(netguard.Options{Timeout: cimdTimeout}),
-		now:   time.Now,
-
-		authorizeLimiter: auth.NewLimiter(authorizePerMin, time.Minute),
-		tokenLimiter:     auth.NewLimiter(tokenPerMin, time.Minute),
-		revokeLimiter:    auth.NewLimiter(revokePerMin, time.Minute),
-		registerLimiter:  auth.NewLimiter(registerPerHour, time.Hour),
+		fetch:  netguard.New(netguard.Options{Timeout: cimdTimeout}),
+		now:    time.Now,
+		limits: newLimits(cfg),
 	}
 }
 
@@ -141,17 +183,23 @@ func (s *Service) ResourceMetadataURL() string { return s.issuer + pathProtected
 
 // Routes registers the routes. The discovery documents and the OAuth
 // endpoints are public (they sit at the site root, beside the SPA's
-// /oauth/consent page); the consent API is any signed-in account (a student
+// /oauth/consent page), the documents and the token, registration and
+// revocation endpoints cross-origin; the consent API is any signed-in account (a student
 // or an admin gets a 403 the page can show); the grants are the professor's;
 // the providers, settings and limits are the platform admin's.
 func (s *Service) Routes(reg *authz.Registry) {
-	reg.Handle("GET "+PathProtectedResource, authz.Public, s.protectedResource)
-	reg.Handle("GET "+pathProtectedResourceMCP, authz.Public, s.protectedResource)
-	reg.Handle("GET "+PathAuthorizationServer, authz.Public, s.authorizationServer)
+	// Browser-based MCP clients call the discovery documents and the token,
+	// registration and revocation endpoints from their own origin: CORS for
+	// any origin, no credentials, no cookie read (authz.CrossOrigin). The
+	// authorization endpoint is a top-level navigation and keeps no CORS.
+	cors := authz.CrossOrigin()
+	reg.Handle("GET "+PathProtectedResource, authz.Public, s.protectedResource, cors)
+	reg.Handle("GET "+pathProtectedResourceMCP, authz.Public, s.protectedResource, cors)
+	reg.Handle("GET "+PathAuthorizationServer, authz.Public, s.authorizationServer, cors)
 	reg.Handle("GET "+PathAuthorize, authz.Public, s.authorize)
-	reg.Handle("POST "+PathToken, authz.Public, s.token)
-	reg.Handle("POST "+PathRegister, authz.Public, s.register)
-	reg.Handle("POST "+PathRevoke, authz.Public, s.revoke)
+	reg.Handle("POST "+PathToken, authz.Public, s.token, cors)
+	reg.Handle("POST "+PathRegister, authz.Public, s.register, cors)
+	reg.Handle("POST "+PathRevoke, authz.Public, s.revoke, cors)
 
 	reg.Handle("GET /app/oauth/requests/{id}", authz.Self, s.consentGet)
 	reg.Handle("POST /app/oauth/requests/{id}/approve", authz.Self, s.consentApprove)
@@ -251,4 +299,40 @@ func writeAudit(ctx context.Context, q *dbq.Queries, actor *uuid.UUID, action, t
 func (s *Service) clientKey(r *http.Request) string {
 	ip, _ := auth.ClientIP(r, s.trustProxy)
 	return auth.LimitKey(ip)
+}
+
+// Housekeeping (sweeper task mcp.prune): PruneEvery is its interval,
+// pruneBatch bounds each kind of row per statement, pruneRounds one run.
+const (
+	PruneEvery  = time.Hour
+	pruneBatch  = 2000
+	pruneRounds = 20
+)
+
+// Prune deletes the stale rows of the authorization server and the MCP
+// tables in bounded batches, each its own transaction (app_prune_mcp:
+// expired authorization requests, codes an hour past their expiry, tokens
+// past their absolute limit, sessions idle 24 h, quota counters older than 2
+// days, grants revoked 13 months ago, DCR clients with no grant 30 days
+// after registration, cached CIMD documents unused for 30 days with no
+// grant).
+func (s *Service) Prune(ctx context.Context) error {
+	total := 0
+	for range pruneRounds {
+		var n int32
+		if err := db.InTx(ctx, s.pool, db.Scope{}, func(tx pgx.Tx) (err error) {
+			n, err = dbq.New(tx).PruneMcp(ctx, pruneBatch)
+			return err
+		}); err != nil {
+			return err
+		}
+		total += int(n)
+		if n == 0 {
+			break
+		}
+	}
+	if total > 0 {
+		slog.InfoContext(ctx, "oauth: pruned stale rows", "count", total)
+	}
+	return nil
 }

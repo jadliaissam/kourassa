@@ -44,6 +44,10 @@ limit_req_zone $binary_remote_addr zone=pages:10m rate=30r/s;
 # The MCP endpoint (docs/specs/mcp.md): an AI client's tool calls; the API
 # counts each professor's own quotas behind this.
 limit_req_zone $binary_remote_addr zone=mcp:10m rate=300r/m;
+# The OAuth token, registration and revocation endpoints: an AI provider's
+# servers call them for all its users from a few shared addresses, so they
+# get a zone of their own, apart from the sign-in zone.
+limit_req_zone $binary_remote_addr zone=oauth:10m rate=600r/m;
 limit_conn_zone $binary_remote_addr zone=perip:10m;
 
 server {
@@ -212,12 +216,14 @@ server {
         client_max_body_size 16k;
         proxy_pass $api;
     }
-    # Token, registration and revocation: form or JSON bodies of a few KB.
+    # Token, registration and revocation: form or JSON bodies of a few KB,
+    # called by the AI providers' servers (and browser-based clients: the API
+    # answers CORS). Their own zone, generous: few shared addresses.
     location ~ ^/oauth/(token|register|revoke)$ {
         include /etc/nginx/snippets/security.conf;
         include /etc/nginx/snippets/proxy.conf;
-        limit_req zone=auth burst=30 nodelay;
-        limit_conn perip 50;
+        limit_req zone=oauth burst=200 nodelay;
+        limit_conn perip 100;
         client_max_body_size 32k;
         proxy_pass $api;
     }

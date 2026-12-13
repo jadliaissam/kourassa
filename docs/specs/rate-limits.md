@@ -56,7 +56,9 @@ a deploy: `docs/ops/rate-limiting.md`.
 Edge zones: `auth` 60 r/min burst 30 (conn 50); `public_read` (GET/HEAD)
 600 r/min burst 300; `public_write` (other methods) 120 r/min burst 60;
 `reports` 60 r/min burst 60; `checkin` 20 r/s burst 300; `cal` 60 r/min
-burst 30; `pages` 30 r/s burst 600. Gates: "auth" 50 r/s, burst 200, 256 in
+burst 30; `pages` 30 r/s burst 600; `oauth` 600 r/min burst 200 (conn
+100; the MCP connector's token, registration and revocation endpoints);
+`mcp` 300 r/min burst 100. Gates: "auth" 50 r/s, burst 200, 256 in
 flight; "surveys" 50 r/s, burst 100, 32 in flight; "other" 50 r/s, burst
 200, 64 in flight.
 
@@ -80,6 +82,11 @@ flight; "surveys" 50 r/s, burst 100, 32 in flight; "other" 50 r/s, burst
 | `GET /cal/{file}` | 60/h per feed, 300/h per IP | `cal`, conn 10 / other / unchanged |
 | `GET /public/surveys/{token}` | 60/min per IP, 600/min per link | `public_read`, conn 20 / surveys / unchanged + 20 distinct unknown or closed tokens per IP per min, then every public survey request from the IP is refused (429, no database work) |
 | `POST /public/surveys/{token}/responses` | 10/min per IP, 120/min per link, used-token cap | `public_write`, body 320k / surveys / unchanged + 60/min per link of a global survey + the unknown-token budget |
+| `GET /.well-known/oauth-protected-resource[/mcp]`, `/.well-known/oauth-authorization-server` (MCP) | - | `public_read` / other / none (CORS, `OPTIONS` preflight alike) |
+| `GET /oauth/authorize` (MCP) | - | `auth`, conn 50, body 16k / other / `OAUTH_AUTHORIZE_PER_IP_MIN` (60) per IP |
+| `POST /oauth/token` (MCP) | - | `oauth`, conn 100, body 32k / other / `OAUTH_TOKEN_PER_IP_MIN` (600) per IP, then a process ceiling of `OAUTH_TOKEN_GLOBAL_PER_SEC` (100/s, burst 500; over it 503) |
+| `POST /oauth/register` (MCP, DCR) | - | `oauth`, conn 100, body 32k / other / `OAUTH_REGISTER_PER_IP_HOUR` (300) per IP, then `OAUTH_REGISTER_GLOBAL_PER_SEC` (5/s, burst 25) |
+| `POST /oauth/revoke` (MCP) | - | `oauth`, conn 100, body 32k / other / `OAUTH_REVOKE_PER_IP_MIN` (600) per IP, then `OAUTH_REVOKE_GLOBAL_PER_SEC` (50/s, burst 250) |
 | SPA entry points (`/`, `/login`, `/join`, `/s/{token}`, `/reset`, `/c/{id}`...) | none | `pages`, conn 30 / - / - |
 | `/assets/`, `/theme-init.js`, `/favicon.svg`, `/robots.txt` | none | none (static) |
 
@@ -104,6 +111,10 @@ listed.
 | `SURVEY_PUBLIC_SUBMIT_GLOBAL_PER_LINK_MIN` | 60 | answers per min through a global survey's link |
 | `SURVEY_PUBLIC_MISS_PER_IP_MIN` | 20 | distinct unknown or closed survey tokens per IP per min |
 | `RATE_LIMIT_MAX_KEYS` | 100000 | keys per in-memory limiter (lowered for large per-key limits) |
+| `OAUTH_AUTHORIZE_PER_IP_MIN` | 60 | MCP authorization requests per IP per min |
+| `OAUTH_TOKEN_PER_IP_MIN`, `OAUTH_REVOKE_PER_IP_MIN` | 600, 600 | MCP token and revocation requests per IP per min |
+| `OAUTH_REGISTER_PER_IP_HOUR` | 300 | MCP client registrations (DCR) per IP per hour |
+| `OAUTH_TOKEN_GLOBAL_PER_SEC`, `OAUTH_REVOKE_GLOBAL_PER_SEC`, `OAUTH_REGISTER_GLOBAL_PER_SEC` | 100, 50, 5 | per-process ceiling of each endpoint (burst: 5 s worth), past the per-IP window |
 
 The older settings (`RESET_RATE_PER_MIN`, `INVITE_LOOKUP_RATE_PER_MIN`,
 `CONTACT_RATE_PER_HOUR`, `REPORT_RATE_PER_MIN`, `CALENDAR_FEED_*`,

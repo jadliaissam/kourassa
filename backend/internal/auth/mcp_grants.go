@@ -13,18 +13,22 @@ import (
 // Reasons a grant of an AI client (MCP connector, docs/specs/mcp.md) is
 // revoked, stored on the grant and in the audit row's meta.
 const (
-	MCPRevokedByProfessor     = "professor_revoked"
-	MCPRevokedPasswordChanged = "password_changed"
-	MCPRevokedPasswordReset   = "password_reset"
-	MCPRevokedSessionsRevoked = "sessions_revoked"
-	MCPRevokedEmailChanged    = "email_changed"
-	MCPRevokedAccountDisabled = "account_disabled"
-	MCPRevokedOrgArchived     = "org_archived"
-	MCPRevokedProviderOff     = "provider_disabled"
-	MCPRevokedProviderDeleted = "provider_deleted"
-	MCPRevokedReplaced        = "replaced"
-	MCPRevokedClientRevoked   = "client_revoked"
-	MCPRevokedTokenReuse      = "token_reuse"
+	MCPRevokedByProfessor       = "professor_revoked"
+	MCPRevokedPasswordChanged   = "password_changed"
+	MCPRevokedPasswordReset     = "password_reset"
+	MCPRevokedSessionsRevoked   = "sessions_revoked"
+	MCPRevokedEmailChanged      = "email_changed"
+	MCPRevokedAccountDisabled   = "account_disabled"
+	MCPRevokedOrgArchived       = "org_archived"
+	MCPRevokedProviderOff       = "provider_disabled"
+	MCPRevokedLoginEmailRemoved = "login_email_removed"
+	// MCPRevokedMembershipChanged is written by the database itself
+	// (trigger app_mcp_membership_changed, migration 00176) when a
+	// membership leaves 'active', comes back to it or is deleted.
+	MCPRevokedMembershipChanged = "membership_changed"
+	MCPRevokedReplaced          = "replaced"
+	MCPRevokedClientRevoked     = "client_revoked"
+	MCPRevokedTokenReuse        = "token_reuse"
 )
 
 // MCPGrantFilter names the active grants to revoke: every non-nil field must

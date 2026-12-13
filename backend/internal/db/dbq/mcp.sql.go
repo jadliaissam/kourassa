@@ -124,20 +124,21 @@ func (q *Queries) CreateMcpProvider(ctx context.Context, arg CreateMcpProviderPa
 }
 
 const createOAuthAuthRequest = `-- name: CreateOAuthAuthRequest :exec
-INSERT INTO oauth_auth_requests (id, client_id, provider_id, redirect_uri, state, code_challenge, scopes, resource, expires_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+INSERT INTO oauth_auth_requests (id, client_id, provider_id, redirect_uri, redirect_uri_sent, state, code_challenge, scopes, resource, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 `
 
 type CreateOAuthAuthRequestParams struct {
-	ID            uuid.UUID
-	ClientID      string
-	ProviderID    uuid.UUID
-	RedirectUri   string
-	State         *string
-	CodeChallenge string
-	Scopes        []string
-	Resource      string
-	ExpiresAt     time.Time
+	ID              uuid.UUID
+	ClientID        string
+	ProviderID      uuid.UUID
+	RedirectUri     string
+	RedirectUriSent bool
+	State           *string
+	CodeChallenge   string
+	Scopes          []string
+	Resource        string
+	ExpiresAt       time.Time
 }
 
 func (q *Queries) CreateOAuthAuthRequest(ctx context.Context, arg CreateOAuthAuthRequestParams) error {
@@ -146,6 +147,7 @@ func (q *Queries) CreateOAuthAuthRequest(ctx context.Context, arg CreateOAuthAut
 		arg.ClientID,
 		arg.ProviderID,
 		arg.RedirectUri,
+		arg.RedirectUriSent,
 		arg.State,
 		arg.CodeChallenge,
 		arg.Scopes,
@@ -208,20 +210,21 @@ func (q *Queries) CreateOAuthClient(ctx context.Context, arg CreateOAuthClientPa
 }
 
 const createOAuthCode = `-- name: CreateOAuthCode :exec
-INSERT INTO oauth_codes (code_hash, grant_id, account_id, client_id, redirect_uri, code_challenge, scopes, resource, expires_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+INSERT INTO oauth_codes (code_hash, grant_id, account_id, client_id, redirect_uri, redirect_uri_sent, code_challenge, scopes, resource, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 `
 
 type CreateOAuthCodeParams struct {
-	CodeHash      []byte
-	GrantID       uuid.UUID
-	AccountID     uuid.UUID
-	ClientID      string
-	RedirectUri   string
-	CodeChallenge string
-	Scopes        []string
-	Resource      string
-	ExpiresAt     time.Time
+	CodeHash        []byte
+	GrantID         uuid.UUID
+	AccountID       uuid.UUID
+	ClientID        string
+	RedirectUri     string
+	RedirectUriSent bool
+	CodeChallenge   string
+	Scopes          []string
+	Resource        string
+	ExpiresAt       time.Time
 }
 
 func (q *Queries) CreateOAuthCode(ctx context.Context, arg CreateOAuthCodeParams) error {
@@ -231,6 +234,7 @@ func (q *Queries) CreateOAuthCode(ctx context.Context, arg CreateOAuthCodeParams
 		arg.AccountID,
 		arg.ClientID,
 		arg.RedirectUri,
+		arg.RedirectUriSent,
 		arg.CodeChallenge,
 		arg.Scopes,
 		arg.Resource,
@@ -456,10 +460,10 @@ SELECT id, enabled, calls_per_minute, calls_per_day, writes_per_hour, alerts_ena
 `
 
 // MCP connector: the OAuth authorization server, grants, providers, settings
-// and limits (MCP-T01, docs/specs/mcp.md). oauth_* and the provider and
-// settings tables are platform tables (no RLS); mcp_grants and
-// mcp_limit_overrides are account tables (RLS: the account's own rows, or the
-// platform admin).
+// and limits (MCP-T01, docs/specs/mcp.md). oauth_* are platform tables (no
+// RLS); the provider and settings tables are read by every scope and written
+// by the platform admin (RLS); mcp_grants and mcp_limit_overrides are account
+// tables (RLS: the account's own rows, or the platform admin).
 func (q *Queries) GetMcpSettings(ctx context.Context) (McpSetting, error) {
 	row := q.db.QueryRow(ctx, getMcpSettings)
 	var i McpSetting
@@ -480,7 +484,7 @@ func (q *Queries) GetMcpSettings(ctx context.Context) (McpSetting, error) {
 }
 
 const getOAuthAuthRequest = `-- name: GetOAuthAuthRequest :one
-SELECT r.id, r.client_id, r.provider_id, r.redirect_uri, r.state, r.code_challenge, r.scopes, r.resource, r.account_id, r.created_at, r.expires_at, c.name AS client_name, c.kind AS client_kind, p.name AS provider_name, p.logo_url AS provider_logo_url,
+SELECT r.id, r.client_id, r.provider_id, r.redirect_uri, r.redirect_uri_sent, r.state, r.code_challenge, r.scopes, r.resource, r.account_id, r.created_at, r.expires_at, c.name AS client_name, c.kind AS client_kind, p.name AS provider_name, p.logo_url AS provider_logo_url,
   p.enabled AS provider_enabled
 FROM oauth_auth_requests r
 JOIN oauth_clients c ON c.client_id = r.client_id
@@ -498,6 +502,7 @@ type GetOAuthAuthRequestRow struct {
 	ClientID        string
 	ProviderID      uuid.UUID
 	RedirectUri     string
+	RedirectUriSent bool
 	State           *string
 	CodeChallenge   string
 	Scopes          []string
@@ -521,6 +526,7 @@ func (q *Queries) GetOAuthAuthRequest(ctx context.Context, arg GetOAuthAuthReque
 		&i.ClientID,
 		&i.ProviderID,
 		&i.RedirectUri,
+		&i.RedirectUriSent,
 		&i.State,
 		&i.CodeChallenge,
 		&i.Scopes,
@@ -562,7 +568,7 @@ func (q *Queries) GetOAuthClient(ctx context.Context, clientID string) (OauthCli
 }
 
 const getOAuthCodeForUpdate = `-- name: GetOAuthCodeForUpdate :one
-SELECT code_hash, grant_id, account_id, client_id, redirect_uri, code_challenge, scopes, resource, created_at, expires_at, used_at FROM oauth_codes WHERE code_hash = $1 FOR UPDATE
+SELECT code_hash, grant_id, account_id, client_id, redirect_uri, redirect_uri_sent, code_challenge, scopes, resource, created_at, expires_at, used_at FROM oauth_codes WHERE code_hash = $1 FOR UPDATE
 `
 
 func (q *Queries) GetOAuthCodeForUpdate(ctx context.Context, codeHash []byte) (OauthCode, error) {
@@ -574,6 +580,7 @@ func (q *Queries) GetOAuthCodeForUpdate(ctx context.Context, codeHash []byte) (O
 		&i.AccountID,
 		&i.ClientID,
 		&i.RedirectUri,
+		&i.RedirectUriSent,
 		&i.CodeChallenge,
 		&i.Scopes,
 		&i.Resource,
@@ -711,7 +718,10 @@ func (q *Queries) ListMcpProviders(ctx context.Context) ([]ListMcpProvidersRow, 
 
 const listMyMcpGrants = `-- name: ListMyMcpGrants :many
 SELECT g.id, g.org_id, g.client_id, g.provider_id, g.scopes, g.created_at, g.last_used_at,
-  c.name AS client_name, c.kind AS client_kind, o.name AS org_name, p.name AS provider_name, p.logo_url AS provider_logo_url
+  c.name AS client_name, c.kind AS client_kind, o.name AS org_name, p.name AS provider_name, p.logo_url AS provider_logo_url,
+  -- Verified: a CIMD client whose provider is the one of its document's host.
+  (c.kind = 'cimd' AND EXISTS (SELECT 1 FROM mcp_provider_matches m WHERE m.provider_id = g.provider_id
+    AND m.match_kind = 'cimd_host' AND m.match_value = lower(substring(c.client_id FROM '^https://([^/:?#]+)'))))::boolean AS client_verified
 FROM mcp_grants g
 JOIN oauth_clients c ON c.client_id = g.client_id
 JOIN orgs o ON o.id = g.org_id
@@ -734,6 +744,7 @@ type ListMyMcpGrantsRow struct {
 	OrgName         string
 	ProviderName    string
 	ProviderLogoUrl *string
+	ClientVerified  bool
 }
 
 // The account's active grants, every org, newest first.
@@ -760,6 +771,7 @@ func (q *Queries) ListMyMcpGrants(ctx context.Context, accountID uuid.UUID) ([]L
 			&i.OrgName,
 			&i.ProviderName,
 			&i.ProviderLogoUrl,
+			&i.ClientVerified,
 		); err != nil {
 			return nil, err
 		}
@@ -769,6 +781,33 @@ func (q *Queries) ListMyMcpGrants(ctx context.Context, accountID uuid.UUID) ([]L
 		return nil, err
 	}
 	return items, nil
+}
+
+const mcpProviderHasGrants = `-- name: McpProviderHasGrants :one
+SELECT EXISTS (SELECT 1 FROM mcp_grants WHERE provider_id = $1) AS used
+`
+
+// Whether any grant, active or revoked, names the provider (it cannot be
+// deleted then: ON DELETE RESTRICT).
+// scope-exempt: the platform admin reads every professor's grants (mcp_grants_admin)
+func (q *Queries) McpProviderHasGrants(ctx context.Context, providerID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, mcpProviderHasGrants, providerID)
+	var used bool
+	err := row.Scan(&used)
+	return used, err
+}
+
+const pruneMcp = `-- name: PruneMcp :one
+SELECT app_prune_mcp($1::integer)::integer
+`
+
+// The housekeeping's bounded batch (sweeper task mcp.prune).
+// scope-exempt: the sweeper's TTL across accounts (a definer, bounded batch)
+func (q *Queries) PruneMcp(ctx context.Context, lim int32) (int32, error) {
+	row := q.db.QueryRow(ctx, pruneMcp, lim)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const revokeMcpGrants = `-- name: RevokeMcpGrants :many
@@ -911,7 +950,7 @@ func (q *Queries) SpendOAuthToken(ctx context.Context, arg SpendOAuthTokenParams
 const takeOAuthAuthRequest = `-- name: TakeOAuthAuthRequest :one
 DELETE FROM oauth_auth_requests
 WHERE id = $1 AND expires_at > $2 AND (account_id IS NULL OR account_id = $3)
-RETURNING id, client_id, provider_id, redirect_uri, state, code_challenge, scopes, resource, account_id, created_at, expires_at
+RETURNING id, client_id, provider_id, redirect_uri, redirect_uri_sent, state, code_challenge, scopes, resource, account_id, created_at, expires_at
 `
 
 type TakeOAuthAuthRequestParams struct {
@@ -929,6 +968,7 @@ func (q *Queries) TakeOAuthAuthRequest(ctx context.Context, arg TakeOAuthAuthReq
 		&i.ClientID,
 		&i.ProviderID,
 		&i.RedirectUri,
+		&i.RedirectUriSent,
 		&i.State,
 		&i.CodeChallenge,
 		&i.Scopes,

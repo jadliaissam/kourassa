@@ -373,10 +373,14 @@ func TestAuthorizeRefusals(t *testing.T) {
 	if rec := f.do("GET", authorizeURL(client, dcrRedirect, challenge, nil)+"&state=x", "", nil); consentErr(rec) != "invalid_request" {
 		t.Errorf("repeated parameter: %s", consentErr(rec))
 	}
-	// The provider turned off: unauthorized_client; the kill switch: access_denied.
+	// The provider turned off: unauthorized_client on the consent page, never
+	// back to the client (even with bad parameters); the kill switch:
+	// access_denied to the client.
 	f.exec(`UPDATE mcp_providers SET enabled = false WHERE id = $1`, f.dcrProvider)
-	if got := clientErr(f.do("GET", authorizeURL(client, dcrRedirect, challenge, nil), "", nil)); got != "unauthorized_client" {
-		t.Errorf("disabled provider: %s", got)
+	for _, extra := range []map[string]string{nil, {"response_type": "token"}, {"code_challenge": ""}} {
+		if got := consentErr(f.do("GET", authorizeURL(client, dcrRedirect, challenge, extra), "", nil)); got != "unauthorized_client" {
+			t.Errorf("disabled provider %v: %s", extra, got)
+		}
 	}
 	f.exec(`UPDATE mcp_providers SET enabled = true WHERE id = $1`, f.dcrProvider)
 	f.exec(`UPDATE mcp_settings SET enabled = false`)
@@ -706,10 +710,20 @@ func TestGrantsAndRevocation(t *testing.T) {
 	if p, err := f.authenticate(b.Access); err != nil || p.Limits.CallsPerDay != 10 || p.Limits.CallsPerMinute != 60 {
 		t.Fatalf("override limits: %+v %v", p, err)
 	}
+	// A membership that leaves 'active' revokes the grant for good: the
+	// token stays refused once the membership is active again.
 	f.exec(`UPDATE org_memberships SET status = 'disabled' WHERE professor_id = $1`, f.w.B.Professor.ID)
 	_, err = f.authenticate(b.Access)
 	wantAuthErr(t, err, http.StatusUnauthorized, CodeInvalidToken)
 	f.exec(`UPDATE org_memberships SET status = 'active' WHERE professor_id = $1`, f.w.B.Professor.ID)
+	_, err = f.authenticate(b.Access)
+	wantAuthErr(t, err, http.StatusUnauthorized, CodeInvalidToken)
+	var reason string
+	if err := f.owner.QueryRow(context.Background(), `SELECT revoked_reason FROM mcp_grants WHERE account_id = $1`, f.w.B.Professor.ID).Scan(&reason); err != nil ||
+		reason != auth.MCPRevokedMembershipChanged {
+		t.Errorf("membership grant reason %q %v", reason, err)
+	}
+	b = f.connect(client, f.w.ProfB, f.w.B.Org.ID)
 	f.exec(`UPDATE accounts SET status = 'disabled' WHERE id = $1`, f.w.B.Professor.ID)
 	_, err = f.authenticate(b.Access)
 	wantAuthErr(t, err, http.StatusUnauthorized, CodeInvalidToken)
@@ -781,6 +795,13 @@ func TestAdminProvidersSettingsLimits(t *testing.T) {
 	}
 	if rec := f.do("DELETE", "/app/admin/mcp/providers/"+mistral.ID.String(), "", admin); rec.Code != 204 {
 		t.Errorf("delete: %d %s", rec.Code, rec.Body)
+	}
+	// A provider with grant history (here revoked) is kept: 409, turn it off.
+	if rec := f.do("DELETE", "/app/admin/mcp/providers/"+f.dcrProvider.String(), "", admin); rec.Code != 409 || errCode(rec) != CodeProviderHasGrants {
+		t.Errorf("delete with grants: %d %s", rec.Code, rec.Body)
+	}
+	if _, err := f.owner.Exec(context.Background(), `DELETE FROM mcp_providers WHERE id = $1`, f.dcrProvider); err == nil {
+		t.Error("the database deleted a provider that grants name")
 	}
 
 	// Settings: the kill switch and the limits, audited.

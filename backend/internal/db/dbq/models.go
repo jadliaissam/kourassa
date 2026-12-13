@@ -1159,17 +1159,18 @@ type NotificationPref struct {
 }
 
 type OauthAuthRequest struct {
-	ID            uuid.UUID
-	ClientID      string
-	ProviderID    uuid.UUID
-	RedirectUri   string
-	State         *string
-	CodeChallenge string
-	Scopes        []string
-	Resource      string
-	AccountID     *uuid.UUID
-	CreatedAt     time.Time
-	ExpiresAt     time.Time
+	ID              uuid.UUID
+	ClientID        string
+	ProviderID      uuid.UUID
+	RedirectUri     string
+	RedirectUriSent bool
+	State           *string
+	CodeChallenge   string
+	Scopes          []string
+	Resource        string
+	AccountID       *uuid.UUID
+	CreatedAt       time.Time
+	ExpiresAt       time.Time
 }
 
 type OauthClient struct {
@@ -1188,17 +1189,18 @@ type OauthClient struct {
 }
 
 type OauthCode struct {
-	CodeHash      []byte
-	GrantID       uuid.UUID
-	AccountID     uuid.UUID
-	ClientID      string
-	RedirectUri   string
-	CodeChallenge string
-	Scopes        []string
-	Resource      string
-	CreatedAt     time.Time
-	ExpiresAt     time.Time
-	UsedAt        *time.Time
+	CodeHash        []byte
+	GrantID         uuid.UUID
+	AccountID       uuid.UUID
+	ClientID        string
+	RedirectUri     string
+	RedirectUriSent bool
+	CodeChallenge   string
+	Scopes          []string
+	Resource        string
+	CreatedAt       time.Time
+	ExpiresAt       time.Time
+	UsedAt          *time.Time
 }
 
 type OauthToken struct {

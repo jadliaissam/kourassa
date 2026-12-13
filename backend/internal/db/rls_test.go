@@ -2295,6 +2295,59 @@ func TestMcpAlertsPolicies(t *testing.T) {
 	})
 }
 
+// The MCP providers, their matches and the settings: every scope reads
+// them (the OAuth endpoints run with none); only the platform admin writes.
+func TestMcpPlatformConfigPolicies(t *testing.T) {
+	pool := testdb.New(t)
+	tn := testdb.NewTenant(t, pool, "mcp-config")
+	ctx := context.Background()
+	claude := "01940000-0000-7000-8000-000000000001"
+	for _, s := range []db.Scope{{}, tn.Scope(), {AccountID: tn.Professor.ID, Role: db.RoleProfessor}, {AccountID: db.NewID(), Role: db.RoleStudent}} {
+		mustInTx(t, pool, s, func(_ *dbq.Queries, tx pgx.Tx) error {
+			for _, tbl := range []string{"mcp_providers", "mcp_provider_matches", "mcp_settings"} {
+				var n int
+				if err := tx.QueryRow(ctx, "SELECT count(*) FROM "+tbl).Scan(&n); err != nil || n == 0 {
+					t.Errorf("scope %+v reads %d %s rows (%v)", s, n, tbl, err)
+				}
+			}
+			for name, sql := range map[string]string{
+				"update provider": "UPDATE mcp_providers SET enabled = false",
+				"delete match":    "DELETE FROM mcp_provider_matches",
+				"update settings": "UPDATE mcp_settings SET enabled = false",
+			} {
+				if tag, err := tx.Exec(ctx, sql); err != nil || tag.RowsAffected() != 0 {
+					t.Errorf("scope %+v %s: %d rows (%v)", s, name, tag.RowsAffected(), err)
+				}
+			}
+			return nil
+		})
+		for name, sql := range map[string]string{
+			"insert provider": "INSERT INTO mcp_providers (id, name, enabled) VALUES (gen_random_uuid(), 'Rogue', true)",
+			"insert match":    "INSERT INTO mcp_provider_matches (provider_id, match_kind, match_value) VALUES ('" + claude + "', 'cimd_host', 'rogue.example')",
+		} {
+			if err := inTx(t, pool, s, func(_ *dbq.Queries, tx pgx.Tx) error { _, err := tx.Exec(ctx, sql); return err }); !testdb.IsPermissionDenied(err) {
+				t.Errorf("scope %+v %s: %v", s, name, err)
+			}
+		}
+	}
+	mustInTx(t, pool, db.Scope{AccountID: db.NewID(), Role: db.RolePlatformAdmin}, func(_ *dbq.Queries, tx pgx.Tx) error {
+		id := db.NewID()
+		for _, sql := range []string{
+			"INSERT INTO mcp_providers (id, name, enabled) VALUES ('" + id.String() + "', 'Admin made', false)",
+			"INSERT INTO mcp_provider_matches (provider_id, match_kind, match_value) VALUES ('" + id.String() + "', 'cimd_host', 'admin.example')",
+			"UPDATE mcp_providers SET enabled = true WHERE id = '" + id.String() + "'",
+			"UPDATE mcp_settings SET enabled = false",
+			"DELETE FROM mcp_provider_matches WHERE provider_id = '" + id.String() + "'",
+			"DELETE FROM mcp_providers WHERE id = '" + id.String() + "'",
+		} {
+			if tag, err := tx.Exec(ctx, sql); err != nil || tag.RowsAffected() != 1 {
+				t.Errorf("admin %q: %d rows (%v)", sql, tag.RowsAffected(), err)
+			}
+		}
+		return nil
+	})
+}
+
 func seedOrgFile(ctx context.Context, q *dbq.Queries, tn testdb.Tenant) (dbq.File, error) {
 	id := db.NewID()
 	return q.CreateFile(ctx, dbq.CreateFileParams{ID: id, OwnerKind: "org", OrgID: &tn.Org.ID, OwnerID: tn.Professor.ID,

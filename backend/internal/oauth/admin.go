@@ -117,6 +117,11 @@ func isUniqueViolation(err error) bool {
 	return errors.As(err, &pe) && pe.Code == "23505"
 }
 
+func isForeignKeyViolation(err error) bool {
+	var pe *pgconn.PgError
+	return errors.As(err, &pe) && pe.Code == "23503"
+}
+
 func (s *Service) providers(ctx context.Context, q *dbq.Queries) ([]Provider, error) {
 	rows, err := q.ListMcpProviders(ctx)
 	if err != nil {
@@ -270,13 +275,21 @@ func (s *Service) updateProvider(w http.ResponseWriter, r *http.Request) error {
 	return httpx.JSON(w, http.StatusOK, map[string]Provider{"provider": out})
 }
 
-// deleteProvider answers DELETE /app/admin/mcp/providers/{id}: its grants
-// are revoked (audited), then it goes with its grants and pending requests.
+// CodeProviderHasGrants: a provider some grant (active or revoked) names
+// cannot be deleted; the admin turns it off instead (409).
+const CodeProviderHasGrants = "provider_has_grants"
+
+// deleteProvider answers DELETE /app/admin/mcp/providers/{id}: a provider
+// no grant has ever named goes, with its hosts and pending requests. One
+// with grant history is kept for that history (mcp_grants.provider_id ON
+// DELETE RESTRICT): 409 provider_has_grants, turn it off instead. Revoked
+// grants leave after 13 months (sweeper), then it can be deleted.
 func (s *Service) deleteProvider(w http.ResponseWriter, r *http.Request) error {
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		return httpx.NotFound("not_found")
 	}
+	inUse := httpx.Conflict(CodeProviderHasGrants, "AI clients connected through this provider: turn it off instead")
 	err = s.adminTx(r, authz.Delete, func(a auth.Actor, q *dbq.Queries) error {
 		ctx := r.Context()
 		if _, err := q.GetMcpProviderForUpdate(ctx, id); errors.Is(err, pgx.ErrNoRows) {
@@ -284,16 +297,19 @@ func (s *Service) deleteProvider(w http.ResponseWriter, r *http.Request) error {
 		} else if err != nil {
 			return err
 		}
-		revoked, err := auth.RevokeMCPGrants(ctx, q, auth.MCPGrantFilter{ProviderID: &id}, auth.MCPRevokedProviderDeleted, &a.AccountID)
-		if err != nil {
+		if used, err := q.McpProviderHasGrants(ctx, id); err != nil {
 			return err
+		} else if used {
+			return inUse
 		}
 		if _, err := q.DeleteMcpProvider(ctx, id); err != nil {
 			return err
 		}
-		return writeAudit(ctx, q, &a.AccountID, "mcp.provider_changed", "mcp_provider", &id,
-			map[string]any{"op": "deleted", "grants_revoked": revoked})
+		return writeAudit(ctx, q, &a.AccountID, "mcp.provider_changed", "mcp_provider", &id, map[string]any{"op": "deleted"})
 	})
+	if isForeignKeyViolation(err) { // a grant made meanwhile
+		return inUse
+	}
 	if err != nil {
 		return err
 	}

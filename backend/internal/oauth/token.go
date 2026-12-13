@@ -102,10 +102,8 @@ type tokenResponse struct {
 // refresh_token grant (rotation; a refresh token used twice revokes its
 // family and its grant; 30 days idle, 90 days from the consent at most).
 func (s *Service) token(w http.ResponseWriter, r *http.Request) error {
-	if ok, retry := s.tokenLimiter.Allow(s.clientKey(r)); !ok {
-		e := httpx.TooManyRequests()
-		e.RetryAfter = retry
-		return e
+	if err := s.limits.token.allow(s.clientKey(r)); err != nil {
+		return err
 	}
 	f, oe := readForm(w, r)
 	if oe != nil {
@@ -183,20 +181,31 @@ func (s *Service) exchangeCode(ctx context.Context, tx pgx.Tx, q *dbq.Queries, c
 	} else if err != nil {
 		return err
 	}
+	// The client and its PKCE verifier first: a code presented by another
+	// client, or without the verifier, is refused with no side effect, so
+	// holding a leaked code is not enough to revoke someone's grant.
+	if code.ClientID != client.ClientID {
+		return invalidGrant("the code was issued to another client")
+	}
+	if !pkceMatches(f["code_verifier"], code.CodeChallenge) {
+		return invalidGrant("code_verifier does not match")
+	}
 	now := s.now()
 	if code.UsedAt != nil {
-		// A replayed code: the grant it made is revoked (RFC 6749 §4.1.2).
+		// A replayed code from its own client: the grant it made is revoked
+		// (RFC 6749 §4.1.2).
 		return revokeReused(ctx, tx, q, code.GrantID, code.AccountID, nil, "the code was already used")
 	}
+	// redirect_uri is required here only when the authorization request
+	// named it; when present it must be the same string (RFC 6749 §4.1.3).
+	redirect, sent := f["redirect_uri"]
 	switch {
 	case !now.Before(code.ExpiresAt):
 		return invalidGrant("the code expired")
-	case code.ClientID != client.ClientID:
-		return invalidGrant("the code was issued to another client")
-	case f["redirect_uri"] != code.RedirectUri:
+	case code.RedirectUriSent && !sent:
+		return invalidGrant("redirect_uri is required")
+	case sent && redirect != code.RedirectUri:
 		return invalidGrant("redirect_uri does not match")
-	case !pkceMatches(f["code_verifier"], code.CodeChallenge):
-		return invalidGrant("code_verifier does not match")
 	}
 	if v, set := f["resource"]; set && !s.sameResource(v) {
 		return &oauthErr{status: http.StatusBadRequest, code: "invalid_target", description: "the resource must be " + s.resource}
@@ -318,10 +327,8 @@ func (s *Service) issue(ctx context.Context, q *dbq.Queries, g dbq.McpGrant, cli
 // a refresh token ends its family and its grant (the client disconnects).
 // Unknown tokens, and tokens of another client, are answered 200 too.
 func (s *Service) revoke(w http.ResponseWriter, r *http.Request) error {
-	if ok, retry := s.revokeLimiter.Allow(s.clientKey(r)); !ok {
-		e := httpx.TooManyRequests()
-		e.RetryAfter = retry
-		return e
+	if err := s.limits.revoke.allow(s.clientKey(r)); err != nil {
+		return err
 	}
 	f, oe := readForm(w, r)
 	if oe != nil {

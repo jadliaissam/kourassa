@@ -29,14 +29,17 @@ const (
 	CodeDisabled = "mcp_disabled"
 	// CodeProviderNotAllowed: the client's provider was turned off since.
 	CodeProviderNotAllowed = "provider_not_allowed"
+	// CodeGrantConflict: another consent for the same professor, org and
+	// client was saved at the same moment (409); the client starts again.
+	CodeGrantConflict = "grant_conflict"
 )
 
 // ConsentRequest is GET /app/oauth/requests/{id}.
 type ConsentRequest struct {
 	ID uuid.UUID `json:"id"`
 	// Client is what the client says it is; Provider is Kourassa's own
-	// list (show the provider's name and logo, never the client's claim
-	// alone).
+	// list (show the provider's name and logo; the client's own logo is
+	// never shown).
 	Client   ConsentClient   `json:"client"`
 	Provider ConsentProvider `json:"provider"`
 	// RedirectHost is where the browser goes after the answer.
@@ -49,14 +52,15 @@ type ConsentRequest struct {
 	ActiveOrgID *uuid.UUID `json:"active_org_id"`
 }
 
-// ConsentClient describes the client. Verified: a CIMD client, whose
-// document is served by Domain itself; a DCR client is not verified.
+// ConsentClient describes the client. Verified: a CIMD client matched to
+// its provider by its document's host (cimd_host), the document being served
+// by Domain itself; a DCR client, or a CIMD client matched by a loopback
+// redirect, is not verified.
 type ConsentClient struct {
-	Name     string  `json:"name"`
-	Kind     string  `json:"kind"`
-	Domain   string  `json:"domain"`
-	Verified bool    `json:"verified"`
-	LogoURI  *string `json:"logo_uri"`
+	Name     string `json:"name"`
+	Kind     string `json:"kind"`
+	Domain   string `json:"domain"`
+	Verified bool   `json:"verified"`
 }
 
 // ConsentProvider is the accepted provider the client matched.
@@ -146,8 +150,8 @@ func (s *Service) consentGet(w http.ResponseWriter, r *http.Request) error {
 		}
 		out = ConsentRequest{
 			ID: req.ID,
-			Client: ConsentClient{Name: client.Name, Kind: client.Kind, Verified: client.Kind == "cimd",
-				Domain: clientDomain(client), LogoURI: displayLogo(client.Metadata)},
+			Client: ConsentClient{Name: client.Name, Kind: client.Kind, Verified: verifiedClient(client, req.RedirectUri),
+				Domain: clientDomain(client)},
 			Provider:     ConsentProvider{ID: req.ProviderID, Name: req.ProviderName, LogoURL: req.ProviderLogoUrl},
 			RedirectHost: hostOf(req.RedirectUri), Scopes: req.Scopes, ExpiresAt: req.ExpiresAt, Orgs: []ConsentOrg{},
 		}
@@ -164,6 +168,17 @@ func (s *Service) consentGet(w http.ResponseWriter, r *http.Request) error {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, map[string]ConsentRequest{"request": out})
+}
+
+// verifiedClient reports whether the request's provider vouches for the
+// client by the host of its metadata document: a CIMD client whose redirect
+// is not a loopback one (matched by cimd_host, see matchKey).
+func verifiedClient(c dbq.OauthClient, redirect string) bool {
+	if c.Kind != "cimd" {
+		return false
+	}
+	u, err := url.Parse(redirect)
+	return err == nil && loopbackHost(u.Hostname()) == ""
 }
 
 // clientDomain is the host that vouches for a CIMD client (its document's),
@@ -236,7 +251,11 @@ func (s *Service) consentApprove(w http.ResponseWriter, r *http.Request) error {
 		}
 		g, err := q.CreateMcpGrant(ctx, dbq.CreateMcpGrantParams{ID: db.NewID(), AccountID: a.AccountID, OrgID: org,
 			ClientID: client, ProviderID: taken.ProviderID, Scopes: scopes})
-		if err != nil {
+		if isUniqueViolation(err) {
+			// A concurrent consent made the active grant first (one per
+			// professor, org and client): this one is rolled back.
+			return httpx.Conflict(CodeGrantConflict, "another authorization was saved at the same time: start again from the AI client")
+		} else if err != nil {
 			return err
 		}
 		code, hash, err := newSecret("kz_")
@@ -244,7 +263,7 @@ func (s *Service) consentApprove(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		if err := q.CreateOAuthCode(ctx, dbq.CreateOAuthCodeParams{CodeHash: hash, GrantID: g.ID, AccountID: a.AccountID,
-			ClientID: client, RedirectUri: taken.RedirectUri, CodeChallenge: taken.CodeChallenge, Scopes: scopes,
+			ClientID: client, RedirectUri: taken.RedirectUri, RedirectUriSent: taken.RedirectUriSent, CodeChallenge: taken.CodeChallenge, Scopes: scopes,
 			Resource: taken.Resource, ExpiresAt: s.now().Add(CodeTTL)}); err != nil {
 			return err
 		}

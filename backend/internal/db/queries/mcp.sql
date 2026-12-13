@@ -1,8 +1,8 @@
 -- MCP connector: the OAuth authorization server, grants, providers, settings
--- and limits (MCP-T01, docs/specs/mcp.md). oauth_* and the provider and
--- settings tables are platform tables (no RLS); mcp_grants and
--- mcp_limit_overrides are account tables (RLS: the account's own rows, or the
--- platform admin).
+-- and limits (MCP-T01, docs/specs/mcp.md). oauth_* are platform tables (no
+-- RLS); the provider and settings tables are read by every scope and written
+-- by the platform admin (RLS); mcp_grants and mcp_limit_overrides are account
+-- tables (RLS: the account's own rows, or the platform admin).
 
 -- name: GetMcpSettings :one
 SELECT * FROM mcp_settings WHERE id;
@@ -47,6 +47,12 @@ UPDATE mcp_providers SET name = @name, logo_url = sqlc.narg(logo_url), enabled =
 WHERE id = @id
 RETURNING *;
 
+-- Whether any grant, active or revoked, names the provider (it cannot be
+-- deleted then: ON DELETE RESTRICT).
+-- name: McpProviderHasGrants :one
+-- scope-exempt: the platform admin reads every professor's grants (mcp_grants_admin)
+SELECT EXISTS (SELECT 1 FROM mcp_grants WHERE provider_id = @provider_id) AS used;
+
 -- name: DeleteMcpProvider :execrows
 DELETE FROM mcp_providers WHERE id = @id;
 
@@ -80,8 +86,8 @@ RETURNING *;
 UPDATE oauth_clients SET last_used_at = @at WHERE client_id = @client_id;
 
 -- name: CreateOAuthAuthRequest :exec
-INSERT INTO oauth_auth_requests (id, client_id, provider_id, redirect_uri, state, code_challenge, scopes, resource, expires_at)
-VALUES (@id, @client_id, @provider_id, @redirect_uri, sqlc.narg(state), @code_challenge, @scopes, @resource, @expires_at);
+INSERT INTO oauth_auth_requests (id, client_id, provider_id, redirect_uri, redirect_uri_sent, state, code_challenge, scopes, resource, expires_at)
+VALUES (@id, @client_id, @provider_id, @redirect_uri, @redirect_uri_sent, sqlc.narg(state), @code_challenge, @scopes, @resource, @expires_at);
 
 -- A pending request with its client and provider, while it is valid.
 -- name: GetOAuthAuthRequest :one
@@ -120,7 +126,10 @@ SELECT * FROM mcp_grants WHERE id = @id AND account_id = @account_id;
 -- name: ListMyMcpGrants :many
 -- scope-exempt: a professor lists their own grants of every org (account_id; RLS mcp_grants_own)
 SELECT g.id, g.org_id, g.client_id, g.provider_id, g.scopes, g.created_at, g.last_used_at,
-  c.name AS client_name, c.kind AS client_kind, o.name AS org_name, p.name AS provider_name, p.logo_url AS provider_logo_url
+  c.name AS client_name, c.kind AS client_kind, o.name AS org_name, p.name AS provider_name, p.logo_url AS provider_logo_url,
+  -- Verified: a CIMD client whose provider is the one of its document's host.
+  (c.kind = 'cimd' AND EXISTS (SELECT 1 FROM mcp_provider_matches m WHERE m.provider_id = g.provider_id
+    AND m.match_kind = 'cimd_host' AND m.match_value = lower(substring(c.client_id FROM '^https://([^/:?#]+)'))))::boolean AS client_verified
 FROM mcp_grants g
 JOIN oauth_clients c ON c.client_id = g.client_id
 JOIN orgs o ON o.id = g.org_id
@@ -157,8 +166,8 @@ UPDATE oauth_tokens SET revoked_at = now() WHERE grant_id = ANY(@grant_ids::uuid
 DELETE FROM oauth_codes WHERE grant_id = ANY(@grant_ids::uuid[]);
 
 -- name: CreateOAuthCode :exec
-INSERT INTO oauth_codes (code_hash, grant_id, account_id, client_id, redirect_uri, code_challenge, scopes, resource, expires_at)
-VALUES (@code_hash, @grant_id, @account_id, @client_id, @redirect_uri, @code_challenge, @scopes, @resource, @expires_at);
+INSERT INTO oauth_codes (code_hash, grant_id, account_id, client_id, redirect_uri, redirect_uri_sent, code_challenge, scopes, resource, expires_at)
+VALUES (@code_hash, @grant_id, @account_id, @client_id, @redirect_uri, @redirect_uri_sent, @code_challenge, @scopes, @resource, @expires_at);
 
 -- name: GetOAuthCodeForUpdate :one
 SELECT * FROM oauth_codes WHERE code_hash = @code_hash FOR UPDATE;
@@ -205,3 +214,8 @@ DELETE FROM mcp_limit_overrides WHERE account_id = @account_id RETURNING *;
 -- name: SessionAuthenticatedAt :one
 SELECT greatest(created_at, coalesce(reauthenticated_at, created_at))::timestamptz AS at
 FROM sessions WHERE id = @id;
+
+-- The housekeeping's bounded batch (sweeper task mcp.prune).
+-- name: PruneMcp :one
+-- scope-exempt: the sweeper's TTL across accounts (a definer, bounded batch)
+SELECT app_prune_mcp(@lim::integer)::integer;

@@ -1,7 +1,6 @@
 package oauth
 
 import (
-	"encoding/json"
 	"net/http"
 	"time"
 
@@ -25,7 +24,8 @@ type Grant struct {
 	LastUsedAt *time.Time      `json:"last_used_at"`
 }
 
-// GrantClient is the client of a grant, as it names itself (Verified: CIMD).
+// GrantClient is the client of a grant, as it names itself (Verified: a
+// CIMD client matched to its provider by its document's host).
 type GrantClient struct {
 	Name     string `json:"name"`
 	Kind     string `json:"kind"`
@@ -45,7 +45,7 @@ func (s *Service) listGrants(w http.ResponseWriter, r *http.Request) error {
 			out = append(out, Grant{
 				ID:         g.ID,
 				Provider:   ConsentProvider{ID: g.ProviderID, Name: g.ProviderName, LogoURL: g.ProviderLogoUrl},
-				Client:     GrantClient{Name: g.ClientName, Kind: g.ClientKind, Verified: g.ClientKind == "cimd"},
+				Client:     GrantClient{Name: g.ClientName, Kind: g.ClientKind, Verified: g.ClientVerified},
 				Org:        ConsentOrg{ID: g.OrgID, Name: g.OrgName},
 				Scopes:     g.Scopes,
 				CreatedAt:  g.CreatedAt,
@@ -83,14 +83,4 @@ func (s *Service) revokeGrant(w http.ResponseWriter, r *http.Request) error {
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
-}
-
-// displayLogo is the https logo a client's metadata names, nil when none.
-func displayLogo(meta []byte) *string {
-	var m map[string]string
-	if json.Unmarshal(meta, &m) != nil || m["logo_uri"] == "" {
-		return nil
-	}
-	v := m["logo_uri"]
-	return &v
 }

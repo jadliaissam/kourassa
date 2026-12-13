@@ -304,3 +304,70 @@ func TestLoginEmailLimits(t *testing.T) {
 		}
 	}
 }
+
+// Every password path of a login email, and its removal, revokes the
+// account's MCP grants (AI clients) with its own reason.
+func TestLoginEmailPathsRevokeMCPGrants(t *testing.T) {
+	f := newLoginEmailFixture(t)
+	ctx := context.Background()
+	prof := f.world.A.Professor
+	n := 0
+	grant := func() {
+		t.Helper()
+		n++
+		client := "mcp-test-client-" + strings.Repeat("x", n)
+		if _, err := f.owner.Exec(ctx, `INSERT INTO oauth_clients (client_id, kind, name, redirect_uris, provider_id)
+			VALUES ($1, 'dcr', 'Agent', ARRAY['https://client.example/cb'], '01940000-0000-7000-8000-000000000001')`, client); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.owner.Exec(ctx, `INSERT INTO mcp_grants (id, account_id, org_id, client_id, provider_id, scopes)
+			VALUES (gen_random_uuid(), $1, $2, $3, '01940000-0000-7000-8000-000000000001', ARRAY['kourassa.read'])`, prof.ID, f.world.A.Org.ID, client); err != nil {
+			t.Fatal(err)
+		}
+	}
+	revoked := func(step, reason string) {
+		t.Helper()
+		var live, withReason int
+		if err := f.owner.QueryRow(ctx, `SELECT count(*) FILTER (WHERE revoked_at IS NULL), count(*) FILTER (WHERE revoked_reason = $2)
+			FROM mcp_grants WHERE account_id = $1`, prof.ID, reason).Scan(&live, &withReason); err != nil {
+			t.Fatal(err)
+		}
+		if live != 0 || withReason != 1 {
+			t.Errorf("%s: %d grants live, %d revoked with %s", step, live, withReason, reason)
+		}
+	}
+	le := f.addEmail(t, prof.ID.String(), "prof-second@univ.test")
+	grant()
+	toks := f.mailTokens(t, "login_email_added", "prof-second@univ.test")
+	if len(toks) != 1 {
+		t.Fatalf("%d setup links", len(toks))
+	}
+	if rec := f.reset(toks[0], "second-password-1"); rec.Code != http.StatusNoContent {
+		t.Fatalf("set password: %d %s", rec.Code, rec.Body)
+	}
+	revoked("reset link", auth.MCPRevokedPasswordReset)
+
+	me := sessionCookie(f.login("prof-second@univ.test", "second-password-1"))
+	grant()
+	if rec := f.req(me, "POST", "/app/me/emails/"+le.ID.String()+"/password", `{"current_password":"second-password-1","new_password":"third-password-1"}`); rec.Code != http.StatusOK {
+		t.Fatalf("change: %d %s", rec.Code, rec.Body)
+	}
+	revoked("password change", auth.MCPRevokedPasswordChanged)
+
+	grant()
+	if rec := f.req(me, "DELETE", "/app/me/emails/"+le.ID.String(), ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("remove: %d %s", rec.Code, rec.Body)
+	}
+	revoked("removal", auth.MCPRevokedLoginEmailRemoved)
+
+	le = f.addEmail(t, prof.ID.String(), "prof-third@univ.test")
+	grant()
+	if rec := f.req(f.world.AdminC, "DELETE", "/app/admin/accounts/"+prof.ID.String()+"/emails/"+le.ID.String(), ""); rec.Code != http.StatusOK {
+		t.Fatalf("admin remove: %d %s", rec.Code, rec.Body)
+	}
+	var byAdmin int
+	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM mcp_grants WHERE account_id = $1 AND revoked_reason = $2 AND revoked_by = $3`,
+		prof.ID, auth.MCPRevokedLoginEmailRemoved, f.world.Admin.ID).Scan(&byAdmin); err != nil || byAdmin != 1 {
+		t.Errorf("admin removal: %d %v", byAdmin, err)
+	}
+}

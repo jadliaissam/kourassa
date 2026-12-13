@@ -290,16 +290,41 @@ func providerFor(ctx context.Context, q *dbq.Queries, kind string, cimdHost stri
 
 // resolveClient loads client_id: a DCR row, or a CIMD document from its
 // cache (24 h) or fetched now through netguard. errClient for an unknown
-// DCR client or a document that cannot be used.
+// DCR client or a document that cannot be used. A CIMD client_id whose host
+// is not the cimd_host of an enabled provider is refused first: nothing is
+// fetched and nothing is cached for it (a loopback redirect and "Local
+// tools" do not make any host acceptable).
 func (s *Service) resolveClient(ctx context.Context, clientID string) (dbq.OauthClient, error) {
 	var c dbq.OauthClient
+	cimd := isCIMD(clientID)
+	var host string
+	if cimd {
+		u, err := cimdURL(clientID)
+		if err != nil {
+			return c, err
+		}
+		host = strings.ToLower(u.Hostname())
+	}
 	err := db.InTx(ctx, s.pool, db.Scope{}, func(tx pgx.Tx) (err error) {
-		c, err = dbq.New(tx).GetOAuthClient(ctx, clientID)
+		q := dbq.New(tx)
+		if cimd {
+			p, found, err := findProvider(ctx, q, MatchCIMDHost, host)
+			if err != nil {
+				return err
+			}
+			if !found || !p.Enabled {
+				return fmt.Errorf("%w: %s is not the document host of an enabled provider", errClient, host)
+			}
+		}
+		c, err = q.GetOAuthClient(ctx, clientID)
 		return err
 	})
+	if errors.Is(err, errClient) {
+		return c, err
+	}
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		if !isCIMD(clientID) {
+		if !cimd {
 			return c, errClient
 		}
 	case err != nil:
@@ -377,10 +402,8 @@ func (s *Service) fetchCIMD(ctx context.Context, clientID string) (dbq.OauthClie
 // Every redirect URI must belong to the same accepted, enabled AI provider.
 // Rate limited per IP.
 func (s *Service) register(w http.ResponseWriter, r *http.Request) error {
-	if ok, retry := s.registerLimiter.Allow(s.clientKey(r)); !ok {
-		e := httpx.TooManyRequests()
-		e.RetryAfter = retry
-		return e
+	if err := s.limits.register.allow(s.clientKey(r)); err != nil {
+		return err
 	}
 	var m clientMeta
 	if err := decodeRegistration(w, r, &m); err != nil {

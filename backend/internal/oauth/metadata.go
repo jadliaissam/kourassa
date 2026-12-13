@@ -42,9 +42,8 @@ func (s *Service) authorizationServer(w http.ResponseWriter, _ *http.Request) er
 	})
 }
 
-// discoveryHeaders: public documents, readable from a browser-based client
-// (no credentials), cached briefly.
+// discoveryHeaders: public documents, cached briefly (the registry makes
+// them readable from any origin: authz.CrossOrigin).
 func discoveryHeaders(w http.ResponseWriter) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Cache-Control", "public, max-age=300")
 }

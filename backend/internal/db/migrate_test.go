@@ -115,10 +115,10 @@ func TestMigrateToleratesNewerDatabase(t *testing.T) {
 // the request role something (otherwise it is unusable from InTx).
 // account_emails (LE-T01s): login looks an address up before any scope.
 // The MCP connector's (MCP-T01, migration 00176): the OAuth tables are read
-// by a token, code, request or client id before any scope; the providers and
-// the settings are platform configuration (authz.Platform writes).
+// by a token, code, request or client id before any scope. (Its providers,
+// matches and settings have RLS: everyone reads, the platform admin writes.)
 var platformTables = []string{"orgs", "sessions", "jobs", "password_resets", "ws_dedupe", "topic_seq", "events", "email_verifications", "contact_daily", "account_emails",
-	"oauth_clients", "oauth_auth_requests", "oauth_codes", "oauth_tokens", "mcp_sessions", "mcp_providers", "mcp_provider_matches", "mcp_settings"}
+	"oauth_clients", "oauth_auth_requests", "oauth_codes", "oauth_tokens", "mcp_sessions"}
 
 func TestSchemaTenancyRules(t *testing.T) {
 	pool := testdb.New(t)
