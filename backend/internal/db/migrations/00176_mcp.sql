@@ -210,7 +210,8 @@ CREATE TABLE mcp_settings (
   alerts_enabled          boolean NOT NULL DEFAULT true,
   alert_warn_percent      integer NOT NULL DEFAULT 80 CHECK (alert_warn_percent BETWEEN 1 AND 100),
   alert_email             boolean NOT NULL DEFAULT true,
-  -- Global calls per day the platform is sized for (NULL: no capacity alert).
+  -- Global calls per day the platform is sized for (NULL: the sum of the
+  -- connected professors' daily quotas, from 5 connected professors; see 00178).
   global_capacity_per_day integer CHECK (global_capacity_per_day IS NULL OR global_capacity_per_day BETWEEN 1 AND 100000000),
   updated_by              uuid REFERENCES accounts (id) ON DELETE SET NULL,
   updated_at              timestamptz NOT NULL DEFAULT now()

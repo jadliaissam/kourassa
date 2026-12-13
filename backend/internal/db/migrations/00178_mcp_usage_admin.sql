@@ -10,7 +10,8 @@
 -- (alerts_enabled) and the reached email (alert_email): the console
 -- warning, the weekly "refused on 3 of 7 days" email and the capacity
 -- email. global_capacity_per_day NULL now means "the sum of the effective
--- daily quotas of the professors with an active grant".
+-- daily quotas of the professors with an active grant", and only once at
+-- least 5 professors are connected (0, no alert, before that).
 --
 -- Definers for the sweeper (no request scope reads every professor's
 -- usage): app_mcp_alert_repeated (weekly) and app_mcp_alert_capacity
@@ -58,7 +59,8 @@ ALTER TABLE mcp_settings
 CREATE FUNCTION app_mcp_capacity() RETURNS integer
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
   SELECT coalesce(s.global_capacity_per_day, (
-    SELECT least(coalesce(sum(coalesce(o.calls_per_day, s.calls_per_day)), 0), 2000000000)::integer
+    SELECT CASE WHEN count(*) < 5 THEN 0
+      ELSE least(coalesce(sum(coalesce(o.calls_per_day, s.calls_per_day)), 0), 2000000000)::integer END
     FROM accounts a
     LEFT JOIN mcp_limit_overrides o ON o.account_id = a.id
     WHERE a.kind = 'professor' AND a.status = 'active' AND a.org_id IS NULL
@@ -119,8 +121,8 @@ GRANT EXECUTE ON FUNCTION app_mcp_alert_repeated(timestamptz, integer) TO kouras
 
 -- The global capacity alert: today's counted calls (Casablanca day, calls
 -- less refusals, every professor) at or over the warning percent of
--- app_mcp_capacity() record one global alert per UTC hour (account_id
--- NULL, window_start: the hour). Returns the alert when it is new, with the
+-- app_mcp_capacity() record one global alert per Casablanca day (account_id
+-- NULL, window_start: the day's start). Returns the alert when it is new, with the
 -- figures; nothing with the alerts off or a capacity of 0.
 -- +goose StatementBegin
 CREATE FUNCTION app_mcp_alert_capacity(p_now timestamptz)
@@ -130,7 +132,7 @@ DECLARE
   st mcp_settings;
   cap integer := app_mcp_capacity();
   n bigint;
-  hr timestamptz := date_trunc('hour', p_now AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';
+  hr timestamptz := date_trunc('day', p_now AT TIME ZONE 'Africa/Casablanca') AT TIME ZONE 'Africa/Casablanca';
 BEGIN
   SELECT * INTO st FROM mcp_settings;
   IF NOT st.alerts_enabled OR coalesce(cap, 0) <= 0 THEN

@@ -147,7 +147,7 @@ func RepeatedAlerts(ctx context.Context, pool *pgxpool.Pool, base string, now ti
 // CapacityAlerts is the capacity sweeper task: when today's counted calls
 // reach the warning percent of the capacity (app_mcp_capacity: the admin's
 // figure, else the sum of the connected professors' effective daily
-// quotas), one global alert per hour, with its email when the admin's
+// quotas, from 5 connected professors), one global alert per Casablanca day, with its email when the admin's
 // switch is on. It reports whether it recorded an alert.
 func CapacityAlerts(ctx context.Context, pool *pgxpool.Pool, base string, now time.Time) (bool, error) {
 	fresh := false

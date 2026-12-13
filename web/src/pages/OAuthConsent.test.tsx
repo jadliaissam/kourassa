@@ -182,3 +182,11 @@ test('a stale sign-in found on approve asks to confirm first', async () => {
   expect(await screen.findByTestId('consent-reauth')).toBeInTheDocument()
   expect(screen.getByTestId('consent-approve')).toBeDisabled()
 })
+
+test('the consent page leaves only for https or a loopback http address', async () => {
+  const { safeClientRedirect } = await import('./oauth-redirect')
+  expect(safeClientRedirect('https://claude.ai/api/mcp/auth_callback?code=x')).toBe(true)
+  expect(safeClientRedirect('http://127.0.0.1:3334/callback')).toBe(true)
+  expect(safeClientRedirect('http://evil.example/cb')).toBe(false)
+  expect(safeClientRedirect('javascript:alert(1)')).toBe(false)
+})

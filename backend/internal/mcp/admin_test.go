@@ -439,21 +439,21 @@ func TestRepeatedAlertsJob(t *testing.T) {
 }
 
 // The capacity job: today's counted calls at the warning percent of the
-// capacity (the admin's figure, else the connected professors' quotas), at
-// most once an hour.
+// capacity (the admin's figure, else the connected professors' quotas from
+// 5 connected professors), at most once per Casablanca day.
 func TestCapacityJob(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	a := f.w.A
 	f.exec(`UPDATE mcp_settings SET calls_per_day = 100`)
-	f.exec(`INSERT INTO mcp_limit_overrides (account_id, calls_per_day) VALUES ($1, 400)`, f.w.B.Professor.ID) // not connected: not counted
 	f.token(a.Professor.ID, a.Org.ID)
 	type st struct {
 		Settings struct {
 			Capacity *int `json:"effective_capacity_per_day"`
 		}
 	}
-	if s := jsonOf[st](t, f.do("GET", "/app/admin/mcp/settings", "", f.w.AdminC)); s.Settings.Capacity == nil || *s.Settings.Capacity != 100 {
+	// One connected professor and no figure: no computed capacity yet.
+	if s := jsonOf[st](t, f.do("GET", "/app/admin/mcp/settings", "", f.w.AdminC)); s.Settings.Capacity == nil || *s.Settings.Capacity != 0 {
 		t.Errorf("capacity %v", s.Settings.Capacity)
 	}
 	now := time.Now()
@@ -464,7 +464,12 @@ func TestCapacityJob(t *testing.T) {
 		}
 		return ok
 	}
-	f.daily(a.Professor.ID, a.Org.ID, claudeProvider, casaDay(0), "me_get", 84, 0, 0, 5) // 79 counted
+	f.daily(a.Professor.ID, a.Org.ID, claudeProvider, casaDay(0), "me_get", 85, 0, 0, 5) // 80 counted
+	if run(now) {
+		t.Error("alert with no capacity")
+	}
+	f.exec(`UPDATE mcp_settings SET global_capacity_per_day = 100`)
+	f.exec(`UPDATE mcp_usage_daily SET calls = 84`) // 79
 	if run(now) {
 		t.Error("alert at 79%")
 	}
@@ -473,7 +478,14 @@ func TestCapacityJob(t *testing.T) {
 		t.Fatal("no alert at 80%")
 	}
 	if run(now) {
-		t.Error("twice in the hour")
+		t.Error("twice in the day")
+	}
+	other := now.Add(time.Hour)
+	if other.In(mcp.Casablanca).Day() != now.In(mcp.Casablanca).Day() {
+		other = now.Add(-time.Hour)
+	}
+	if run(other) {
+		t.Error("again in another hour of the same day")
 	}
 	if n := f.scalar(`SELECT count(*) FROM mcp_alerts WHERE account_id IS NULL AND kind = 'global_capacity' AND limit_name = 'capacity_day' AND limit_value = 100`); n != 1 {
 		t.Errorf("global alerts: %d", n)
@@ -485,15 +497,7 @@ func TestCapacityJob(t *testing.T) {
 	if d := mails[0]["data"].(map[string]any); d["used"] != "80" || d["capacity"] != "100" || d["percent"] != "80" || d["url"] != testBase+"/admin/mcp" {
 		t.Errorf("email %v", d)
 	}
-	// Another hour of the same day alerts again.
-	other := now.Add(time.Hour)
-	if other.In(mcp.Casablanca).Day() != now.In(mcp.Casablanca).Day() {
-		other = now.Add(-time.Hour)
-	}
-	if !run(other) {
-		t.Error("no alert the next hour")
-	}
-	// The admin's figure replaces the computed one.
+	// A larger admin figure: 8%, no alert.
 	f.exec(`DELETE FROM mcp_alerts`)
 	f.exec(`UPDATE mcp_settings SET global_capacity_per_day = 1000`)
 	if run(now) {
@@ -501,7 +505,7 @@ func TestCapacityJob(t *testing.T) {
 	}
 	// The email switch, then the alerts' switch.
 	f.exec(`DELETE FROM jobs`)
-	f.exec(`UPDATE mcp_settings SET global_capacity_per_day = NULL, alert_capacity_email = false`)
+	f.exec(`UPDATE mcp_settings SET global_capacity_per_day = 100, alert_capacity_email = false`)
 	if !run(now) || len(f.emails(mcp.TemplateCapacity)) != 0 {
 		t.Error("email switch off")
 	}
@@ -509,12 +513,6 @@ func TestCapacityJob(t *testing.T) {
 	f.exec(`UPDATE mcp_settings SET alerts_enabled = false`)
 	if run(now) {
 		t.Error("alerts off")
-	}
-	// Nobody connected and no figure: no capacity, no alert.
-	f.exec(`UPDATE mcp_settings SET alerts_enabled = true`)
-	f.exec(`UPDATE mcp_grants SET revoked_at = now(), revoked_reason = 'admin'`)
-	if run(now) {
-		t.Error("alert with no capacity")
 	}
 }
 

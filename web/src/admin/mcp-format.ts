@@ -31,3 +31,22 @@ export function dailyBars(points: DayPoint[], fmt: Formatters, t: TranslateFn): 
     text: t('mcp.usage.barText', { when: fmt.date(p.day), calls: fmt.number(p.calls), refused: fmt.number(p.refused) }),
   }))
 }
+
+const casaHour = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Africa/Casablanca',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  hourCycle: 'h23',
+})
+
+// Whether the hourly rows start at or before the first hour of the range's
+// first day (Casablanca), so an hourly chart shows the whole range.
+export function hourlyCoversFrom(hourlyFrom: string | null, from: string): boolean {
+  if (!hourlyFrom) return false
+  const d = new Date(hourlyFrom)
+  if (Number.isNaN(d.getTime())) return false
+  const p = Object.fromEntries(casaHour.formatToParts(d).map((x) => [x.type, x.value]))
+  return `${p.year}-${p.month}-${p.day}T${p.hour}` <= `${from}T00`
+}

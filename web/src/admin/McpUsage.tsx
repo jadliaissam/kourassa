@@ -19,7 +19,7 @@ import { SkeletonText } from '../ui/Skeleton'
 import { StatCard, StatGrid } from '../ui/StatCard'
 import { Table, type TableColumn } from '../ui/Table'
 import { UsageBars } from './McpChart'
-import { dailyBars, hourlyBars, QUOTA_BAR } from './mcp-format'
+import { dailyBars, hourlyBars, QUOTA_BAR, hourlyCoversFrom } from './mcp-format'
 import {
   addDays,
   HOURLY_MAX_DAYS,
@@ -109,7 +109,7 @@ export function McpUsageTab() {
                 note={t('mcp.usage.connectedNote', { professors: fmt.number(first.totals.connected_professors), grants: fmt.number(first.totals.active_grants) })}
               />
             </StatGrid>
-            <LoadChart from={first.from} to={first.to} hourly={first.hourly} daily={first.daily} />
+            <LoadChart from={first.from} to={first.to} hourlyFrom={first.hourly_from} hourly={first.hourly} daily={first.daily} />
             <ProvidersSplit providers={first.providers} />
             <ProfessorsTable rows={professors} />
             {usage.hasNextPage && (
@@ -126,10 +126,11 @@ export function McpUsageTab() {
   )
 }
 
-function LoadChart({ from, to, hourly, daily }: { from: string; to: string; hourly: HourPoint[]; daily: DayPoint[] }) {
+function LoadChart({ from, to, hourlyFrom, hourly, daily }: { from: string; to: string; hourlyFrom: string | null; hourly: HourPoint[]; daily: DayPoint[] }) {
   const { t } = useI18n()
   const fmt = useFormat()
-  const byHour = rangeDays(from, to) <= HOURLY_MAX_DAYS && hourly.length > 0
+  // Hourly only when the hourly rows cover the whole range (they are kept 14 days).
+  const byHour = rangeDays(from, to) <= HOURLY_MAX_DAYS && hourly.length > 0 && hourlyCoversFrom(hourlyFrom, from)
   const title = t(byHour ? 'mcp.usage.chartHourly' : 'mcp.limit.day')
   return (
     <Card testId="mcp-usage-chart-card" as="section">

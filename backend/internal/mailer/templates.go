@@ -203,7 +203,7 @@ var RequiredData = map[string][]string{
 	// The MCP connector's alerts to the platform admins (MCP-T03): the
 	// professor's name and org, never a tool's arguments. limit is the
 	// window's code (day or writes_hour), time a Casablanca HH:MM, week the
-	// Monday (YYYY-MM-DD).
+	// Monday (DD/MM/YYYY).
 	"mcp_limit_reached":     {"professor", "org", "limit", "value", "time", "url"},
 	"mcp_repeated_refusals": {"professor", "days", "week", "url"},
 	"mcp_capacity":          {"used", "capacity", "percent", "time", "url"},

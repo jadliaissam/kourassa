@@ -38,3 +38,10 @@ test('alerts: unread first, each group in its order', () => {
   const a = (id: string, read: boolean) => ({ id, read_at: read ? '2026-12-13T10:00:00Z' : null }) as McpAlert
   expect(unreadFirst([a('1', true), a('2', false), a('3', true), a('4', false)]).map((x) => x.id)).toEqual(['2', '4', '1', '3'])
 })
+
+test('the hourly chart only when the hourly rows cover the whole range', async () => {
+  const { hourlyCoversFrom } = await import('./mcp-format')
+  expect(hourlyCoversFrom(null, '2026-12-01')).toBe(false)
+  expect(hourlyCoversFrom('2026-11-30T00:00:00Z', '2026-12-01')).toBe(true)
+  expect(hourlyCoversFrom('2026-12-05T00:00:00Z', '2026-12-01')).toBe(false)
+})

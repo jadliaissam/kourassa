@@ -33,6 +33,7 @@ import { PasswordInput } from '../ui/PasswordInput'
 import { RadioCardGroup } from '../ui/RadioCard'
 import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
+import { safeClientRedirect } from './oauth-redirect'
 
 const route = getRouteApi('/oauth/consent')
 
@@ -183,6 +184,7 @@ function ConsentForm({ request: r }: { request: ConsentRequest }) {
   const [reauth, setReauth] = useState(false)
   const [leaving, setLeaving] = useState<string | null>(null)
   const go = (to: string) => {
+    if (!safeClientRedirect(to)) return
     setLeaving(to)
     browser.go(to)
   }
@@ -324,3 +326,4 @@ function ConsentForm({ request: r }: { request: ConsentRequest }) {
     </div>
   )
 }
+
