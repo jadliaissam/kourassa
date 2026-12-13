@@ -3,6 +3,7 @@ import { RouterProvider } from '@tanstack/react-router'
 import { I18nProvider } from './i18n/I18nProvider'
 import { AccountTimeZone } from './app/AccountTimeZone'
 import { AppToasts } from './app/AppToasts'
+import { AppVersion } from './app/AppVersion'
 import { LocaleQueryReset } from './app/LocaleQueryReset'
 import { RealtimeProvider } from './realtime/RealtimeProvider'
 import type { AppInstance } from './router'
@@ -19,6 +20,7 @@ export function App({ app }: { app: AppInstance }) {
             <AppToasts>
               <RouterProvider router={app.router} />
             </AppToasts>
+            <AppVersion />
           </RealtimeProvider>
         </AccountTimeZone>
       </QueryClientProvider>

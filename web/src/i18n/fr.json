@@ -4553,6 +4553,7 @@
   "discussion.replyJump": "Aller au message cité",
   "discussion.emoji": "Emoji",
   "discussion.placeholder.class": "Écrire à toute la classe…",
+  "discussion.placeholder.classShort": "Message à la classe…",
   "discussion.placeholder.dm": "Écrire à {name}…",
   "discussion.label.class": "Message à toute la classe",
   "discussion.label.dm": "Message à {name}",

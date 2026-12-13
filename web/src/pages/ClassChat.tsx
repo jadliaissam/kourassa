@@ -408,7 +408,7 @@ export function DiscussionTab({ cls, reportsLink = null, nav: urlNav, onExit }: 
           onReplyPrivate={replyPrivate}
           canReplyPrivate={(m) => Boolean(m.sender && members.byAccount.has(m.sender.id))}
           composer={{
-            placeholder: t('discussion.placeholder.class'),
+            placeholder: t(phone ? 'discussion.placeholder.classShort' : 'discussion.placeholder.class'),
             label: t('discussion.label.class'),
             help: memberCount !== undefined ? t(phone ? 'discussion.help.phone' : 'discussion.help.noFile', { who: t('discussion.who.class', { count: memberCount }) }) : undefined,
           }}

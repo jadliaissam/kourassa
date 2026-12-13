@@ -5053,6 +5053,7 @@
   "discussion.replyJump": "الانتقال إلى الرسالة المقتبسة",
   "discussion.emoji": "رمز تعبيري",
   "discussion.placeholder.class": "اكتب إلى القسم كاملاً…",
+  "discussion.placeholder.classShort": "رسالة إلى القسم…",
   "discussion.placeholder.dm": "اكتب إلى {name}…",
   "discussion.label.class": "رسالة إلى القسم كاملاً",
   "discussion.label.dm": "رسالة إلى {name}",
