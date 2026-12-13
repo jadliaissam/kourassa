@@ -31,9 +31,9 @@ func refusal(t *testing.T, c *client, tool string, args map[string]any) map[stri
 	return nil
 }
 
-// The minute limit (an override of the global one), its alerts at the
-// warning threshold and at 100%, the refusal's audit once per window, the
-// RateLimit headers and the day's usage.
+// The minute limit (an override of the global one), no alert for it, the
+// refusal's audit once per window, the RateLimit headers and the day's
+// usage.
 func TestMinuteLimitAlertsAndUsage(t *testing.T) {
 	f := newFixture(t)
 	prof, org := f.w.A.Professor.ID, f.w.A.Org.ID
@@ -52,14 +52,6 @@ func TestMinuteLimitAlertsAndUsage(t *testing.T) {
 		if r := rec.Header().Get("RateLimit"); !strings.Contains(r, `"minute";r=`+strconv.Itoa(5-i)) {
 			t.Errorf("call %d: RateLimit %q", i, r)
 		}
-		alerts := f.scalar(`SELECT count(*) FROM mcp_alerts WHERE account_id = $1 AND limit_name = 'minute'`, prof)
-		want := map[int]int{1: 0, 2: 0, 3: 0, 4: 1, 5: 2}[i]
-		if alerts != want {
-			t.Errorf("after call %d: %d alerts", i, alerts)
-		}
-	}
-	if n := f.scalar(`SELECT count(*) FROM mcp_alerts WHERE account_id = $1 AND kind = 'warning' AND limit_value = 5`, prof); n != 1 {
-		t.Errorf("warning: %d", n)
 	}
 	refusal(t, c, "classes_list", map[string]any{})
 	refusal(t, c, "me_get", nil)
@@ -72,8 +64,9 @@ func TestMinuteLimitAlertsAndUsage(t *testing.T) {
 	if n := f.scalar(`SELECT count(*) FROM audit_log WHERE action = 'mcp.rate_limited' AND meta->>'window' = 'minute' AND meta->>'via' = 'mcp'`); n != 1 {
 		t.Errorf("rate_limited audits: %d", n)
 	}
-	if n := f.scalar(`SELECT count(*) FROM mcp_alerts WHERE account_id = $1 AND kind = 'reached'`, prof); n != 1 {
-		t.Errorf("reached alerts: %d", n)
+	// No alert on the minute window, neither at the warning nor refused.
+	if n := f.scalar(`SELECT count(*) FROM mcp_alerts WHERE account_id = $1`, prof); n != 0 {
+		t.Errorf("minute alerts: %d", n)
 	}
 	// The day's usage: one row per tool, refusals counted apart.
 	for tool, want := range map[string][2]int{"me_get": {6, 1}, "classes_list": {1, 1}, "resources/read": {1, 1}} {
@@ -114,15 +107,32 @@ func TestDayAndZeroLimits(t *testing.T) {
 	f := newFixture(t)
 	prof := f.w.A.Professor.ID
 	c := f.modern(f.token(prof, f.w.A.Org.ID))
-	f.exec(`UPDATE mcp_settings SET calls_per_day = 2`)
-	c.ok("me_get", nil)
-	c.ok("me_get", nil)
+	f.exec(`UPDATE mcp_settings SET calls_per_day = 5`)
+	alerts := func(kind string) int {
+		return f.scalar(`SELECT count(*) FROM mcp_alerts WHERE account_id = $1 AND limit_name = 'day' AND kind = $2 AND limit_value = 5`, prof, kind)
+	}
+	// The warning at 80% (the 4th call), once per window; the 5th call is
+	// still allowed and is not "reached".
+	for i := 1; i <= 5; i++ {
+		c.ok("me_get", nil)
+		if w, want := alerts("warning"), map[bool]int{true: 1, false: 0}[i >= 4]; w != want {
+			t.Errorf("after call %d: %d warnings", i, w)
+		}
+		if n := alerts("reached"); n != 0 {
+			t.Errorf("after call %d: %d reached", i, n)
+		}
+	}
 	code, text := c.fail("me_get", nil)
 	if code != "rate_limited" || !strings.Contains(text, `"window":"day"`) {
 		t.Errorf("day: %s", text)
 	}
-	if n := f.scalar(`SELECT count(*) FROM mcp_alerts WHERE account_id = $1 AND limit_name = 'day' AND kind = 'reached'`, prof); n != 1 {
-		t.Errorf("day alerts: %d", n)
+	c.fail("me_get", nil)
+	// Reached on the first refused call, once per window.
+	if n := alerts("reached"); n != 1 {
+		t.Errorf("day reached alerts: %d", n)
+	}
+	if n := alerts("warning"); n != 1 {
+		t.Errorf("day warnings: %d", n)
 	}
 	if n := f.scalar(`SELECT count(*) FROM mcp_usage WHERE account_id = $1 AND bucket = 'day'
 		AND window_start = (date_trunc('day', now() AT TIME ZONE 'Africa/Casablanca') AT TIME ZONE 'Africa/Casablanca')`, prof); n != 1 {

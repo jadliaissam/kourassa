@@ -149,6 +149,15 @@ func TestExports(t *testing.T) {
 	if !strings.Contains(textOf(res), uri) {
 		t.Errorf("text without the link: %s", textOf(res))
 	}
+	// The link is also a resource_link item, next to the text.
+	content := res["content"].([]any)
+	if len(content) != 2 {
+		t.Fatalf("content: %v", content)
+	}
+	if l := content[1].(map[string]any); l["type"] != "resource_link" || l["uri"] != uri || l["name"] != sc["filename"] ||
+		!strings.Contains(l["mimeType"].(string), "spreadsheet") || l["size"] != sc["size"] {
+		t.Errorf("resource_link: %v", l)
+	}
 	path := strings.TrimPrefix(uri, testBase)
 	get := func(token string) *http.Response {
 		r := newGet(path, token)
@@ -170,6 +179,10 @@ func TestExports(t *testing.T) {
 	if r := get(tok); r.StatusCode != http.StatusNotFound {
 		t.Errorf("second download: %d", r.StatusCode)
 	}
+	// The read took the file: its body is not kept.
+	if n := f.scalar(`SELECT count(*) FROM mcp_files WHERE tool = 'export_gradebook'`); n != 0 {
+		t.Errorf("%d gradebook files kept after the read", n)
+	}
 	// resources/read of a fresh export, once.
 	sc = c.ok("export_attendance", map[string]any{"class_id": w.class.String()})
 	uri = sc["uri"].(string)
@@ -180,6 +193,9 @@ func TestExports(t *testing.T) {
 	}
 	if _, body := c.rpc("resources/read", map[string]any{"uri": uri}); body["error"] == nil {
 		t.Errorf("second read: %v", body)
+	}
+	if n := f.scalar(`SELECT count(*) FROM mcp_files WHERE tool = 'export_attendance'`); n != 0 {
+		t.Errorf("%d attendance files kept after the read", n)
 	}
 	// An expired link is gone.
 	sc = c.ok("export_gradebook", map[string]any{"class_id": w.class.String()})
@@ -196,7 +212,8 @@ func TestExports(t *testing.T) {
 		t.Errorf("attendance.exported via mcp: %d", n)
 	}
 	if n := f.scalar(`SELECT count(*) FROM audit_log WHERE action = 'mcp.tool_called' AND meta->>'via' = 'mcp' AND meta->>'result' = 'ok'
-		AND meta->>'tool' LIKE 'export_%' AND length(meta->>'args_sha256') = 64`); n != 3 {
+		AND meta->>'tool' LIKE 'export_%' AND meta->>'method' = 'tools/call' AND meta->>'class_id' = $1
+		AND length(meta->>'args_sha256') = 64`, w.class.String()); n != 3 {
 		t.Errorf("mcp.tool_called: %d", n)
 	}
 	if n := f.scalar(`SELECT count(*) FROM audit_log WHERE action = 'mcp.tool_called' AND meta->>'tool' NOT LIKE 'export_%'`); n != 0 {

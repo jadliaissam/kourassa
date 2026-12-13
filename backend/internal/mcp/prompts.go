@@ -105,7 +105,7 @@ func (q *request) getPrompt(ctx context.Context) (map[string]any, error) {
 		q.record(ctx, "prompts/get", false, false, true)
 		return nil, rateLimited(ref)
 	}
-	out, _, terr := q.runTool(ctx, classGet, map[string]any{"class_id": args["class_id"]})
+	out, _, terr := q.runTool(ctx, classGet, map[string]any{"class_id": args["class_id"]}, "prompts/get")
 	q.record(ctx, "prompts/get", false, terr != nil, false)
 	if terr != nil {
 		if terr.Code == "internal" {

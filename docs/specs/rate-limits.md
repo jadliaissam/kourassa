@@ -58,7 +58,10 @@ Edge zones: `auth` 60 r/min burst 30 (conn 50); `public_read` (GET/HEAD)
 `reports` 60 r/min burst 60; `checkin` 20 r/s burst 300; `cal` 60 r/min
 burst 30; `pages` 30 r/s burst 600; `oauth` 600 r/min burst 200 (conn
 100; the MCP connector's token, registration and revocation endpoints);
-`mcp` 300 r/min burst 100. Gates: "auth" 50 r/s, burst 200, 256 in
+`mcp` 1200 r/min burst 400 (`/mcp`: AI providers share a few addresses;
+each professor's own quotas are counted in Postgres behind it);
+`mcp_files` 60 r/min burst 30 (`/mcp/files/`, the exports' one-time
+links). Gates: "auth" 50 r/s, burst 200, 256 in
 flight; "surveys" 50 r/s, burst 100, 32 in flight; "other" 50 r/s, burst
 200, 64 in flight.
 
@@ -83,6 +86,8 @@ flight; "surveys" 50 r/s, burst 100, 32 in flight; "other" 50 r/s, burst
 | `GET /public/surveys/{token}` | 60/min per IP, 600/min per link | `public_read`, conn 20 / surveys / unchanged + 20 distinct unknown or closed tokens per IP per min, then every public survey request from the IP is refused (429, no database work) |
 | `POST /public/surveys/{token}/responses` | 10/min per IP, 120/min per link, used-token cap | `public_write`, body 320k / surveys / unchanged + 60/min per link of a global survey + the unknown-token budget |
 | `GET /.well-known/oauth-protected-resource[/mcp]`, `/.well-known/oauth-authorization-server` (MCP) | - | `public_read` / other / none (CORS, `OPTIONS` preflight alike) |
+| `POST`, `GET`, `DELETE /mcp` (MCP endpoint) | - | `mcp`, conn 50, body 1m / other / the professor's quotas in Postgres (`docs/specs/mcp.md` "Rate limiting") and 120 requests a minute per professor |
+| `GET /mcp/files/{token}` (MCP exports) | - | `mcp_files`, conn 50, body 16k / other / one read per link |
 | `GET /oauth/authorize` (MCP) | - | `auth`, conn 50, body 16k / other / `OAUTH_AUTHORIZE_PER_IP_MIN` (60) per IP |
 | `POST /oauth/token` (MCP) | - | `oauth`, conn 100, body 32k / other / `OAUTH_TOKEN_PER_IP_MIN` (600) per IP, then a process ceiling of `OAUTH_TOKEN_GLOBAL_PER_SEC` (100/s, burst 500; over it 503) |
 | `POST /oauth/register` (MCP, DCR) | - | `oauth`, conn 100, body 32k / other / `OAUTH_REGISTER_PER_IP_HOUR` (300) per IP, then `OAUTH_REGISTER_GLOBAL_PER_SEC` (5/s, burst 25) |

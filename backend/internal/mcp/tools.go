@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -43,9 +44,13 @@ type Tool struct {
 	// authz.Registry: each must be registered, Professor or Self, and for
 	// a read tool non-mutating unless it only audits, like an export).
 	Routes []string
-	// audited tools write an mcp.tool_called row per call (the exports).
+	// audited tools write an mcp.tool_called row per call, through
+	// tools/call or resources/read (the bulk reads and the exports).
 	audited bool
-	run     func(ctx context.Context, c *Call, args map[string]any) (any, string, error)
+	// link: the result is a file's link, also given as a resource_link
+	// content item (the exports).
+	link bool
+	run  func(ctx context.Context, c *Call, args map[string]any) (any, string, error)
 }
 
 // descriptor is the tool as tools/list shows it.
@@ -77,7 +82,13 @@ type Call struct {
 	Actor auth.Actor
 	P     oauth.Principal
 	tool  string
+	// routes are the tool's declared Routes: the only ones it may invoke.
+	routes []string
 }
+
+// errUndeclaredRoute: a tool asked for a route it does not declare (a bug,
+// refused before anything runs).
+var errUndeclaredRoute = errors.New("mcp: route not declared by the tool")
 
 // get runs a route's handler as the professor and decodes its JSON answer.
 func (c *Call) get(ctx context.Context, pattern string, path map[string]string, query url.Values) (map[string]any, error) {
@@ -95,6 +106,9 @@ func (c *Call) get(ctx context.Context, pattern string, path map[string]string, 
 // invoke runs a route's handler as the professor; an error answer is
 // returned as an *httpx.Error.
 func (c *Call) invoke(ctx context.Context, pattern string, path map[string]string, query url.Values, maxBytes int) (authz.Answer, error) {
+	if !slices.Contains(c.routes, pattern) {
+		return authz.Answer{}, fmt.Errorf("%w: %s runs %s", errUndeclaredRoute, c.tool, pattern)
+	}
 	if query == nil {
 		query = url.Values{}
 	}
@@ -137,6 +151,7 @@ func asToolError(ctx context.Context, tool string, err error) *ToolError {
 			e.Code = "conflict"
 		default:
 			if he.Status >= 500 {
+				slog.ErrorContext(ctx, "mcp: tool's route failed", "tool", tool, "status", he.Status, "code", he.Code, "err", err)
 				e.Code, e.APICode, e.Message = "internal", "", "internal error"
 			} else {
 				e.Code = "invalid_argument"
@@ -321,4 +336,101 @@ func keep(m map[string]any, keys ...string) map[string]any {
 		}
 	}
 	return out
+}
+
+// studentNameKeys are a student row's name fields: the student sets them
+// (their profile), so they are marked untrusted like the student's text.
+var studentNameKeys = map[string]string{"name": "untrusted_name", "display_name": "untrusted_display_name",
+	"display_name_ar": "untrusted_display_name_ar", "alt_name": "untrusted_alt_name",
+	"first_name": "untrusted_first_name", "last_name": "untrusted_last_name",
+	"first_name_ar": "untrusted_first_name_ar", "last_name_ar": "untrusted_last_name_ar"}
+
+// studentRow renames the name fields of one student's row (its top level
+// only: a group's name inside it is the professor's).
+func studentRow(v any) any {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return v
+	}
+	for from, to := range studentNameKeys {
+		if e, ok := m[from]; ok {
+			if _, isStr := e.(string); isStr || e == nil {
+				delete(m, from)
+				m[to] = e
+			}
+		}
+	}
+	return m
+}
+
+// studentRows is studentRow on each row of a list.
+func studentRows(v any) any {
+	if l, ok := v.([]any); ok {
+		for i := range l {
+			l[i] = studentRow(l[i])
+		}
+	}
+	return v
+}
+
+// studentRowsOf marks the rows under key of m.
+func studentRowsOf(m map[string]any, key string) {
+	if m != nil {
+		studentRows(m[key])
+	}
+}
+
+// untrustedFiles renames, everywhere in v, the name of an uploaded file (an
+// object under "file", or in a "files" list): its uploader chose it.
+func untrustedFiles(v any) any {
+	rename := func(f any) {
+		if fm, ok := f.(map[string]any); ok {
+			if n, ok := fm["name"].(string); ok {
+				delete(fm, "name")
+				fm["untrusted_name"] = n
+			}
+		}
+	}
+	switch x := v.(type) {
+	case map[string]any:
+		for k, e := range x {
+			switch k {
+			case "file":
+				rename(e)
+			case "files":
+				if l, ok := e.([]any); ok {
+					for _, f := range l {
+						rename(f)
+					}
+				}
+			default:
+				untrustedFiles(e)
+			}
+		}
+	case []any:
+		for _, e := range x {
+			untrustedFiles(e)
+		}
+	}
+	return v
+}
+
+// stripSecrets removes, everywhere in v, what an agent never needs and a
+// leak would misuse: a class's join code (join_code, and code under join).
+func stripSecrets(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		delete(x, "join_code")
+		if j, ok := x["join"].(map[string]any); ok {
+			delete(j, "code")
+		}
+		for _, e := range x {
+			stripSecrets(e)
+		}
+	case []any:
+		for _, e := range x {
+			stripSecrets(e)
+		}
+	}
+	return v
 }

@@ -54,6 +54,8 @@ const (
 	listTTL = 5 * time.Minute
 	// pageSize is the page of tools/list, resources/list and prompts/list.
 	pageSize = 50
+	// maxSessionsPerGrant: a grant keeps its newest sessions only.
+	maxSessionsPerGrant = 20
 	// MaxLimit bounds every list tool's page.
 	MaxLimit   = 100
 	serverName = "kourassa"

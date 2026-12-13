@@ -77,6 +77,13 @@ func read(name, title, desc string, in, out Schema, routes []string, run func(co
 		Annotations: Annotations{ReadOnlyHint: true, IdempotentHint: true}, run: run}
 }
 
+// bulk marks a tool that reads a whole roster or gradebook: each call is
+// audited (mcp.tool_called), through tools/call or resources/read.
+func bulk(t *Tool) *Tool {
+	t.audited = true
+	return t
+}
+
 func class(args map[string]any) map[string]string {
 	return map[string]string{"id": argStr(args, "class_id")}
 }
@@ -108,7 +115,8 @@ func catalog() []*Tool {
 	return []*Tool{
 		read("me_get", "Who am I",
 			"The professor this connection acts for: name, locale and the institution it is bound to.",
-			input(Schema{}), output(Schema{}), []string{rMe},
+			input(Schema{}), output(Schema{"account": object("The professor's account (name, locale, active institution)."),
+				"mcp_org_id": str("The institution this connection is bound to.")}, "account", "mcp_org_id"), []string{rMe},
 			func(ctx context.Context, c *Call, _ map[string]any) (any, string, error) {
 				m, err := c.get(ctx, rMe, nil, nil)
 				if err != nil {
@@ -161,12 +169,17 @@ func catalog() []*Tool {
 			}),
 		read("class_overview", "Class overview",
 			"A class's dashboard: key figures (students, attendance, averages, work to grade) and the professor's to-do list for it.",
-			input(Schema{"class_id": classArg}, "class_id"), output(Schema{}), []string{rOverview},
+			input(Schema{"class_id": classArg}, "class_id"), output(Schema{
+				"kpis": object("Key figures: attendance, last quiz, work to grade."), "counts": object("Counts of students, assignments, quizzes, work to grade."),
+				"attendance": object("Recent sessions' attendance."), "hours": objects("Teaching hours done per session type."),
+				"todo": objects("The professor's to-do items for the class."), "next_session": nullableObject("The next planned session."),
+				"join": object("Whether students may join, and how many did (no join code)."), "read_only": str("Empty, or why the class is read-only."),
+			}, "kpis", "counts"), []string{rOverview},
 			func(ctx context.Context, c *Call, args map[string]any) (any, string, error) {
 				m, err := c.get(ctx, rOverview, class(args), nil)
 				return m, "The class's overview.", err
 			}),
-		read("students_list", "List a class's students",
+		bulk(read("students_list", "List a class's students",
 			"The active students of a class with attendance rate, average, participation and flags. No contact data: use student_profile_get for one student.",
 			input(Schema{"class_id": classArg,
 				"sort":           enum("Sort key (default name).", "name", "attendance", "average", "participation", "joined"),
@@ -197,7 +210,7 @@ func catalog() []*Tool {
 				if err != nil {
 					return nil, "", err
 				}
-				l := minimize(list(m, "students")).([]any)
+				l := studentRows(minimize(list(m, "students"))).([]any)
 				out := map[string]any{"students": l, "next_cursor": orNil(m["next"])}
 				for k, v := range m {
 					if k != "students" && k != "next" {
@@ -205,13 +218,22 @@ func catalog() []*Tool {
 					}
 				}
 				return out, count(len(l), "student", "students"), nil
-			}),
+			})),
 		read("student_profile_get", "Get a student's profile",
 			"One student of a class: identity, contact details, attendance, grades, participation and risk flags.",
-			input(Schema{"class_id": classArg, "member_id": memberArg}, "class_id", "member_id"), output(Schema{}), []string{rProfile},
+			input(Schema{"class_id": classArg, "member_id": memberArg}, "class_id", "member_id"), output(Schema{
+				"member":     object("The student: id, names (untrusted_*: the student sets them), contact, groups."),
+				"attendance": object("Attendance figures."), "grades": object("Grades and final average."),
+				"progress": object("Work done (assignments, labs, materials)."), "alert": object("At-risk flags and thresholds."),
+				"activity": objects("Recent activity."), "discussion": object("Chat activity."),
+			}, "member"), []string{rProfile},
 			func(ctx context.Context, c *Call, args map[string]any) (any, string, error) {
 				m, err := c.get(ctx, rProfile, map[string]string{"id": argStr(args, "class_id"), "memberId": argStr(args, "member_id")}, nil)
-				return m, "The student's profile.", err
+				if err != nil {
+					return nil, "", err
+				}
+				studentRow(m["member"])
+				return m, "The student's profile.", nil
 			}),
 		read("students_find", "Find a student",
 			"Find students by name or institutional id across the professor's classes. Each hit is a student in one class (id is the member_id for that class).",
@@ -222,7 +244,7 @@ func catalog() []*Tool {
 				if err != nil {
 					return nil, "", err
 				}
-				l := minimize(list(m, "students")).([]any)
+				l := studentRows(minimize(list(m, "students"))).([]any)
 				for _, h := range l {
 					if hm, ok := h.(map[string]any); ok {
 						hm["member_id"] = hm["id"]
@@ -233,7 +255,9 @@ func catalog() []*Tool {
 		read("risk_list", "Students at risk",
 			"The students of a class the at-risk rules flag (low attendance, low average, missing work), with the reasons.",
 			input(Schema{"class_id": classArg, "limit": limitArg, "cursor": cursorArg}, "class_id"),
-			output(Schema{"next_cursor": nextOut}, "next_cursor"), []string{rRisk},
+			output(Schema{"members": objects("The flagged students (member_id), with each rule's reasons and figures."),
+				"rules": object("The class's at-risk rules."), "enabled": boolean("Whether the at-risk rules are on."), "next_cursor": nextOut},
+				"next_cursor"), []string{rRisk},
 			func(ctx context.Context, c *Call, args map[string]any) (any, string, error) {
 				m, err := c.get(ctx, rRisk, class(args), nil)
 				if err != nil {
@@ -307,7 +331,7 @@ func catalog() []*Tool {
 						rm, _ := r.(map[string]any)
 						cells, _ := rm["cells"].(string)
 						if col < len(cells) && cells[col] != '.' {
-							records = append(records, map[string]any{"member_id": rm["member_id"], "name": rm["name"], "status": names[cells[col]]})
+							records = append(records, map[string]any{"member_id": rm["member_id"], "untrusted_name": rm["name"], "status": names[cells[col]]})
 						}
 					}
 				}
@@ -316,10 +340,16 @@ func catalog() []*Tool {
 			}),
 		read("attendance_stats", "Attendance statistics",
 			"A class's attendance figures: rates per session, per group and per student.",
-			input(Schema{"class_id": classArg}, "class_id"), output(Schema{}), []string{rStats},
+			input(Schema{"class_id": classArg}, "class_id"), output(Schema{"class": object("The class's rate."), "groups": objects("Rates per group."),
+				"students": objects("Each student's counts and rate."), "trend": objects("Each session's figures.")}, "class", "students"), []string{rStats},
 			func(ctx context.Context, c *Call, args map[string]any) (any, string, error) {
 				m, err := c.get(ctx, rStats, class(args), nil)
-				return minimizeMap(m), "The class's attendance statistics.", err
+				if err != nil {
+					return nil, "", err
+				}
+				m = minimizeMap(m)
+				studentRowsOf(m, "students")
+				return m, "The class's attendance statistics.", nil
 			}),
 		read("courses_list", "List my courses",
 			"The professor's courses (content shared by classes), newest first. shared=true lists the courses other professors share with them instead.",
@@ -343,14 +373,16 @@ func catalog() []*Tool {
 			}),
 		read("course_get", "Get a course",
 			"One course: its sections and the items of each (lessons, files, links, videos).",
-			input(Schema{"course_id": id("The course's id (from courses_list).")}, "course_id"), output(Schema{}), []string{rCourse},
+			input(Schema{"course_id": id("The course's id (from courses_list).")}, "course_id"),
+			output(Schema{"course": object("The course with its sections and items.")}, "course"), []string{rCourse},
 			func(ctx context.Context, c *Call, args map[string]any) (any, string, error) {
 				m, err := c.get(ctx, rCourse, map[string]string{"id": argStr(args, "course_id")}, nil)
 				return minimizeMap(m), "The course.", err
 			}),
 		read("materials_list", "Class materials",
 			"The course material a class's students see, section by section, with what each student group has opened.",
-			input(Schema{"class_id": classArg}, "class_id"), output(Schema{}), []string{rMaterials},
+			input(Schema{"class_id": classArg}, "class_id"), output(Schema{"course_id": str("The class's course."),
+				"sections": objects("The sections and their items.")}, "sections"), []string{rMaterials},
 			func(ctx context.Context, c *Call, args map[string]any) (any, string, error) {
 				m, err := c.get(ctx, rMaterials, class(args), nil)
 				return minimizeMap(m), "The class's materials.", err
@@ -380,6 +412,7 @@ func catalog() []*Tool {
 					return nil, "", err
 				}
 				m = untrusted(minimize(m), untrustedSubmission).(map[string]any)
+				studentRowsOf(m, "students")
 				out, err := pageKey(m, "students", args)
 				if err != nil {
 					return nil, "", err
@@ -397,7 +430,9 @@ func catalog() []*Tool {
 				if err != nil {
 					return nil, "", err
 				}
-				return untrusted(minimize(keep(m, "submission")), untrustedSubmission), "The submission.", nil
+				out := untrusted(minimize(keep(m, "submission")), untrustedSubmission).(map[string]any)
+				studentRow(out["submission"])
+				return untrustedFiles(out), "The submission.", nil
 			}),
 		read("quizzes_list", "List quizzes",
 			"A class's quizzes with their window, state and results summary.",
@@ -428,22 +463,33 @@ func catalog() []*Tool {
 		read("quiz_results", "Quiz results",
 			"A quiz's results: summary statistics, per-question success rates and each student's score.",
 			input(Schema{"class_id": classArg, "quiz_id": quizArg, "limit": limitArg, "cursor": cursorArg}, "class_id", "quiz_id"),
-			output(Schema{"next_cursor": nextOut}, "next_cursor"), []string{rQuizResults},
+			output(Schema{"quiz": object("The quiz."), "kpis": object("Summary statistics."), "histogram": objects("Score distribution."),
+				"questions": objects("Per-question success rates."), "students": objects("Each student's score."), "next_cursor": nextOut},
+				"next_cursor"), []string{rQuizResults},
 			func(ctx context.Context, c *Call, args map[string]any) (any, string, error) {
 				m, err := c.get(ctx, rQuizResults, map[string]string{"id": argStr(args, "class_id"), "qid": argStr(args, "quiz_id")}, nil)
 				if err != nil {
 					return nil, "", err
 				}
+				studentRowsOf(m, "students")
+				studentRowsOf(m, "rows")
 				out, err := pageKey(minimizeMap(m), firstList(m, "students", "rows"), args)
 				return out, "The quiz's results.", err
 			}),
-		read("gradebook_get", "Gradebook",
+		bulk(read("gradebook_get", "Gradebook",
 			"A class's gradebook: the grade columns (assignments, quizzes, manual grades), each student's grades and averages.",
-			input(Schema{"class_id": classArg}, "class_id"), output(Schema{}), []string{rGradebook},
+			input(Schema{"class_id": classArg}, "class_id"), output(Schema{"columns": objects("The grade columns."),
+				"categories": objects("The grade categories."), "students": objects("Each student's cells and averages, in column order."),
+				"rules": object("The class's grading rules."), "summary": object("Class-level figures.")}, "columns", "students"), []string{rGradebook},
 			func(ctx context.Context, c *Call, args map[string]any) (any, string, error) {
 				m, err := c.get(ctx, rGradebook, class(args), nil)
-				return minimizeMap(m), "The class's gradebook.", err
-			}),
+				if err != nil {
+					return nil, "", err
+				}
+				m = minimizeMap(m)
+				studentRowsOf(m, "students")
+				return m, "The class's gradebook.", nil
+			})),
 		read("grading_queue", "Grading queue",
 			"What is left to grade for an assignment: each student's submission and grade state, with the rubric.",
 			input(Schema{"class_id": classArg, "assignment_id": assignmentArg, "only_ungraded": boolean("Only the submitted work not graded yet."),
@@ -454,7 +500,8 @@ func catalog() []*Tool {
 				if err != nil {
 					return nil, "", err
 				}
-				m = untrusted(minimize(m), untrustedSubmission).(map[string]any)
+				m = untrustedFiles(untrusted(minimize(m), untrustedSubmission)).(map[string]any)
+				studentRowsOf(m, "students")
 				if b, _ := argBool(args, "only_ungraded"); b {
 					var l []any
 					for _, s := range list(m, "students") {
@@ -487,22 +534,34 @@ func catalog() []*Tool {
 				return map[string]any{"announcements": l, "next_cursor": orNil(m["next"])}, count(len(l), "announcement", "announcements"), nil
 			}),
 		read("chat_threads_list", "List chat threads",
-			"A class's chat channels and the professor's direct-message threads with students, with unread counts.",
-			input(Schema{"class_id": classArg}, "class_id"),
-			output(Schema{"channels": objects("The class's channels."), "dms": objects("Direct-message threads.")}, "channels", "dms"), []string{rChat, rDMs},
+			"A class's chat channels and the professor's direct-message threads with students (newest first, paged by cursor), with unread counts. A student's name is in untrusted_name.",
+			input(Schema{"class_id": classArg, "limit": integer("Page size of the direct-message threads (1 to 50, default 20).", 1, chatPageMax),
+				"cursor": cursorArg}, "class_id"),
+			output(Schema{"channels": objects("The class's channels (all of them, on every page)."), "dms": objects("Direct-message threads, newest first."),
+				"class_enabled": boolean("Whether the class channel is on."), "dm_enabled": boolean("Whether direct messages are on."),
+				"next_cursor": nextOut}, "channels", "dms", "next_cursor"), []string{rChat, rDMs},
 			func(ctx context.Context, c *Call, args map[string]any) (any, string, error) {
 				ch, err := c.get(ctx, rChat, class(args), nil)
 				if err != nil {
 					return nil, "", err
 				}
-				dm, err := c.get(ctx, rDMs, class(args), nil)
+				qs := url.Values{"limit": {limit(args, chatPageMax)}}
+				if cur := argStr(args, "cursor"); cur != "" {
+					qs.Set("before", cur)
+				}
+				dm, err := c.get(ctx, rDMs, class(args), qs)
 				if err != nil {
 					return nil, "", err
 				}
 				chat, _ := ch["chat"].(map[string]any)
 				channels := list(chat, "channels")
-				dms := minimize(list(dm, "dms")).([]any)
-				return map[string]any{"channels": channels, "dms": dms, "class_enabled": chat["class_enabled"], "dm_enabled": chat["dm_enabled"]},
+				dms := studentRows(minimize(list(dm, "dms"))).([]any)
+				var next any
+				if more, _ := dm["more"].(bool); more && len(dms) > 0 {
+					next, _ = dms[len(dms)-1].(map[string]any)["last_message_id"].(string)
+				}
+				return map[string]any{"channels": channels, "dms": dms, "class_enabled": chat["class_enabled"], "dm_enabled": chat["dm_enabled"],
+						"next_cursor": next},
 					count(len(channels)+len(dms), "thread", "threads"), nil
 			}),
 		read("chat_thread_get", "Read a chat thread",
@@ -519,7 +578,12 @@ func catalog() []*Tool {
 				if err != nil {
 					return nil, "", err
 				}
-				l := untrusted(minimize(list(m, "messages")), untrustedChat).([]any)
+				l := untrustedFiles(untrusted(minimize(list(m, "messages")), untrustedChat)).([]any)
+				for _, x := range l {
+					if sender, ok := x.(map[string]any)["sender"].(map[string]any); ok && sender["role"] == "student" {
+						studentRow(sender)
+					}
+				}
 				var next any
 				if more, _ := m["more"].(bool); more && len(l) > 0 {
 					next, _ = l[len(l)-1].(map[string]any)["id"].(string)

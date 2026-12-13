@@ -80,25 +80,44 @@ func (q *request) callTool(ctx context.Context) (map[string]any, error) {
 		q.record(ctx, t.Name, t.Write(), false, true)
 		return refusedResult(ref), nil
 	}
-	structured, summary, terr := q.runTool(ctx, t, args)
+	structured, summary, terr := q.runTool(ctx, t, args, "tools/call")
 	q.record(ctx, t.Name, t.Write(), terr != nil, false)
-	if t.audited {
-		result := "ok"
-		if terr != nil {
-			result = terr.Code
-		}
-		if err := q.auditCall(ctx, t.Name, args, result); err != nil {
-			return nil, err
-		}
-	}
 	if terr != nil {
 		return errorResult(terr), nil
 	}
-	return okResult(structured, summary)
+	res, err := okResult(structured, summary)
+	if err == nil && t.link {
+		res["content"] = append(res["content"].([]any), resourceLink(structured))
+	}
+	return res, err
 }
 
-// runTool validates the arguments and runs the tool as the professor.
-func (q *request) runTool(ctx context.Context, t *Tool, args map[string]any) (map[string]any, string, *ToolError) {
+// runTool runs the tool as the professor (execTool) and, for an audited
+// tool (the bulk reads and the exports), writes its mcp.tool_called row,
+// whichever method ran it (tools/call, resources/read): one path for both.
+// A failed audit write fails the call, so no audited data leaves unaudited.
+func (q *request) runTool(ctx context.Context, t *Tool, args map[string]any, method string) (map[string]any, string, *ToolError) {
+	m, summary, terr := q.execTool(ctx, t, args)
+	if !t.audited {
+		return m, summary, terr
+	}
+	result := "ok"
+	if terr != nil {
+		result = terr.Code
+	}
+	if err := q.auditCall(ctx, t.Name, method, args, result); err != nil {
+		return nil, "", asToolError(ctx, t.Name, err)
+	}
+	return m, summary, terr
+}
+
+// resourceLink is an export's resource_link content item.
+func resourceLink(f map[string]any) map[string]any {
+	return map[string]any{"type": "resource_link", "uri": f["uri"], "name": f["filename"], "mimeType": f["mime_type"], "size": f["size"]}
+}
+
+// execTool validates the arguments and runs the tool as the professor.
+func (q *request) execTool(ctx context.Context, t *Tool, args map[string]any) (map[string]any, string, *ToolError) {
 	if err := validate(t.Input, args); err != nil {
 		return nil, "", toolErr("invalid_argument", err.Error())
 	}
@@ -106,7 +125,7 @@ func (q *request) runTool(ctx context.Context, t *Tool, args map[string]any) (ma
 	if err != nil {
 		return nil, "", asToolError(ctx, t.Name, err)
 	}
-	c := &Call{s: q.s, Actor: a, P: q.p, tool: t.Name}
+	c := &Call{s: q.s, Actor: a, P: q.p, tool: t.Name, routes: t.Routes}
 	out, summary, err := t.run(ctx, c, args)
 	if err != nil {
 		return nil, "", asToolError(ctx, t.Name, err)
@@ -120,22 +139,27 @@ func (q *request) runTool(ctx context.Context, t *Tool, args map[string]any) (ma
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return nil, "", asToolError(ctx, t.Name, err)
 	}
-	return m, summary, nil
+	return stripSecrets(m).(map[string]any), summary, nil
 }
 
 // auditCall writes the mcp.tool_called row of an audited tool's call: ids
-// and codes only, the arguments as their SHA-256.
-func (q *request) auditCall(ctx context.Context, tool string, args map[string]any, result string) error {
+// and codes only (the tool, the class, the method that ran it, the result),
+// the arguments as their SHA-256; via and grant_id come with the actor.
+func (q *request) auditCall(ctx context.Context, tool, method string, args map[string]any, result string) error {
 	raw, err := json.Marshal(args)
 	if err != nil {
 		return err
 	}
 	sum := sha256.Sum256(raw)
 	p := q.p
+	meta := map[string]any{"tool": tool, "method": method, "client": p.ClientID, "result": result, "args_sha256": hex.EncodeToString(sum[:])}
+	if id, ok := args["class_id"].(string); ok {
+		meta["class_id"] = id
+	}
 	a := auth.Actor{AccountID: p.AccountID, Kind: db.RoleProfessor, ActiveOrgID: p.OrgID, Via: auth.ViaMCP, GrantID: p.GrantID}
 	return db.InTx(ctx, q.s.pool, scope(p), func(tx pgx.Tx) error {
 		return audit.Org(ctx, dbq.New(tx), a, p.OrgID, "mcp.tool_called", "mcp_grant", p.GrantID,
-			map[string]any{"tool": tool, "client": p.ClientID, "result": result, "args_sha256": hex.EncodeToString(sum[:])})
+			meta)
 	})
 }
 

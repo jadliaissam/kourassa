@@ -582,6 +582,9 @@ func (s *Service) ActorFor(ctx context.Context, account, org, grant uuid.UUID) (
 			return ErrNoSession
 		}
 		a = actorOf(acct, org)
+		if a.ActiveOrgID != org {
+			return ErrNoSession // never another org than the grant's
+		}
 		a.Via, a.GrantID = ViaMCP, grant
 		return nil
 	})

@@ -74,8 +74,8 @@ func (s *Service) takeProtocol(ctx context.Context, q *request) (*Refusal, error
 // write, one write) against the professor's effective limits: the sliding
 // minute, the Casablanca day, the hour's writes. A limit of 0 refuses every
 // call. Within limits it records the admin's alerts at the warning
-// threshold and at 100%. A refused call is not counted: its refusal is
-// recorded instead (refusals).
+// threshold (the day and the hour's writes). A refused call is not
+// counted: its refusal is recorded instead (refused).
 func (q *request) take(ctx context.Context, write bool) (*Refusal, error) {
 	s, p, l := q.s, q.p, q.p.Limits
 	var ref *Refusal
@@ -124,24 +124,21 @@ func (q *request) take(ctx context.Context, write bool) (*Refusal, error) {
 		if !set.AlertsEnabled {
 			return nil
 		}
+		// The warning, once per window: the day's calls and the hour's
+		// writes only (the minute passes too fast to be worth an alert).
 		for _, x := range []struct {
 			name        string
 			used, limit int
 			windowStart time.Time
 			counted     bool
 		}{
-			{WindowMinute, int(m.Count + m.Carried), l.CallsPerMinute, st.MinuteStart, true},
 			{WindowDay, int(d.Count), l.CallsPerDay, st.DayStart, true},
 			{WindowWrites, int(wr.Count), l.WritesPerHour, st.HourStart, write},
 		} {
-			if !x.counted {
+			if !x.counted || !warns(x.used, x.limit, int(set.AlertWarnPercent)) {
 				continue
 			}
-			kind := alertKind(x.used, x.limit, int(set.AlertWarnPercent))
-			if kind == "" {
-				continue
-			}
-			if err := insertAlert(ctx, tx, dbq.InsertMcpAlertParams{ID: db.NewID(), AccountID: &p.AccountID, Kind: kind,
+			if _, err := insertAlert(ctx, tx, dbq.InsertMcpAlertParams{ID: db.NewID(), AccountID: &p.AccountID, Kind: AlertWarning,
 				LimitName: x.name, LimitValue: int32(x.limit), WindowStart: x.windowStart}); err != nil {
 				return err
 			}
@@ -159,36 +156,38 @@ func (q *request) take(ctx context.Context, write bool) (*Refusal, error) {
 	return ref, err
 }
 
+// Alert kinds (mcp_alerts.kind).
+const (
+	AlertWarning  = "warning"
+	AlertReached  = "reached"
+	AlertRepeated = "repeated"
+	AlertCapacity = "global_capacity"
+)
+
 // insertAlert records an alert unless the window already has it (the
-// throttle key), in a savepoint so a duplicate leaves tx usable.
-func insertAlert(ctx context.Context, tx pgx.Tx, a dbq.InsertMcpAlertParams) error {
+// throttle key), in a savepoint so a duplicate leaves tx usable. It reports
+// whether the alert is new.
+func insertAlert(ctx context.Context, tx pgx.Tx, a dbq.InsertMcpAlertParams) (bool, error) {
 	sp, err := tx.Begin(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := dbq.New(sp).InsertMcpAlert(ctx, a); err != nil {
 		_ = sp.Rollback(ctx)
 		var pe *pgconn.PgError
 		if errors.As(err, &pe) && pe.Code == "23505" { // unique_violation
-			return nil
+			return false, nil
 		}
-		return err
+		return false, err
 	}
-	return sp.Commit(ctx)
+	return true, sp.Commit(ctx)
 }
 
-// alertKind is the alert a count reaches: "reached" at the limit, "warning"
-// from warn percent of it, "" below.
-func alertKind(used, limit, warn int) string {
-	switch {
-	case limit <= 0:
-		return ""
-	case used >= limit:
-		return "reached"
-	case used >= int(math.Ceil(float64(limit)*float64(warn)/100)):
-		return "warning"
-	}
-	return ""
+// warns reports whether used calls reach warn percent of a limit without
+// passing it: the warning's threshold (a count at the limit is still
+// allowed; the limit is "reached" on the first refused call).
+func warns(used, limit, warn int) bool {
+	return limit > 0 && used >= int(math.Ceil(float64(limit)*float64(warn)/100))
 }
 
 // refused records a refusal: the window's "reached" alert (when alerts are
@@ -207,8 +206,10 @@ func (q *request) refused(ctx context.Context, ref *Refusal) error {
 		if err != nil {
 			return err
 		}
-		if set.AlertsEnabled && ref.Limit > 0 {
-			if err := insertAlert(ctx, tx, dbq.InsertMcpAlertParams{ID: db.NewID(), AccountID: &p.AccountID, Kind: "reached",
+		// The day's and the hour's writes' first refusal is an alert (the
+		// minute's is not).
+		if set.AlertsEnabled && ref.Limit > 0 && ref.Window != WindowMinute {
+			if _, err := insertAlert(ctx, tx, dbq.InsertMcpAlertParams{ID: db.NewID(), AccountID: &p.AccountID, Kind: AlertReached,
 				LimitName: ref.Window, LimitValue: int32(ref.Limit), WindowStart: start}); err != nil {
 				return err
 			}

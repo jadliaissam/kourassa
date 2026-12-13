@@ -45,7 +45,7 @@ func (q *request) listResources(ctx context.Context) (map[string]any, error) {
 	if c, _ := q.params["cursor"].(string); c != "" {
 		args["cursor"] = c
 	}
-	out, _, terr := q.runTool(ctx, q.s.byName["classes_list"], args)
+	out, _, terr := q.runTool(ctx, q.s.byName["classes_list"], args, "resources/list")
 	if terr != nil {
 		if terr.Code == "invalid_argument" {
 			return nil, newErr(codeInvalidParams, "invalid cursor")
@@ -136,7 +136,7 @@ func (q *request) readResource(ctx context.Context) (map[string]any, error) {
 		return map[string]any{"contents": []any{map[string]any{"uri": uri, "mimeType": f.ContentType,
 			"blob": base64.StdEncoding.EncodeToString(f.Body)}}}, nil
 	}
-	out, _, terr := q.runTool(ctx, tool, args)
+	out, _, terr := q.runTool(ctx, tool, args, "resources/read")
 	q.record(ctx, "resources/read", false, terr != nil, false)
 	if terr != nil {
 		if terr.Code == "not_found" || terr.Code == "forbidden" || terr.Code == "invalid_argument" {

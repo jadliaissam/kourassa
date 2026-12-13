@@ -1,8 +1,13 @@
 package mcp_test
 
 import (
+	"context"
+	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/jadliaissam/kourassa/backend/internal/auth"
+	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 )
 
 // The tools run as the professor of the grant, in the grant's org: ids of
@@ -98,5 +103,60 @@ func assertRefused(t *testing.T, c *client, tool string, args map[string]any, ti
 	}
 	if strings.Contains(text, title) {
 		t.Errorf("%s leaks %q: %s", tool, title, text)
+	}
+}
+
+// A professor of two institutions: a grant for org A never reaches the
+// professor's own data of org B (class, quiz, channel, attendance session,
+// survey, exports), though the web app would show it after switching orgs.
+// Courses are the owner's across orgs (as in the web app) and are left out.
+func TestMCPIDORTwoOrgs(t *testing.T) {
+	f := newFixture(t)
+	orgA, orgB := f.w.A.Org.ID, f.w.B.Org.ID
+	prof, cookieA := f.professor(orgA, "Deux Orgs")
+	if _, err := dbq.New(f.owner).AddOrgMembership(context.Background(), dbq.AddOrgMembershipParams{OrgID: orgB, ProfessorID: prof.ID}); err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := f.as.StartSessionInOrg(context.Background(), prof, auth.Client{}, orgB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine := f.seed(orgA, prof.ID, cookieA, "Classe A")
+	inB := f.seed(orgB, prof.ID, &http.Cookie{Name: auth.CookieName, Value: sess.Token}, "Classe de B")
+	c := f.modern(f.token(prof.ID, orgA))
+	for name, args := range calls(inB) {
+		if _, takesID := firstID(args); !takesID || name == "course_get" {
+			continue
+		}
+		f.resetQuota()
+		assertRefused(t, c, name, args, inB.title)
+	}
+	own := mine.class.String()
+	for name, args := range map[string]map[string]any{
+		"chat_thread_get":         {"channel_id": inB.channel.String()},
+		"quiz_get":                {"class_id": own, "quiz_id": inB.quiz.String()},
+		"attendance_session_get":  {"class_id": own, "session_id": inB.sessions[0].String()},
+		"survey_results":          {"class_id": own, "survey_id": inB.survey.String()},
+		"student_profile_get":     {"class_id": own, "member_id": inB.students[0].String()},
+		"submissions_list":        {"class_id": own, "assignment_id": inB.assignment.String()},
+		"export_attendance":       {"class_id": inB.class.String()},
+		"export_gradebook":        {"class_id": inB.class.String()},
+		"attendance_session_get ": {"class_id": inB.class.String(), "session_id": inB.sessions[0].String()},
+	} {
+		f.resetQuota()
+		assertRefused(t, c, strings.TrimSpace(name), args, inB.title)
+	}
+	for _, uri := range []string{"kourassa://classes/" + inB.class.String(), "kourassa://classes/" + inB.class.String() + "/gradebook",
+		"kourassa://classes/" + inB.class.String() + "/students"} {
+		if _, body := c.rpc("resources/read", map[string]any{"uri": uri}); body["error"] == nil || strings.Contains(mustJSON(t, body), inB.title) {
+			t.Errorf("%s: %v", uri, body)
+		}
+	}
+	text := mustJSON(t, c.ok("classes_list", nil))
+	if strings.Contains(text, inB.title) || !strings.Contains(text, mine.title) {
+		t.Errorf("classes_list: %s", text)
+	}
+	if n := f.scalar(`SELECT count(*) FROM mcp_files`); n != 0 {
+		t.Errorf("%d export files", n)
 	}
 }

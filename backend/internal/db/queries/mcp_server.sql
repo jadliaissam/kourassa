@@ -89,6 +89,11 @@ VALUES (@id, @account_id, @kind, @limit_name, @limit_value, @window_start);
 -- name: CreateMcpSession :exec
 INSERT INTO mcp_sessions (id, grant_id, protocol_version, client_info) VALUES (@id, @grant_id, @protocol_version, @client_info);
 
+-- Keeps the grant's newest sessions only (lim), deleting the older ones.
+-- name: CapMcpSessions :execrows
+DELETE FROM mcp_sessions m WHERE m.grant_id = @grant_id::uuid AND m.id NOT IN (
+  SELECT s.id FROM mcp_sessions s WHERE s.grant_id = @grant_id::uuid ORDER BY s.created_at DESC, s.id DESC LIMIT @lim::integer);
+
 -- A session of the grant (another grant's id finds nothing).
 -- name: GetMcpSession :one
 SELECT * FROM mcp_sessions WHERE id = @id AND grant_id = @grant_id;
@@ -106,9 +111,10 @@ INSERT INTO mcp_files (id, token_hash, grant_id, account_id, org_id, tool, filen
 VALUES (@id, @token_hash, @grant_id, @account_id, @org_id, @tool, @filename, @content_type, @body, now() + make_interval(secs => @ttl_s::integer))
 RETURNING id, expires_at;
 
--- Takes a file once: the grant's, not used, not expired.
+-- Takes a file once: the grant's, not used, not expired. The row goes with
+-- its read, so the body is kept no longer than it is needed.
 -- name: TakeMcpFile :one
-UPDATE mcp_files SET used_at = now()
+DELETE FROM mcp_files
 WHERE token_hash = @token_hash AND grant_id = @grant_id AND account_id = @account_id AND org_id = @org_id
   AND used_at IS NULL AND expires_at > now()
 RETURNING filename, content_type, body;

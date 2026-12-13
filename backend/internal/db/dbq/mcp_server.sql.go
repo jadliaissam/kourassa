@@ -47,6 +47,25 @@ func (q *Queries) AddMcpUsageDaily(ctx context.Context, arg AddMcpUsageDailyPara
 	return err
 }
 
+const capMcpSessions = `-- name: CapMcpSessions :execrows
+DELETE FROM mcp_sessions m WHERE m.grant_id = $1::uuid AND m.id NOT IN (
+  SELECT s.id FROM mcp_sessions s WHERE s.grant_id = $1::uuid ORDER BY s.created_at DESC, s.id DESC LIMIT $2::integer)
+`
+
+type CapMcpSessionsParams struct {
+	GrantID uuid.UUID
+	Lim     int32
+}
+
+// Keeps the grant's newest sessions only (lim), deleting the older ones.
+func (q *Queries) CapMcpSessions(ctx context.Context, arg CapMcpSessionsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, capMcpSessions, arg.GrantID, arg.Lim)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const createMcpFile = `-- name: CreateMcpFile :one
 INSERT INTO mcp_files (id, token_hash, grant_id, account_id, org_id, tool, filename, content_type, body, expires_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now() + make_interval(secs => $10::integer))
@@ -349,7 +368,7 @@ func (q *Queries) PruneMcpFiles(ctx context.Context, lim int32) (int32, error) {
 }
 
 const takeMcpFile = `-- name: TakeMcpFile :one
-UPDATE mcp_files SET used_at = now()
+DELETE FROM mcp_files
 WHERE token_hash = $1 AND grant_id = $2 AND account_id = $3 AND org_id = $4
   AND used_at IS NULL AND expires_at > now()
 RETURNING filename, content_type, body
@@ -368,7 +387,8 @@ type TakeMcpFileRow struct {
 	Body        []byte
 }
 
-// Takes a file once: the grant's, not used, not expired.
+// Takes a file once: the grant's, not used, not expired. The row goes with
+// its read, so the body is kept no longer than it is needed.
 func (q *Queries) TakeMcpFile(ctx context.Context, arg TakeMcpFileParams) (TakeMcpFileRow, error) {
 	row := q.db.QueryRow(ctx, takeMcpFile,
 		arg.TokenHash,
