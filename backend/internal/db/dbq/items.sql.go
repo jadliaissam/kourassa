@@ -288,6 +288,48 @@ func (q *Queries) ListItems(ctx context.Context, arg ListItemsParams) ([]ListIte
 	return items, nil
 }
 
+const moveItem = `-- name: MoveItem :one
+UPDATE course_items SET section_id = $1, position = $2, updated_at = now()
+WHERE id = $3 AND course_id = $4 AND owner_id = $5
+RETURNING id, course_id, owner_id, section_id, kind, title, body_md, url, position, created_at, updated_at, file_id
+`
+
+type MoveItemParams struct {
+	SectionID uuid.UUID
+	Position  int32
+	ID        uuid.UUID
+	CourseID  uuid.UUID
+	OwnerID   uuid.UUID
+}
+
+// Moves an item to the end of another section of its course (MCP-T09):
+// the caller closes the gap it leaves and places it.
+func (q *Queries) MoveItem(ctx context.Context, arg MoveItemParams) (CourseItem, error) {
+	row := q.db.QueryRow(ctx, moveItem,
+		arg.SectionID,
+		arg.Position,
+		arg.ID,
+		arg.CourseID,
+		arg.OwnerID,
+	)
+	var i CourseItem
+	err := row.Scan(
+		&i.ID,
+		&i.CourseID,
+		&i.OwnerID,
+		&i.SectionID,
+		&i.Kind,
+		&i.Title,
+		&i.BodyMd,
+		&i.Url,
+		&i.Position,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.FileID,
+	)
+	return i, err
+}
+
 const reorderItems = `-- name: ReorderItems :execrows
 UPDATE course_items i SET position = o.ord - 1, updated_at = now()
 FROM unnest($3::uuid[]) WITH ORDINALITY AS o (id, ord)

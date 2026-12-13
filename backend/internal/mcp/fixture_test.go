@@ -73,7 +73,7 @@ type fixture struct {
 
 // newFixture serves the web app's routes the tools run, the OAuth server
 // and /mcp, as production wires them (server.Routes).
-func newFixture(t *testing.T) *fixture {
+func newFixture(t *testing.T, opts ...func(api *pgxpool.Pool, svc *server.Services)) *fixture {
 	t.Helper()
 	owner, api := testdb.NewAPI(t)
 	cfg := config.Default()
@@ -89,11 +89,15 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	aiSvc := ai.New(api, ring)
-	server.Routes(reg, cfg, api, server.Services{Roster: roster.New(api, nil), AI: aiSvc, Auth: as, Classes: classes.New(api), Courses: courses.New(api),
+	svc := server.Services{Roster: roster.New(api, nil), AI: aiSvc, Auth: as, Classes: classes.New(api), Courses: courses.New(api),
 		Students: students.New(api, chatSvc), Search: search.New(api), Risk: risk.New(api), Overview: overview.New(api),
 		Attendance: attendance.New(api, attendance.Config{}), Materials: materials.New(api), Assignments: assignments.New(api),
 		Grading: grading.New(api), Rubrics: rubrics.New(api), Quizzes: quizzes.New(api), Announcements: announcements.New(api), Chat: chatSvc,
-		Surveys: surveys.New(api, surveys.Config{}), Calendar: calendar.New(api), OAuth: oa, MCP: m})
+		Surveys: surveys.New(api, surveys.Config{}), Calendar: calendar.New(api), OAuth: oa, MCP: m}
+	for _, o := range opts {
+		o(api, &svc)
+	}
+	server.Routes(reg, cfg, api, svc)
 	f := &fixture{t: t, h: mux, reg: reg, owner: owner, api: api, as: as, m: m, ai: aiSvc, w: authztest.NewWorld(t, as, owner), sem: map[uuid.UUID]uuid.UUID{}}
 	// Room for the suite's calls; the limit tests set their own.
 	f.exec(`UPDATE mcp_settings SET calls_per_minute = 100000, calls_per_day = 1000000`)

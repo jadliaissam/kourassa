@@ -32,6 +32,9 @@ func (s *Service) sectionRoutes(reg *authz.Registry) {
 	reg.Handle("POST /app/courses/{id}/sections", authz.Professor, s.course(needEdit, authz.Create, s.createSection))
 	reg.Handle("POST /app/courses/{id}/sections/copy", authz.Professor, s.course(needOwner, authz.Create, s.copySections))
 	reg.Handle("POST /app/courses/{id}/sections/import", authz.Professor, s.course(needOwner, authz.Create, s.importSections))
+	reg.Handle("POST /app/courses/{id}/outline", authz.Professor, s.course(needEdit, authz.Create, s.applyOutline(false)))
+	// The same checks, writing nothing (the MCP preview runs it read-only).
+	reg.Handle("POST /app/courses/{id}/outline/check", authz.Professor, s.course(needEdit, authz.Read, s.applyOutline(true)))
 	reg.Handle("PUT /app/courses/{id}/sections/order", authz.Professor, s.course(needEdit, authz.Update, s.reorderSections))
 	reg.Handle("PUT /app/courses/{id}/sections/{sid}", authz.Professor, s.course(needEdit, authz.Update, s.renameSection))
 	reg.Handle("DELETE /app/courses/{id}/sections/{sid}", authz.Professor, s.course(needEdit, authz.Delete, s.deleteSection))
@@ -129,9 +132,15 @@ func (s *Service) createSection(w http.ResponseWriter, r *http.Request, a auth.A
 	var in struct {
 		Title    string     `json:"title"`
 		ParentID *uuid.UUID `json:"parent_id"`
+		// Position places it among its siblings (0 first); absent or past
+		// the end: last (MCP-T09).
+		Position *int32 `json:"position"`
 	}
 	if err := httpx.DecodeJSON(w, r, &in); err != nil {
 		return err
+	}
+	if in.Position != nil && *in.Position < 0 {
+		return httpx.BadRequest("invalid_position", "position is 0 or more")
 	}
 	title, err := sectionTitle(in.Title)
 	if err != nil {
@@ -162,6 +171,16 @@ func (s *Service) createSection(w http.ResponseWriter, r *http.Request, a auth.A
 	x, err := q.CreateSection(ctx, dbq.CreateSectionParams{ID: db.NewID(), CourseID: c.ID, OwnerID: ca.Owner, ParentID: in.ParentID, Title: title, Position: n})
 	if err != nil {
 		return err
+	}
+	if in.Position != nil && *in.Position < n {
+		ids, err := q.SiblingIDs(ctx, dbq.SiblingIDsParams{CourseID: c.ID, OwnerID: ca.Owner, ParentID: in.ParentID})
+		if err != nil {
+			return err
+		}
+		if _, err := q.ReorderSections(ctx, dbq.ReorderSectionsParams{Ids: placeAt(ids, x.ID, int(*in.Position)), CourseID: c.ID, OwnerID: ca.Owner}); err != nil {
+			return err
+		}
+		x.Position = *in.Position
 	}
 	if err := audit.Platform(ctx, q, a, "course.section_created", "course", c.ID, map[string]any{"section": x.ID, "chapter": in.ParentID != nil}); err != nil {
 		return err
@@ -359,4 +378,17 @@ func (s *Service) sectionReleases(w http.ResponseWriter, r *http.Request, a auth
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, map[string][]ReleasingClass{"classes": out})
+}
+
+// placeAt is ids with id (taken out of them if there) at position pos,
+// or last when pos is past the end.
+func placeAt(ids []uuid.UUID, id uuid.UUID, pos int) []uuid.UUID {
+	out := make([]uuid.UUID, 0, len(ids)+1)
+	for _, x := range ids {
+		if x != id {
+			out = append(out, x)
+		}
+	}
+	pos = max(0, min(pos, len(out)))
+	return slices.Insert(out, pos, id)
 }

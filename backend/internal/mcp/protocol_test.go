@@ -123,7 +123,7 @@ func TestModernProtocol(t *testing.T) {
 		t.Errorf("GET: %d", rec.Code)
 	}
 	// The body cap.
-	big := append([]byte(`{"jsonrpc":"2.0","id":1,"method":"ping","params":{"x":"`), bytes.Repeat([]byte("a"), 1<<20)...)
+	big := append([]byte(`{"jsonrpc":"2.0","id":1,"method":"ping","params":{"x":"`), bytes.Repeat([]byte("a"), 8<<20)...)
 	if rec := c.request(append(big, []byte(`"}}`)...), "ping", ""); rec.Code != http.StatusRequestEntityTooLarge {
 		t.Errorf("big body: %d", rec.Code)
 	}

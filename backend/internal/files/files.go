@@ -845,3 +845,43 @@ func (s *Service) HandleUsage(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, resp)
 }
+
+// CheckCourseFile checks a course file the API stores itself (MCP-T09: a
+// file sent in a tool call, or fetched from a public address) as
+// SignCourseFile checks an upload: its cleaned name and the env limits.
+// It answers the name to keep and the type to store. Errors: invalid_name,
+// invalid_size, type_not_allowed, file_too_large, files_not_configured.
+func (s *Service) CheckCourseFile(name string, size int64) (string, string, error) {
+	if s.store == nil {
+		return "", "", ErrNotConfigured
+	}
+	name, ext, err := cleanName(name)
+	if err != nil {
+		return "", "", err
+	}
+	if size < 1 {
+		return "", "", httpx.BadRequest("invalid_size", "the file is empty")
+	}
+	if err := s.defaults.check(ext, size); err != nil {
+		return "", "", err
+	}
+	return name, ContentType(ext), nil
+}
+
+// MaxCourseFileBytes is the env's cap on a course file (UPLOAD_MAX_BYTES).
+func (s *Service) MaxCourseFileBytes() int64 { return s.defaults.MaxBytes }
+
+// RecordCourseFile records, in q (the caller's transaction, in the
+// professor's scope), a course file of owner whose object the API has put
+// at key itself: uploaded at once, like a confirmed upload.
+func RecordCourseFile(ctx context.Context, q *dbq.Queries, owner, id uuid.UUID, name, mime string, size int64) (dbq.File, error) {
+	f, err := q.CreateFile(ctx, dbq.CreateFileParams{ID: id, OwnerKind: OwnerProfessor, OwnerID: owner, Purpose: PurposeCourseFile,
+		ObjectKey: ProfessorObjectKey(owner, id), Name: name, Mime: mime, Size: size})
+	if err != nil {
+		return dbq.File{}, err
+	}
+	if err := q.MarkProfessorFileUploaded(ctx, dbq.MarkProfessorFileUploadedParams{ID: id, OwnerID: owner}); err != nil {
+		return dbq.File{}, err
+	}
+	return f, nil
+}

@@ -52,3 +52,10 @@ RETURNING section_id, position;
 -- name: CloseItemGap :exec
 UPDATE course_items SET position = position - 1
 WHERE section_id = @section_id AND course_id = @course_id AND owner_id = @owner_id AND position > @position;
+
+-- Moves an item to the end of another section of its course (MCP-T09):
+-- the caller closes the gap it leaves and places it.
+-- name: MoveItem :one
+UPDATE course_items SET section_id = @section_id, position = @position, updated_at = now()
+WHERE id = @id AND course_id = @course_id AND owner_id = @owner_id
+RETURNING *;

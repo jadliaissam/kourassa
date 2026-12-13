@@ -46,8 +46,9 @@ const (
 var SupportedVersions = []string{VersionModern, VersionLegacy, version0618}
 
 const (
-	// maxBody caps a request's body (the edge caps it at 1 MB too).
-	maxBody = 1 << 20
+	// maxBody caps a request's body (the edge caps it at 8 MB too): room for
+	// a course file of 5 MB sent in a call, base64-encoded (MCP-T09).
+	maxBody = 8 << 20
 	// ProtocolPerMinute is the fixed ceiling of requests of any method per
 	// professor and minute ("A flood at the protocol level", 429).
 	ProtocolPerMinute = 120
@@ -106,6 +107,7 @@ func New(cfg config.Config, pool *pgxpool.Pool, authn *auth.Service, oa *oauth.S
 		syncLimit: syncLimit, taskRunLimit: TaskRunLimit, taskWait: time.Second, aiPoll: time.Second, taskDefer: taskDeferDelay,
 		waits: map[uuid.UUID]int{}}
 	s.tools = append(append(append(append(catalog(), writeCatalog()...), teachingWrites()...), commsWrites()...), taskWrites()...)
+	s.tools = append(s.tools, courseWrites()...)
 	if len(s.tools) > toolsPageSize {
 		panic("mcp: more tools than one tools/list page")
 	}
