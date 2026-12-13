@@ -13,6 +13,9 @@ var K = (function () {
   var handlers = {};
   var k = { input: null, context: {}, toolName: '', handlers: handlers };
 
+  // targetOrigin '*': the host renders the view in a sandboxed frame whose
+  // origin is opaque, so no origin can be named; messages go only to
+  // window.parent (the spec's own sample does the same).
   function post(m) {
     host.postMessage(m, '*');
   }
@@ -62,7 +65,9 @@ var K = (function () {
   // The host's theme: light or dark, and its standard CSS variables.
   function applyContext(c) {
     if (!c || typeof c !== 'object') return;
-    for (var key in c) k.context[key] = c[key];
+    ['theme', 'styles', 'toolInfo'].forEach(function (key) {
+      if (Object.prototype.hasOwnProperty.call(c, key)) k.context[key] = c[key];
+    });
     var root = document.documentElement;
     if (c.theme === 'light' || c.theme === 'dark') root.setAttribute('data-theme', c.theme);
     var vars = c.styles && c.styles.variables;
@@ -142,7 +147,8 @@ var K = (function () {
     if (isNaN(d.getTime())) return '';
     return d.toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' });
   };
-  // outcome reads a CallToolResult: {ok, data} or {ok: false, error}.
+  // outcome reads a CallToolResult: {ok, data}, {ok: false, error}, or
+  // {ok: false, pending: true, error} while the host's form asks.
   k.outcome = function (r) {
     if (!r || typeof r !== 'object') return { ok: false, error: { code: 'internal', message: 'Réponse vide.' } };
     if (r.isError) {
@@ -158,6 +164,10 @@ var K = (function () {
       }
       return { ok: false, error: err };
     }
+    // 2026-07-28: the host's own form confirms the call; nothing is done yet.
+    if (r.resultType === 'input_required') {
+      return { ok: false, pending: true, error: { code: 'input_required', message: 'Confirmez dans le formulaire de votre assistant.' } };
+    }
     var data = r.structuredContent && typeof r.structuredContent === 'object' ? r.structuredContent : null;
     var summary = '';
     var t = Array.isArray(r.content) ? r.content[0] : null;
@@ -165,6 +175,7 @@ var K = (function () {
     return { ok: true, data: data, summary: summary };
   };
   k.errorText = function (err) {
+    if (err && err.code === 'input_required') return err.message;
     var m = err && typeof err.message === 'string' ? err.message : '';
     var code = err && typeof err.code === 'string' ? err.code : 'erreur';
     return 'Refusé (' + code + ')' + (m ? ' : ' + m : '.');

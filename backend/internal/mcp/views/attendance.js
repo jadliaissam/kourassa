@@ -175,12 +175,25 @@ function saved(r, args) {
     });
     return;
   }
+  if (o.pending) {
+    status.textContent = K.errorText(o.error);
+    status.className = 'status';
+    refreshBar();
+    return;
+  }
   if (!o.ok) {
     status.textContent = K.errorText(o.error);
     refreshBar();
     return;
   }
-  var d = o.data || {};
+  if (!o.data) {
+    // A success without structured content: the outcome is unknown.
+    status.textContent = 'Enregistrement envoyé.';
+    status.className = 'status';
+    refreshBar();
+    return;
+  }
+  var d = o.data;
   (Array.isArray(d.records) ? d.records : []).forEach(function (rec) {
     if (rec && typeof rec.member_id === 'string' && typeof rec.status === 'string') state.base[rec.member_id] = rec.status;
   });
@@ -203,6 +216,13 @@ K.start('attendance', function (input) {
     return;
   }
   load(o.data);
+  // The tool's input may never have arrived: take the ids from the result.
+  var d = o.data || {};
+  if (!ids.session && state.session && typeof state.session.id === 'string') ids.session = state.session.id;
+  if (!ids.cls) {
+    var c = (state.session && state.session.class_id) || d.class_id;
+    if (typeof c === 'string') ids.cls = c;
+  }
   render();
 }, function () {
   K.clear(app).appendChild(K.el('p', 'muted', 'Appel annulé.'));

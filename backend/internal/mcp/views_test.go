@@ -64,6 +64,8 @@ func TestViewsNegotiation(t *testing.T) {
 	withUI.caps = uiCaps
 	otherType := f.modern(tok)
 	otherType.caps = map[string]any{"extensions": map[string]any{mcp.ExtUI: map[string]any{"mimeTypes": []any{"text/uri-list"}}}}
+	noTypes := f.modern(tok)
+	noTypes.caps = map[string]any{"extensions": map[string]any{mcp.ExtUI: map[string]any{}}}
 	cases := []struct {
 		name string
 		c    *client
@@ -72,8 +74,10 @@ func TestViewsNegotiation(t *testing.T) {
 		{"modern without", plain, false},
 		{"modern with", withUI, true},
 		{"modern other type", otherType, false},
+		{"modern without mimeTypes", noTypes, false},
 		{"legacy without", f.legacyCaps(tok, map[string]any{}), false},
 		{"legacy with", f.legacyCaps(tok, uiCaps), true},
+		{"legacy without mimeTypes", f.legacyCaps(tok, map[string]any{"extensions": map[string]any{mcp.ExtUI: map[string]any{}}}), false},
 	}
 	for _, tc := range cases {
 		metas := toolMetas(t, tc.c)

@@ -18,6 +18,11 @@ function show(r) {
     K.confirmation(box, o.error, name || K.toolName, K.input, show);
     return;
   }
+  if (o.pending) {
+    app.appendChild(K.el('h1', '', 'Confirmation requise'));
+    app.appendChild(K.el('p', 'muted', K.errorText(o.error)));
+    return;
+  }
   if (!o.ok) {
     app.appendChild(K.el('h1', '', o.error.code === 'confirmation_declined' ? 'Action annulée' : 'Action refusée'));
     app.appendChild(K.el('p', 'error', K.errorText(o.error)));

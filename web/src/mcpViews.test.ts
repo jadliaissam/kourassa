@@ -152,4 +152,44 @@ describe('MCP Apps views', () => {
     })
     expect(document.querySelector('[data-testid="confirm"]')).not.toBeNull()
   })
+
+  it('shows a pending form (input_required) and an unknown outcome, not a count', async () => {
+    const sheet = ok({ session: { id: 's1', status: 'open' }, records: [{ member_id: 'm1', untrusted_name: 'Ali', status: 'present' }], flags: [] })
+    const status = () => document.querySelector('[role="status"]')?.textContent ?? ''
+    const v = await start('attendance', { class_id: 'c1', session_id: 's1' }, sheet)
+    const mark = () => {
+      document.querySelector<HTMLInputElement>('input[name="r0"][value="absent"]')?.click()
+      document.querySelector<HTMLButtonElement>('[data-testid="save"]')?.click()
+      return v.sent.filter((m) => m.method === 'tools/call').at(-1)
+    }
+    v.answer(mark()?.id, { resultType: 'input_required', inputRequests: {}, requestState: 'st' })
+    await flush()
+    expect(status()).toBe('Confirmez dans le formulaire de votre assistant.')
+    expect(document.body.textContent).not.toContain('Refusé')
+    // A success without structured content: sent, outcome unknown.
+    v.answer(mark()?.id, { content: [{ type: 'text', text: 'ok' }], isError: false })
+    await flush()
+    expect(status()).toBe('Enregistrement envoyé.')
+    expect(document.body.textContent).not.toContain('présence(s) enregistrée(s)')
+  })
+
+  it('shows the pending form on the confirmation card', async () => {
+    await start('confirm', { class_id: 'c1' }, { resultType: 'input_required', inputRequests: {}, requestState: 'st' })
+    expect(document.body.textContent).toContain('Confirmez dans le formulaire de votre assistant.')
+    expect(document.body.textContent).not.toContain('Action refusée')
+  })
+
+  it('takes the ids from the result when the tool input never arrived', async () => {
+    const v = mount('attendance')
+    v.answer(v.init?.id, { hostContext: {} })
+    await flush()
+    v.deliver({ jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: ok({
+      session: { id: 's9', class_id: 'c9', status: 'open' }, records: [{ member_id: 'm1', untrusted_name: 'Ali', status: 'present' }], flags: [] }) })
+    await flush()
+    document.querySelector<HTMLInputElement>('input[name="r0"][value="absent"]')?.click()
+    document.querySelector<HTMLButtonElement>('[data-testid="save"]')?.click()
+    expect(v.sent.find((m) => m.method === 'tools/call')).toMatchObject({
+      params: { name: 'attendance_mark', arguments: { class_id: 'c9', session_id: 's9' } },
+    })
+  })
 })

@@ -348,3 +348,35 @@ func TestToolRegistry(t *testing.T) {
 		}
 	}
 }
+
+// attendance_session_get marks the names its check-in anomalies name as
+// student content: flags[].members[] carry untrusted_name, never name.
+func TestAttendanceFlagsUntrusted(t *testing.T) {
+	f := newFixture(t)
+	w := f.seed(f.w.A.Org.ID, f.w.A.Professor.ID, f.w.ProfA, "L3 Info")
+	tok := f.token(f.w.A.Professor.ID, f.w.A.Org.ID)
+	// Both students checked in from one browser: a same_device flag.
+	f.exec(`UPDATE attendance_records SET status = 'present', source = 'qr', check_in_device = decode('0102', 'hex'),
+		checked_in_at = now() - interval '1 hour' WHERE session_id = $1`, w.sessions[2])
+	args := map[string]any{"class_id": w.class.String(), "session_id": w.sessions[2].String()}
+	for _, c := range []*client{f.modern(tok), f.legacy(tok)} {
+		s := c.ok("attendance_session_get", args)
+		flags, _ := s["flags"].([]any)
+		if len(flags) == 0 {
+			t.Fatalf("no flags: %v", s)
+		}
+		n := 0
+		for _, fl := range flags {
+			for _, m := range fl.(map[string]any)["members"].([]any) {
+				mm := m.(map[string]any)
+				if _, ok := mm["name"]; ok || mm["untrusted_name"] == nil || mm["untrusted_name"] == "" {
+					t.Errorf("flag member: %v", mm)
+				}
+				n++
+			}
+		}
+		if n != 2 {
+			t.Errorf("%d flag members: %v", n, flags)
+		}
+	}
+}

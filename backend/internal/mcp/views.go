@@ -135,8 +135,8 @@ func (s *Service) ViewURI(tool string) string {
 
 // clientUI reports whether the client declared the MCP Apps extension
 // with HTML views: 2026-07-28 in the request's client capabilities, the
-// session revisions at initialize (kept with the session). A declaration
-// whose mimeTypes are given must name text/html;profile=mcp-app.
+// session revisions at initialize (kept with the session). The
+// declaration's mimeTypes (required) must name text/html;profile=mcp-app.
 func (q *request) clientUI() bool {
 	if !q.modern {
 		return q.ui
@@ -153,11 +153,9 @@ func declaresUI(caps map[string]any) bool {
 	if !ok {
 		return false
 	}
-	types, given := ui["mimeTypes"]
-	if !given {
-		return true
-	}
-	l, _ := types.([]any)
+	// mimeTypes is required by the extension (SEP-1865): a declaration
+	// without it, or without the HTML profile, gets no views.
+	l, _ := ui["mimeTypes"].([]any)
 	for _, t := range l {
 		if t == UIMimeType {
 			return true
