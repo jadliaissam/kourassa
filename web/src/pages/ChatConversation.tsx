@@ -452,6 +452,7 @@ function Conversation({
                         key={r.key}
                         testId={`${testId}-p-${r.p.client_id}`}
                         p={r.p}
+                        phone={phone}
                         canSend={canSend}
                         onRetry={() => void send(r.p.client_id, r.p.body)}
                         onRetryPlain={() => void send(r.p.client_id, r.p.body, undefined, null)}
@@ -717,7 +718,7 @@ export function ChatAvatar({ testId, name, size = 32, toneKey }: { testId: strin
 /** The text with its links as anchors; React escapes the rest (never HTML). */
 function Body({ testId, body, onAccent = false }: { testId: string; body: string; onAccent?: boolean }) {
   return (
-    <p data-testid={testId} dir="auto" className="text-body break-words whitespace-pre-wrap">
+    <p data-testid={testId} dir="auto" className="max-w-full text-body wrap-anywhere whitespace-pre-wrap">
       {splitLinks(body).map((part, i) =>
         part.href ? (
           <a
@@ -850,7 +851,7 @@ function MessageRow({
       )}
     >
       {!m.mine && <ChatAvatar testId={`${testId}-avatar`} name={name} toneKey={m.sender?.id} />}
-      <div data-testid={`${testId}-column`} className={cn('flex max-w-[78%] min-w-0 flex-col gap-1', m.mine ? 'items-end' : 'items-start')}>
+      <div data-testid={`${testId}-column`} className={cn('flex min-w-0 flex-col gap-1', phone ? 'max-w-[88%]' : 'max-w-[78%]', m.mine ? 'items-end' : 'items-start')}>
         <div data-testid={`${testId}-meta`} className="flex flex-wrap items-center gap-x-2 text-micro text-fg-muted">
           {!m.mine && (
             <span data-testid={`${testId}-name`} dir="auto" className="text-body-sm font-semibold text-fg">
@@ -898,7 +899,7 @@ function MessageRow({
                 aria-expanded={tapped}
                 aria-controls={`${testId}-toolbar`}
                 onClick={onTap}
-                className="grid size-11 shrink-0 place-items-center rounded-full text-fg-muted hover:bg-surface-muted focus-visible:shadow-glow focus-visible:outline-hidden"
+                className="relative grid size-8 shrink-0 place-items-center rounded-full text-fg-muted after:absolute after:-inset-1.5 hover:bg-surface-muted focus-visible:shadow-glow focus-visible:outline-hidden"
               >
                 <Icon testId={`${testId}-actions-toggle-icon`} name="more" size={18} />
               </button>
@@ -1123,9 +1124,12 @@ function PendingRow({
   onRetryPlain,
   onDiscard,
   onCancel,
+  phone = false,
 }: {
   testId: string
   p: PendingMessage
+  /** Below 768 px: the wider column of the phone thread. */
+  phone?: boolean
   canSend: boolean
   onRetry: () => void
   /** The quoted message is gone (invalid_reply): the same text, sent without the quote. */
@@ -1139,7 +1143,7 @@ function PendingRow({
   const uploading = p.status === 'uploading'
   return (
     <li data-testid={testId} data-mine className="flex flex-row-reverse gap-2">
-      <div data-testid={`${testId}-column`} className="flex max-w-[80%] min-w-0 flex-col items-end gap-0.5">
+      <div data-testid={`${testId}-column`} className={cn('flex min-w-0 flex-col items-end gap-0.5', phone ? 'max-w-[88%]' : 'max-w-[80%]')}>
         <span data-testid={`${testId}-status`} role={failed ? 'alert' : undefined} className={cn('text-xs', failed ? 'text-danger-fg' : 'text-fg-muted')}>
           {failed ? t('chat.failed') : uploading ? t('chat.uploading', { percent: fmt.percent(p.file?.progress ?? 0) }) : t('chat.sending')}
         </span>
@@ -1323,7 +1327,7 @@ function Composer({
           </Button>
         </div>
       )}
-      <div data-testid={`${testId}-row`} className="flex items-end gap-2">
+      <div data-testid={`${testId}-row`} className={cn('flex items-end', phone ? 'gap-1.5' : 'gap-2')}>
         {upload && (
           <>
             <input
@@ -1353,7 +1357,8 @@ function Composer({
         <div
           data-testid={`${testId}-field`}
           className={cn(
-            'flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-dialog border bg-surface-muted ps-4 pe-1.5 transition-[border-color,box-shadow] duration-150 focus-within:shadow-glow motion-reduce:transition-none',
+            'flex min-h-11 min-w-0 flex-1 items-center rounded-dialog border bg-surface-muted transition-[border-color,box-shadow] duration-150 focus-within:shadow-glow motion-reduce:transition-none',
+            phone ? 'gap-1 ps-3.5 pe-1' : 'gap-2 ps-4 pe-1.5',
             over ? 'border-danger' : 'border-transparent focus-within:border-ring',
           )}
         >
@@ -1441,7 +1446,7 @@ function LocalAttachment({ testId, file }: { testId: string; file: File }) {
     )
   }
   return (
-    <span data-testid={`${testId}-chip`} className="flex max-w-64 min-w-0 items-center gap-2 rounded-lg border border-border bg-surface px-2 py-1.5 text-sm">
+    <span data-testid={`${testId}-chip`} className="flex max-w-[min(16rem,100%)] min-w-0 items-center gap-2 rounded-lg border border-border bg-surface px-2 py-1.5 text-sm">
       <Icon testId={`${testId}-chip-icon`} name="file" className="size-5 text-fg-muted" />
       <bdi data-testid={`${testId}-name`} className="min-w-0 truncate">
         {file.name}
@@ -1487,7 +1492,7 @@ function Attachment({ testId, file }: { testId: string; file: ChatFile }) {
       target="_blank"
       rel="noopener noreferrer"
       aria-label={t('chat.download', { name: file.name })}
-      className="flex max-w-64 min-w-0 items-center gap-2 rounded-lg border border-border bg-surface px-2 py-1.5 text-sm text-fg no-underline transition-colors duration-150 hover:bg-surface-muted focus-visible:shadow-glow focus-visible:outline-hidden motion-reduce:transition-none"
+      className="flex max-w-[min(16rem,100%)] min-w-0 items-center gap-2 rounded-lg border border-border bg-surface px-2 py-1.5 text-sm text-fg no-underline transition-colors duration-150 hover:bg-surface-muted focus-visible:shadow-glow focus-visible:outline-hidden motion-reduce:transition-none"
     >
       <Icon testId={`${testId}-chip-icon`} name="file" className="size-5 text-fg-muted" />
       <bdi data-testid={`${testId}-name`} className="min-w-0 truncate">
