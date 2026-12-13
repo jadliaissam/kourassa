@@ -294,3 +294,36 @@ jobs:
       packages: read
     uses: ./.github/workflows/deploy.yml
     secrets: inherit
+
+  # Push to main only, after a successful deploy: tag each release. A release
+  # is the first commit on main's first-parent history where web/package.json
+  # carries a new version; it gets the tag v<version> if that tag is missing.
+  # Missed tags from 2.12.0 on are added on the next run.
+  release-tag:
+    needs: deploy
+    if: ${{ !cancelled() && needs.deploy.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: tag new versions
+        env:
+          MIN_VERSION: 2.12.0
+        run: |
+          git fetch --tags --force origin
+          prev=""
+          for c in $(git log --first-parent --reverse --format=%H HEAD -- web/package.json); do
+            v=$(git show "$c:web/package.json" | jq -r .version)
+            if [ "$v" = "$prev" ]; then continue; fi
+            prev="$v"
+            if ! echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then continue; fi
+            if [ "$(printf '%s\n%s\n' "$MIN_VERSION" "$v" | sort -V | head -1)" != "$MIN_VERSION" ]; then continue; fi
+            if git rev-parse -q --verify "refs/tags/v$v" >/dev/null; then continue; fi
+            echo "tagging v$v at $c"
+            git push origin "$c:refs/tags/v$v"
+          done
