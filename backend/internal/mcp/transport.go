@@ -97,6 +97,9 @@ type request struct {
 	// quota is the state of the professor's windows after this request's
 	// counting, for the RateLimit header.
 	quota *dbq.McpQuotaStateRow
+	// confirmed is the Bind of the preview this call's confirmation was
+	// given for (nil: not confirmed): the run holds to it.
+	confirmed map[string]any
 }
 
 // checkOrigin enforces the transport's DNS-rebinding rule: an Origin, when

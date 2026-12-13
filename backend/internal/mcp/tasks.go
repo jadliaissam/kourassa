@@ -41,12 +41,23 @@ const (
 	// MaxRunningTasks bounds a professor's working tasks, every grant
 	// together: one more is refused with too_many_tasks.
 	MaxRunningTasks = 3
+	// MaxStartedTasks bounds a professor's tasks running at once: another
+	// waits (its job is queued again taskDeferDelay later), so one
+	// professor never holds every worker slot.
+	MaxStartedTasks = 2
+	taskDeferDelay  = 5 * time.Second
+	// maxWaitsPerGrant bounds a grant's tasks/result calls waiting at once:
+	// one more is answered codeTaskPending at once.
+	maxWaitsPerGrant = 2
 	// TaskRunLimit bounds one run of a task; TaskLease, the job's lease,
-	// is a little longer; a task still working taskStaleAfter after its
-	// last update failed (the run was lost) and the sweeper fails it.
-	TaskRunLimit   = 10 * time.Minute
-	TaskLease      = 12 * time.Minute
-	taskStaleAfter = 15 * time.Minute
+	// is a little longer; a task that started and is still working
+	// taskStaleAfter after its last update failed (the run was lost), and a
+	// task never started taskUnstartedAfter after its creation: the sweeper
+	// fails both.
+	TaskRunLimit       = 10 * time.Minute
+	TaskLease          = 12 * time.Minute
+	taskStaleAfter     = 15 * time.Minute
+	taskUnstartedAfter = time.Hour
 	// TaskTTL is how long a task is kept after its creation (the default,
 	// and 2026-07-28's); a 2025-11-25 client's ttl is clamped to
 	// [minTaskTTL, maxTaskTTL].
@@ -92,9 +103,17 @@ type taskJob struct {
 type taskCtl struct {
 	s        *Service
 	id       uuid.UUID
+	grant    uuid.UUID
 	scope    db.Scope
 	progress map[string]any
+	// refused is why the grant stopped acting when the run checked it
+	// right before its irreversible write (oauth.GrantRefusal).
+	refused string
 }
+
+// progressConfirmed is the key of progress that holds the confirmed
+// preview's Bind (set at the task's creation).
+const progressConfirmed = "confirmed"
 
 func (k *taskCtl) tx(ctx context.Context, fn func(*dbq.Queries) (int64, error)) (int64, error) {
 	var n int64
@@ -114,11 +133,20 @@ func (c *Call) resumed() map[string]any {
 	return c.task.progress
 }
 
-// saveProgress keeps m for a later run of the task (no-op outside one).
+// saveProgress keeps m, merged into what the task holds, for a later run
+// of the task (no-op outside one); errTaskCancelled when it was cancelled.
 func (c *Call) saveProgress(ctx context.Context, m map[string]any) error {
 	if c.task == nil {
 		return nil
 	}
+	merged := map[string]any{}
+	for k, v := range c.task.progress {
+		merged[k] = v
+	}
+	for k, v := range m {
+		merged[k] = v
+	}
+	m = merged
 	raw, err := json.Marshal(m)
 	if err != nil {
 		return err
@@ -134,14 +162,27 @@ func (c *Call) saveProgress(ctx context.Context, m map[string]any) error {
 	return err
 }
 
+// errGrantRefused: the task's grant stopped acting while it ran
+// (taskCtl.refused says why); the task fails.
+var errGrantRefused = errors.New("mcp: the task's connection no longer acts")
+
 // seal marks the task as past cancelling, right before its irreversible
-// write; errTaskCancelled when it was cancelled first (no-op outside a
-// task).
+// write, once its grant still acts (errGrantRefused otherwise);
+// errTaskCancelled when it was cancelled first (no-op outside a task).
 func (c *Call) seal(ctx context.Context) error {
 	if c.task == nil {
 		return nil
 	}
 	k := c.task
+	k.s.at("seal")
+	reason, err := k.s.oauth.GrantRefusal(ctx, k.grant, k.scope.AccountID)
+	if err != nil {
+		return err
+	}
+	if reason != "" {
+		k.refused = reason
+		return errGrantRefused
+	}
 	n, err := k.tx(ctx, func(q *dbq.Queries) (int64, error) {
 		return q.SealMcpTask(ctx, dbq.SealMcpTaskParams{ID: k.id, AccountID: k.scope.AccountID, OrgID: k.scope.OrgID})
 	})
@@ -215,17 +256,37 @@ func (q *request) newTask(ctx context.Context, t *Tool, args map[string]any, ttl
 		te := toolErr("invalid_argument", err.Error())
 		return errorResult(te), te, nil
 	}
-	res, te, err := q.createTask(ctx, t, args, ttl)
+	res, te, err := q.createTask(ctx, t, args, ttl, q.confirmed)
 	if te != nil {
 		return errorResult(te), te, nil
 	}
 	return res, nil, err
 }
 
+// tooManyTasks is the refusal of a task past MaxRunningTasks.
+func tooManyTasks() *ToolError {
+	return &ToolError{Code: "too_many_tasks",
+		Message: fmt.Sprintf("the professor already has %d tasks running, the most allowed: wait for one to finish (tasks/get) or cancel one, then call again", MaxRunningTasks),
+		Extra:   map[string]any{"limit": MaxRunningTasks}}
+}
+
+// tasksFull reports whether the professor already has MaxRunningTasks
+// working: checked before a task's call is counted or its confirmation
+// spent (createTask checks again under the professor's lock).
+func (q *request) tasksFull(ctx context.Context) (bool, error) {
+	var n int32
+	err := db.InTx(ctx, q.s.pool, scope(q.p), func(tx pgx.Tx) (err error) {
+		n, err = dbq.New(tx).CountWorkingMcpTasks(ctx, q.p.AccountID)
+		return err
+	})
+	return n >= MaxRunningTasks, err
+}
+
 // createTask stores the call as a task and queues its run, within the
 // professor's MaxRunningTasks: the answer is the task (CreateTaskResult),
-// or the tool error too_many_tasks.
-func (q *request) createTask(ctx context.Context, t *Tool, args map[string]any, ttl time.Duration) (map[string]any, *ToolError, error) {
+// or the tool error too_many_tasks. bound is the confirmed preview's Bind
+// (nil: none), kept in the task's progress for its run.
+func (q *request) createTask(ctx context.Context, t *Tool, args map[string]any, ttl time.Duration, bound map[string]any) (map[string]any, *ToolError, error) {
 	a, err := q.actorOf(ctx)
 	if err != nil {
 		return nil, asToolError(ctx, t.Name, err), nil
@@ -243,6 +304,12 @@ func (q *request) createTask(ctx context.Context, t *Tool, args map[string]any, 
 	sum, err := argsHash(args)
 	if err != nil {
 		return nil, nil, err
+	}
+	progress := []byte("{}")
+	if bound != nil {
+		if progress, err = json.Marshal(map[string]any{progressConfirmed: bound}); err != nil {
+			return nil, nil, err
+		}
 	}
 	p := q.p
 	var row dbq.McpTask
@@ -262,7 +329,7 @@ func (q *request) createTask(ctx context.Context, t *Tool, args map[string]any, 
 		}
 		row, err = qq.CreateMcpTask(ctx, dbq.CreateMcpTaskParams{ID: uuid.New(), GrantID: p.GrantID, AccountID: p.AccountID, OrgID: p.OrgID,
 			ClientID: p.ClientID, ProtocolVersion: q.version, Tool: t.Name, Args: raw, ArgsSha256: sum, Locale: a.ViewLocale,
-			TtlMs: int32(ttl / time.Millisecond)})
+			Progress: progress, TtlMs: int32(ttl / time.Millisecond)})
 		if err != nil {
 			return err
 		}
@@ -273,9 +340,7 @@ func (q *request) createTask(ctx context.Context, t *Tool, args map[string]any, 
 		return nil, nil, err
 	}
 	if full {
-		return nil, &ToolError{Code: "too_many_tasks",
-			Message: fmt.Sprintf("the professor already has %d tasks running, the most allowed: wait for one to finish (tasks/get) or cancel one, then call again", MaxRunningTasks),
-			Extra:   map[string]any{"limit": MaxRunningTasks}}, nil
+		return nil, tooManyTasks(), nil
 	}
 	view := q.taskView(row)
 	if q.modern {
@@ -439,11 +504,21 @@ func (q *request) cancelTask(ctx context.Context) (map[string]any, error) {
 // -32030, to call again) and answers what tools/call would have: the tool's
 // result, or the JSON-RPC error of a failed run.
 func (q *request) taskResult(ctx context.Context, row dbq.McpTask) (map[string]any, error) {
+	pending := func() error {
+		return &rpcError{Code: codeTaskPending, Message: "The task is still working: poll tasks/get, then call tasks/result again",
+			Data: map[string]any{"taskId": row.ID.String(), "status": row.Status}}
+	}
+	if row.Status == taskWorking {
+		// At most maxWaitsPerGrant of a grant's calls wait at once.
+		if !q.s.waitStart(q.p.GrantID) {
+			return nil, pending()
+		}
+		defer q.s.waitEnd(q.p.GrantID)
+	}
 	deadline := time.Now().Add(q.s.syncLimit)
 	for row.Status == taskWorking {
 		if time.Now().After(deadline) {
-			return nil, &rpcError{Code: codeTaskPending, Message: "The task is still working: poll tasks/get, then call tasks/result again",
-				Data: map[string]any{"taskId": row.ID.String(), "status": row.Status}}
+			return nil, pending()
 		}
 		select {
 		case <-ctx.Done():
@@ -469,7 +544,12 @@ func (q *request) taskResult(ctx context.Context, row dbq.McpTask) (map[string]a
 		if err := json.Unmarshal(row.Error, &e); err != nil {
 			return nil, err
 		}
-		e.Data = related
+		data, _ := e.Data.(map[string]any)
+		if data == nil {
+			data = map[string]any{}
+		}
+		data[metaRelatedTask] = related[metaRelatedTask]
+		e.Data = data
 		return nil, &e
 	}
 	return nil, &rpcError{Code: codeInvalidParams, Message: "The task was cancelled: it has no result", Data: related}
@@ -546,16 +626,52 @@ func (s *Service) TaskHandler() jobs.Handler {
 func (s *Service) runTask(parent context.Context, in taskJob) (err error) {
 	sc := db.Scope{OrgID: in.OrgID, AccountID: in.AccountID, Role: db.RoleProfessor}
 	var row dbq.McpTask
+	waiting := false
+	// Under the professor's lock: a task not started yet waits while
+	// MaxStartedTasks of theirs run (its job is queued again).
 	err = db.InTx(parent, s.pool, sc, func(tx pgx.Tx) (err error) {
-		row, err = dbq.New(tx).StartMcpTask(parent, dbq.StartMcpTaskParams{ID: in.TaskID, AccountID: in.AccountID, OrgID: in.OrgID})
+		q := dbq.New(tx)
+		if err := q.LockMcpTasks(parent, in.AccountID); err != nil {
+			return err
+		}
+		if row, err = q.PeekMcpTask(parent, dbq.PeekMcpTaskParams{ID: in.TaskID, AccountID: in.AccountID, OrgID: in.OrgID}); err != nil {
+			return err
+		}
+		if row.Status != taskWorking {
+			return nil
+		}
+		if row.Runs == 0 {
+			n, err := q.CountStartedMcpTasks(parent, dbq.CountStartedMcpTasksParams{AccountID: in.AccountID, ID: in.TaskID})
+			if err != nil {
+				return err
+			}
+			if n >= MaxStartedTasks {
+				waiting = true
+				_, err = jobs.Enqueue(parent, tx, KindTask, in, jobs.MaxAttempts(1), jobs.RunAt(s.now().Add(s.taskDefer)))
+				return err
+			}
+		}
+		row, err = q.StartMcpTask(parent, dbq.StartMcpTaskParams{ID: in.TaskID, AccountID: in.AccountID, OrgID: in.OrgID})
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		// Cancelled, expired, or its grant revoked: a working task fails.
-		return s.settle(parent, sc, in.TaskID, nil, &rpcError{Code: codeInternal, Message: "The connection that created the task was revoked."})
+		// Gone (past its ttl), or cancelled meanwhile.
+		return nil
 	}
 	if err != nil {
 		return err
+	}
+	if waiting || row.Status != taskWorking {
+		return nil
+	}
+	// The grant must still act, as a request's token would (the kill
+	// switch, the grant, the professor, the org, the provider).
+	reason, err := s.oauth.GrantRefusal(parent, row.GrantID, row.AccountID)
+	if err != nil {
+		return err
+	}
+	if reason != "" {
+		return s.settle(parent, sc, row.ID, nil, grantRefusedError(reason))
 	}
 	t := s.byName[row.Tool]
 	if t == nil {
@@ -589,9 +705,14 @@ func (s *Service) runTask(parent context.Context, in taskJob) (err error) {
 		te = asToolError(ctx, t.Name, aerr)
 	} else {
 		a.ViewLocale = row.Locale
-		c := &Call{s: s, Actor: a, P: p, tool: t.Name, routes: t.Routes, writes: t.Writes, dryRuns: t.dryRuns,
-			task: &taskCtl{s: s, id: row.ID, scope: sc, progress: progress}}
+		confirmed, _ := progress[progressConfirmed].(map[string]any)
+		c := &Call{s: s, Actor: a, P: p, tool: t.Name, routes: t.Routes, writes: t.Writes, dryRuns: t.dryRuns, confirmed: confirmed,
+			task: &taskCtl{s: s, id: row.ID, grant: row.GrantID, scope: sc, progress: progress}}
 		structured, summary, te = s.execAs(ctx, c, t, args)
+		if c.task.refused != "" {
+			// The grant stopped acting before the write: nothing was written.
+			return s.settle(parent, sc, row.ID, nil, grantRefusedError(c.task.refused))
+		}
 	}
 	if parent.Err() != nil && te != nil {
 		// The worker is stopping: the job is released and runs again.
@@ -621,6 +742,36 @@ func (s *Service) runTask(parent context.Context, in taskJob) (err error) {
 		}
 	}
 	return s.settle(parent, sc, row.ID, res, nil)
+}
+
+// grantRefusedError is the failure of a task whose grant no longer acts:
+// data.code says why (oauth.GrantRefusal's reasons).
+func grantRefusedError(reason string) *rpcError {
+	msg := "The connection that created the task no longer acts for the professor (" + reason + "): nothing was changed."
+	if reason == oauth.RefusedDisabled || reason == oauth.RefusedDisabledForAccount {
+		msg = "AI clients are turned off (" + reason + "): the task did not run, nothing was changed."
+	}
+	return &rpcError{Code: codeInternal, Message: msg, Data: map[string]any{"code": reason}}
+}
+
+// waitStart counts a tasks/result call of grant g that waits, within
+// maxWaitsPerGrant (false: refused); waitEnd ends it.
+func (s *Service) waitStart(g uuid.UUID) bool {
+	s.waitMu.Lock()
+	defer s.waitMu.Unlock()
+	if s.waits[g] >= maxWaitsPerGrant {
+		return false
+	}
+	s.waits[g]++
+	return true
+}
+
+func (s *Service) waitEnd(g uuid.UUID) {
+	s.waitMu.Lock()
+	defer s.waitMu.Unlock()
+	if s.waits[g]--; s.waits[g] <= 0 {
+		delete(s.waits, g)
+	}
 }
 
 // settle stores a task's end: its result (completed) or its JSON-RPC error
@@ -657,14 +808,29 @@ func (s *Service) settle(parent context.Context, sc db.Scope, id uuid.UUID, res 
 	})
 }
 
-// PruneTasks fails the tasks whose run was lost (working taskStaleAfter
-// after their last update) and deletes the tasks past their ttl, in
+// PruneTasks fails the tasks whose run was lost (started, working
+// taskStaleAfter after their last update) and the tasks never started
+// (taskUnstartedAfter after their creation), deletes the tasks past their
+// ttl, and deletes roster_import's inline drafts left unused an hour, in
 // bounded batches (sweeper task mcp.prune).
 func PruneTasks(ctx context.Context, pool *pgxpool.Pool) error {
 	for range 20 {
 		var n int32
 		if err := db.InTx(ctx, pool, db.Scope{}, func(tx pgx.Tx) (err error) {
-			n, err = dbq.New(tx).PruneMcpTasks(ctx, dbq.PruneMcpTasksParams{Lim: 2000, StaleS: int32(taskStaleAfter / time.Second)})
+			n, err = dbq.New(tx).PruneMcpTasks(ctx, dbq.PruneMcpTasksParams{Lim: 2000, StaleS: int32(taskStaleAfter / time.Second),
+				UnstartedS: int32(taskUnstartedAfter / time.Second)})
+			return err
+		}); err != nil {
+			return err
+		}
+		if n < 2000 {
+			break
+		}
+	}
+	for range 20 {
+		var n int32
+		if err := db.InTx(ctx, pool, db.Scope{}, func(tx pgx.Tx) (err error) {
+			n, err = dbq.New(tx).PruneRosterDrafts(ctx, dbq.PruneRosterDraftsParams{Lim: 2000, AgeS: int32(rosterDraftLife / time.Second)})
 			return err
 		}); err != nil {
 			return err

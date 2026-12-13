@@ -73,6 +73,9 @@ type Tool struct {
 	// run in a READ ONLY transaction (a dry run), so the preview may run
 	// them too (Call.dryRun).
 	dryRuns []string
+	// writeIf reports whether a call of this write tool counts as a write
+	// (nil: always); roster_import's dry run does not.
+	writeIf func(args map[string]any) bool
 	run     func(ctx context.Context, c *Call, args map[string]any) (any, string, error)
 }
 
@@ -166,6 +169,9 @@ type Call struct {
 	dryRuns []string
 	// task is the running task, when the call runs as one.
 	task *taskCtl
+	// confirmed is the Bind of the preview the professor confirmed for
+	// this call (nil: none).
+	confirmed map[string]any
 }
 
 // errUndeclaredRoute: a tool asked for a route it does not declare (a bug,
@@ -218,7 +224,8 @@ func (c *Call) send(ctx context.Context, pattern string, path map[string]string,
 }
 
 // dryRun runs one of the tool's dry-run routes (a POST that writes
-// nothing, in a READ ONLY transaction) with body as its JSON body.
+// nothing) with body as its JSON body, as a read-only invocation: every
+// transaction it opens is READ ONLY, whatever the route does.
 func (c *Call) dryRun(ctx context.Context, pattern string, path map[string]string, body any) (map[string]any, error) {
 	if !slices.Contains(c.dryRuns, pattern) {
 		return nil, fmt.Errorf("%w: %s dry-runs %s", errUndeclaredRoute, c.tool, pattern)
@@ -227,7 +234,7 @@ func (c *Call) dryRun(ctx context.Context, pattern string, path map[string]strin
 	if err != nil {
 		return nil, err
 	}
-	ans, err := c.do(ctx, authz.Invocation{Pattern: pattern, Path: path, Body: raw, AllowWrite: true})
+	ans, err := c.do(ctx, authz.Invocation{Pattern: pattern, Path: path, Body: raw, ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}

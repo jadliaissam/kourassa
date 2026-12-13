@@ -46,6 +46,10 @@ type Invocation struct {
 	// DELETE). Without it such a route is refused with ErrNotInvocable (the
 	// MCP connector sets it only for a write tool's declared write routes).
 	AllowWrite bool
+	// ReadOnly runs the route, even one that mutates by its method, as a
+	// dry run: every transaction its handler opens is READ ONLY
+	// (db.WithReadOnly), so Postgres refuses any write it would make.
+	ReadOnly bool
 	// Body is the request's JSON body (nil: none), sent as
 	// application/json.
 	Body []byte
@@ -75,7 +79,7 @@ func (g *Registry) Invoke(ctx context.Context, a auth.Actor, in Invocation) (Ans
 	if !ok {
 		return Answer{}, fmt.Errorf("%w: %s", ErrNoRoute, in.Pattern)
 	}
-	if e.rt.Mutates && !in.AllowWrite {
+	if e.rt.Mutates && !in.AllowWrite && !in.ReadOnly {
 		return Answer{}, fmt.Errorf("%w: %s mutates", ErrNotInvocable, in.Pattern)
 	}
 	if e.rt.Access == Self && !SelfInvocable[in.Pattern] {
@@ -93,7 +97,11 @@ func (g *Registry) Invoke(ctx context.Context, a auth.Actor, in Invocation) (Ans
 	if in.Body != nil {
 		body = bytes.NewReader(in.Body)
 	}
-	r, err := http.NewRequestWithContext(db.WithLocale(auth.WithActor(ctx, a), a.ViewLocale), e.rt.Method, u.String(), body)
+	rctx := db.WithLocale(auth.WithActor(ctx, a), a.ViewLocale)
+	if in.ReadOnly {
+		rctx = db.WithReadOnly(rctx)
+	}
+	r, err := http.NewRequestWithContext(rctx, e.rt.Method, u.String(), body)
 	if err != nil {
 		return Answer{}, err
 	}

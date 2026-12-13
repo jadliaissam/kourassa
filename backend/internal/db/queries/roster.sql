@@ -5,6 +5,12 @@ INSERT INTO roster_imports (id, org_id, class_id, file_id, created_by, headers, 
 VALUES (@id, @org_id, @class_id, @file_id, @created_by, @headers, @rows)
 RETURNING *;
 
+-- A class's open inline drafts (roster_import, no file) made since a time:
+-- the inline route refuses one more past its cap.
+-- name: CountInlineRosterDrafts :one
+SELECT count(*)::integer FROM roster_imports
+WHERE org_id = @org_id AND class_id = @class_id AND file_id IS NULL AND state = 'draft' AND created_at > @since;
+
 -- name: GetRosterImport :one
 SELECT * FROM roster_imports WHERE id = @id AND org_id = @org_id AND class_id = @class_id;
 

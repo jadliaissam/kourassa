@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
@@ -84,5 +86,38 @@ func TestInvokeRefusals(t *testing.T) {
 	}
 	if ans, err := reg.Invoke(ctx, a, authz.Invocation{Pattern: "GET /app/t/big", MaxBytes: 200}); err != nil || len(ans.Body) != 100 {
 		t.Errorf("within the limit: %v %d", err, len(ans.Body))
+	}
+}
+
+// A ReadOnly invocation runs a route that mutates by its method (a dry
+// run): every transaction its handler opens is READ ONLY, so a write it
+// would make is refused by Postgres (25006); without the flag the same
+// route needs AllowWrite.
+func TestInvokeReadOnly(t *testing.T) {
+	_, api := testdb.NewAPI(t)
+	svc := auth.New(config.Default(), api)
+	reg := authz.NewRegistry(http.NewServeMux(), svc)
+	var readOnly string
+	reg.Handle("POST /app/t/check", authz.Professor, func(w http.ResponseWriter, r *http.Request) error {
+		a, _ := auth.ActorFrom(r.Context())
+		return db.InTx(r.Context(), api, a.Scope(), func(tx pgx.Tx) error {
+			if err := tx.QueryRow(r.Context(), `SHOW transaction_read_only`).Scan(&readOnly); err != nil {
+				return err
+			}
+			_, err := tx.Exec(r.Context(), `CREATE TEMP TABLE t_dry (x int)`)
+			return err
+		})
+	})
+	a := auth.Actor{AccountID: db.NewID(), Kind: db.RoleProfessor, ActiveOrgID: db.NewID()}
+	ctx := context.Background()
+	if _, err := reg.Invoke(ctx, a, authz.Invocation{Pattern: "POST /app/t/check"}); !errors.Is(err, authz.ErrNotInvocable) {
+		t.Errorf("no flag: %v", err)
+	}
+	_, err := reg.Invoke(ctx, a, authz.Invocation{Pattern: "POST /app/t/check", ReadOnly: true})
+	if readOnly != "on" || !httpx.IsReadOnlyTx(err) {
+		t.Errorf("read-only invocation: %q, %v", readOnly, err)
+	}
+	if _, err := reg.Invoke(ctx, a, authz.Invocation{Pattern: "POST /app/t/check", AllowWrite: true}); err != nil || readOnly != "off" {
+		t.Errorf("write invocation: %q, %v", readOnly, err)
 	}
 }

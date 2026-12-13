@@ -181,44 +181,19 @@ func (s *Service) check(ctx context.Context, tx pgx.Tx, q *dbq.Queries, tok stri
 		return nil, err
 	}
 	g, err := q.GetMcpGrant(ctx, dbq.GetMcpGrantParams{ID: t.GrantID, AccountID: t.AccountID})
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && g.RevokedAt != nil) {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return invalid, nil
 	} else if err != nil {
 		return nil, err
 	}
-	acct, err := q.GetAccount(ctx, g.AccountID)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (acct.Kind != db.RoleProfessor || acct.Status != "active")) {
-		return invalid, nil
-	} else if err != nil {
-		return nil, err
-	}
-	member, err := q.IsActiveMember(ctx, dbq.IsActiveMemberParams{OrgID: g.OrgID, ProfessorID: g.AccountID})
-	if err != nil {
-		return nil, err
-	}
-	org, err := q.GetOrg(ctx, g.OrgID)
-	if err != nil {
-		return nil, err
-	}
-	if !member || org.ArchivedAt != nil {
-		return invalid, nil
-	}
-	prov, err := q.GetMcpProvider(ctx, g.ProviderID)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !prov.Enabled) {
-		return invalid, nil
-	} else if err != nil {
-		return nil, err
-	}
-	var override *dbq.McpLimitOverride
-	o, err := q.GetMcpLimitOverride(ctx, g.AccountID)
+	reason, override, err := grantRefusal(ctx, q, g)
 	switch {
-	case err == nil:
-		override = &o
-	case !errors.Is(err, pgx.ErrNoRows):
+	case err != nil:
 		return nil, err
-	}
-	if override != nil && override.Enabled != nil && !*override.Enabled {
+	case reason == RefusedDisabledForAccount:
 		return &AuthError{Status: http.StatusForbidden, Code: CodeDisabledForAccount}, nil
+	case reason != "":
+		return invalid, nil
 	}
 	if err := q.TouchMcpGrant(ctx, dbq.TouchMcpGrantParams{ID: g.ID, AccountID: g.AccountID, At: &now, Before: ptr(now.Add(-grantTouchEvery))}); err != nil {
 		return nil, err
@@ -229,3 +204,100 @@ func (s *Service) check(ctx context.Context, tx pgx.Tx, q *dbq.Queries, tok stri
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// Why a grant no longer acts (GrantRefusal): "" when it does.
+const (
+	// RefusedDisabled: AI clients are turned off for everyone (kill switch).
+	RefusedDisabled = CodeDisabled
+	// RefusedDisabledForAccount: turned off for this professor.
+	RefusedDisabledForAccount = CodeDisabledForAccount
+	// RefusedGrantRevoked: the grant is revoked, or gone.
+	RefusedGrantRevoked = "grant_revoked"
+	// RefusedAccountInactive: the account is no longer an active professor.
+	RefusedAccountInactive = "account_inactive"
+	// RefusedNotMember: the professor left the grant's org.
+	RefusedNotMember = "not_member"
+	// RefusedOrgArchived: the grant's org is archived.
+	RefusedOrgArchived = "org_archived"
+	// RefusedProviderDisabled: the grant's AI provider is turned off.
+	RefusedProviderDisabled = "provider_disabled"
+)
+
+// grantRefusal is why grant g no longer acts, beside its tokens and the
+// kill switch (Authenticate's checks of the grant): "" when it does, with
+// the professor's limits override. q runs narrowed to the grant's account.
+func grantRefusal(ctx context.Context, q *dbq.Queries, g dbq.McpGrant) (string, *dbq.McpLimitOverride, error) {
+	if g.RevokedAt != nil {
+		return RefusedGrantRevoked, nil, nil
+	}
+	acct, err := q.GetAccount(ctx, g.AccountID)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (acct.Kind != db.RoleProfessor || acct.Status != "active")) {
+		return RefusedAccountInactive, nil, nil
+	} else if err != nil {
+		return "", nil, err
+	}
+	member, err := q.IsActiveMember(ctx, dbq.IsActiveMemberParams{OrgID: g.OrgID, ProfessorID: g.AccountID})
+	if err != nil {
+		return "", nil, err
+	}
+	if !member {
+		return RefusedNotMember, nil, nil
+	}
+	org, err := q.GetOrg(ctx, g.OrgID)
+	if err != nil {
+		return "", nil, err
+	}
+	if org.ArchivedAt != nil {
+		return RefusedOrgArchived, nil, nil
+	}
+	prov, err := q.GetMcpProvider(ctx, g.ProviderID)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !prov.Enabled) {
+		return RefusedProviderDisabled, nil, nil
+	} else if err != nil {
+		return "", nil, err
+	}
+	o, err := q.GetMcpLimitOverride(ctx, g.AccountID)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return "", nil, nil
+	case err != nil:
+		return "", nil, err
+	case o.Enabled != nil && !*o.Enabled:
+		return RefusedDisabledForAccount, nil, nil
+	}
+	return "", &o, nil
+}
+
+// GrantRefusal is why the grant no longer acts for its professor, with no
+// token involved: the kill switch, then Authenticate's checks of the grant
+// (revoked, the account an active professor and member of the grant's org,
+// the org not archived, the provider enabled, MCP not turned off for the
+// professor). "" when it acts. An MCP task's run checks it before it starts
+// and again right before its irreversible write.
+func (s *Service) GrantRefusal(ctx context.Context, grant, account uuid.UUID) (string, error) {
+	var reason string
+	err := db.InTx(ctx, s.pool, db.Scope{}, func(tx pgx.Tx) error {
+		q := dbq.New(tx)
+		st, err := q.GetMcpSettings(ctx)
+		if err != nil {
+			return err
+		}
+		if !st.Enabled {
+			reason = RefusedDisabled
+			return nil
+		}
+		if err := narrow(ctx, tx, account); err != nil {
+			return err
+		}
+		g, err := q.GetMcpGrant(ctx, dbq.GetMcpGrantParams{ID: grant, AccountID: account})
+		if errors.Is(err, pgx.ErrNoRows) {
+			reason = RefusedGrantRevoked
+			return nil
+		} else if err != nil {
+			return err
+		}
+		reason, _, err = grantRefusal(ctx, q, g)
+		return err
+	})
+	return reason, err
+}

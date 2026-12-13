@@ -151,7 +151,7 @@ RETURNING expires_at;
 UPDATE mcp_confirmations SET used_at = now()
 WHERE token_hash = @token_hash AND grant_id = @grant_id AND account_id = @account_id AND org_id = @org_id
   AND used_at IS NULL
-RETURNING tool, args_sha256, channel, (expires_at > now())::boolean AS live;
+RETURNING tool, args_sha256, channel, (expires_at > now())::boolean AS live, preview;
 
 -- The housekeeping's bounded batch of expired confirmations (sweeper task mcp.prune).
 -- name: PruneMcpConfirmations :one
@@ -172,8 +172,8 @@ SELECT pg_advisory_xact_lock(hashtextextended('mcp_tasks:' || sqlc.arg(account_i
 SELECT count(*)::integer FROM mcp_tasks WHERE account_id = @account_id AND status = 'working';
 
 -- name: CreateMcpTask :one
-INSERT INTO mcp_tasks (id, grant_id, account_id, org_id, client_id, protocol_version, tool, args, args_sha256, locale, ttl_ms, expires_at)
-VALUES (@id, @grant_id, @account_id, @org_id, @client_id, @protocol_version, @tool, @args, @args_sha256, @locale, sqlc.arg(ttl_ms)::integer,
+INSERT INTO mcp_tasks (id, grant_id, account_id, org_id, client_id, protocol_version, tool, args, args_sha256, locale, progress, ttl_ms, expires_at)
+VALUES (@id, @grant_id, @account_id, @org_id, @client_id, @protocol_version, @tool, @args, @args_sha256, @locale, @progress, sqlc.arg(ttl_ms)::integer,
   now() + sqlc.arg(ttl_ms)::integer * interval '1 millisecond')
 RETURNING *;
 
@@ -200,13 +200,22 @@ WHERE id = @id AND grant_id = @grant_id AND account_id = @account_id AND org_id 
   AND expires_at > now() AND status = 'working' AND cancellable
 RETURNING *;
 
+-- The job's look at its task before it starts it.
+-- name: PeekMcpTask :one
+SELECT * FROM mcp_tasks WHERE id = @id AND account_id = @account_id AND org_id = @org_id;
+
+-- The professor's tasks running now (started, still working), other than
+-- this one: a run waits while MaxRunningPerProfessor run.
+-- name: CountStartedMcpTasks :one
+-- scope-exempt: the professor's own tasks in every org (account RLS, account_id)
+SELECT count(*)::integer FROM mcp_tasks
+WHERE account_id = @account_id AND status = 'working' AND runs > 0 AND id <> @id;
+
 -- The job's start: the task, if still working, with its run counted; the
--- grant must still be active.
+-- grant's validity is checked by the caller (oauth.GrantRefusal).
 -- name: StartMcpTask :one
 UPDATE mcp_tasks t SET runs = t.runs + 1, updated_at = now()
-FROM mcp_grants g
 WHERE t.id = @id AND t.account_id = @account_id AND t.org_id = @org_id AND t.status = 'working'
-  AND g.id = t.grant_id AND g.account_id = t.account_id AND g.org_id = t.org_id AND g.revoked_at IS NULL
 RETURNING t.*;
 
 -- The job's view of its task now (cancelled meanwhile?).
@@ -235,4 +244,9 @@ WHERE id = @id AND account_id = @account_id AND org_id = @org_id AND status = 'w
 -- tasks past their ttl go (sweeper task mcp.prune).
 -- name: PruneMcpTasks :one
 -- scope-exempt: the sweeper's TTL across accounts (a definer, bounded batch)
-SELECT app_prune_mcp_tasks(@lim::integer, @stale_s::integer)::integer;
+SELECT app_prune_mcp_tasks(@lim::integer, @stale_s::integer, @unstarted_s::integer)::integer;
+
+-- roster_import's inline drafts left unused (sweeper task mcp.prune).
+-- name: PruneRosterDrafts :one
+-- scope-exempt: the sweeper's TTL across orgs (a definer, bounded batch)
+SELECT app_prune_roster_drafts(@lim::integer, @age_s::integer)::integer;

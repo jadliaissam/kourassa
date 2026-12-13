@@ -28,6 +28,8 @@ const (
 	maxRosterCSV  = 2 << 20
 	// aiMargin is kept before a call's deadline to answer in time.
 	aiMargin = 3 * time.Second
+	// rosterDraftLife: an inline draft left unused this long is pruned.
+	rosterDraftLife = time.Hour
 )
 
 // rosterColumns are the columns of a roster given as rows, in order.
@@ -84,6 +86,11 @@ func taskWrites() []*Tool {
 		// Destructive (remove_absent) and reaching students (invite_new).
 		Annotations{DestructiveHint: true, OpenWorldHint: true}, rosterImport)
 	roster.task, roster.dryRuns = true, []string{rRosterCheck}
+	// A dry run writes nothing: it is not counted as a write.
+	roster.writeIf = func(args map[string]any) bool {
+		b, _ := argBool(args, "dry_run")
+		return !b
+	}
 	bulky(roster, func(args map[string]any) int {
 		if b, _ := argBool(args, "dry_run"); b {
 			return 0
@@ -261,7 +268,9 @@ func rosterPreview(ctx context.Context, c *Call, args map[string]any) (*Preview,
 		}
 	}
 	return &Preview{Message: msg, Details: map[string]any{"class_id": argStr(args, "class_id"), "row_count": numOf(imp, "row_count"),
-		"counts": counts, "preview": sum, "absent": absentRows(pv)}}, nil
+		"counts": counts, "preview": sum, "absent": absentRows(pv)},
+		// The run removes only the absent students the professor saw.
+		Bind: map[string]any{"absent": absent, "absent_digest": pv["absent_digest"]}}, nil
 }
 
 // absentRows are the preview's absent students, their names untrusted.
@@ -281,8 +290,9 @@ func absentRows(pv map[string]any) []any {
 
 // rosterImport runs the web app's import: the dry run, then (unless
 // dry_run) a draft of the list, the commit (sealed first when it runs as a
-// task: from then on it is not cancelled) with the absent count the dry
-// run saw; a commit refused discards the draft.
+// task: from then on it is not cancelled) with the absent students' count
+// and digest of the confirmed preview; a commit refused discards the
+// draft.
 func rosterImport(ctx context.Context, c *Call, args map[string]any) (any, string, error) {
 	imp, pv, err := rosterCheck(ctx, c, args)
 	if err != nil {
@@ -324,7 +334,14 @@ func rosterImport(ctx context.Context, c *Call, args map[string]any) (any, strin
 		body[k] = b
 	}
 	if b, _ := argBool(args, "remove_absent"); b {
-		body["expected_absent"] = numOf(sum, "absent")
+		// The absent students the confirmed preview showed (remove_absent is
+		// always confirmed); the commit refuses (absent_changed) when the
+		// class's absent students differ now.
+		expected, digest := numOf(sum, "absent"), pv["absent_digest"]
+		if c.confirmed != nil {
+			expected, digest = numOf(c.confirmed, "absent"), c.confirmed["absent_digest"]
+		}
+		body["expected_absent"], body["expected_absent_digest"] = expected, digest
 	}
 	res, err := c.send(ctx, rRosterCommit, path, body)
 	if err != nil {
@@ -354,13 +371,34 @@ func generateBody(args map[string]any) map[string]any {
 func questionsGenerate(ctx context.Context, c *Call, args map[string]any) (any, string, error) {
 	course := map[string]string{"id": argStr(args, "course_id")}
 	gid, _ := c.resumed()["generation_id"].(string)
+	// cancelGen stops the generation as the web app's cancel does (its
+	// budget hold and drafts with it); 409: it had already ended.
+	cancelGen := func() error {
+		_, err := c.send(context.WithoutCancel(ctx), rAICancel, map[string]string{"id": argStr(args, "course_id"), "gid": gid}, nil)
+		var he *httpx.Error
+		if err != nil && !(errors.As(err, &he) && he.Status == 409) {
+			return err
+		}
+		return errTaskCancelled
+	}
 	if gid == "" {
+		// A task cancelled before its run starts nothing.
+		if gone, err := c.cancelled(ctx); err != nil {
+			return nil, "", err
+		} else if gone {
+			return nil, "", errTaskCancelled
+		}
 		started, err := c.send(ctx, rAIGenerate, course, generateBody(args))
 		if err != nil {
 			return nil, "", err
 		}
 		gid, _ = started["id"].(string)
+		c.s.at("generation_started")
 		if err := c.saveProgress(ctx, map[string]any{"generation_id": gid}); err != nil {
+			if errors.Is(err, errTaskCancelled) {
+				// Cancelled while the generation started: it stops too.
+				return nil, "", cancelGen()
+			}
 			return nil, "", err
 		}
 	}
@@ -398,12 +436,7 @@ func questionsGenerate(ctx context.Context, c *Call, args map[string]any) (any, 
 		if gone, err := c.cancelled(ctx); err != nil {
 			return nil, "", err
 		} else if gone {
-			_, cerr := c.send(context.WithoutCancel(ctx), rAICancel, map[string]string{"id": argStr(args, "course_id"), "gid": gid}, nil)
-			var he *httpx.Error
-			if cerr != nil && !(errors.As(cerr, &he) && he.Status == 409) {
-				return nil, "", cerr
-			}
-			return nil, "", errTaskCancelled
+			return nil, "", cancelGen()
 		}
 		if !time.Now().Add(c.s.aiPoll).Before(until) {
 			return out, "The generation is still running: its drafts will appear in the web app's AI drafts.", nil

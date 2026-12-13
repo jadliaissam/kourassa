@@ -16,8 +16,10 @@ package mcp
 
 import (
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
@@ -80,15 +82,29 @@ type Service struct {
 	now     func() time.Time
 	// syncLimit, taskRunLimit: how long a task-capable tool runs within a
 	// request, and as a task; taskWait and aiPoll: how often tasks/result
-	// and questions_generate look again (tests shorten them).
-	syncLimit, taskRunLimit, taskWait, aiPoll time.Duration
+	// and questions_generate look again; taskDefer: how long a task waits
+	// behind the professor's running ones (tests shorten them).
+	syncLimit, taskRunLimit, taskWait, aiPoll, taskDefer time.Duration
+	// waits counts each grant's tasks/result calls waiting now.
+	waitMu sync.Mutex
+	waits  map[uuid.UUID]int
+	// hook, when set (tests), runs at named points of a task's run.
+	hook func(point string)
+}
+
+// at runs the test hook at point (no-op in production).
+func (s *Service) at(point string) {
+	if s.hook != nil {
+		s.hook(point)
+	}
 }
 
 // New returns the MCP server: tokens are checked by oa, the professor's
 // actor is built by authn, links point to PUBLIC_BASE_URL.
 func New(cfg config.Config, pool *pgxpool.Pool, authn *auth.Service, oa *oauth.Service) *Service {
 	s := &Service{pool: pool, oauth: oa, authn: authn, base: strings.TrimRight(cfg.PublicBaseURL, "/"), version: cfg.Revision, now: time.Now,
-		syncLimit: syncLimit, taskRunLimit: TaskRunLimit, taskWait: 250 * time.Millisecond, aiPoll: time.Second}
+		syncLimit: syncLimit, taskRunLimit: TaskRunLimit, taskWait: time.Second, aiPoll: time.Second, taskDefer: taskDeferDelay,
+		waits: map[uuid.UUID]int{}}
 	s.tools = append(append(append(append(catalog(), writeCatalog()...), teachingWrites()...), commsWrites()...), taskWrites()...)
 	if len(s.tools) > toolsPageSize {
 		panic("mcp: more tools than one tools/list page")

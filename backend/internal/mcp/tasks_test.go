@@ -598,7 +598,7 @@ func TestQuestionsGenerateTool(t *testing.T) {
 	id, _ = tc.call("questions_generate", args)["taskId"].(string)
 	wg.Go(func() { f.runTasks() })
 	until := time.Now().Add(10 * time.Second)
-	for f.scalar(`SELECT count(*) FROM mcp_tasks WHERE id = $1 AND (progress IS NOT NULL OR status <> 'working')`, id) == 0 && time.Now().Before(until) {
+	for f.scalar(`SELECT count(*) FROM mcp_tasks WHERE id = $1 AND (progress ? 'generation_id' OR status <> 'working')`, id) == 0 && time.Now().Before(until) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	if got := tc.task(id); got["status"] != "working" {
@@ -675,9 +675,11 @@ func TestTasksConcurrencyCap(t *testing.T) {
 	}
 }
 
-// The sweeper's prune: a task past its ttl goes; a task still working
-// long after its last update (its run lost) fails; others stay. A second
-// run of a task that began its write fails as interrupted.
+// The sweeper's prune: a task past its ttl goes; a started task still
+// working long after its last update (its run lost) fails as interrupted;
+// a task never started fails "not started" an hour after its creation,
+// not before; others stay. A second run of a task that began its write
+// fails as interrupted.
 func TestTasksPrune(t *testing.T) {
 	f := newFixture(t)
 	w := f.seed(f.w.A.Org.ID, f.w.A.Professor.ID, f.w.ProfA, "Ménage")
@@ -689,26 +691,41 @@ func TestTasksPrune(t *testing.T) {
 	}
 	f.exec(`DELETE FROM jobs WHERE kind = $1`, mcp.KindTask)
 	f.exec(`UPDATE mcp_tasks SET expires_at = now() - interval '1 second' WHERE id = $1`, ids[0])
-	f.exec(`UPDATE mcp_tasks SET updated_at = now() - interval '16 minutes' WHERE id = $1`, ids[1])
-	if err := mcp.PruneTasks(context.Background(), f.api); err != nil {
-		t.Fatal(err)
+	// Started (a run), silent 16 minutes: its run was lost.
+	f.exec(`UPDATE mcp_tasks SET runs = 1, updated_at = now() - interval '16 minutes' WHERE id = $1`, ids[1])
+	// Never started, silent as long: it only waits, and stays.
+	f.exec(`UPDATE mcp_tasks SET updated_at = now() - interval '16 minutes' WHERE id = $1`, ids[2])
+	prune := func() {
+		if err := mcp.PruneTasks(context.Background(), f.api); err != nil {
+			t.Fatal(err)
+		}
 	}
+	prune()
 	if n := f.scalar(`SELECT count(*) FROM mcp_tasks WHERE id = $1`, ids[0]); n != 0 {
 		t.Errorf("expired task kept")
 	}
-	if got := c.task(ids[1]); got["status"] != "failed" || got["error"].(map[string]any)["code"] != float64(-32603) {
+	if got := c.task(ids[1]); got["status"] != "failed" || got["error"].(map[string]any)["code"] != float64(-32603) ||
+		!strings.Contains(fmt.Sprint(got["error"]), "interrupted") {
 		t.Errorf("stale task: %v", got)
 	}
 	if got := c.task(ids[2]); got["status"] != "working" {
-		t.Errorf("live task: %v", got)
+		t.Errorf("waiting task: %v", got)
+	}
+	// Never started an hour after its creation: failed, "not started".
+	f.exec(`UPDATE mcp_tasks SET created_at = now() - interval '61 minutes' WHERE id = $1`, ids[2])
+	prune()
+	if got := c.task(ids[2]); got["status"] != "failed" || !strings.Contains(fmt.Sprint(got["error"]), "not started") {
+		t.Errorf("never started: %v", got)
 	}
 	// A rerun after the seal: interrupted.
-	f.exec(`UPDATE mcp_tasks SET cancellable = false, runs = 1 WHERE id = $1`, ids[2])
-	raw, _ := json.Marshal(map[string]any{"task_id": ids[2], "account_id": f.w.A.Professor.ID, "org_id": f.w.A.Org.ID})
+	id, _ := c.call("export_gradebook", args)["taskId"].(string)
+	f.exec(`UPDATE mcp_tasks SET cancellable = false, runs = 1 WHERE id = $1`, id)
+	f.exec(`DELETE FROM jobs WHERE kind = $1`, mcp.KindTask)
+	raw, _ := json.Marshal(map[string]any{"task_id": id, "account_id": f.w.A.Professor.ID, "org_id": f.w.A.Org.ID})
 	if err := f.m.TaskHandler()(context.Background(), jobs.Job{Kind: mcp.KindTask, Payload: raw, Attempt: 1}); err != nil {
 		t.Fatal(err)
 	}
-	if got := c.task(ids[2]); got["status"] != "failed" || !strings.Contains(fmt.Sprint(got["error"]), "interrupted") {
+	if got := c.task(id); got["status"] != "failed" || !strings.Contains(fmt.Sprint(got["error"]), "interrupted") {
 		t.Errorf("interrupted: %v", got)
 	}
 }

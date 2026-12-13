@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
@@ -69,10 +70,12 @@ func TestPatternsCompiledAtCheck(t *testing.T) {
 	if err := tool(`^(a`).check(); err == nil {
 		t.Errorf("a bad pattern passed the check")
 	}
-	if patternOf(`^zz\d+$`) != nil {
+	// A pattern of its own each run (the cache outlives a run: -count).
+	p := fmt.Sprintf(`^zz%d\d+$`, time.Now().UnixNano())
+	if patternOf(p) != nil {
 		t.Fatalf("compiled before the check")
 	}
-	if err := tool(`^zz\d+$`).check(); err != nil || patternOf(`^zz\d+$`) == nil {
+	if err := tool(p).check(); err != nil || patternOf(p) == nil {
 		t.Errorf("a nested pattern not compiled at the check: %v", err)
 	}
 }

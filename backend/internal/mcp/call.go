@@ -161,7 +161,8 @@ func (q *request) execTool(ctx context.Context, t *Tool, args map[string]any) (m
 		ctx, cancel = context.WithTimeout(ctx, q.s.syncLimit)
 		defer cancel()
 	}
-	return q.s.execAs(ctx, &Call{s: q.s, Actor: a, P: q.p, tool: t.Name, routes: t.Routes, writes: t.Writes, dryRuns: t.dryRuns}, t, args)
+	return q.s.execAs(ctx, &Call{s: q.s, Actor: a, P: q.p, tool: t.Name, routes: t.Routes, writes: t.Writes, dryRuns: t.dryRuns,
+		confirmed: q.confirmed}, t, args)
 }
 
 // execAs runs the tool in c (a request's call, or a task's run) and shapes

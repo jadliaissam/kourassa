@@ -64,6 +64,11 @@ type Preview struct {
 	Form string `json:"form,omitempty"`
 	// Details are the ids and counts behind it.
 	Details map[string]any `json:"details,omitempty"`
+	// Bind is what the run must still find to go ahead (roster_import:
+	// the absent students' count and digest), stored with the
+	// confirmation and given to the confirmed run (Call.confirmed); never
+	// shown.
+	Bind map[string]any `json:"bind,omitempty"`
 }
 
 // confirmationArg is the input property of a tool that may be confirmed.
@@ -189,6 +194,17 @@ func (q *request) callWrite(ctx context.Context, t *Tool, args map[string]any, a
 	case !q.modern && !hasToken:
 		step = preview
 	}
+	if step == run && asTask {
+		// A task refused for the professor's running tasks spends neither
+		// a write nor the confirmation.
+		full, err := q.tasksFull(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if full {
+			step, te = refuse, tooManyTasks()
+		}
+	}
 	if step == run && need {
 		channel, token := channelToken, argStr(args, ArgConfirmationToken)
 		if q.modern {
@@ -198,12 +214,13 @@ func (q *request) callWrite(ctx context.Context, t *Tool, args map[string]any, a
 			step = refuse
 		}
 	}
-	ref, err := q.take(ctx, step == run)
+	write := step == run && (t.writeIf == nil || t.writeIf(args))
+	ref, err := q.take(ctx, write)
 	if err != nil {
 		return nil, err
 	}
 	if ref != nil {
-		q.record(ctx, t.Name, step == run, false, true)
+		q.record(ctx, t.Name, write, false, true)
 		if aerr := q.auditCall(ctx, t.Name, "tools/call", args, "rate_limited"); aerr != nil {
 			return nil, aerr
 		}
@@ -243,7 +260,7 @@ func (q *request) callWrite(ctx context.Context, t *Tool, args map[string]any, a
 	} else if rerr != nil {
 		code = "internal"
 	}
-	q.record(ctx, t.Name, step == run, te != nil || rerr != nil, false)
+	q.record(ctx, t.Name, write, te != nil || rerr != nil, false)
 	if aerr := q.auditCall(ctx, t.Name, "tools/call", args, code); aerr != nil {
 		if step != run {
 			return nil, aerr
@@ -340,7 +357,8 @@ func (s *Service) issueConfirmation(ctx context.Context, q *request, tool string
 
 // useConfirmation spends the confirmation token of this call: it must be
 // the grant's, unused, live, given for this tool, these arguments and this
-// channel. Any token found is spent, whatever is wrong with it.
+// channel. Any token found is spent, whatever is wrong with it. The
+// confirmed preview's Bind is kept for the run (q.confirmed).
 func (q *request) useConfirmation(ctx context.Context, t *Tool, args map[string]any, token, channel string) *ToolError {
 	bad := func(msg string) *ToolError { return toolErr("confirmation_invalid", msg) }
 	if token == "" || len(token) > maxTokenLen {
@@ -350,6 +368,7 @@ func (q *request) useConfirmation(ctx context.Context, t *Tool, args map[string]
 	if err != nil {
 		return asToolError(ctx, t.Name, err)
 	}
+	q.confirmed = nil
 	th := sha256.Sum256([]byte(token))
 	p := q.p
 	var row dbq.UseMcpConfirmationRow
@@ -368,6 +387,11 @@ func (q *request) useConfirmation(ctx context.Context, t *Tool, args map[string]
 	case row.Tool != t.Name || !bytes.Equal(row.ArgsSha256, sum) || row.Channel != channel:
 		return bad("the confirmation was given for another call (tool or arguments): call the tool again without it to get a new preview")
 	}
+	var pv Preview
+	if err := json.Unmarshal(row.Preview, &pv); err != nil {
+		return asToolError(ctx, t.Name, err)
+	}
+	q.confirmed = pv.Bind
 	return nil
 }
 

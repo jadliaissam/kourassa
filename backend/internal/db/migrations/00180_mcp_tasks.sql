@@ -21,6 +21,7 @@
 -- roster_imports.file_id becomes nullable: roster_import's CSV or rows come
 -- in the call, not through an uploaded file (POST
 -- /app/classes/{id}/roster-imports/inline). Additive (a NOT NULL relaxed).
+-- Inline drafts left unused an hour are pruned (app_prune_roster_drafts).
 
 -- +goose Up
 CREATE TABLE mcp_tasks (
@@ -65,36 +66,72 @@ GRANT SELECT, INSERT ON mcp_tasks TO kourassa_app;
 GRANT UPDATE (status, status_message, result, error, progress, cancellable, runs, args, updated_at) ON mcp_tasks TO kourassa_app;
 
 -- +goose StatementBegin
-CREATE FUNCTION app_prune_mcp_tasks(p_limit integer, p_stale_s integer) RETURNS integer
+CREATE FUNCTION app_prune_mcp_tasks(p_limit integer, p_stale_s integer, p_unstarted_s integer) RETURNS integer
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
   lim integer := least(greatest(p_limit, 0), 10000);
   n integer;
   m integer;
+  u integer;
 BEGIN
-  -- A task still working past its run bound was interrupted (a worker
-  -- that died, a job never claimed in time): it fails, its arguments go.
+  -- A task that started (runs > 0) and is still working past its run
+  -- bound was interrupted (a worker that died): it fails, its arguments go.
   UPDATE mcp_tasks SET status = 'failed', args = '{}', updated_at = now(),
     status_message = 'The task was interrupted before it finished.',
     error = jsonb_build_object('code', -32603, 'message', 'The task was interrupted before it finished.')
   WHERE id IN (
-    SELECT id FROM mcp_tasks WHERE status = 'working' AND updated_at < now() - make_interval(secs => greatest(p_stale_s, 60))
+    SELECT id FROM mcp_tasks WHERE status = 'working' AND runs > 0 AND updated_at < now() - make_interval(secs => greatest(p_stale_s, 60))
     ORDER BY updated_at LIMIT lim);
   GET DIAGNOSTICS m = ROW_COUNT;
+  -- A task never started (its job never claimed, or kept waiting behind
+  -- the professor's running tasks) past p_unstarted_s after its creation.
+  UPDATE mcp_tasks SET status = 'failed', args = '{}', updated_at = now(),
+    status_message = 'The task was not started in time: call the tool again.',
+    error = jsonb_build_object('code', -32603, 'message', 'The task was not started in time: call the tool again.')
+  WHERE id IN (
+    SELECT id FROM mcp_tasks WHERE status = 'working' AND runs = 0 AND created_at < now() - make_interval(secs => greatest(p_unstarted_s, 60))
+    ORDER BY created_at LIMIT lim);
+  GET DIAGNOSTICS u = ROW_COUNT;
   DELETE FROM mcp_tasks WHERE id IN (
     SELECT id FROM mcp_tasks WHERE expires_at < now() ORDER BY expires_at LIMIT lim);
   GET DIAGNOSTICS n = ROW_COUNT;
-  RETURN greatest(n, m);
+  RETURN greatest(n, m, u);
 END
 $$;
 -- +goose StatementEnd
-REVOKE ALL ON FUNCTION app_prune_mcp_tasks(integer, integer) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION app_prune_mcp_tasks(integer, integer) TO kourassa_app;
+REVOKE ALL ON FUNCTION app_prune_mcp_tasks(integer, integer, integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app_prune_mcp_tasks(integer, integer, integer) TO kourassa_app;
+
+-- roster_import's inline drafts (no file) left unused: a draft or a
+-- discarded draft an hour old holds the list's names and emails for
+-- nothing. Bounded batch, from the mcp.prune task; a draft an entry points
+-- to (never: only a commit makes them) is kept.
+-- +goose StatementBegin
+CREATE FUNCTION app_prune_roster_drafts(p_limit integer, p_age_s integer) RETURNS integer
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+DECLARE
+  n integer;
+BEGIN
+  DELETE FROM roster_imports i WHERE i.id IN (
+    SELECT d.id FROM roster_imports d
+    WHERE d.file_id IS NULL AND d.state IN ('draft', 'discarded') AND d.created_at < now() - make_interval(secs => greatest(p_age_s, 600))
+      AND NOT EXISTS (SELECT 1 FROM roster_entries e WHERE e.import_id = d.id)
+    ORDER BY d.created_at LIMIT least(greatest(p_limit, 0), 10000));
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n;
+END
+$$;
+-- +goose StatementEnd
+REVOKE ALL ON FUNCTION app_prune_roster_drafts(integer, integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app_prune_roster_drafts(integer, integer) TO kourassa_app;
+CREATE INDEX roster_imports_inline_draft_idx ON roster_imports (created_at) WHERE file_id IS NULL AND state IN ('draft', 'discarded');
 
 ALTER TABLE roster_imports ALTER COLUMN file_id DROP NOT NULL;
 
 -- +goose Down
 -- roster_imports.file_id stays nullable: drafts made inline may exist, and
 -- their entries point to them.
-DROP FUNCTION app_prune_mcp_tasks(integer, integer);
+DROP INDEX roster_imports_inline_draft_idx;
+DROP FUNCTION app_prune_roster_drafts(integer, integer);
+DROP FUNCTION app_prune_mcp_tasks(integer, integer, integer);
 DROP TABLE mcp_tasks;

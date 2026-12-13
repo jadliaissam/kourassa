@@ -38,6 +38,12 @@ const (
 	// MaxAbsentListed caps the absent entries a preview lists (the count is
 	// always whole).
 	MaxAbsentListed = 200
+	// MaxInlineDrafts caps a class's open inline drafts made within
+	// inlineDraftWindow (POST …/roster-imports/inline): one more is 429
+	// too_many_drafts. The MCP connector's roster_import commits or
+	// discards its draft at once; mcp.prune deletes those left an hour.
+	MaxInlineDrafts   = 5
+	inlineDraftWindow = time.Hour
 	// MaxInvites caps the invitation emails of one import (rate bound): the
 	// file holds 2 000 rows at most; the new students beyond the cap are
 	// counted as not invited.
@@ -194,7 +200,8 @@ const maxInlineBody = 2*files.RosterMaxBytes + 4096
 // createInline answers POST /app/classes/{id}/roster-imports/inline {csv,
 // file_name?} (MCP-T07): the same draft as an uploaded file makes, from a
 // CSV given in the body (UTF-8, as an uploaded CSV, within
-// files.RosterMaxBytes and the parser's caps), with no file behind it. The
+// files.RosterMaxBytes and the parser's caps), with no file behind it;
+// 429 too_many_drafts past MaxInlineDrafts open drafts of the class. The
 // MCP connector's roster_import runs it, then the preview and the commit.
 // 201 {import}.
 func (s *Service) createInline(w http.ResponseWriter, r *http.Request) error {
@@ -236,6 +243,15 @@ func (s *Service) createInline(w http.ResponseWriter, r *http.Request) error {
 		c, err := classes.Locked(ctx, q, a, cid)
 		if err != nil {
 			return err
+		}
+		// The class's lock serialises the count and the insert.
+		n, err := q.CountInlineRosterDrafts(ctx, dbq.CountInlineRosterDraftsParams{OrgID: c.OrgID, ClassID: c.ID, Since: time.Now().Add(-inlineDraftWindow)})
+		if err != nil {
+			return err
+		}
+		if n >= MaxInlineDrafts {
+			return &httpx.Error{Status: http.StatusTooManyRequests, Code: "too_many_drafts",
+				Message: "the class already has its most open imports: import or discard one, or wait an hour"}
 		}
 		imp, err = q.CreateRosterImport(ctx, dbq.CreateRosterImportParams{ID: db.NewID(), OrgID: c.OrgID, ClassID: c.ID,
 			CreatedBy: a.AccountID, Headers: headers, Rows: rows})
@@ -689,6 +705,10 @@ type commitOptions struct {
 	// remove_absent, so a class that changed since the preview is not emptied
 	// on a stale count.
 	ExpectedAbsent *int `json:"expected_absent"`
+	// ExpectedAbsentDigest, optional, is the preview's absent_digest: with
+	// remove_absent, the commit removes only the very people the preview
+	// listed (the MCP connector's roster_import always gives it).
+	ExpectedAbsentDigest *string `json:"expected_absent_digest"`
 }
 
 // auditIDs caps the ids an audit row carries.
@@ -709,7 +729,7 @@ func auditIDs(ids []uuid.UUID) []uuid.UUID {
 // row matches (the bulk removal's path); 409 empty_file_no_removal (no valid
 // row), no_overlap (no row matched an entry or a member, but some would be
 // removed), absent_changed (expected_absent differs from the absent count
-// now); 400 expected_absent_required. invite_new mails the join link to the
+// now, or expected_absent_digest, when given, from the absent set now); 400 expected_absent_required. invite_new mails the join link to the
 // new students with an email, within the import's and the day's caps; 409
 // join_disabled when there is someone to invite and joining is closed. Both
 // are off by default.
@@ -741,7 +761,8 @@ func (s *Service) commit(w http.ResponseWriter, r *http.Request, a auth.Actor, t
 			return httpx.Conflict("no_overlap", "no row matches the class's students: this is probably the wrong file")
 		case in.ExpectedAbsent == nil:
 			return httpx.BadRequest("expected_absent_required", "remove_absent needs the count the preview showed")
-		case *in.ExpectedAbsent != p.Summary.Absent:
+		case *in.ExpectedAbsent != p.Summary.Absent,
+			in.ExpectedAbsentDigest != nil && *in.ExpectedAbsentDigest != p.AbsentDigest:
 			return httpx.Conflict("absent_changed", "the class changed since the preview: check again")
 		}
 	}
