@@ -256,7 +256,9 @@ func Flags(rows []dbq.SessionCheckInNotesRow) []Flag {
 	return out
 }
 
-// flags answers GET .../sessions/{sessionId}/flags: {flags}, advisory.
+// flags answers GET .../sessions/{sessionId}/flags: {flags, session}, the
+// flags advisory; session is the session itself, whatever its status (the
+// MCP tools read one session through it).
 func (s *Service) flags(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
 	ctx := r.Context()
 	q := dbq.New(tx)
@@ -280,6 +282,13 @@ func (s *Service) flags(w http.ResponseWriter, r *http.Request, a auth.Actor, tx
 	if err != nil {
 		return err
 	}
+	v, err := view(ctx, q, dbq.AttendanceSession{ID: x.ID, OrgID: x.OrgID, ClassID: x.ClassID, GroupID: x.GroupID, Status: x.Status,
+		PlannedFor: x.PlannedFor, OpenedAt: x.OpenedAt, EndsAt: x.EndsAt, LateAfterMinutes: x.LateAfterMinutes, ClosedAt: x.ClosedAt,
+		SlotID: x.SlotID, OccursOn: x.OccursOn, AutoOpenedAt: x.AutoOpenedAt, ToVerifyAt: x.ToVerifyAt, VerifiedAt: x.VerifiedAt,
+		CancelledAt: x.CancelledAt, CancelReason: x.CancelReason})
+	if err != nil {
+		return err
+	}
 	w.Header().Set("Cache-Control", "no-store")
-	return httpx.JSON(w, http.StatusOK, map[string][]Flag{"flags": Flags(rows)})
+	return httpx.JSON(w, http.StatusOK, map[string]any{"flags": Flags(rows), "session": v})
 }

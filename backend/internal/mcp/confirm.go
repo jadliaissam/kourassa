@@ -52,9 +52,16 @@ const (
 )
 
 // Preview is what a confirmed call would do, as the professor reads it.
+// Message reaches the model (beside the confirmation_token on the older
+// versions), so it never holds what a student wrote or chose (a name, a
+// note): that goes in Details only, under an untrusted_ key.
 type Preview struct {
-	// Message is one or two sentences in French.
+	// Message is one or two sentences in French, without student text.
 	Message string `json:"message"`
+	// Form, when set, is the 2026-07-28 form's message in place of
+	// Message: the client shows it to the professor, so it may name the
+	// student.
+	Form string `json:"form,omitempty"`
 	// Details are the ids and counts behind it.
 	Details map[string]any `json:"details,omitempty"`
 }
@@ -119,7 +126,12 @@ func (q *request) answer() (present, accepted bool) {
 
 // callWrite answers tools/call of a write tool: the arguments are checked,
 // the call is confirmed when it must be, then counted (a write only when it
-// runs), run and audited (mcp.tool_called, every call).
+// runs), run and audited (mcp.tool_called, every call, the rate-limited
+// ones included). A presented confirmation is checked and spent before the
+// call is counted, so a confirmation that fails is no write; a confirmed
+// call then refused by a limit has spent its confirmation (the professor
+// confirms again after the wait). The audit row of a write that runs is
+// written after it.
 func (q *request) callWrite(ctx context.Context, t *Tool, args map[string]any) (map[string]any, error) {
 	verr := validate(t.Input, args)
 	need := verr == nil && t.needsConfirm(args)
@@ -151,12 +163,24 @@ func (q *request) callWrite(ctx context.Context, t *Tool, args map[string]any) (
 	case !q.modern && !hasToken:
 		step = preview
 	}
+	if step == run && need {
+		channel, token := channelToken, argStr(args, ArgConfirmationToken)
+		if q.modern {
+			channel, token = channelElicitation, state
+		}
+		if te = q.useConfirmation(ctx, t, args, token, channel); te != nil {
+			step = refuse
+		}
+	}
 	ref, err := q.take(ctx, step == run)
 	if err != nil {
 		return nil, err
 	}
 	if ref != nil {
 		q.record(ctx, t.Name, step == run, false, true)
+		if aerr := q.auditCall(ctx, t.Name, "tools/call", args, "rate_limited"); aerr != nil {
+			return nil, aerr
+		}
 		return refusedResult(ref), nil
 	}
 	var res map[string]any
@@ -172,19 +196,10 @@ func (q *request) callWrite(ctx context.Context, t *Tool, args map[string]any) (
 			te = toolErr("confirmation_declined", "the professor did not confirm: nothing was changed")
 		}
 	case run:
-		if need {
-			channel, token := channelToken, argStr(args, ArgConfirmationToken)
-			if q.modern {
-				channel, token = channelElicitation, state
-			}
-			te = q.useConfirmation(ctx, t, args, token, channel)
-		}
-		if te == nil {
-			var structured map[string]any
-			var summary string
-			if structured, summary, te = q.execTool(ctx, t, args); te == nil {
-				res, rerr = okResult(structured, summary)
-			}
+		var structured map[string]any
+		var summary string
+		if structured, summary, te = q.execTool(ctx, t, args); te == nil {
+			res, rerr = okResult(structured, summary)
 		}
 	}
 	if te != nil {
@@ -196,15 +211,16 @@ func (q *request) callWrite(ctx context.Context, t *Tool, args map[string]any) (
 	} else if rerr != nil {
 		code = "internal"
 	}
-	ran := step == run && te == nil && rerr == nil
 	q.record(ctx, t.Name, step == run, te != nil || rerr != nil, false)
 	if aerr := q.auditCall(ctx, t.Name, "tools/call", args, code); aerr != nil {
-		if !ran {
+		if step != run {
 			return nil, aerr
 		}
-		// The write is done (with its domain audit row, via mcp): its
-		// answer is not withheld, so the model does not retry it.
-		slog.ErrorContext(ctx, "mcp: write audit", "tool", t.Name, "err", aerr)
+		// The route ran (a write, with its domain audit row via mcp, or a
+		// refusal that may follow a partial write): its answer is not
+		// withheld, so the model does not retry it. The missing
+		// mcp.tool_called row is an alert for the operators.
+		slog.ErrorContext(ctx, "mcp: write audit failed", "alert", true, "tool", t.Name, "grant", q.p.GrantID, "result", code, "err", aerr)
 	}
 	return res, rerr
 }
@@ -240,7 +256,7 @@ func (q *request) ask(ctx context.Context, t *Tool, args map[string]any) (map[st
 			"resultType": "input_required",
 			"inputRequests": map[string]any{ElicitationKey: map[string]any{
 				"method": "elicitation/create",
-				"params": map[string]any{"mode": "form", "message": pv.Message + "\nConfirmez-vous cette action ?",
+				"params": map[string]any{"mode": "form", "message": pv.form() + "\nConfirmez-vous cette action ?",
 					"requestedSchema": map[string]any{"type": "object",
 						"properties": map[string]any{ElicitationField: map[string]any{"type": "boolean", "title": "Confirmer",
 							"description": "Cochez pour confirmer ; sans cela, rien n'est modifié.", "default": false}},
@@ -253,6 +269,14 @@ func (q *request) ask(ctx context.Context, t *Tool, args map[string]any) (map[st
 		Message: "This action must be confirmed by the professor: show them the preview, and only once they agree, call the tool again with the same arguments plus confirmation_token (valid 5 minutes, once). Nothing was changed.",
 		Extra: map[string]any{"preview": pv.Message, "details": pv.Details, ArgConfirmationToken: token,
 			"expires_at": expires.UTC().Format(time.RFC3339)}}, nil
+}
+
+// form is the 2026-07-28 form's message.
+func (pv *Preview) form() string {
+	if pv.Form != "" {
+		return pv.Form
+	}
+	return pv.Message
 }
 
 // issueConfirmation stores a new confirmation of the call and returns it.

@@ -218,8 +218,15 @@ func TestMCPIDORWrites(t *testing.T) {
 				code := codeOf(res)
 				// A course or semester that is not the professor's is an
 				// invalid argument of class_create, and a student of another
-				// class one of attendance_mark (the route's invalid_member),
-				// naming nothing of it.
+				// class a refused record of attendance_mark (the route's
+				// invalid_member, listed per record), naming nothing of it.
+				if name == "attendance_mark  " && res["isError"] == false {
+					sc := res["structuredContent"].(map[string]any)
+					if errs, _ := sc["errors"].([]any); sc["updated"] != float64(0) || len(errs) != 1 || errs[0].(map[string]any)["code"] != "invalid_argument" {
+						t.Errorf("%s(%v): %.300s", tool, args, textOf(res))
+					}
+					code = "invalid_argument"
+				}
 				nested := tool == "class_create" || name == "attendance_mark  "
 				if code != "not_found" && code != "forbidden" && (code != "invalid_argument" || !nested) {
 					t.Errorf("%s(%v): %.300s", tool, args, textOf(res))

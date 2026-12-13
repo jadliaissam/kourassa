@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
+	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 )
 
 // A tool reaches only the routes it declares: any other is refused before
@@ -28,5 +30,26 @@ func TestTooLargeIsToolError(t *testing.T) {
 		if te := asToolError(context.Background(), "gradebook_get", err); te.Code != "too_large" {
 			t.Errorf("%v: %+v", err, te)
 		}
+	}
+}
+
+// A refusal after some of a call's routes saved their part names them
+// (class_settings_update); with none saved, the error is unchanged.
+func TestPartialRefusal(t *testing.T) {
+	ctx := context.Background()
+	refused := httpx.BadRequest("invalid_ai_language", "ai_language is fr, ar or en")
+	if err := partial(ctx, "class_settings_update", refused, nil); err != refused {
+		t.Errorf("nothing saved: %v", err)
+	}
+	te := asToolError(ctx, "class_settings_update", partial(ctx, "class_settings_update", refused, []string{"email"}))
+	applied, _ := te.Extra["applied"].([]string)
+	if te.Code != "invalid_argument" || te.APICode != "invalid_ai_language" || len(applied) != 1 || applied[0] != "email" ||
+		!strings.Contains(te.Message, "already saved before this refusal: email") {
+		t.Errorf("partial: %+v", te)
+	}
+	// The original tool error is not changed.
+	orig := toolErr("conflict", "x")
+	if partial(ctx, "class_settings_update", orig, []string{"email"}); orig.Message != "x" || orig.Extra != nil {
+		t.Errorf("original changed: %+v", orig)
 	}
 }

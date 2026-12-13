@@ -43,7 +43,7 @@ CREATE POLICY mcp_confirmations_own ON mcp_confirmations TO kourassa_app
 CREATE POLICY mcp_confirmations_admin ON mcp_confirmations TO kourassa_app
   USING (app_role() = 'platform_admin')
   WITH CHECK (app_role() = 'platform_admin');
-GRANT SELECT, INSERT, DELETE ON mcp_confirmations TO kourassa_app;
+GRANT SELECT, INSERT ON mcp_confirmations TO kourassa_app;
 GRANT UPDATE (used_at) ON mcp_confirmations TO kourassa_app;
 
 -- +goose StatementBegin

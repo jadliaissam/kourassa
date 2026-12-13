@@ -202,34 +202,34 @@ func writeCatalog() []*Tool {
 			}, "class_id"), classOut, []string{rClassEmail, rClassAI, rClassAttendance}, []string{rClassEmail, rClassAI, rClassAttendance},
 			Annotations{IdempotentHint: true},
 			func(ctx context.Context, c *Call, args map[string]any) (any, string, error) {
+				// One route per settings group, each its own transaction:
+				// a refusal after a group was saved says which were.
 				var out map[string]any
-				ran := 0
-				put := func(route string, body map[string]any) error {
-					if len(body) == 0 {
-						return nil
-					}
-					m, err := c.send(ctx, route, class(args), body)
-					if err == nil {
-						out, ran = m, ran+1
-					}
-					return err
-				}
+				var applied []string
 				email := pick(args, "absence_limit")
 				if e, ok := args["email"].(map[string]any); ok {
 					for k, v := range e {
 						email[k] = v
 					}
 				}
-				if err := put(rClassEmail, email); err != nil {
-					return nil, "", err
+				for _, g := range []struct {
+					name, route string
+					body        map[string]any
+				}{
+					{"email", rClassEmail, email},
+					{"ai_language", rClassAI, pick(args, "ai_language")},
+					{"attendance_auto_open", rClassAttendance, pick(args, "attendance_auto_open")},
+				} {
+					if len(g.body) == 0 {
+						continue
+					}
+					m, err := c.send(ctx, g.route, class(args), g.body)
+					if err != nil {
+						return nil, "", partial(ctx, c.tool, err, applied)
+					}
+					out, applied = m, append(applied, g.name)
 				}
-				if err := put(rClassAI, pick(args, "ai_language")); err != nil {
-					return nil, "", err
-				}
-				if err := put(rClassAttendance, pick(args, "attendance_auto_open")); err != nil {
-					return nil, "", err
-				}
-				if ran == 0 {
+				if len(applied) == 0 {
 					return nil, "", toolErr("invalid_argument", "give at least one setting to change")
 				}
 				return keep(out, "class"), "Réglages de la classe enregistrés.", nil
@@ -320,7 +320,10 @@ func writeCatalog() []*Tool {
 				}
 				m, _ := p["member"].(map[string]any)
 				name, _ := m["display_name"].(string)
-				return &Preview{Message: "Retirer l'étudiant « " + name + " » de la classe « " + title + " ». Ses travaux et ses notes sont conservés.",
+				// The name is the student's: in the details and the
+				// professor's form only, never in Message (the model's).
+				return &Preview{Message: "Retirer de la classe « " + title + " » l'étudiant nommé dans les détails (untrusted_name). Ses travaux et ses notes sont conservés.",
+					Form:    "Retirer l'étudiant « " + name + " » de la classe « " + title + " ». Ses travaux et ses notes sont conservés.",
 					Details: map[string]any{"class_id": argStr(args, "class_id"), "member_id": argStr(args, "member_id"), "untrusted_name": name}}, nil
 			}),
 		write("attendance_session_create", "Start or plan an attendance session",
@@ -445,7 +448,7 @@ func writeCatalog() []*Tool {
 			"Delete an attendance session that is planned and has not started (a started one is kept). Always confirmed by the professor first.",
 			input(Schema{"class_id": classArg, "session_id": sessionArg}, "class_id", "session_id"),
 			output(Schema{"session_id": str("The deleted session's id."), "status": str("deleted")}, "session_id", "status"),
-			[]string{rClass, rOverview, rFlags, rSessions, rSessionDelete}, []string{rSessionDelete}, Annotations{DestructiveHint: true},
+			[]string{rClass, rOverview, rFlags, rSessionDelete}, []string{rSessionDelete}, Annotations{DestructiveHint: true},
 			func(ctx context.Context, c *Call, args map[string]any) (any, string, error) {
 				if _, err := c.send(ctx, rSessionDelete, map[string]string{"id": argStr(args, "class_id"), "sessionId": argStr(args, "session_id")}, nil); err != nil {
 					return nil, "", err
@@ -457,19 +460,17 @@ func writeCatalog() []*Tool {
 				if err != nil {
 					return nil, err
 				}
+				// The session's own read, whatever its status (a stale
+				// generated session, which the current list leaves out, is
+				// still deleted by the route).
 				sid := argStr(args, "session_id")
-				if _, err := c.get(ctx, rFlags, map[string]string{"id": argStr(args, "class_id"), "sessionId": sid}, nil); err != nil {
-					return nil, err
-				}
-				cur, err := c.get(ctx, rSessions, class(args), nil)
+				f, err := c.get(ctx, rFlags, map[string]string{"id": argStr(args, "class_id"), "sessionId": sid}, nil)
 				if err != nil {
 					return nil, err
 				}
-				for _, s := range list(cur, "sessions") {
-					if sm, ok := s.(map[string]any); ok && sm["id"] == sid && sm["status"] == "planned" {
-						return &Preview{Message: "Supprimer la séance planifiée du " + whenFR(sm["planned_for"]) + " de la classe « " + title + " ».",
-							Details: map[string]any{"class_id": argStr(args, "class_id"), "session_id": sid, "planned_for": sm["planned_for"]}}, nil
-					}
+				if sm, ok := f["session"].(map[string]any); ok && sm["status"] == "planned" {
+					return &Preview{Message: "Supprimer la séance planifiée du " + whenFR(sm["planned_for"]) + " de la classe « " + title + " ».",
+						Details: map[string]any{"class_id": argStr(args, "class_id"), "session_id": sid, "planned_for": sm["planned_for"]}}, nil
 				}
 				return nil, httpx.Conflict("session_not_planned", "only a planned session can be deleted")
 			}),
@@ -515,39 +516,55 @@ func pendingIDs(ctx context.Context, c *Call, args map[string]any) ([]string, er
 	return ids, nil
 }
 
-// markRun sets each record with the correction route (one transaction
-// each, as the web app's roster does). The records refused are listed with
-// their code; when none is set, the first refusal is the tool's error.
+// markRun checks the session once (its class and session must be the
+// professor's: not_found otherwise, the tool's error), then sets each
+// record with the correction route (one transaction each, as the web app's
+// roster does). Every record refused is listed with its code, whichever it
+// is, and the others are still set.
 func markRun(ctx context.Context, c *Call, args map[string]any) (any, string, error) {
+	if _, err := c.get(ctx, rFlags, map[string]string{"id": argStr(args, "class_id"), "sessionId": argStr(args, "session_id")}, nil); err != nil {
+		return nil, "", err
+	}
 	reason := argStr(args, "reason")
 	if reason == "" {
 		reason = markReason
 	}
 	done, refused := []any{}, []any{}
-	var first error
 	for _, r := range list(args, "records") {
 		rm := r.(map[string]any)
 		m, err := c.send(ctx, rRecord, map[string]string{"id": argStr(args, "class_id"), "sessionId": argStr(args, "session_id"),
 			"memberId": argStr(rm, "member_id")}, map[string]any{"status": rm["status"], "reason": reason})
 		if err != nil {
-			if first == nil {
-				first = err
-			}
 			te := asToolError(ctx, c.tool, err)
-			refused = append(refused, map[string]any{"member_id": rm["member_id"], "code": te.Code, "api_code": te.APICode})
-			// A missing class or session refuses every record alike.
-			if te.Code == "not_found" && len(done) == 0 && len(refused) == 1 {
-				return nil, "", err
+			e := map[string]any{"member_id": rm["member_id"], "code": te.Code}
+			if te.APICode != "" {
+				e["api_code"] = te.APICode
 			}
+			refused = append(refused, e)
 			continue
 		}
 		done = append(done, studentRow(m["record"]))
 	}
-	if len(done) == 0 && first != nil {
-		return nil, "", first
-	}
 	return map[string]any{"records": done, "errors": refused, "updated": len(done)},
 		plural(len(done), "présence enregistrée", "présences enregistrées") + "; " + plural(len(refused), "refusée.", "refusées."), nil
+}
+
+// partial is a refusal after some of the call's writes were saved
+// (applied, in order): the tool error says which, under applied, so the
+// model does not report that nothing changed.
+func partial(ctx context.Context, tool string, err error, applied []string) error {
+	if len(applied) == 0 {
+		return err
+	}
+	te := *asToolError(ctx, tool, err)
+	extra := map[string]any{}
+	for k, v := range te.Extra {
+		extra[k] = v
+	}
+	extra["applied"] = applied
+	te.Message += "; already saved before this refusal: " + strings.Join(applied, ", ")
+	te.Extra = extra
+	return &te
 }
 
 // merge is a and b's properties together (b wins).
