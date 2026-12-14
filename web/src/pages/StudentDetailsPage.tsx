@@ -36,6 +36,7 @@ import { MemberDeleteSection } from './MemberDeleteDialog'
 import { studentProfileQuery, type StudentProfile } from '../workspace/student-profile-api'
 import { ActivityFeed, AlertBanner, AttendanceStrip, CourseProgress, DiscussionStats, ProfileHeader, ProfileKpis, ProfileLoadError, ReminderHint, RemindButton, SectionNav, SensitiveZone, StudentNav } from './StudentProfileParts'
 import { sectionId, type ProfileSection } from './profile-sections'
+import { StudentQuickBar } from './StudentQuickBar'
 
 // The professor's page for one student of a class (M1-T20): identity and
 // profile, attendance with rates, participation (net, history, +/− without a
@@ -141,18 +142,14 @@ function Details({
         profile={profile}
         actions={
           <>
+            {active && chat && <WriteButton classId={classId} memberId={m.member_id} chat={chat} onOpen={setDm} />}
             {active && profilePending && <span data-testid="student-details-remind-placeholder" aria-hidden="true" className="inline-block h-8 w-36 animate-pulse rounded-lg bg-neutral-subtle motion-reduce:animate-none" />}
             {profile && active && <RemindButton testId="student-details-remind" classId={classId} memberId={m.member_id} name={m.name} profile={profile} writable={writable} />}
-            {active && chat && <WriteButton classId={classId} memberId={m.member_id} chat={chat} onOpen={setDm} />}
-            {active && (
-              <Button testId="student-details-points-open" size="sm" variant="secondary" icon="star" disabled={!writable} onClick={() => setMarking({ id: m.member_id, name: m.name })}>
-                {t('profile.points')}
-              </Button>
-            )}
-            {profile && active && <ReminderHint profile={profile} cause={cause} />}
           </>
         }
+        hint={profile && active ? <ReminderHint profile={profile} cause={cause} /> : null}
       />
+      {active && <StudentQuickBar classId={classId} d={d} writable={writable} onPoints={() => setMarking({ id: m.member_id, name: m.name })} />}
       {dm && <DmPanel classId={classId} channel={dm} name={m.name} onClose={() => setDm(null)} />}
       {!active && (
         <p data-testid="student-details-inactive" className="text-sm text-fg-muted">
@@ -166,17 +163,14 @@ function Details({
         <AlertBanner
           profile={profile}
           actions={
-            <>
-              <RemindButton testId="student-details-alert-remind" classId={classId} memberId={m.member_id} name={m.name} profile={profile} writable={writable} variant="secondary" />
-              <Button testId="student-details-alert-note" size="sm" variant="ghost" icon="pencil" onClick={addNote}>
-                {t('profile.addNote')}
-              </Button>
-            </>
+            <Button testId="student-details-alert-note" size="sm" variant="secondary" icon="pencil" onClick={addNote}>
+              {t('profile.addNote')}
+            </Button>
           }
         />
       )}
       {profile ? (
-        <ProfileKpis classId={classId} memberId={m.member_id} name={m.name} profile={profile} net={d.participation.net} plus={d.participation.plus} minus={d.participation.minus} writable={writable && active} />
+        <ProfileKpis profile={profile} net={d.participation.net} plus={d.participation.plus} minus={d.participation.minus} />
       ) : (
         profilePending && <SkeletonText testId="student-details-profile-loading" lines={3} />
       )}
