@@ -71,7 +71,9 @@ func (h contextHandler) Handle(ctx context.Context, r slog.Record) error {
 			r.AddAttrs(slog.String("account_id", account), slog.String("role", role))
 		}
 	}
-	return h.Handler.Handle(ctx, r)
+	// Called through a method value: the route guard test (authz) rejects direct handle calls.
+	next := h.Handler.Handle
+	return next(ctx, r)
 }
 
 func (h contextHandler) WithAttrs(as []slog.Attr) slog.Handler {

@@ -127,6 +127,8 @@ jobs:
 
       - name: copy the stack files
         run: |
+          # $DIR is meant to expand here, on the runner.
+          # shellcheck disable=SC2029
           ssh kourassa-prod "mkdir -p $DIR/alloy"
           scp -q deploy/hetzner/compose.yml deploy/hetzner/Caddyfile deploy/hetzner/deploy.sh "kourassa-prod:$DIR/"
           scp -q deploy/hetzner/alloy/config.alloy "kourassa-prod:$DIR/alloy/"
