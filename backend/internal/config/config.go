@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jadliaissam/kourassa/backend/internal/obs"
 )
 
 // BuildRevision is the git sha baked in at build time:
@@ -22,6 +24,11 @@ import (
 //
 // When empty, the REVISION environment variable is used instead.
 var BuildRevision string
+
+// BuildVersion is the release number (semver, web/package.json) baked in at
+// build time like BuildRevision (-X ...config.BuildVersion=<x.y.z>). When
+// empty, APP_VERSION is used instead.
+var BuildVersion string
 
 // DefaultRevision is reported when neither a build value nor REVISION is set.
 const DefaultRevision = "dev"
@@ -36,6 +43,7 @@ type Config struct {
 	Port        int    // PORT: TCP port to listen on
 	ListenHost  string // LISTEN_HOST: address to listen on; empty: every interface
 	Revision    string // git sha served at /revision.txt
+	Version     string // release number (BuildVersion or APP_VERSION); empty when neither is set
 	DatabaseURL string // DATABASE_URL: Postgres connection string (required)
 	DBMaxConns  int    // DB_MAX_CONNS: connection pool size (MinDBMaxConns..1000)
 
@@ -73,6 +81,28 @@ type Config struct {
 	// Trusted Types violations, M8-T09) POST /public/reports takes per
 	// client IP per minute.
 	ReportRatePerMin int
+	// Observability (docs/ops/monitoring.md).
+	// LogLevel (LOG_LEVEL): debug, info, warn or error. Default info.
+	LogLevel string
+	// LogAccess (LOG_ACCESS): per-request log lines: all (but the health
+	// probes), errors (4xx, 5xx and slow ones) or off. Default all.
+	LogAccess string
+	// LogSlow (LOG_SLOW): a request slower than this is logged at warn.
+	// Default 1s.
+	LogSlow time.Duration
+	// DeployEnv (DEPLOY_ENV): the environment's name on the metrics and the
+	// startup line (production, test...). Default: empty.
+	DeployEnv string
+	// MetricsAddr (METRICS_ADDR): address of the internal Prometheus
+	// listener serving GET /metrics (":9100" in the Hetzner compose). Empty
+	// (default): no metrics listener. Never published or proxied.
+	MetricsAddr string
+	// ClientLogs (CLIENT_LOGS): POST /public/client-logs logs the browser's
+	// error reports. false: it answers 204 and drops them. Default true.
+	ClientLogs bool
+	// ClientLogRatePerMin (CLIENT_LOG_RATE_PER_MIN): browser log POSTs per
+	// client IP per minute. Default 12.
+	ClientLogRatePerMin int
 	// InviteLookupRatePerMin (INVITE_LOOKUP_RATE_PER_MIN): invite link
 	// lookups and acceptances per client IP per minute (M8-T06b).
 	InviteLookupRatePerMin int
@@ -246,7 +276,7 @@ func Default() Config {
 	return Config{
 		Port: 8080, Revision: DefaultRevision, DBMaxConns: 10,
 		SessionTTL: 168 * time.Hour, AdminSessionTTL: 12 * time.Hour,
-		CookieSecure: true, LoginRatePerMin: 30, ResetRatePerMin: 5, CheckinWrongRatePerMin: 5, FeedbackRatePerHour: 10, ContactRatePerHour: 3, CalendarFeedRatePerHour: 60, CalendarFeedIPRatePerHour: 300, ChatSendRate: 20, ReportRatePerMin: 30, InviteLookupRatePerMin: 30, SurveyReadPerIPMin: 60, SurveyReadPerLinkMin: 600, SurveySubmitPerIPMin: 10, SurveySubmitPerLinkMin: 120, SurveySubmitGlobalPerLinkMin: 60, SurveyMissPerIPMin: 20, SurveyPublicRatePerSec: 50, SurveyPublicBurst: 100, SurveyPublicMaxInFlight: 32, PublicRatePerSec: 50, PublicBurst: 200, PublicMaxInFlight: 64, LoginEmailFailures: 10, LoginEmailWindow: 15 * time.Minute, LoginEmailAllIPsFailures: 50, LoginFailureDelayMaxMS: 2000, EmailRequestPerHour: 20, EmailRequestPerIPHour: 5, SignupRatePerMin: 10, GoogleStartRatePerMin: 60, AuthRatePerSec: 50, AuthBurst: 200, AuthMaxInFlight: 256, Argon2MaxWait: 5 * time.Second, RateLimitMaxKeys: 100000, OAuthAuthorizePerIPMin: 60, OAuthTokenPerIPMin: 600, OAuthRevokePerIPMin: 600, OAuthRegisterPerIPHour: 300, OAuthTokenGlobalPerSec: 100, OAuthRevokeGlobalPerSec: 50, OAuthRegisterGlobalPerSec: 5, ContactMaxPerDay: 100, Argon2Concurrency: 2, AIMonthlyRequests: 300, AIRatePerMinute: 10,
+		CookieSecure: true, LoginRatePerMin: 30, ResetRatePerMin: 5, CheckinWrongRatePerMin: 5, FeedbackRatePerHour: 10, ContactRatePerHour: 3, CalendarFeedRatePerHour: 60, CalendarFeedIPRatePerHour: 300, ChatSendRate: 20, ReportRatePerMin: 30, LogLevel: "info", LogAccess: "all", LogSlow: time.Second, ClientLogs: true, ClientLogRatePerMin: 12, InviteLookupRatePerMin: 30, SurveyReadPerIPMin: 60, SurveyReadPerLinkMin: 600, SurveySubmitPerIPMin: 10, SurveySubmitPerLinkMin: 120, SurveySubmitGlobalPerLinkMin: 60, SurveyMissPerIPMin: 20, SurveyPublicRatePerSec: 50, SurveyPublicBurst: 100, SurveyPublicMaxInFlight: 32, PublicRatePerSec: 50, PublicBurst: 200, PublicMaxInFlight: 64, LoginEmailFailures: 10, LoginEmailWindow: 15 * time.Minute, LoginEmailAllIPsFailures: 50, LoginFailureDelayMaxMS: 2000, EmailRequestPerHour: 20, EmailRequestPerIPHour: 5, SignupRatePerMin: 10, GoogleStartRatePerMin: 60, AuthRatePerSec: 50, AuthBurst: 200, AuthMaxInFlight: 256, Argon2MaxWait: 5 * time.Second, RateLimitMaxKeys: 100000, OAuthAuthorizePerIPMin: 60, OAuthTokenPerIPMin: 600, OAuthRevokePerIPMin: 600, OAuthRegisterPerIPHour: 300, OAuthTokenGlobalPerSec: 100, OAuthRevokeGlobalPerSec: 50, OAuthRegisterGlobalPerSec: 5, ContactMaxPerDay: 100, Argon2Concurrency: 2, AIMonthlyRequests: 300, AIRatePerMinute: 10,
 		Mailer: MailerLog, SMTPPort: 587,
 		PublicBaseURL: "http://localhost:5173",
 		S3Region:      "auto", UploadMaxBytes: 25 << 20, UploadTypes: DefaultUploadTypes, VideoProviders: []string{"youtube", "vimeo", "drive"},
@@ -312,6 +342,25 @@ func (l *loader) config() (Config, error) {
 	c.ChatSendRate = l.intRange("CHAT_SEND_RATE", c.ChatSendRate, 1, 1000)
 	c.ContactMaxPerDay = l.intRange("CONTACT_MAX_PER_DAY", c.ContactMaxPerDay, 1, 100000)
 	c.ReportRatePerMin = l.intRange("REPORT_RATE_PER_MIN", c.ReportRatePerMin, 1, 10000)
+	c.LogLevel = l.str("LOG_LEVEL", c.LogLevel)
+	if _, err := obs.ParseLevel(c.LogLevel); err != nil {
+		l.fail("LOG_LEVEL", err)
+	}
+	c.LogAccess = l.str("LOG_ACCESS", c.LogAccess)
+	if _, err := obs.ParseAccessLog(c.LogAccess); err != nil {
+		l.fail("LOG_ACCESS", err)
+	}
+	c.LogSlow = l.duration("LOG_SLOW", c.LogSlow)
+	c.DeployEnv = l.str("DEPLOY_ENV", c.DeployEnv)
+	c.MetricsAddr = l.str("METRICS_ADDR", c.MetricsAddr)
+	if c.MetricsAddr != "" {
+		if _, _, err := net.SplitHostPort(c.MetricsAddr); err != nil {
+			l.fail("METRICS_ADDR", fmt.Errorf("want host:port or :port: %w", err))
+		}
+	}
+	c.ClientLogs = l.boolean("CLIENT_LOGS", c.ClientLogs)
+	c.ClientLogRatePerMin = l.intRange("CLIENT_LOG_RATE_PER_MIN", c.ClientLogRatePerMin, 1, 10000)
+	c.Version = l.str("APP_VERSION", c.Version)
 	c.InviteLookupRatePerMin = l.intRange("INVITE_LOOKUP_RATE_PER_MIN", c.InviteLookupRatePerMin, 1, 10000)
 	c.SurveyReadPerIPMin = l.intRange("SURVEY_PUBLIC_READ_PER_IP_MIN", c.SurveyReadPerIPMin, 1, 10000)
 	c.SurveyReadPerLinkMin = l.intRange("SURVEY_PUBLIC_READ_PER_LINK_MIN", c.SurveyReadPerLinkMin, 1, 100000)
@@ -390,6 +439,9 @@ func (l *loader) config() (Config, error) {
 	l.checkS3(&c)
 	if BuildRevision != "" {
 		c.Revision = BuildRevision
+	}
+	if BuildVersion != "" {
+		c.Version = BuildVersion
 	}
 	return c, l.err
 }

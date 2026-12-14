@@ -7,6 +7,8 @@
 #               names in backend/.env.example; optional
 #   web.env     FILES_ORIGIN, VIDEO_FRAME_SRC for the web nginx; optional
 #   images.env  API_IMAGE, WEB_IMAGE: written by deploy.sh on every deploy
+#   alloy.env   Grafana Cloud URLs and token (alloy.env.example); optional:
+#               when present, deploy.sh starts the "monitoring" profile (alloy)
 name: kourassa
 
 services:
@@ -43,6 +45,10 @@ services:
       API_DATABASE_URL: postgres://kourassa_api:${KOURASSA_API_DB_PASSWORD:?set in .env}@db:5432/kourassa?sslmode=disable
       TRUST_PROXY_HEADERS: "true"
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?set in .env}
+      # Prometheus metrics on the internal network only (alloy scrapes them);
+      # no port is published and Caddy never routes to it.
+      METRICS_ADDR: ":9100"
+      DEPLOY_ENV: production
     networks: [internal]
 
   web:
@@ -74,10 +80,44 @@ services:
       - caddy_config:/config
     networks: [internal]
 
+  # Logs and metrics to Grafana Cloud (alloy/config.alloy). Off unless
+  # alloy.env exists: deploy.sh then adds --profile monitoring.
+  alloy:
+    image: grafana/alloy:v1.22.1
+    profiles: [monitoring]
+    restart: unless-stopped
+    depends_on: [api]
+    env_file:
+      - path: alloy.env
+        required: false
+    command:
+      - run
+      - --server.http.listen-addr=127.0.0.1:12345
+      - --storage.path=/var/lib/alloy/data
+      - --disable-reporting
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - alloy_data:/var/lib/alloy/data
+      # Container logs and container metrics (cadvisor).
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/lib/docker:/var/lib/docker:ro
+      - /sys:/sys:ro
+      # Host metrics (node exporter).
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host/root:ro,rslave
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+    networks: [internal]
+
 volumes:
   pgdata:
   caddy_data:
   caddy_config:
+  alloy_data:
 
 networks:
   internal:

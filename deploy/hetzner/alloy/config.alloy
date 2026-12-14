@@ -1,0 +1,197 @@
+// Grafana Alloy on the Hetzner server: ships Kourassa's logs and metrics to
+// Grafana Cloud. Started by deploy.sh only when /opt/kourassa/alloy.env exists
+// (see docs/ops/monitoring.md for what goes in it).
+//
+// Sized for the Grafana Cloud free tier (10k active series, 50 GB logs a
+// month, 14 days kept): everything is scraped once a minute, only listed
+// metrics are kept, and the noisy log lines are dropped here, before upload.
+
+logging {
+  level  = "warn"
+  format = "logfmt"
+}
+
+// ---------------------------------------------------------------- logs
+
+// Every container of the compose project "kourassa" (db, api, web, caddy, alloy).
+discovery.docker "kourassa" {
+  host             = "unix:///var/run/docker.sock"
+  refresh_interval = "30s"
+
+  filter {
+    name   = "label"
+    values = ["com.docker.compose.project=kourassa"]
+  }
+}
+
+// One label per container: its compose service name. Few values, so cheap.
+discovery.relabel "kourassa" {
+  targets = []
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+}
+
+loki.source.docker "kourassa" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.kourassa.targets
+  relabel_rules = discovery.relabel.kourassa.rules
+  labels        = {
+    job = "kourassa",
+    env = coalesce(sys.env("KOURASSA_ENV"), "production"),
+  }
+  forward_to = [loki.process.kourassa.receiver]
+}
+
+loki.process "kourassa" {
+  // The API writes one JSON object per line (log/slog): its level becomes a
+  // label (4 values), the rest stays in the line for LogQL's | json.
+  stage.match {
+    selector = "{service=\"api\"}"
+
+    stage.json {
+      expressions = { level = "level" }
+    }
+
+    stage.labels {
+      values = { level = "" }
+    }
+  }
+
+  // The web nginx logs every request the API already logs, plus every static
+  // file: keep only its 4xx and 5xx lines.
+  stage.match {
+    selector = "{service=\"web\"}"
+
+    stage.drop {
+      expression          = "\" [123][0-9][0-9] "
+      drop_counter_reason = "web_ok"
+    }
+  }
+
+  // Never ship an oversized line (stack dumps, a runaway print).
+  stage.drop {
+    longer_than         = "16KiB"
+    drop_counter_reason = "too_long"
+  }
+
+  forward_to = [loki.write.cloud.receiver]
+}
+
+loki.write "cloud" {
+  endpoint {
+    url = sys.env("GRAFANA_CLOUD_LOKI_URL")
+
+    basic_auth {
+      username = sys.env("GRAFANA_CLOUD_LOKI_USER")
+      password = sys.env("GRAFANA_CLOUD_TOKEN")
+    }
+  }
+}
+
+// ------------------------------------------------------------- metrics
+
+// The server itself: CPU, memory, load, disks, network (node_*).
+prometheus.exporter.unix "host" {
+  procfs_path    = "/host/proc"
+  sysfs_path     = "/host/sys"
+  rootfs_path    = "/host/root"
+  set_collectors = ["cpu", "diskstats", "filesystem", "loadavg", "meminfo", "netdev", "pressure", "stat", "time", "uname"]
+
+  filesystem {
+    mount_points_exclude = "^/(dev|proc|run|sys|var/lib/docker/.+)($|/)"
+    fs_types_exclude     = "^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tracefs|tmpfs)$"
+  }
+
+  netdev {
+    device_exclude = "^(lo|veth.*|br-.*|docker.*)$"
+  }
+}
+
+prometheus.scrape "host" {
+  targets         = prometheus.exporter.unix.host.targets
+  job_name        = "node"
+  scrape_interval = "60s"
+  forward_to      = [prometheus.relabel.host.receiver]
+}
+
+prometheus.relabel "host" {
+  rule {
+    source_labels = ["__name__"]
+    regex         = "node_(cpu_seconds_total|load(1|5|15)|memory_(MemTotal|MemAvailable|MemFree|Buffers|Cached|SwapTotal|SwapFree)_bytes|filesystem_(size|avail)_bytes|disk_(read|written)_bytes_total|disk_io_time_seconds_total|network_(receive|transmit)_(bytes|errs)_total|pressure_(cpu|memory|io)_waiting_seconds_total|boot_time_seconds|time_seconds|uname_info|procs_running)"
+    action        = "keep"
+  }
+
+  forward_to = [prometheus.remote_write.cloud.receiver]
+}
+
+// Each container's CPU, memory and network (container_*), by compose service.
+prometheus.exporter.cadvisor "containers" {
+  docker_host                  = "unix:///var/run/docker.sock"
+  docker_only                  = true
+  storage_duration             = "2m"
+  store_container_labels       = false
+  allowlisted_container_labels = ["com.docker.compose.service", "com.docker.compose.project"]
+  enabled_metrics              = ["cpu", "memory", "network", "oom_event"]
+}
+
+prometheus.scrape "containers" {
+  targets         = prometheus.exporter.cadvisor.containers.targets
+  job_name        = "cadvisor"
+  scrape_interval = "60s"
+  forward_to      = [prometheus.relabel.containers.receiver]
+}
+
+prometheus.relabel "containers" {
+  rule {
+    source_labels = ["container_label_com_docker_compose_project"]
+    regex         = "kourassa"
+    action        = "keep"
+  }
+
+  rule {
+    source_labels = ["__name__"]
+    regex         = "container_(cpu_usage_seconds_total|memory_working_set_bytes|memory_rss|spec_memory_limit_bytes|network_(receive|transmit)_bytes_total|oom_events_total|last_seen|start_time_seconds)"
+    action        = "keep"
+  }
+
+  rule {
+    source_labels = ["container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+
+  rule {
+    regex  = "container_label_.*|id|image|name"
+    action = "labeldrop"
+  }
+
+  forward_to = [prometheus.remote_write.cloud.receiver]
+}
+
+// The API's own metrics (kourassa_*, go_*, process_*), served on the internal
+// network only (METRICS_ADDR=:9100 in compose.yml), never through Caddy.
+prometheus.scrape "api" {
+  targets         = [{ "__address__" = "api:9100", "service" = "api" }]
+  job_name        = "kourassa-api"
+  scrape_interval = "60s"
+  scrape_timeout  = "10s"
+  forward_to      = [prometheus.remote_write.cloud.receiver]
+}
+
+prometheus.remote_write "cloud" {
+  external_labels = {
+    env  = coalesce(sys.env("KOURASSA_ENV"), "production"),
+    host = constants.hostname,
+  }
+
+  endpoint {
+    url = sys.env("GRAFANA_CLOUD_PROM_URL")
+
+    basic_auth {
+      username = sys.env("GRAFANA_CLOUD_PROM_USER")
+      password = sys.env("GRAFANA_CLOUD_TOKEN")
+    }
+  }
+}

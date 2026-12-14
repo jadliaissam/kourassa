@@ -10,6 +10,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/obs"
 )
 
 // Route is one registered HTTP route.
@@ -235,7 +236,11 @@ func (g *Registry) wrap(rt Route, h httpx.HandlerFunc) httpx.HandlerFunc {
 	}
 	if rt.Access != Public {
 		guarded := func(w http.ResponseWriter, r *http.Request) error {
-			a, _ := auth.ActorFrom(r.Context())
+			a, ok := auth.ActorFrom(r.Context())
+			if ok {
+				// The request's log lines name the account (its id, never its email).
+				obs.SetAccount(r.Context(), a.AccountID.String(), a.Kind)
+			}
 			if err := Guard(a, rt.Access, rt.Mutates, rt.ImpersonationWrite); err != nil {
 				return err
 			}
@@ -243,14 +248,22 @@ func (g *Registry) wrap(rt Route, h httpx.HandlerFunc) httpx.HandlerFunc {
 		}
 		inner = g.authn.RequireSession(guarded)
 	}
+	pattern := rt.Pattern()
+	named := func(h httpx.HandlerFunc) httpx.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) error {
+			// Log lines of this request name its route (obs.Middleware).
+			obs.SetRoute(r.Context(), pattern)
+			return h(w, r)
+		}
+	}
 	if !rt.Mutates {
-		return inner
+		return named(inner)
 	}
 	if rt.CrossOrigin {
 		// Any origin: the route reads no cookie (crossOrigin drops them).
-		return inner
+		return named(inner)
 	}
-	return func(w http.ResponseWriter, r *http.Request) error {
+	return named(func(w http.ResponseWriter, r *http.Request) error {
 		if rt.NullOrigin && r.Header.Get("Origin") == "null" {
 			return inner(w, r)
 		}
@@ -258,7 +271,7 @@ func (g *Registry) wrap(rt Route, h httpx.HandlerFunc) httpx.HandlerFunc {
 			return err
 		}
 		return inner(w, r)
-	}
+	})
 }
 
 // Routes lists every registered route.

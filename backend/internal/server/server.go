@@ -20,6 +20,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/calendar"
 	"github.com/jadliaissam/kourassa/backend/internal/chat"
 	"github.com/jadliaissam/kourassa/backend/internal/classes"
+	"github.com/jadliaissam/kourassa/backend/internal/clientlog"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
 	"github.com/jadliaissam/kourassa/backend/internal/contact"
 	"github.com/jadliaissam/kourassa/backend/internal/courses"
@@ -133,6 +134,9 @@ type Services struct {
 	// MCP is the MCP connector's endpoint, /mcp (MCP-T02). Its tools run
 	// the handlers registered here, in process.
 	MCP *mcp.Service
+	// ClientLog receives the web app's error reports at
+	// POST /public/client-logs (docs/ops/monitoring.md).
+	ClientLog *clientlog.Service
 }
 
 // New returns the root handler for cfg, using database for health checks.
@@ -236,6 +240,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.Reports != nil {
 		svc.Reports.Routes(reg)
+	}
+	if svc.ClientLog != nil {
+		svc.ClientLog.Routes(reg)
 	}
 	if svc.Materials != nil {
 		svc.Materials.Routes(reg)

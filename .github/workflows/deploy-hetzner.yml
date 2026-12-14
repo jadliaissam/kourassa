@@ -9,7 +9,7 @@
 #   `gh workflow run deploy-hetzner.yml -f sha=<full sha>`) to redeploy an
 #   earlier sha: this is the rollback path (docs/ops/rollback.md).
 #
-# It copies deploy/hetzner/{compose.yml,Caddyfile,deploy.sh} to /opt/kourassa
+# It copies deploy/hetzner/{compose.yml,Caddyfile,deploy.sh,alloy/config.alloy} to /opt/kourassa
 # over SSH and runs deploy.sh there, which pulls the images with this run's
 # GITHUB_TOKEN (logged out right after) and starts them.
 #
@@ -126,7 +126,12 @@ jobs:
           } > ~/.ssh/config
 
       - name: copy the stack files
-        run: scp -q deploy/hetzner/compose.yml deploy/hetzner/Caddyfile deploy/hetzner/deploy.sh "kourassa-prod:$DIR/"
+        run: |
+          # $DIR is meant to expand here, on the runner.
+          # shellcheck disable=SC2029
+          ssh kourassa-prod "mkdir -p $DIR/alloy"
+          scp -q deploy/hetzner/compose.yml deploy/hetzner/Caddyfile deploy/hetzner/deploy.sh "kourassa-prod:$DIR/"
+          scp -q deploy/hetzner/alloy/config.alloy "kourassa-prod:$DIR/alloy/"
 
       # deploy.sh starts the API first (migrations) and waits until it is
       # healthy, then the web and Caddy.

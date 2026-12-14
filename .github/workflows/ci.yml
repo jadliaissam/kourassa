@@ -202,6 +202,19 @@ jobs:
       - name: shellcheck
         run: shellcheck scripts/*.sh deploy/hetzner/*.sh
 
+      # The production stack parses with monitoring on, and alloy reads its config.
+      - name: check the Hetzner stack files
+        env:
+          POSTGRES_PASSWORD: x
+          KOURASSA_API_DB_PASSWORD: x
+          PUBLIC_BASE_URL: https://example.invalid
+          SITE_ADDRESS: example.invalid
+          API_IMAGE: api
+          WEB_IMAGE: web
+        run: |
+          docker compose -f deploy/hetzner/compose.yml --profile monitoring config --quiet
+          docker run --rm -v "$PWD/deploy/hetzner/alloy:/c:ro" grafana/alloy:v1.22.1 fmt /c/config.alloy > /dev/null
+
       - name: image names
         id: ref
         run: |
@@ -209,6 +222,8 @@ jobs:
           {
             echo "api=ghcr.io/$owner/kourassa-api:$SHA"
             echo "web=ghcr.io/$owner/kourassa-web:$SHA"
+            # The release number, on the API's logs and metrics.
+            echo "version=$(jq -r .version web/package.json)"
           } >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@v3
@@ -221,7 +236,9 @@ jobs:
           context: backend
           platforms: linux/amd64
           load: true
-          build-args: REVISION=${{ env.SHA }}
+          build-args: |
+            REVISION=${{ env.SHA }}
+            VERSION=${{ steps.ref.outputs.version }}
           tags: ${{ steps.ref.outputs.api }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
