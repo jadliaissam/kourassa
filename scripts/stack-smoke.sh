@@ -95,7 +95,8 @@ echo "restarting the API on the migrated database"
 docker rm -f "$API" >/dev/null
 start_api
 wait_healthy "$API"
-if docker logs "$API" 2>&1 | grep -q '"msg":"database migrated","applied":0,'; then
+# Field order is not fixed (every line also carries "version"), so match the two separately.
+if docker logs "$API" 2>&1 | grep '"msg":"database migrated"' | grep -q '"applied":0,'; then
   echo "ok   second start applied no migrations"
 else
   echo "FAIL second start: no 'database migrated' log with 0 applied" >&2
