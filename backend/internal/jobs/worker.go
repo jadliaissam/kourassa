@@ -23,6 +23,7 @@ import (
 
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/obs"
 )
 
 // Defaults for Options.
@@ -264,7 +265,9 @@ func (w *Worker) process(ctx context.Context, j Job, h Handler) {
 	})
 	defer stop()
 
+	started := time.Now()
 	err := safely(hctx, h, j)
+	obs.Default.JobFinished(j.Kind, outcome(ctx, j, err), time.Since(started))
 
 	sctx, scancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
 	defer scancel()
@@ -309,6 +312,20 @@ func (w *Worker) settle(ctx, parent context.Context, j Job, handlerErr error) er
 		slog.WarnContext(ctx, "jobs: result ignored, the job was claimed again after its lease expired", "job", j.ID, "kind", j.Kind, "attempt", j.Attempt)
 	}
 	return err
+}
+
+// outcome names how attempt j ended, as settle records it: done, released
+// (shutdown), dead or retry. For the metrics (kourassa_jobs_total).
+func outcome(parent context.Context, j Job, handlerErr error) string {
+	switch {
+	case handlerErr == nil:
+		return "done"
+	case errors.Is(handlerErr, context.Canceled) && parent.Err() != nil:
+		return "released"
+	case IsPermanent(handlerErr) || j.Attempt >= j.MaxAttempts:
+		return "dead"
+	}
+	return "retry"
 }
 
 // safely runs h, turning a panic into an error.

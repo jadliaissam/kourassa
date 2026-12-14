@@ -46,7 +46,11 @@ export function LoginPage() {
       footer={
         <div data-testid="login-footer-content" className="flex flex-col items-center gap-4">
           <Preferences testId="login-prefs" />
-          <Revisions testId="login-revision" />
+          {/* Build shas stay on the page (deploy checks read them) but tiny and faint in a corner. */}
+          <Revisions
+            testId="login-revision"
+            className="pointer-events-none fixed start-1 bottom-0.5 z-0 gap-x-1 text-[8px] leading-tight opacity-35 select-none print:hidden"
+          />
         </div>
       }
     >

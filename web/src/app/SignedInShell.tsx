@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useState, type ReactNode } from 'react'
 import { meQuery, signOutNow } from '../auth/session'
+import { VersionBadge } from './AppVersion'
 import { useI18n } from '../i18n/i18n-context'
 import { AppShell, type NavItem } from '../layouts/AppShell'
 import { FeedbackDialog } from './FeedbackDialog'
@@ -51,6 +52,7 @@ export function SignedInShell({ testId, nav, activeId, headerStart, search, acti
       onNavigate={(item) => void navigate({ to: item.href })}
       labels={{ nav: t('nav.main'), skip: t('nav.skip') }}
       headerStart={headerStart}
+      version={<VersionBadge testId={`${testId}-topbar-version`} />}
       search={search}
       headerActions={
         <>

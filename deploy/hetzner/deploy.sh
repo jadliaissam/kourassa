@@ -1,7 +1,8 @@
 #!/bin/sh
 # Runs on the Hetzner server, in /opt/kourassa, as the deploy user (in the
 # docker group). Called by .github/workflows/deploy-hetzner.yml after it
-# copied compose.yml, Caddyfile and this script; also usable by hand.
+# copied compose.yml, Caddyfile, alloy/config.alloy and this script; also
+# usable by hand.
 #
 #   ./deploy.sh <api-image> <web-image>   pull and start these images
 #   ./deploy.sh                           start again with the images in images.env
@@ -17,6 +18,14 @@ if [ $# -ge 2 ]; then
   mv images.env.new images.env
 fi
 [ -f images.env ] || { echo "deploy.sh: no images given and no images.env" >&2; exit 1; }
+
+# Monitoring (alloy, to Grafana Cloud) runs only once alloy.env is in place.
+if [ -f alloy.env ]; then
+  COMPOSE_PROFILES=monitoring
+else
+  COMPOSE_PROFILES=
+fi
+export COMPOSE_PROFILES
 
 compose() { docker compose --env-file .env --env-file images.env "$@"; }
 

@@ -1,4 +1,5 @@
 import { useContext, type ReactNode } from 'react'
+import { VersionBadge } from '../app/AppVersion'
 import { I18nContext } from '../i18n/i18n-context'
 
 interface AuthLayoutProps {
@@ -26,9 +27,12 @@ export function AuthLayout({ testId, title, subtitle, children, footer }: AuthLa
         aria-hidden="true"
         className="pointer-events-none absolute top-1/4 -z-10 size-96 -translate-y-1/2 rounded-full bg-brand/15 blur-3xl"
       />
-      <span data-testid={`${testId}-brand`} className="animate-fade-in text-3xl font-semibold tracking-tight text-accent rtl:tracking-normal motion-reduce:animate-none">
-        {brand}
-      </span>
+      <div data-testid={`${testId}-brand-row`} className="flex animate-fade-in items-center gap-2 motion-reduce:animate-none">
+        <span data-testid={`${testId}-brand`} className="text-3xl font-semibold tracking-tight text-accent rtl:tracking-normal">
+          {brand}
+        </span>
+        <VersionBadge testId={`${testId}-version`} />
+      </div>
       <main
         data-testid={`${testId}-card`}
         className="flex w-full max-w-sm animate-pop-in flex-col gap-5 rounded-2xl border border-border bg-surface p-6 motion-reduce:animate-none sm:p-8"

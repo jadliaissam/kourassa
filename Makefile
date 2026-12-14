@@ -86,7 +86,7 @@ web-build: web/node_modules
 # Production images, tagged kourassa-{api,web}:$(REVISION) (the deploy job
 # builds the same Dockerfiles with the full sha).
 docker-build:
-	docker build --build-arg REVISION=$(REVISION) -t kourassa-api:$(REVISION) backend
+	docker build --build-arg REVISION=$(REVISION) --build-arg VERSION=$(shell sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' web/package.json | head -1) -t kourassa-api:$(REVISION) backend
 	docker build --build-arg REVISION=$(REVISION) -t kourassa-web:$(REVISION) web
 
 # Both images + Postgres 17 on a private network, then scripts/smoke.sh (what

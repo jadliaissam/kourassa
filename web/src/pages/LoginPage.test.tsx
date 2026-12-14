@@ -26,6 +26,9 @@ test('an anonymous visitor opens the login screen (/ is the landing page, M1-T25
   // Google off: no button.
   expect(screen.queryByTestId('login-google')).not.toBeInTheDocument()
   expect(await screen.findByText('abc123')).toHaveAttribute('data-testid', 'login-revision-api')
+  // The shas sit tiny in a corner; the release number is beside the wordmark.
+  expect(screen.getByTestId('login-revision')).toHaveClass('fixed', 'text-[8px]')
+  expect(screen.getByTestId('login-version')).toHaveTextContent(/^v\d+\.\d+\.\d+$/)
   expectNoDuplicateTestIds(container)
   expectEveryElementHasTestId(container)
 })
