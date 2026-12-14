@@ -142,7 +142,9 @@ test('the reminder: sent, then the once-a-day refusal says when', async () => {
   fireEvent.click(screen.getByTestId('student-details-remind'))
   expect(await screen.findByText('Rappel envoyé à Achraf Naciri.')).toBeInTheDocument()
   refuse = true
-  fireEvent.click(screen.getByTestId('student-details-alert-remind'))
+  // One reminder button on the page: the banner no longer repeats it.
+  expect(screen.queryByTestId('student-details-alert-remind')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('student-details-remind'))
   expect(await screen.findByText(/Un rappel a déjà été envoyé/)).toBeInTheDocument()
   expect(sent).toHaveLength(2)
 })
@@ -240,7 +242,7 @@ test('read-only class: reminder, points and removal are off, with the real cause
   setup(P, {}, PROF, { ...CLASS, archived_at: '2026-11-01T00:00:00Z' })
   renderApp('/workspace/org-a/classes/k/students/m1')
   expect(await screen.findByTestId('student-details-remind-hint')).toHaveTextContent('lecture seule')
-  for (const id of ['student-details-remind', 'student-details-point-plus', 'student-details-point-minus', 'student-details-remove']) expect(screen.getByTestId(id)).toBeDisabled()
+  for (const id of ['student-details-remind', 'student-details-point-plus', 'student-details-point-minus', 'student-details-quick-present', 'student-details-quick-absent', 'student-details-points-open', 'student-details-remove']) expect(screen.getByTestId(id)).toBeDisabled()
 })
 
 test('impersonation: the same writes are off and the hint names impersonation', async () => {
@@ -317,4 +319,76 @@ test('the phone section nav: a chip per section, each scrolls to its anchor and 
   // Each section stays on the page in the artboard's phone order (the order classes), whatever the column it sits in.
   expect(screen.getByTestId('student-details-slot-attendance')).toHaveClass('max-md:order-2')
   expect(screen.getByTestId('student-details-slot-note')).toHaveClass('max-md:order-11')
+})
+
+test('the quick toolbar: absent on the latest session in one tap, with the fixed reason', async () => {
+  const bodies: { path: string; body: unknown }[] = []
+  setup(P, {
+    'PUT /app/classes/k/attendance/sessions/s2/records/m1': (init) => {
+      bodies.push({ path: 's2', body: JSON.parse(String(init?.body)) })
+      return json(200, { record: { member_id: 'm1', name: 'Achraf Naciri', status: 'present', checked_in_at: null, source: 'manual' } })
+    },
+  })
+  const { container } = renderApp('/workspace/org-a/classes/k/students/m1')
+  const present = await screen.findByTestId('student-details-quick-present')
+  // The latest session (s2, closed) has the student absent: "Absent" is pressed.
+  expect(screen.getByTestId('student-details-quick-absent')).toHaveAttribute('aria-pressed', 'true')
+  expect(present).toHaveAttribute('aria-pressed', 'false')
+  expect(screen.getByTestId('student-details-quick-session')).toHaveTextContent(/Séance du .* · Toute la classe/)
+  fireEvent.click(screen.getByTestId('student-details-quick-absent'))
+  await waitFor(() => expect(present).toBeEnabled())
+  fireEvent.click(present)
+  await waitFor(() => expect(bodies).toEqual([{ path: 's2', body: { status: 'present', reason: 'Saisie rapide depuis la fiche de l’étudiant' } }]))
+  expect(await screen.findByText('Achraf Naciri : Présent.')).toBeInTheDocument()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+})
+
+test('the quick toolbar: an open session the student is expected in comes first', async () => {
+  const hits: string[] = []
+  setup(P, {
+    'GET /app/classes/k/attendance/sessions': () =>
+      json(200, { sessions: [
+        { id: 'other', group_id: 'tp9', group_name: 'TP9', group_kind: 'tp', status: 'open', planned_for: null, opened_at: '2026-11-22T09:00:00Z', ends_at: '2026-11-22T11:00:00Z', late_after_minutes: 10, closed_at: null, present: 0, late: 0, absent: 0, excused: 0 },
+        { id: 'live', group_id: 'td2', group_name: 'TD2', group_kind: 'td', status: 'open', planned_for: null, opened_at: '2026-11-22T09:00:00Z', ends_at: '2026-11-22T11:00:00Z', late_after_minutes: 10, closed_at: null, present: 0, late: 0, absent: 0, excused: 0 },
+      ] }),
+    'PUT /app/classes/k/attendance/sessions/live/records/m1': (init) => {
+      hits.push(JSON.parse(String(init?.body)).status)
+      return json(200, { record: { member_id: 'm1', name: 'Achraf Naciri', status: 'absent', checked_in_at: null, source: 'manual' } })
+    },
+  })
+  renderApp('/workspace/org-a/classes/k/students/m1')
+  await waitFor(() => expect(screen.getByTestId('student-details-quick-session')).toHaveTextContent('Séance en cours · TD2'))
+  // No record yet in the live session: neither side is pressed.
+  expect(screen.getByTestId('student-details-quick-present')).toHaveAttribute('aria-pressed', 'false')
+  expect(screen.getByTestId('student-details-quick-absent')).toHaveAttribute('aria-pressed', 'false')
+  fireEvent.click(screen.getByTestId('student-details-quick-absent'))
+  await waitFor(() => expect(hits).toEqual(['absent']))
+})
+
+test('the quick toolbar: +1 and −1 go with no note; no session to mark leaves the toggle off', async () => {
+  const bodies: unknown[] = []
+  setup(P, {
+    'GET /app/classes/k/members/m1': () => json(200, { ...D, attendance: { ...D.attendance, records: [] } }),
+    'POST /app/classes/k/students/bulk/points': (init) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      return json(200, { awarded: 1, already: 0 })
+    },
+  })
+  renderApp('/workspace/org-a/classes/k/students/m1')
+  expect(await screen.findByTestId('student-details-quick-session')).toHaveTextContent('Aucune séance à pointer')
+  expect(screen.getByTestId('student-details-quick-present')).toBeDisabled()
+  expect(screen.getByTestId('student-details-quick-absent')).toBeDisabled()
+  await waitFor(() => expect(screen.getByTestId('student-details-point-plus')).toBeEnabled())
+  fireEvent.click(screen.getByTestId('student-details-point-plus'))
+  expect(await screen.findByText('Point ajouté à Achraf Naciri.')).toBeInTheDocument()
+  await waitFor(() => expect(screen.getByTestId('student-details-point-minus')).toBeEnabled())
+  fireEvent.click(screen.getByTestId('student-details-point-minus'))
+  await waitFor(() => expect(bodies).toHaveLength(2))
+  expect(bodies).toEqual([
+    { member_ids: ['m1'], value: 1, client_id: expect.any(String) },
+    { member_ids: ['m1'], value: -1, client_id: expect.any(String) },
+  ])
+  // The participation card no longer carries its own buttons.
+  expect(screen.queryByTestId('student-details-kpi-points')).not.toBeInTheDocument()
 })
