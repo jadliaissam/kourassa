@@ -7,7 +7,8 @@
 #   ./deploy.sh <api-image> <web-image>   pull and start these images
 #   ./deploy.sh                           start again with the images in images.env
 #
-# The GHCR login (stdin, GHCR_USER) is used for the pull only, then removed.
+# The GHCR login (stdin, GHCR_USER) goes to a temporary Docker config, removed
+# on exit, so the server's own "docker login ghcr.io" stays for pulls by hand.
 set -eu
 cd "$(dirname "$0")"
 
@@ -30,8 +31,10 @@ export COMPOSE_PROFILES
 compose() { docker compose --env-file .env --env-file images.env "$@"; }
 
 if [ -n "${GHCR_USER:-}" ]; then
+  DOCKER_CONFIG=$(mktemp -d)
+  export DOCKER_CONFIG
+  trap 'rm -rf "$DOCKER_CONFIG"' EXIT
   docker login ghcr.io -u "$GHCR_USER" --password-stdin >/dev/null
-  trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
 fi
 
 compose config --quiet
