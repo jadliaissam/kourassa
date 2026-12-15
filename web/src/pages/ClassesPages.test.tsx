@@ -133,7 +133,7 @@ test('the class page: tabs in the URL (the settings last), the join card on the 
   const { app, container } = renderApp('/workspace/org-a/classes/k')
   expect(await screen.findByTestId('class-header')).toHaveTextContent('L3 Info')
   const tabs = within(screen.getByTestId('class-tabs')).getAllByRole('tab')
-  expect(tabs.map((t) => t.textContent)).toEqual(['Aperçu', 'Annonces', 'Discussion', 'Étudiants', 'Présence', 'Supports', 'Quiz', 'Devoirs', 'TP', 'Exposés', 'Polls', 'Notes', 'Réglages'])
+  expect(tabs.map((t) => t.textContent)).toEqual(['Aperçu', 'Annonces', 'Discussion', 'Étudiants', 'Présence', 'Supports', 'Quiz', 'Devoirs', 'TP', 'Exposés', 'Examens écrits', 'Polls', 'Notes', 'Réglages'])
   expect(screen.getByTestId('class-join-code')).toHaveAttribute('data-code', 'ABCD2345')
   expect(screen.getByTestId('overview-join-state')).toHaveTextContent('Ouvert · avec validation')
   // The settings are not on the overview any more.

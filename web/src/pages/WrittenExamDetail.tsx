@@ -72,14 +72,14 @@ export function WrittenExamDetail({ classId, examId, readOnly, onBack, onEdit }:
   )
   if (exam.isPending)
     return (
-      <div data-testid="written-exam" className="flex min-w-0 flex-col gap-4">
+      <div data-testid="written-exam-pending" className="flex min-w-0 flex-col gap-4">
         {back}
         <Skeleton testId="written-exam-loading" className="h-40 rounded-2xl" />
       </div>
     )
   if (exam.isError)
     return (
-      <div data-testid="written-exam" className="flex min-w-0 flex-col gap-4">
+      <div data-testid="written-exam-failed" className="flex min-w-0 flex-col gap-4">
         {back}
         <FormError testId="written-exam-error" message={t(errorMessageKey(exam.error, WRITTEN_EXAM_ERRORS))} />
       </div>
