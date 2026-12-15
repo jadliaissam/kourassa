@@ -254,6 +254,7 @@ type Assessment struct {
 	ReviewMode           string
 	ExcludedFromAverage  bool
 	GradesAutoAt         *time.Time
+	GradesFinalAt        *time.Time
 }
 
 type AssessmentExtension struct {

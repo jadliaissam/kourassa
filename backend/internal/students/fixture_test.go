@@ -190,7 +190,7 @@ func (f *fixture) category(t *testing.T, class uuid.UUID, name string) uuid.UUID
 func (f *fixture) column(t *testing.T, class, cat uuid.UUID, title string) uuid.UUID {
 	t.Helper()
 	id := db.NewID()
-	f.exec(t, `INSERT INTO assessments (id, org_id, class_id, kind, title, max_points, category_id) VALUES ($1, $2, $3, 'manual', $4, 20, $5)`, id, f.world.A.Org.ID, class, title, cat)
+	f.exec(t, `INSERT INTO assessments (id, org_id, class_id, kind, title, max_points, category_id, grades_final_at) VALUES ($1, $2, $3, 'manual', $4, 20, $5, now())`, id, f.world.A.Org.ID, class, title, cat)
 	return id
 }
 

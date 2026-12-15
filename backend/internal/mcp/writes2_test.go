@@ -176,6 +176,28 @@ func TestTeachingWrites(t *testing.T) {
 	if f.scalar(`SELECT count(*) FROM grade_publications WHERE class_id = $1`, w.class) != 1 {
 		t.Errorf("grades_release not saved")
 	}
+	// Counting in the gradebook is its own switch: a new column is
+	// provisional, finalize counts it without telling anyone.
+	fin := map[string]any{"class_id": class, "column_ids": []any{col.String()}}
+	res, _ = ask(t, c, "grades_finalize", fin)
+	if msg := mustJSON(t, res); !strings.Contains(msg, "Ajouter au carnet les notes de 1 colonne (« Oral »)") ||
+		!strings.Contains(msg, "les moyennes que voient les étudiants changeront") ||
+		f.scalar(`SELECT count(*) FROM assessments WHERE id = $1 AND grades_final_at IS NOT NULL`, col) != 0 {
+		t.Errorf("grades_finalize preview: %s", msg)
+	}
+	if r := confirmed(t, c, "grades_finalize", fin); r["changed"] != float64(1) ||
+		f.scalar(`SELECT count(*) FROM assessments WHERE id = $1 AND grades_final_at IS NOT NULL`, col) != 1 {
+		t.Errorf("grades_finalize: %v", r)
+	}
+	fin["counted"] = false
+	res, _ = ask(t, c, "grades_finalize", fin)
+	if msg := mustJSON(t, res); !strings.Contains(msg, "Retirer du carnet les notes de 1 colonne") {
+		t.Errorf("grades_finalize (counted false) preview: %s", msg)
+	}
+	if r := confirmed(t, c, "grades_finalize", fin); r["changed"] != float64(1) ||
+		f.scalar(`SELECT count(*) FROM assessments WHERE id = $1 AND grades_final_at IS NULL AND grades_published_at IS NOT NULL`, col) != 1 {
+		t.Errorf("grades_finalize (counted false): %v", r)
+	}
 	// A released column: the preview of a grade says the students see it.
 	res, _ = ask(t, c, "grade_set", map[string]any{"class_id": class, "column_id": col.String(), "grades": grades21(w.students[0])})
 	if msg := mustJSON(t, res); !strings.Contains(msg, "les étudiants verront ces changements immédiatement") {
@@ -242,7 +264,7 @@ func TestTeachingWrites(t *testing.T) {
 	// rows through MCP with the grant.
 	for tool, n := range map[string]int{"material_publish": 5, "material_update": 1, "assignment_create": 1, "assignment_update": 1,
 		"assignment_publish": 3, "extension_grant": 2, "quiz_create": 1, "questions_add": 2, "quiz_publish": 4, "quiz_delete": 3,
-		"grade_set": 4, "grades_release": 3, "announcement_publish": 4, "chat_reply": 4, "survey_create": 2, "survey_open": 3,
+		"grade_set": 4, "grades_release": 3, "grades_finalize": 6, "announcement_publish": 4, "chat_reply": 4, "survey_create": 2, "survey_open": 3,
 		"survey_close": 1, "timetable_slot_set": 2} {
 		if got := f.scalar(`SELECT count(*) FROM audit_log WHERE action = 'mcp.tool_called' AND meta->>'tool' = $1 AND meta->>'grant_id' = $2
 			AND meta->>'via' = 'mcp' AND length(meta->>'args_sha256') = 64`, tool, grant); got != n {
@@ -338,6 +360,7 @@ func TestMCPIDORWritesPhase2(t *testing.T) {
 			"quiz_delete":          {"class_id": class, "quiz_id": v.quiz.String()},
 			"grade_set":            {"class_id": class, "column_id": v.assignment.String(), "grades": grade(v.students[0])},
 			"grades_release":       {"class_id": class, "column_ids": []any{v.assignment.String()}, "include_ungraded": true},
+			"grades_finalize":      {"class_id": class, "column_ids": []any{v.assignment.String()}, "include_ungraded": true},
 			"announcement_publish": {"class_id": class, "title": "Piratée", "body_md": "Piratée"},
 			"chat_reply":           {"class_id": class, "channel_id": v.channel.String(), "body": "Piratée"},
 			"survey_create":        {"class_id": class, "template": "exit_ticket"},
@@ -360,6 +383,7 @@ func TestMCPIDORWritesPhase2(t *testing.T) {
 			"grade_set ":            {"class_id": own, "column_id": v.assignment.String(), "grades": grade(mine.students[0])},
 			"grade_set  ":           {"class_id": own, "column_id": mine.assignment.String(), "grades": grade(v.students[0])},
 			"grades_release ":       {"class_id": own, "column_ids": []any{v.assignment.String()}, "include_ungraded": true},
+			"grades_finalize ":      {"class_id": own, "column_ids": []any{v.assignment.String()}, "include_ungraded": true},
 			"announcement_publish ": {"class_id": own, "title": "Piratée", "body_md": "Piratée", "group_id": group.String()},
 			"chat_reply ":           {"class_id": own, "channel_id": v.channel.String(), "body": "Piratée"},
 			"survey_open ":          {"class_id": own, "survey_id": v.survey.String()},

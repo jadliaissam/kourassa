@@ -34,12 +34,14 @@ interface Override {
  * given per student) and the manual columns; the final is the mean of the
  * counted cells. `missing` students have no quiz score after its close.
  */
-function backend({ students = 3, archived = false, quiz = {} as Record<string, number>, missing = [] as string[], groups = false, toGrade = [] as string[], dropped = [] as string[] } = {}) {
+function backend({ students = 3, archived = false, quiz = {} as Record<string, number>, missing = [] as string[], groups = false, toGrade = [] as string[], dropped = [] as string[], provisional = [] as string[] } = {}) {
   const names = Array.from({ length: students }, (_, i) => ({ member_id: `m${i + 1}`, name: `Étudiant ${String(i + 1).padStart(2, '0')}`, group_ids: groups && i % 2 === 0 ? ['g-td1'] : [] }))
   let columns: Omit<BookColumnInput, 'graded' | 'mean'>[] = [
     { id: 'q1', kind: 'quiz', title: 'Quiz 1', category_id: 'cat', replaces_id: null, max_points: 10, state: 'closed', closes_at: '2026-11-01T10:00:00Z', published_at: null },
     { id: 'x1', kind: 'manual', title: 'Examen écrit', category_id: 'cat', replaces_id: null, max_points: 40, state: 'open', closes_at: null, published_at: null },
   ]
+  // Provisional columns (GF-T01): counted in no average until added to the gradebook.
+  columns = columns.map((c) => (provisional.includes(c.id) ? { ...c, final_at: null } : c))
   const grades = new Map<string, number>()
   const excluded = new Set<string>()
   const overrides = new Map<string, Override>()
@@ -72,7 +74,7 @@ function backend({ students = 3, archived = false, quiz = {} as Record<string, n
       const r = columns.findIndex((x) => x.replaces_id === c.id)
       if (r >= 0 && cells[r]!.status === 'graded') cells[j] = { ...cells[j]!, counts: Math.max(cells[j]!.value ?? 0, cells[r]!.value ?? 0) }
     })
-    const counted = cells.filter((c, j) => columns[j]!.category_id === 'cat' && !columns[j]!.replaces_id && (c.counts !== undefined || c.status === 'graded' || c.status === 'missing'))
+    const counted = cells.filter((c, j) => columns[j]!.category_id === 'cat' && !columns[j]!.replaces_id && columns[j]!.final_at !== null && (c.counts !== undefined || c.status === 'graded' || c.status === 'missing'))
     const final = counted.length ? counted.reduce((sum, c) => sum + (c.counts ?? c.value ?? 0), 0) / counted.length : null
     return { ...s, cells, averages: [final], final, final_rounded: final === null ? null : Math.round(final * 100) / 100, passed: final === null ? null : final >= 10 }
   }
@@ -122,6 +124,19 @@ function backend({ students = 3, archived = false, quiz = {} as Record<string, n
         columns = columns.map((c) => (c.published_at === null && (b.all || b.assessment_ids!.includes(c.id)) ? { ...c, published_at: '2026-11-12T10:00:00Z' } : c))
         const published = before - columns.filter((c) => c.published_at === null).length
         return json(200, { ...book(), published, notified: published ? names.length : 0 })
+      },
+      'POST /app/classes/k/gradebook/finalize': (init) => {
+        const b = JSON.parse(String(init!.body)) as { assessment_ids: string[]; confirm_ungraded?: boolean }
+        if (!b.confirm_ungraded && columns.some((c) => c.final_at === null && b.assessment_ids.includes(c.id) && (col(c).to_grade ?? 0) > 0)) return apiError(409, 'ungraded_work')
+        const changed = columns.filter((c) => c.final_at === null && b.assessment_ids.includes(c.id)).length
+        columns = columns.map((c) => (c.final_at === null && b.assessment_ids.includes(c.id) ? { ...c, final_at: '2026-11-12T10:00:00Z' } : c))
+        return json(200, { ...book(), changed })
+      },
+      'POST /app/classes/k/gradebook/unfinalize': (init) => {
+        const b = JSON.parse(String(init!.body)) as { assessment_ids: string[] }
+        const changed = columns.filter((c) => c.final_at !== null && b.assessment_ids.includes(c.id)).length
+        columns = columns.map((c) => (b.assessment_ids.includes(c.id) ? { ...c, final_at: null } : c))
+        return json(200, { ...book(), changed })
       },
       'POST /app/classes/k/gradebook/unpublish': (init) => {
         const b = JSON.parse(String(init!.body)) as { assessment_ids: string[] }
@@ -627,6 +642,43 @@ test('grades are a draft until published: one column, then the rest', async () =
   expect(screen.getByTestId('gradebook-col-q1-published')).toHaveTextContent('Publiée')
   // A draft again: it can be published again.
   expect(screen.getByTestId('gradebook-publish')).toBeEnabled()
+})
+
+test('counting in the gradebook is its own switch: provisional columns stay out of the averages, added without publishing', async () => {
+  const { sent } = backend({ quiz: { m1: 12 }, provisional: ['q1', 'x1'] })
+  const { container } = renderApp('/workspace/org-a/classes/k?tab=grades')
+  expect(await screen.findByTestId('gradebook-col-q1-final')).toHaveTextContent('Provisoire')
+  expect(screen.getByTestId('gradebook-col-q1')).toHaveAttribute('data-provisional', 'true')
+  expect(screen.getByTestId('gradebook-kpi-provisional')).toHaveTextContent('2 colonnes')
+  // Not counted: no final yet, though the quiz is graded.
+  expect(screen.getByTestId('gradebook-finalize-count')).toHaveTextContent('2')
+  expect(screen.getByTestId('gradebook-publish-count')).toHaveTextContent('2')
+  fireEvent.click(screen.getByTestId('gradebook-finalize'))
+  expect(await screen.findByTestId('gradebook-finalize-hint')).toHaveTextContent('sans être visible des étudiants')
+  expect(screen.getByTestId('gradebook-finalize-column-q1')).toBeChecked()
+  fireEvent.click(screen.getByTestId('gradebook-finalize-column-x1'))
+  expect(screen.getByTestId('gradebook-finalize-submit')).toHaveTextContent('Ajouter 1 colonne')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+  fireEvent.click(screen.getByTestId('gradebook-finalize-submit'))
+  expect(await screen.findByText('1 colonne ajoutée au carnet.')).toBeInTheDocument()
+  expect(sent('POST', /\/finalize$/)[0]!.body).toEqual({ assessment_ids: ['q1'] })
+  // Counted, still a draft: nothing was published, nobody was told.
+  expect(screen.getByTestId('gradebook-col-q1-final')).toHaveTextContent('Comptée')
+  expect(screen.getByTestId('gradebook-col-q1-published')).toHaveTextContent('Brouillon')
+  expect(sent('POST', /\/publish$/)).toEqual([])
+  expect(screen.queryByTestId('gradebook-kpi-provisional')).toHaveTextContent('1 colonne')
+  // The header's badge: a provisional column opens the dialog for it alone.
+  fireEvent.click(screen.getByTestId('gradebook-col-x1-final'))
+  expect(await screen.findByTestId('gradebook-finalize-column-x1')).toBeChecked()
+  fireEvent.click(screen.getByTestId('gradebook-finalize-cancel'))
+  await waitFor(() => expect(screen.queryByTestId('gradebook-finalize-dialog')).not.toBeInTheDocument())
+  // Taken back out after a confirmation; the grades stay.
+  fireEvent.click(screen.getByTestId('gradebook-col-q1-final'))
+  expect(await screen.findByTestId('gradebook-unfinalize-message')).toHaveTextContent('La publication ne change pas')
+  fireEvent.click(screen.getByTestId('gradebook-unfinalize-submit'))
+  await waitFor(() => expect(screen.getByTestId('gradebook-col-q1-final')).toHaveTextContent('Provisoire'))
+  expect(sent('POST', /\/unfinalize$/)).toEqual([{ path: '/app/classes/k/gradebook/unfinalize', body: { assessment_ids: ['q1'] } }])
 })
 
 test('an archived class: the grid is read, nothing is typed or overridden', async () => {

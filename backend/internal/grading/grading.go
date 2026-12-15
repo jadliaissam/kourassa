@@ -66,6 +66,8 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("DELETE /app/classes/{id}/gradebook/columns/{aid}/overrides/{mid}", authz.Professor, s.run(authz.Delete, s.removeOverride))
 	reg.Handle("POST /app/classes/{id}/gradebook/publish", authz.Professor, s.publishRoute)
 	reg.Handle("POST /app/classes/{id}/gradebook/unpublish", authz.Professor, s.unpublishRoute)
+	reg.Handle("POST /app/classes/{id}/gradebook/finalize", authz.Professor, s.run(authz.Update, s.finalizeRoute(true)))
+	reg.Handle("POST /app/classes/{id}/gradebook/unfinalize", authz.Professor, s.run(authz.Update, s.finalizeRoute(false)))
 	reg.Handle("GET /app/classes/{id}/grading", authz.Professor, s.run(authz.Read, s.get))
 	reg.Handle("PUT /app/classes/{id}/grading", authz.Professor, s.run(authz.Update, s.setConfig))
 	reg.Handle("POST /app/classes/{id}/grade-categories", authz.Professor, s.run(authz.Create, s.createCategory))

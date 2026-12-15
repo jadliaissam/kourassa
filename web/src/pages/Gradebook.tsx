@@ -59,6 +59,7 @@ import {
   gradebookKey,
   gradebookQuery,
   pointsOf,
+  finalizeGrades,
   publishGrades,
   REASON_MAX,
   removeOverride,
@@ -72,6 +73,7 @@ import {
   type BookColumn,
   type BookStudent,
   type Gradebook,
+  unfinalizeGrades,
   unpublishGrades,
 } from '../workspace/gradebook-api'
 import { SCALE } from '../workspace/grading-api'
@@ -191,9 +193,12 @@ export function GradebookGrid({ classId, readOnly, settings }: { classId: string
   const [filter, setFilter] = useState<Filter>('all')
   const [columnForm, setColumnForm] = useState<{ column: BookColumn | null } | null>(null)
   const [publishing, setPublishing] = useState<string | boolean>(false)
+  // "Ajouter au carnet" (GF-T01): its own dialog, apart from the publication.
+  const [finalizing, setFinalizing] = useState<string | boolean>(false)
   const phone = useIsPhone()
   const data = book.data
   const drafts = data?.summary.drafts ?? 0
+  const provisional = data?.summary.provisional ?? 0
   const students = useMemo(() => {
     if (!data) return []
     const q = fold(search.trim())
@@ -216,6 +221,7 @@ export function GradebookGrid({ classId, readOnly, settings }: { classId: string
             readOnly={readOnly}
             hasColumns={data.columns.length > 0}
             drafts={drafts}
+            provisional={provisional}
             group={
               groups.length > 0 ? (
                 <Select
@@ -230,6 +236,7 @@ export function GradebookGrid({ classId, readOnly, settings }: { classId: string
             }
             onAdd={() => setColumnForm({ column: null })}
             onPublish={() => setPublishing(true)}
+            onFinalize={() => setFinalizing(true)}
           />
         )}
         {view === 'book' && data && !phone && (
@@ -277,6 +284,17 @@ export function GradebookGrid({ classId, readOnly, settings }: { classId: string
               </Button>
             )}
             {!readOnly && data.columns.length > 0 && (
+              <Button testId="gradebook-finalize" variant="secondary" disabled={provisional === 0} onClick={() => setFinalizing(true)}>
+                <Icon testId="gradebook-finalize-icon" name="check" className="size-4" />
+                {t('gradebook.final.open')}
+                {provisional > 0 && (
+                  <span data-testid="gradebook-finalize-count" aria-label={t('gradebook.final.count', { count: provisional })} className="inline-flex h-5 min-w-5 items-center justify-center rounded-pill bg-neutral-subtle px-1.5 text-micro tabular-nums">
+                    {provisional}
+                  </span>
+                )}
+              </Button>
+            )}
+            {!readOnly && data.columns.length > 0 && (
               <Button testId="gradebook-publish" disabled={drafts === 0} onClick={() => setPublishing(true)}>
                 <Icon testId="gradebook-publish-icon" name="send" className="size-4" />
                 {t('gradebook.publish.open')}
@@ -318,6 +336,7 @@ export function GradebookGrid({ classId, readOnly, settings }: { classId: string
                 filtered={group !== '' || search.trim() !== '' || filter !== 'all'}
                 onEditColumn={(column) => setColumnForm({ column })}
                 onPublish={(column) => setPublishing(column.id)}
+                onFinalize={(column) => setFinalizing(column.id)}
                 phone={phone}
               />
             ),
@@ -328,6 +347,7 @@ export function GradebookGrid({ classId, readOnly, settings }: { classId: string
       {data && (
         <>
           {publishing && <PublishDialog classId={classId} columns={data.columns} only={typeof publishing === 'string' ? publishing : undefined} auto={data.rules.grade_release === 'auto'} onClose={() => setPublishing(false)} />}
+          {finalizing && <PublishDialog mode="finalize" classId={classId} columns={data.columns} only={typeof finalizing === 'string' ? finalizing : undefined} auto={false} onClose={() => setFinalizing(false)} />}
           {columnForm && <ColumnDialog key={columnForm.column?.id ?? 'new'} classId={classId} categories={data.categories} columns={data.columns} column={columnForm.column} onDone={() => setColumnForm(null)} />}
         </>
       )}
@@ -373,6 +393,7 @@ function BookTab({
   filtered,
   onEditColumn,
   onPublish,
+  onFinalize,
   phone,
 }: {
   classId: string
@@ -386,6 +407,7 @@ function BookTab({
   filtered: boolean
   onEditColumn: (c: BookColumn) => void
   onPublish: (c: BookColumn) => void
+  onFinalize: (c: BookColumn) => void
   phone: boolean
 }) {
   const { t } = useI18n()
@@ -439,6 +461,9 @@ function BookTab({
         />
         <StatCard testId="gradebook-kpi-to-grade" label={t('gradebook.kpi.toGrade')} value={fmt.number(s.to_grade)} tone={s.to_grade > 0 ? 'todo' : 'default'} note={t('gradebook.kpi.toGradeNote')} />
         <StatCard testId="gradebook-kpi-drafts" label={t('gradebook.kpi.drafts')} value={t('gradebook.kpi.draftsValue', { count: s.drafts })} note={t('gradebook.kpi.draftsNote')} />
+        {s.provisional > 0 && (
+          <StatCard testId="gradebook-kpi-provisional" label={t('gradebook.kpi.provisional')} value={t('gradebook.kpi.draftsValue', { count: s.provisional })} tone="todo" note={t('gradebook.kpi.provisionalNote')} />
+        )}
       </StatGrid>
       {checks.map((c) => (
         <InfoBanner
@@ -497,7 +522,7 @@ function BookTab({
           description={t(filtered ? 'gradebook.noMatchHint' : 'gradebook.noStudentsHint')}
         />
       ) : (
-        <BookGrid classId={classId} readOnly={readOnly} data={data} students={students} filtered={filtered} onEditColumn={onEditColumn} onToggleExcluded={(column) => exclude.mutate({ column, excluded: !column.excluded })} />
+        <BookGrid classId={classId} readOnly={readOnly} data={data} students={students} filtered={filtered} onEditColumn={onEditColumn} onFinalize={onFinalize} onToggleExcluded={(column) => exclude.mutate({ column, excluded: !column.excluded })} />
       )}
     </div>
   )
@@ -550,6 +575,7 @@ function BookGrid({
   students,
   filtered,
   onEditColumn,
+  onFinalize,
   onToggleExcluded,
 }: {
   classId: string
@@ -558,6 +584,7 @@ function BookGrid({
   students: BookStudent[]
   filtered: boolean
   onEditColumn: (c: BookColumn) => void
+  onFinalize: (c: BookColumn) => void
   onToggleExcluded: (c: BookColumn) => void
 }) {
   const { t, dir } = useI18n()
@@ -571,6 +598,15 @@ function BookGrid({
   const [pending, setPending] = useState<Record<string, number | null>>({})
   const [overriding, setOverriding] = useState<CellRef | null>(null)
   const [withdrawing, setWithdrawing] = useState<BookColumn | null>(null)
+  // A column taken back out of the gradebook (GF-T01): confirmed, its grades stay.
+  const [removing, setRemoving] = useState<BookColumn | null>(null)
+  const remove = useMutation({
+    mutationFn: (c: BookColumn) => unfinalizeGrades(qc, classId, [c.id]),
+    onSuccess: () => {
+      setRemoving(null)
+      toast.push({ kind: 'success', message: t('gradebook.final.removed') })
+    },
+  })
   const withdraw = useMutation({
     mutationFn: (c: BookColumn) => unpublishGrades(qc, classId, [c.id]),
     onSuccess: () => {
@@ -805,6 +841,7 @@ function BookGrid({
                     mean={s.column.mean === null ? null : num(s.column.mean)}
                     onEdit={() => onEditColumn(s.column)}
                     onWithdraw={() => setWithdrawing(s.column)}
+                    onFinal={() => (s.column.final_at === null ? onFinalize(s.column) : setRemoving(s.column))}
                     onToggleExcluded={() => onToggleExcluded(s.column)}
                   />
                 ) : s.kind === 'avg' ? (
@@ -989,6 +1026,20 @@ function BookGrid({
           withdraw.reset()
         }}
       />
+      <ConfirmModal
+        testId="gradebook-unfinalize"
+        open={removing !== null}
+        title={removing ? t('gradebook.final.removeTitle', { title: removing.title }) : ''}
+        body={t(removing?.published_at ? 'gradebook.final.removeBodyPublished' : 'gradebook.final.removeBody')}
+        confirmLabel={t('gradebook.final.remove')}
+        pending={remove.isPending}
+        error={remove.isError ? t(errorMessageKey(remove.error, GRADEBOOK_ERRORS)) : undefined}
+        onConfirm={() => removing && remove.mutate(removing)}
+        onClose={() => {
+          setRemoving(null)
+          remove.reset()
+        }}
+      />
     </>
   )
 }
@@ -1006,6 +1057,7 @@ function ColumnHead({
   mean,
   onEdit,
   onWithdraw,
+  onFinal,
   onToggleExcluded,
 }: {
   classId: string
@@ -1014,6 +1066,8 @@ function ColumnHead({
   mean: string | null
   onEdit: () => void
   onWithdraw: () => void
+  /** Provisional: adds it to the gradebook; counted: takes it back out (GF-T01). */
+  onFinal: () => void
   onToggleExcluded: () => void
 }) {
   const { t } = useI18n()
@@ -1035,6 +1089,7 @@ function ColumnHead({
       data-rattrapage={column.replaces_id ? 'true' : undefined}
       data-lab={column.lab_id ? 'true' : undefined}
       data-excluded={column.excluded ? 'true' : undefined}
+      data-provisional={column.final_at === null ? 'true' : undefined}
       role="columnheader"
       title={column.title}
       className={cn('flex min-w-0 flex-col gap-1.5 overflow-hidden border-s border-divider px-3 py-2.5', column.replaces_id && 'border-dashed')}
@@ -1042,6 +1097,32 @@ function ColumnHead({
       <span data-testid={`${id}-meta`} className="flex items-center gap-1.5 text-overline uppercase text-fg-muted">
         <span data-testid={column.lab_id ? `${id}-lab-badge` : `${id}-kind`}>{kind}</span>
         <span data-testid={`${id}-meta-fill`} className="flex-1" />
+        {/* Counted in the gradebook, apart from the publication (GF-T01). */}
+        {readOnly ? (
+          <span
+            data-testid={`${id}-final`}
+            data-final={column.final_at !== null}
+            title={column.final_at ? t('gradebook.final.finalOn', { date: fmt.dateTime(column.final_at) }) : t('gradebook.final.provisionalHint')}
+            className={cn('text-micro font-semibold normal-case tracking-normal', column.final_at ? 'text-fg-secondary' : 'text-warning-fg')}
+          >
+            {t(column.final_at ? 'gradebook.final.final' : 'gradebook.final.provisional')}
+          </span>
+        ) : (
+          <button
+            type="button"
+            data-testid={`${id}-final`}
+            data-final={column.final_at !== null}
+            title={column.final_at ? t('gradebook.final.finalOn', { date: fmt.dateTime(column.final_at) }) : t('gradebook.final.provisionalHint')}
+            aria-label={t(column.final_at ? 'gradebook.final.removeOf' : 'gradebook.final.addOf', { title: column.title })}
+            onClick={onFinal}
+            className={cn(
+              'rounded-sm text-micro font-semibold normal-case tracking-normal hover:underline focus-visible:outline-2 focus-visible:outline-ring',
+              column.final_at ? 'text-fg-secondary' : 'text-warning-fg',
+            )}
+          >
+            {t(column.final_at ? 'gradebook.final.final' : 'gradebook.final.provisional')}
+          </button>
+        )}
         {column.published_at && !readOnly ? (
           // Published: the badge undoes it (after a confirmation).
           <button
@@ -1478,11 +1559,28 @@ const READINESS_TONE = {
   to_grade: 'todo',
 } as const
 
-function PublishDialog({ classId, columns, auto, only, onClose }: { classId: string; columns: BookColumn[]; auto: boolean; only?: string; onClose: () => void }) {
+function PublishDialog({
+  mode = 'publish',
+  classId,
+  columns,
+  auto,
+  only,
+  onClose,
+}: {
+  /** publish: to the students (the drafts); finalize: into the gradebook's averages (the provisional columns, GF-T01). Two switches. */
+  mode?: 'publish' | 'finalize'
+  classId: string
+  columns: BookColumn[]
+  auto: boolean
+  only?: string
+  onClose: () => void
+}) {
   const { t } = useI18n()
   const qc = useQueryClient()
   const toast = useToast()
-  const drafts = columns.filter((c) => c.published_at === null)
+  const fin = mode === 'finalize'
+  const k = fin ? 'gradebook-finalize' : 'gradebook-publish'
+  const drafts = columns.filter((c) => (fin ? c.final_at === null : c.published_at === null))
   const readyCount = drafts.filter((c) => c.readiness === 'ready').length
   const [readyOnly, setReadyOnly] = useState(false)
   const shown = readyOnly ? drafts.filter((c) => c.readiness === 'ready') : drafts
@@ -1495,14 +1593,19 @@ function PublishDialog({ classId, columns, auto, only, onClose }: { classId: str
   const blocked = waiting.length > 0 && !confirmed
   const publish = useMutation({
     // The listed columns only: "all" would be the server's list, which may hold a column this dialog never showed.
-    mutationFn: () => publishGrades(qc, classId, ids, waiting.length > 0 && confirmed),
+    mutationFn: async () => {
+      if (fin) return { published: await finalizeGrades(qc, classId, ids, waiting.length > 0 && confirmed), notified: 0 }
+      return publishGrades(qc, classId, ids, waiting.length > 0 && confirmed)
+    },
     onSuccess: (done) => {
       toast.push({
         kind: 'success',
-        message: t('gradebook.publish.done', {
-          count: done.published,
-          students: done.notified,
-        }),
+        message: fin
+          ? t('gradebook.final.done', { count: done.published })
+          : t('gradebook.publish.done', {
+              count: done.published,
+              students: done.notified,
+            }),
       })
       onClose()
     },
@@ -1513,74 +1616,74 @@ function PublishDialog({ classId, columns, auto, only, onClose }: { classId: str
   }
   return (
     <Modal
-      testId="gradebook-publish-dialog"
+      testId={`${k}-dialog`}
       open
       onClose={onClose}
       busy={publish.isPending}
       size="lg"
-      icon="send"
-      title={t('gradebook.publish.title')}
-      description={t('gradebook.publish.lead')}
+      icon={fin ? 'check' : 'send'}
+      title={t(fin ? 'gradebook.final.title' : 'gradebook.publish.title')}
+      description={t(fin ? 'gradebook.final.lead' : 'gradebook.publish.lead')}
       closeLabel={t('common.close')}
       footer={
         <>
-          <Button testId="gradebook-publish-cancel" variant="ghost" disabled={publish.isPending} onClick={onClose}>
+          <Button testId={`${k}-cancel`} variant="ghost" disabled={publish.isPending} onClick={onClose}>
             {t('common.cancel')}
           </Button>
-          <Button testId="gradebook-publish-submit" type="submit" form="gradebook-publish-form" disabled={ids.length === 0 || blocked} loading={publish.isPending}>
-            {t('gradebook.publish.submit', { count: ids.length })}
+          <Button testId={`${k}-submit`} type="submit" form={`${k}-form`} disabled={ids.length === 0 || blocked} loading={publish.isPending}>
+            {t(fin ? 'gradebook.final.submit' : 'gradebook.publish.submit', { count: ids.length })}
           </Button>
         </>
       }
     >
-      <form id="gradebook-publish-form" data-testid="gradebook-publish-form" noValidate onSubmit={submit} className="flex flex-col gap-3.5">
-        <p data-testid="gradebook-publish-hint" className="text-body-sm text-fg-muted">
-          {t('gradebook.publish.hint')}
+      <form id={`${k}-form`} data-testid={`${k}-form`} noValidate onSubmit={submit} className="flex flex-col gap-3.5">
+        <p data-testid={`${k}-hint`} className="text-body-sm text-fg-muted">
+          {t(fin ? 'gradebook.final.hint' : 'gradebook.publish.hint')}
           {auto && ` ${t('gradebook.publish.autoHint')}`}
         </p>
-        <ChipRow testId="gradebook-publish-filter" label={t('gradebook.publish.filter')}>
-          <FilterChip testId="gradebook-publish-filter-ready" pressed={readyOnly} count={readyCount} onClick={() => setReadyOnly(true)}>
+        <ChipRow testId={`${k}-filter`} label={t('gradebook.publish.filter')}>
+          <FilterChip testId={`${k}-filter-ready`} pressed={readyOnly} count={readyCount} onClick={() => setReadyOnly(true)}>
             {t('gradebook.publish.filterReady')}
           </FilterChip>
-          <FilterChip testId="gradebook-publish-filter-all" pressed={!readyOnly} count={drafts.length} onClick={() => setReadyOnly(false)}>
+          <FilterChip testId={`${k}-filter-all`} pressed={!readyOnly} count={drafts.length} onClick={() => setReadyOnly(false)}>
             {t('gradebook.publish.filterAll')}
           </FilterChip>
         </ChipRow>
-        <div data-testid="gradebook-publish-columns" className="flex flex-col divide-y divide-divider rounded-xl border border-border">
+        <div data-testid={`${k}-columns`} className="flex flex-col divide-y divide-divider rounded-xl border border-border">
           {shown.length === 0 && (
-            <p data-testid="gradebook-publish-none" className="px-3.5 py-3 text-body-sm text-fg-muted">
+            <p data-testid={`${k}-none`} className="px-3.5 py-3 text-body-sm text-fg-muted">
               {t('gradebook.publish.noneReady')}
             </p>
           )}
           {shown.map((c) => (
-            <div key={c.id} data-testid={`gradebook-publish-row-${c.id}`} className="flex items-center gap-3 px-3.5 py-2.5">
+            <div key={c.id} data-testid={`${k}-row-${c.id}`} className="flex items-center gap-3 px-3.5 py-2.5">
               <Checkbox
-                testId={`gradebook-publish-column-${c.id}`}
+                testId={`${k}-column-${c.id}`}
                 label={c.title}
                 hint={t('gradebook.publish.graded', { count: c.graded }) + ((c.to_grade ?? 0) > 0 ? ` · ${t('gradebook.publish.toGrade', { count: c.to_grade ?? 0 })}` : '')}
                 checked={picked[c.id] ?? false}
                 onChange={(e) => setPicked((p) => ({ ...p, [c.id]: e.target.checked }))}
               />
-              <Badge testId={`gradebook-publish-readiness-${c.id}`} tone={READINESS_TONE[c.readiness]} className="ms-auto shrink-0">
+              <Badge testId={`${k}-readiness-${c.id}`} tone={READINESS_TONE[c.readiness]} className="ms-auto shrink-0">
                 {t(`gradebook.readiness.${c.readiness}`)}
               </Badge>
             </div>
           ))}
         </div>
         {waiting.length > 0 && (
-          <InfoBanner testId="gradebook-publish-ungraded" tone="warning" title={t('gradebook.publish.toGrade', { count: waitingCount })}>
-            <span data-testid="gradebook-publish-ungraded-note">{t('gradebook.publish.ungraded')}</span>
-            <ul data-testid="gradebook-publish-ungraded-list" className="mt-1 list-disc ps-5">
+          <InfoBanner testId={`${k}-ungraded`} tone="warning" title={t('gradebook.publish.toGrade', { count: waitingCount })}>
+            <span data-testid={`${k}-ungraded-note`}>{t('gradebook.publish.ungraded')}</span>
+            <ul data-testid={`${k}-ungraded-list`} className="mt-1 list-disc ps-5">
               {waiting.map((c) => (
-                <li key={c.id} data-testid={`gradebook-publish-ungraded-${c.id}`} dir="auto">
+                <li key={c.id} data-testid={`${k}-ungraded-${c.id}`} dir="auto">
                   {c.title} : {t('gradebook.publish.toGrade', { count: c.to_grade ?? 0 })}
                 </li>
               ))}
             </ul>
-            <Checkbox testId="gradebook-publish-confirm" label={t('gradebook.publish.confirmUngraded')} checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+            <Checkbox testId={`${k}-confirm`} label={t(fin ? 'gradebook.final.confirmUngraded' : 'gradebook.publish.confirmUngraded')} checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
           </InfoBanner>
         )}
-        {publish.isError && <FormError testId="gradebook-publish-error" message={t(errorMessageKey(publish.error, GRADEBOOK_ERRORS))} />}
+        {publish.isError && <FormError testId={`${k}-error`} message={t(errorMessageKey(publish.error, GRADEBOOK_ERRORS))} />}
       </form>
     </Modal>
   )

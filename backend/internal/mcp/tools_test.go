@@ -256,7 +256,7 @@ func TestExports(t *testing.T) {
 func TestToolRegistry(t *testing.T) {
 	f := newFixture(t)
 	tools := f.m.Tools()
-	if len(tools) != 86 || len(readTools(f.m)) != 37 {
+	if len(tools) != 87 || len(readTools(f.m)) != 37 {
 		t.Errorf("%d tools, %d reads", len(tools), len(readTools(f.m)))
 	}
 	destructive := map[string]bool{"class_archive": true, "member_remove": true, "attendance_session_delete": true, "quiz_delete": true,
@@ -278,8 +278,9 @@ func TestToolRegistry(t *testing.T) {
 	conditional := map[string]bool{"grade_set": true, "roster_import": true, "item_create": true, "item_file_confirm": true,
 		"item_move": true, "questions_update": true, "quiz_update": true}
 	// (C): writes that publish to students, confirmed on every call.
+	// grades_finalize changes the averages: confirmed on every call too.
 	published := map[string]bool{"material_publish": true, "assignment_publish": true, "quiz_publish": true,
-		"grades_release": true, "announcement_publish": true, "chat_reply": true, "survey_open": true}
+		"grades_release": true, "grades_finalize": true, "announcement_publish": true, "chat_reply": true, "survey_open": true}
 	seen := map[string]bool{}
 	for _, tool := range tools {
 		if seen[tool.Name] || !validName(tool.Name) || tool.Title == "" || len(tool.Description) < 20 {

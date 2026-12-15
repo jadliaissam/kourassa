@@ -26,28 +26,29 @@ const FINAL = exam('e1', {
   copies: [{ id: 'cp1', member_id: 'm1', name: 'copie.webp', mime: 'image/webp', size: 2048, created_at: '2026-12-16T10:00:00Z', url: '/app/classes/k/written-exams/e1/copies/cp1' }],
 })
 const cell = (points?: number) => (points === undefined ? { status: 'pending', value: null } : { status: 'graded', value: points, points })
-const book = (published: string | null) => ({
+const book = (published: string | null, final: string | null = null) => ({
   rules: { scale: 20, pass_mark: 10, rattrapage_rule: 'max', final_rounding: 0.01 },
   categories: [{ id: 'cat1', name: 'Examens', weight: 60, position: 0, drop_lowest: 0 }],
-  columns: [{ id: 'e1', kind: 'manual', title: 'Examen final', category_id: null, replaces_id: null, max_points: 20, state: 'open', closes_at: null, published_at: published, written_exam: true, graded: 1, mean: 14, excluded: false, missing: 0, pending: 1, readiness: 'pending' }],
+  columns: [{ id: 'e1', kind: 'manual', title: 'Examen final', category_id: null, replaces_id: null, max_points: 20, state: 'open', closes_at: null, published_at: published, final_at: final, written_exam: true, graded: 1, mean: 14, excluded: false, missing: 0, pending: 1, readiness: 'pending' }],
   students: [
     { member_id: 'm1', name: 'Ada Lovelace', group_ids: [], cells: [cell(14)], averages: [14], final: 14, final_rounded: 14, passed: true },
     { member_id: 'm2', name: 'Alan Turing', group_ids: [], cells: [cell()], averages: [null], final: null, final_rounded: null, passed: null },
   ],
-  summary: { students: 2, class_average: 14, with_final: 1, validated: 1, with_to_grade: 0, with_missing: 0, to_grade: 0, drafts: 1, ready: 0, counted_categories: [] },
+  summary: { students: 2, class_average: 14, with_final: 1, validated: 1, with_to_grade: 0, with_missing: 0, to_grade: 0, drafts: 1, ready: 0, provisional: final ? 0 : 1, provisional_ready: 0, counted_categories: [] },
   server_time: '2026-12-16T12:00:00Z',
 })
 
 function backend(initial: WrittenExam[]) {
   let items = initial
   let published: string | null = null
+  let final: string | null = null
   const bodies: { key: string; body: unknown }[] = []
   fakeApi({
     account: PROF,
     routes: {
       'GET /app/me/orgs': () => json(200, { orgs: [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }] }),
       'GET /app/classes/k': () => json(200, { class: cls }),
-      'GET /app/classes/k/gradebook': () => json(200, book(published)),
+      'GET /app/classes/k/gradebook': () => json(200, book(published, final)),
       'GET /app/classes/k/written-exams': () => json(200, { exams: items.map((e) => ({ ...e, copies: undefined, published_at: published })) }),
       'GET /app/classes/k/written-exams/*': (_i, url) => json(200, { exam: { ...items.find((e) => e.id === url.pathname.split('/')[5]), published_at: published } }),
       'POST /app/classes/k/written-exams': (init) => {
@@ -58,13 +59,18 @@ function backend(initial: WrittenExam[]) {
       },
       'PUT /app/classes/k/gradebook/columns/*/grades/*': (init, url) => {
         bodies.push({ key: 'grade', body: { member: url.pathname.split('/')[8], ...JSON.parse(String(init?.body)) } })
-        const g = book(published)
+        const g = book(published, final)
         return json(200, { student: g.students[1], column: g.columns[0], column_ids: ['e1'], summary: g.summary })
+      },
+      'POST /app/classes/k/gradebook/finalize': (init) => {
+        bodies.push({ key: 'finalize', body: JSON.parse(String(init?.body)) })
+        final = '2026-12-16T12:30:00Z'
+        return json(200, { ...book(published, final), changed: 1 })
       },
       'POST /app/classes/k/gradebook/publish': (init) => {
         bodies.push({ key: 'publish', body: JSON.parse(String(init?.body)) })
         published = '2026-12-16T13:00:00Z'
-        return json(200, { ...book(published), published: 1, notified: 2 })
+        return json(200, { ...book(published, final), published: 1, notified: 2 })
       },
     },
   })
@@ -117,5 +123,23 @@ describe('on a desktop', () => {
     fireEvent.click(screen.getByTestId('written-exam-publish'))
     await waitFor(() => expect(bodies[1]).toEqual({ key: 'publish', body: { assessment_ids: ['e1'] } }))
     await waitFor(() => expect(screen.getByTestId('written-exam-state')).toHaveTextContent('Notes publiées'))
+    // Published, still provisional: counting in the gradebook is its own switch.
+    expect(screen.getByTestId('written-exam-final')).not.toBeChecked()
+  })
+
+  test('the marks are added to the gradebook without being published (GF-T01)', async () => {
+    const { bodies } = backend([FINAL])
+    const r = renderApp('/workspace/org-a/classes/k?tab=exams')
+    fireEvent.click(await screen.findByTestId('written-exams-e-e1-open'))
+    const sw = await screen.findByTestId('written-exam-final')
+    expect(sw).not.toBeChecked()
+    expect(screen.getByTestId('written-exam-final-hint')).toHaveTextContent('ne comptent dans aucune moyenne')
+    expectNoDuplicateTestIds(r.container)
+    expectEveryElementHasTestId(r.container)
+    fireEvent.click(sw)
+    await waitFor(() => expect(bodies).toEqual([{ key: 'finalize', body: { assessment_ids: ['e1'] } }]))
+    await waitFor(() => expect(screen.getByTestId('written-exam-final')).toBeChecked())
+    expect(screen.getByTestId('written-exam-state')).toHaveTextContent('Brouillon')
+    expect(screen.getByTestId('written-exam-hint')).toHaveTextContent('ne voient ni leur note ni leur copie')
   })
 })

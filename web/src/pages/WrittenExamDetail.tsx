@@ -20,6 +20,7 @@ import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
 import { Skeleton } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
+import { FinalSwitch } from '../workspace/FinalSwitch'
 import { GRADEBOOK_ERRORS, deleteColumn, entryOf, gradebookQuery, publishGrades, setGrade, unpublishGrades, type BookCell, type BookStudent } from '../workspace/gradebook-api'
 import { WRITTEN_EXAM_COPIES_MAX, WRITTEN_EXAM_ERRORS, addCopy, removeCopy, writtenExamQuery, writtenExamsKey, type WrittenExam, type WrittenExamCopy } from '../workspace/written-exams-api'
 import { examDay } from './written-exam-shared'
@@ -111,6 +112,14 @@ export function WrittenExamDetail({ classId, examId, readOnly, onBack, onEdit }:
           <p data-testid="written-exam-hint" className="mt-2 text-body-sm text-fg-secondary">
             {t(published ? 'writtenExams.publishedHint' : 'writtenExams.draftHint')}
           </p>
+          <FinalSwitch
+            testId="written-exam-final"
+            classId={classId}
+            columnId={examId}
+            readOnly={readOnly}
+            onChanged={() => void qc.invalidateQueries({ queryKey: writtenExamsKey(classId) })}
+            className="mt-2 max-w-md"
+          />
         </div>
         {!readOnly && (
           <div data-testid="written-exam-actions" className="flex flex-wrap gap-2 max-md:w-full">
