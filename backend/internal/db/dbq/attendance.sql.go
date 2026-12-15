@@ -588,6 +588,68 @@ func (q *Queries) CreateAttendanceSession(ctx context.Context, arg CreateAttenda
 	return i, err
 }
 
+const createPastAttendanceSession = `-- name: CreatePastAttendanceSession :one
+INSERT INTO attendance_sessions (id, org_id, class_id, group_id, status, opened_at, ends_at, late_after_minutes, secret, created_by, closed_by, closed_at)
+VALUES ($1, $2, $3, $4, 'closed', $5::timestamptz, $6::timestamptz,
+        $7, $8, $9::uuid, $9::uuid, $6::timestamptz)
+RETURNING id, org_id, class_id, group_id, status, planned_for, opened_at, ends_at, late_after_minutes, secret, created_by, closed_by, closed_at, created_at, updated_at, slot_id, occurs_on, auto_opened_at, to_verify_at, verified_at, cancelled_at, cancelled_by, cancel_reason
+`
+
+type CreatePastAttendanceSessionParams struct {
+	ID               uuid.UUID
+	OrgID            uuid.UUID
+	ClassID          uuid.UUID
+	GroupID          *uuid.UUID
+	OpenedAt         time.Time
+	EndsAt           time.Time
+	LateAfterMinutes int32
+	Secret           []byte
+	CreatedBy        uuid.UUID
+}
+
+// A session that already took place, recorded afterwards: created closed,
+// opened at its start and closed at its end by the professor who records it.
+func (q *Queries) CreatePastAttendanceSession(ctx context.Context, arg CreatePastAttendanceSessionParams) (AttendanceSession, error) {
+	row := q.db.QueryRow(ctx, createPastAttendanceSession,
+		arg.ID,
+		arg.OrgID,
+		arg.ClassID,
+		arg.GroupID,
+		arg.OpenedAt,
+		arg.EndsAt,
+		arg.LateAfterMinutes,
+		arg.Secret,
+		arg.CreatedBy,
+	)
+	var i AttendanceSession
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.ClassID,
+		&i.GroupID,
+		&i.Status,
+		&i.PlannedFor,
+		&i.OpenedAt,
+		&i.EndsAt,
+		&i.LateAfterMinutes,
+		&i.Secret,
+		&i.CreatedBy,
+		&i.ClosedBy,
+		&i.ClosedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SlotID,
+		&i.OccursOn,
+		&i.AutoOpenedAt,
+		&i.ToVerifyAt,
+		&i.VerifiedAt,
+		&i.CancelledAt,
+		&i.CancelledBy,
+		&i.CancelReason,
+	)
+	return i, err
+}
+
 const deletePlannedAttendanceSession = `-- name: DeletePlannedAttendanceSession :execrows
 DELETE FROM attendance_sessions WHERE id = $1 AND org_id = $2 AND class_id = $3 AND status = 'planned'
 `

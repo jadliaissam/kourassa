@@ -8081,5 +8081,12 @@
   "mcp.providers.badName": "الاسم إلزامي (80 حرفا على الأكثر).",
   "mcp.providers.badLogo": "يجب أن يكون الشعار عنوان https.",
   "mcp.providers.badMatches": "أدخل ما بين 1 و20 مضيفا صالحا، دون تكرار.",
-  "mcp.providers.matchTaken": "أحد هذه المضيفات يخص مزودا آخر."
+  "mcp.providers.matchTaken": "أحد هذه المضيفات يخص مزودا آخر.",
+  "attendance.when.past": "انتهت (تسجيل)",
+  "attendance.record": "تسجيل الحصة",
+  "attendance.recorded": "سُجّلت الحصة الماضية.",
+  "attendance.heldAtHint": "تُسجَّل الحصة منتهية وجميع الطلبة غائبون. صحّح الحضور بعد ذلك في السجل.",
+  "attendance.error.heldAt": "اختر تاريخًا وساعة ماضيين.",
+  "attendance.error.heldNotEnded": "لم تنتهِ هذه الحصة بعد: ابدأها الآن.",
+  "attendance.error.heldTooOld": "لا يتجاوز عمر الحصة الماضية سنة واحدة."
 }

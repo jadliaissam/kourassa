@@ -42,12 +42,16 @@ export interface AttendanceSession {
   cancel_reason?: string | null
 }
 
-/** A start or an update: planned_for is a wall-clock `YYYY-MM-DDTHH:MM` in the org's zone. */
+/**
+ * A start or an update: planned_for is a wall-clock `YYYY-MM-DDTHH:MM` in the org's zone.
+ * held_at (a start only, same format): a session that already took place, recorded closed.
+ */
 export interface SessionInput {
   group_id?: string | null
   minutes?: number
   late_after_minutes?: number
   planned_for?: string
+  held_at?: string
 }
 
 const base = (classId: string) => `/app/classes/${encodeURIComponent(classId)}/attendance/sessions`
@@ -101,7 +105,7 @@ export async function cancelSession(qc: QueryClient, classId: string, sessionId:
   await refresh(qc, classId)
 }
 
-export type SessionField = 'group_id' | 'minutes' | 'late_after_minutes' | 'planned_for'
+export type SessionField = 'group_id' | 'minutes' | 'late_after_minutes' | 'planned_for' | 'held_at'
 
 const ERRORS: Record<string, { key: MessageKey; field: SessionField | null }> = {
   invalid_group: { key: 'attendance.error.group', field: 'group_id' },
@@ -110,6 +114,9 @@ const ERRORS: Record<string, { key: MessageKey; field: SessionField | null }> = 
   invalid_late_after_minutes: { key: 'class.error.lateAfter', field: 'late_after_minutes' },
   invalid_planned_for: { key: 'attendance.error.plannedFor', field: 'planned_for' },
   planned_in_past: { key: 'attendance.error.plannedInPast', field: 'planned_for' },
+  invalid_held_at: { key: 'attendance.error.heldAt', field: 'held_at' },
+  held_not_ended: { key: 'attendance.error.heldNotEnded', field: 'held_at' },
+  held_too_old: { key: 'attendance.error.heldTooOld', field: 'held_at' },
   session_open: { key: 'attendance.error.alreadyOpen', field: null },
   session_closed: { key: 'attendance.error.closed', field: null },
   session_cancelled: { key: 'attendance.error.cancelled', field: null },

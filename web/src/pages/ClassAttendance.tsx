@@ -176,8 +176,9 @@ const classRoute = getRouteApi('/workspace/$orgId/classes/$classId')
 
 interface Draft {
   group: string // '' = the whole class
-  when: 'now' | 'planned'
+  when: 'now' | 'planned' | 'past'
   plannedFor: string
+  heldAt: string
   minutes: string
   late: string
 }
@@ -204,10 +205,11 @@ function SessionForm({ cls, session, onClose, onSaved, timeZone }: { cls: School
           group: session.group_id ?? '',
           when: session.status === 'planned' ? 'planned' : 'now',
           plannedFor: session.planned_for ? wallClock(session.planned_for, timeZone) : '',
+          heldAt: '',
           minutes: String(sessionMinutes(session)),
           late: String(session.late_after_minutes),
         }
-      : { group: '', when: 'now', plannedFor: '', minutes: String(cls.default_session_minutes), late: String(cls.default_late_after_minutes) }
+      : { group: '', when: 'now', plannedFor: '', heldAt: '', minutes: String(cls.default_session_minutes), late: String(cls.default_late_after_minutes) }
   const [draft, setDraft] = useState<Draft>(blank)
   const [local, setLocal] = useState<SessionField | null>(null)
   const isOpen = session?.status === 'open'
@@ -216,6 +218,7 @@ function SessionForm({ cls, session, onClose, onSaved, timeZone }: { cls: School
       if (!session) {
         const input: SessionInput = { group_id: draft.group || null, minutes: Number(draft.minutes), late_after_minutes: Number(draft.late) }
         if (draft.when === 'planned') input.planned_for = draft.plannedFor
+        if (draft.when === 'past') input.held_at = draft.heldAt
         return startSession(queryClient, cls.id, input)
       }
       // Only what changed: a resent start would be read again in the org's zone,
@@ -229,7 +232,7 @@ function SessionForm({ cls, session, onClose, onSaved, timeZone }: { cls: School
       return updateSession(queryClient, cls.id, session.id, input)
     },
     onSuccess: (s) => {
-      toast.push({ kind: 'success', message: t(session ? 'attendance.saved' : s.status === 'open' ? 'attendance.started' : 'attendance.planned') })
+      toast.push({ kind: 'success', message: t(session ? 'attendance.saved' : s.status === 'open' ? 'attendance.started' : s.status === 'closed' ? 'attendance.recorded' : 'attendance.planned') })
       close()
       onSaved()
     },
@@ -252,7 +255,9 @@ function SessionForm({ cls, session, onClose, onSaved, timeZone }: { cls: School
         ? 'late_after_minutes'
         : draft.when === 'planned' && !draft.plannedFor
           ? 'planned_for'
-          : null
+          : draft.when === 'past' && !draft.heldAt
+            ? 'held_at'
+            : null
     setLocal(bad)
     if (!bad && !save.isPending) save.mutate()
   }
@@ -272,7 +277,7 @@ function SessionForm({ cls, session, onClose, onSaved, timeZone }: { cls: School
             {t('common.cancel')}
           </Button>
           <Button testId="attendance-modal-submit" type="submit" form="attendance-form" loading={save.isPending}>
-            {session ? t('common.save') : draft.when === 'now' ? t('attendance.startNow') : t('attendance.plan')}
+            {session ? t('common.save') : draft.when === 'now' ? t('attendance.startNow') : draft.when === 'past' ? t('attendance.record') : t('attendance.plan')}
           </Button>
         </>
       }
@@ -293,7 +298,7 @@ function SessionForm({ cls, session, onClose, onSaved, timeZone }: { cls: School
             <legend data-testid="attendance-when-legend" className="mb-1 text-sm font-medium">
               {t('attendance.when')}
             </legend>
-            {(['now', 'planned'] as const).map((w) => (
+            {(['now', 'planned', 'past'] as const).map((w) => (
               <label key={w} data-testid={`attendance-when-${w}-label`} className="flex items-center gap-2 text-sm">
                 <input
                   type="radio"
@@ -317,6 +322,18 @@ function SessionForm({ cls, session, onClose, onSaved, timeZone }: { cls: School
             value={draft.plannedFor}
             error={fieldError('planned_for')}
             onChange={(e) => setDraft({ ...draft, plannedFor: e.target.value })}
+          />
+        )}
+        {draft.when === 'past' && (
+          <Input
+            testId="attendance-held-at"
+            label={t('attendance.plannedFor', { zone: timeZone })}
+            hint={t('attendance.heldAtHint')}
+            type="datetime-local"
+            required
+            value={draft.heldAt}
+            error={fieldError('held_at')}
+            onChange={(e) => setDraft({ ...draft, heldAt: e.target.value })}
           />
         )}
         <div data-testid="attendance-numbers" className="grid gap-4 sm:grid-cols-2">
@@ -357,6 +374,7 @@ const LOCAL_ERRORS = {
   minutes: 'class.error.sessionMinutes',
   late_after_minutes: 'class.error.lateAfter',
   planned_for: 'attendance.error.plannedFor',
+  held_at: 'attendance.error.heldAt',
 } as const
 
 const inRange = (text: string, min: number, max: number) => /^\d+$/.test(text) && Number(text) >= min && Number(text) <= max

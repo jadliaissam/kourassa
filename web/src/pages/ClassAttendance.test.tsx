@@ -29,7 +29,16 @@ function attendanceBackend() {
       'GET /app/classes/k/attendance/sessions': () => json(200, { sessions: sessions.filter((s) => s.status !== 'closed') }),
       'GET /app/classes/k/timetable/slots': () => json(200, { slots: [], timezone: 'Africa/Casablanca' }),
       'POST /app/classes/k/attendance/sessions': (init) => {
-        const b = JSON.parse(String(init!.body)) as { group_id: string | null; minutes: number; late_after_minutes: number; planned_for?: string }
+        const b = JSON.parse(String(init!.body)) as { group_id: string | null; minutes: number; late_after_minutes: number; planned_for?: string; held_at?: string }
+        if (b.held_at) {
+          const s: AttendanceSession = {
+            id: `s${sessions.length + 1}`, group_id: b.group_id, group_name: '', group_kind: '', status: 'closed', planned_for: null,
+            opened_at: '2026-03-20T08:00:00Z', ends_at: '2026-03-20T10:00:00Z', late_after_minutes: b.late_after_minutes, closed_at: '2026-03-20T10:00:00Z',
+            present: 0, late: 0, absent: 2, excused: 0,
+          }
+          sessions.push(s)
+          return json(201, { session: s })
+        }
         if (sessions.some((s) => s.status === 'open' && s.group_id === b.group_id) && !b.planned_for) return apiError(409, 'session_open')
         const start = b.planned_for ? '2026-03-26T09:00:00Z' : '2026-03-24T09:00:00Z'
         const s: AttendanceSession = {
@@ -128,6 +137,26 @@ test('planning a session sends a local date and time; a second open session of a
     if (i === 0) expect(await screen.findByText('Séance démarrée.')).toBeInTheDocument()
   }
   expect(await within(dialog).findByTestId('attendance-form-error')).toHaveTextContent('Une séance est déjà en cours')
+})
+
+test('recording a past session sends held_at and creates it closed', async () => {
+  const { calls } = attendanceBackend()
+  renderApp('/workspace/org-a/classes/k?tab=attendance')
+  expect(await screen.findByTestId('attendance-empty')).toBeInTheDocument()
+
+  fireEvent.click(screen.getByTestId('attendance-plan'))
+  const dialog = await screen.findByTestId('attendance-modal')
+  fireEvent.click(within(dialog).getByTestId('attendance-when-past'))
+  expect(within(dialog).getByTestId('attendance-modal-submit')).toHaveTextContent('Enregistrer la séance')
+  fireEvent.click(within(dialog).getByTestId('attendance-modal-submit'))
+  // The date is required: nothing is sent without it.
+  expect(calls('POST /app/classes/k/attendance/sessions')).toHaveLength(0)
+  fireEvent.change(within(dialog).getByTestId('attendance-held-at'), { target: { value: '2026-03-20T08:00' } })
+  fireEvent.click(within(dialog).getByTestId('attendance-modal-submit'))
+  expect(await screen.findByText('Séance passée enregistrée.')).toBeInTheDocument()
+  expect(JSON.parse(String(calls('POST /app/classes/k/attendance/sessions')[0]![1]!.body))).toEqual({
+    group_id: null, minutes: 120, late_after_minutes: 10, held_at: '2026-03-20T08:00',
+  })
 })
 
 test('an attendance.session event on a class topic refetches that class sessions', () => {

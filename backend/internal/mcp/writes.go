@@ -326,22 +326,27 @@ func writeCatalog() []*Tool {
 					Form:    "Retirer l'étudiant « " + name + " » de la classe « " + title + " ». Ses travaux et ses notes sont conservés.",
 					Details: map[string]any{"class_id": argStr(args, "class_id"), "member_id": argStr(args, "member_id"), "untrusted_name": name}}, nil
 			}),
-		write("attendance_session_create", "Start or plan an attendance session",
-			"Start an attendance session now, or plan one (planned_for, local time of the institution). Length and late threshold default to the class's settings; group_id limits it to one group.",
+		write("attendance_session_create", "Start, plan or record an attendance session",
+			"Start an attendance session now, plan one (planned_for, local time of the institution), or record one that already took place (held_at): it is created closed with every expected student absent; then set the attendance with attendance_mark. Length and late threshold default to the class's settings; group_id limits it to one group.",
 			input(Schema{"class_id": classArg, "group_id": id("Only this group's students (default: the whole class)."),
 				"minutes":            minutes("Length in minutes (10 to 480).", 10, 480),
 				"late_after_minutes": minutes("Minutes after the start a check-in counts as late (0 to 120).", 0, 120),
 				"planned_for": Schema{"type": "string", "pattern": `^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$`,
-					"description": "Plan it for this local date and time of the institution, YYYY-MM-DDTHH:MM, in the future; omit to start now."}}, "class_id"),
+					"description": "Plan it for this local date and time of the institution, YYYY-MM-DDTHH:MM, in the future; omit to start now."},
+				"held_at": Schema{"type": "string", "pattern": `^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$`,
+					"description": "Record a session that already took place, started at this local date and time of the institution, YYYY-MM-DDTHH:MM; it must have ended (start + minutes) and be at most a year old. Not with planned_for."}}, "class_id"),
 			output(Schema{"session": object("The new session.")}, "session"), []string{rSessionCreate}, []string{rSessionCreate}, Annotations{},
 			func(ctx context.Context, c *Call, args map[string]any) (any, string, error) {
-				m, err := c.send(ctx, rSessionCreate, class(args), pick(args, "group_id", "minutes", "late_after_minutes", "planned_for"))
+				m, err := c.send(ctx, rSessionCreate, class(args), pick(args, "group_id", "minutes", "late_after_minutes", "planned_for", "held_at"))
 				if err != nil {
 					return nil, "", err
 				}
 				msg := "Séance d'appel ouverte."
 				if _, ok := args["planned_for"]; ok {
 					msg = "Séance d'appel planifiée."
+				}
+				if _, ok := args["held_at"]; ok {
+					msg = "Séance passée enregistrée, tous les étudiants absents : utilisez attendance_mark pour noter les présents."
 				}
 				return keep(m, "session"), msg, nil
 			}),
