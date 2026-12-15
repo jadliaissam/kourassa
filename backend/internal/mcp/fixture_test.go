@@ -45,6 +45,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/students"
 	"github.com/jadliaissam/kourassa/backend/internal/surveys"
 	"github.com/jadliaissam/kourassa/backend/internal/testdb"
+	"github.com/jadliaissam/kourassa/backend/internal/writtenexams"
 )
 
 func TestMain(m *testing.M) { testdb.Main(m) }
@@ -93,7 +94,8 @@ func newFixture(t *testing.T, opts ...func(api *pgxpool.Pool, svc *server.Servic
 		Students: students.New(api, chatSvc), Search: search.New(api), Risk: risk.New(api), Overview: overview.New(api),
 		Attendance: attendance.New(api, attendance.Config{}), Materials: materials.New(api), Assignments: assignments.New(api),
 		Grading: grading.New(api), Rubrics: rubrics.New(api), Quizzes: quizzes.New(api), Announcements: announcements.New(api), Chat: chatSvc,
-		Surveys: surveys.New(api, surveys.Config{}), Calendar: calendar.New(api), OAuth: oa, MCP: m}
+		Surveys: surveys.New(api, surveys.Config{}), Calendar: calendar.New(api), OAuth: oa, MCP: m,
+		WrittenExams: writtenexams.New(api)}
 	for _, o := range opts {
 		o(api, &svc)
 	}
@@ -361,6 +363,7 @@ type world struct {
 	sessions                      []uuid.UUID
 	assignment, submission, quiz  uuid.UUID
 	survey, channel, announcement uuid.UUID
+	exam                          uuid.UUID // a written exam
 	title                         string
 }
 
@@ -430,6 +433,7 @@ func (f *fixture) seed(org, prof uuid.UUID, c *http.Cookie, title string) world 
 	w.quiz = idOf(f.t, f.do("POST", base+"/quizzes", `{"title":"Quiz `+title+`"}`, c), "quiz")
 	w.announcement = idOf(f.t, f.do("POST", base+"/announcements", `{"title":"Annonce `+title+`","body_md":"Texte"}`, c), "announcement")
 	w.survey = idOf(f.t, f.do("POST", base+"/surveys", `{"template":"course_evaluation","locale":"fr"}`, c), "survey")
+	w.exam = idOf(f.t, f.do("POST", base+"/written-exams", `{"title":"Examen `+title+`","category_id":null,"max_points":20,"date":"2026-12-14T00:00:00Z"}`, c), "exam")
 	w.channel = db.NewID()
 	f.exec(`INSERT INTO chat_channels (id, org_id, class_id, kind) VALUES ($1, $2, $3, 'class')`, w.channel, org, w.class)
 	f.exec(`INSERT INTO chat_messages (id, org_id, class_id, channel_id, sender_id, client_id, body)

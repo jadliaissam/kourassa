@@ -45,6 +45,8 @@ export interface BookColumn {
   published_at: string | null
   /** The lab whose grade this manual column is (M4-T07): its title, category and date are the lab's. */
   lab_id?: string | null
+  /** The column is a written exam (WE-T01): its copies' scans are on the exam's page. */
+  written_exam?: boolean
   /** The graded cells of the class, and their mean on 20. */
   graded: number
   mean: number | null

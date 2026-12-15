@@ -138,6 +138,9 @@ type BookColumn struct {
 	// Excluded: the professor left the column out of the averages
 	// (UX11-T01s); its cells are shown and count in nothing.
 	Excluded bool
+	// WrittenExam: the manual column is a written exam (WE-T01), whose
+	// copies' scans its page keeps. Nothing else differs.
+	WrittenExam bool
 }
 
 // BookStudent is a member of the class; only active ones are listed.
@@ -249,6 +252,8 @@ type BookColumnView struct {
 	// LabID: the lab whose grade this manual column is (M4-T07); null
 	// otherwise. Its title, category and date are the lab's matter.
 	LabID *uuid.UUID `json:"lab_id"`
+	// WrittenExam: the column is a written exam (WE-T01).
+	WrittenExam bool `json:"written_exam"`
 	// Graded counts the listed students' graded cells; Mean is their mean
 	// on 20 (null without any). Missing, excused and pending cells are out.
 	Graded int      `json:"graded"`
@@ -407,7 +412,7 @@ func Compute(cfg Config, cats []BookCategory, cols []BookColumn, students []Book
 		catOf[j] = of(x)
 		view := BookColumnView{ID: c.ID, Kind: c.Kind, Title: c.Title, CategoryID: x.CategoryID,
 			MaxPoints: c.MaxPoints, State: columnState(c, now), ClosesAt: c.ClosesAt, PublishedAt: c.PublishedAt, LabID: c.LabID,
-			Excluded: x.Excluded}
+			WrittenExam: c.WrittenExam, Excluded: x.Excluded}
 		if x.Excluded {
 			// Shown under its category, counted in nothing.
 			catOf[j] = -1

@@ -34,6 +34,8 @@ func calls(w world) map[string]map[string]any {
 		"course_get":               {"course_id": w.course.String()},
 		"materials_list":           {"class_id": class},
 		"assignments_list":         {"class_id": class},
+		"written_exams_list":       {"class_id": class},
+		"written_exam_get":         {"class_id": class, "exam_id": w.exam.String()},
 		"submissions_list":         {"class_id": class, "assignment_id": w.assignment.String()},
 		"submission_get":           {"class_id": class, "assignment_id": w.assignment.String(), "submission_id": w.submission.String()},
 		"quizzes_list":             {"class_id": class},
@@ -254,7 +256,7 @@ func TestExports(t *testing.T) {
 func TestToolRegistry(t *testing.T) {
 	f := newFixture(t)
 	tools := f.m.Tools()
-	if len(tools) != 82 || len(readTools(f.m)) != 35 {
+	if len(tools) != 86 || len(readTools(f.m)) != 37 {
 		t.Errorf("%d tools, %d reads", len(tools), len(readTools(f.m)))
 	}
 	destructive := map[string]bool{"class_archive": true, "member_remove": true, "attendance_session_delete": true, "quiz_delete": true,

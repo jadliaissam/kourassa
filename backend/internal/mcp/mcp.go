@@ -106,7 +106,7 @@ func New(cfg config.Config, pool *pgxpool.Pool, authn *auth.Service, oa *oauth.S
 	s := &Service{pool: pool, oauth: oa, authn: authn, base: strings.TrimRight(cfg.PublicBaseURL, "/"), version: cfg.Revision, now: time.Now,
 		syncLimit: syncLimit, taskRunLimit: TaskRunLimit, taskWait: time.Second, aiPoll: time.Second, taskDefer: taskDeferDelay,
 		waits: map[uuid.UUID]int{}}
-	s.tools = append(append(append(append(catalog(), writeCatalog()...), teachingWrites()...), commsWrites()...), taskWrites()...)
+	s.tools = append(append(append(append(append(catalog(), writeCatalog()...), teachingWrites()...), commsWrites()...), taskWrites()...), examTools()...)
 	s.tools = append(s.tools, courseWrites()...)
 	if len(s.tools) > toolsPageSize {
 		panic("mcp: more tools than one tools/list page")

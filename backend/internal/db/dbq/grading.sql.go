@@ -735,7 +735,8 @@ const gradebookColumns = `-- name: GradebookColumns :many
 SELECT a.id, a.kind, a.title, a.category_id, a.max_points::float8 AS max_points, a.state, a.opens_at, a.closes_at,
        a.scoring_policy, a.score_rounding::float8 AS score_rounding, a.created_at, a.replaces_assessment_id, a.grades_published_at,
        a.excluded_from_average, a.lab_id, l.state AS lab_state, l.kind AS lab_kind, l.closes_at AS lab_closes_at, l.closed_at AS lab_closed_at,
-       s.status AS session_status, s.ends_at AS session_ends_at
+       s.status AS session_status, s.ends_at AS session_ends_at,
+       EXISTS (SELECT 1 FROM written_exams w WHERE w.assessment_id = a.id AND w.org_id = a.org_id) AS written_exam
 FROM assessments a
 LEFT JOIN labs l ON l.id = a.lab_id AND l.org_id = a.org_id
 LEFT JOIN attendance_sessions s ON s.id = l.session_id AND s.org_id = l.org_id
@@ -771,6 +772,7 @@ type GradebookColumnsRow struct {
 	LabClosedAt          *time.Time
 	SessionStatus        *string
 	SessionEndsAt        *time.Time
+	WrittenExam          bool
 }
 
 // The gradebook (M3-T13): a class's columns, students and cells, each in one
@@ -780,7 +782,7 @@ type GradebookColumnsRow struct {
 // (the engine orders them by category). 200 quizzes at most per class.
 // A lab's column (M4-T07) takes its date from the lab (LoadBook, labDue):
 // the lab's state, kind, due date and close, and a live lab's session's
-// status and end.
+// status and end. written_exam: the column is a written exam (WE-T01).
 func (q *Queries) GradebookColumns(ctx context.Context, arg GradebookColumnsParams) ([]GradebookColumnsRow, error) {
 	rows, err := q.db.Query(ctx, gradebookColumns, arg.ClassID, arg.OrgID)
 	if err != nil {
@@ -812,6 +814,7 @@ func (q *Queries) GradebookColumns(ctx context.Context, arg GradebookColumnsPara
 			&i.LabClosedAt,
 			&i.SessionStatus,
 			&i.SessionEndsAt,
+			&i.WrittenExam,
 		); err != nil {
 			return nil, err
 		}

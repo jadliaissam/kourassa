@@ -56,6 +56,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/students"
 	"github.com/jadliaissam/kourassa/backend/internal/surveys"
 	"github.com/jadliaissam/kourassa/backend/internal/testdb"
+	"github.com/jadliaissam/kourassa/backend/internal/writtenexams"
 )
 
 type pinger func(context.Context) error
@@ -170,7 +171,7 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 	svc := auth.New(config.Default(), api)
 	mux := http.NewServeMux()
 	reg := authz.NewRegistry(mux, svc)
-	Routes(reg, config.Default(), api, Services{Auth: svc, Contact: contact.New(api, contact.Config{}), Reports: reports.New(reports.Config{}), ClientLog: clientlog.New(clientlog.Config{Enabled: true}), Materials: materials.New(api), Grading: grading.New(api), Quizzes: quizzes.New(api), Labs: labs.New(api), Assignments: assignments.New(api), Presentations: presentations.New(api), Surveys: surveys.New(api, surveys.Config{}), Rubrics: rubrics.New(api), AI: ai.New(api, testRing(t)), Notify: notify.New(api), Announcements: announcements.New(api), Chat: chat.New(api, chat.Config{}), Calendar: calendar.New(api), Attempts: attempts.New(api), Orgs: orgs.New(api, files.New(api, nil, files.Limits{})), Files: files.New(api, nil, files.Limits{}), Academic: academic.New(api), Invites: invites.New(api, invites.Config{BaseURL: config.Default().PublicBaseURL, Auth: svc}), Professors: professors.New(api), Realtime: realtime.New(api, svc, nil, realtime.Options{}), AdminHome: adminhome.New(api, "test", nil), StudentMerge: studentmerge.New(api), Engagement: engagement.New(api), Risk: risk.New(api), Search: search.New(api), Overview: overview.New(api), Students: students.New(api, chat.New(api, chat.Config{})), Projects: projects.New(api), PhD: phd.New(api), Courses: courses.New(api), Classes: classes.New(api), Roster: roster.New(api, files.New(api, nil, files.Limits{})), Attendance: attendance.New(api, attendance.Config{}), Participation: participation.New(api), Feedback: feedback.New(api, files.New(api, nil, files.Limits{}), feedback.Config{}), Profiles: profiles.New(api, files.New(api, nil, files.Limits{})), OAuth: oauth.New(config.Default(), api), MCP: mcp.New(config.Default(), api, svc, oauth.New(config.Default(), api))})
+	Routes(reg, config.Default(), api, Services{Auth: svc, Contact: contact.New(api, contact.Config{}), Reports: reports.New(reports.Config{}), ClientLog: clientlog.New(clientlog.Config{Enabled: true}), Materials: materials.New(api), Grading: grading.New(api), Quizzes: quizzes.New(api), Labs: labs.New(api), Assignments: assignments.New(api), Presentations: presentations.New(api), WrittenExams: writtenexams.New(api), Surveys: surveys.New(api, surveys.Config{}), Rubrics: rubrics.New(api), AI: ai.New(api, testRing(t)), Notify: notify.New(api), Announcements: announcements.New(api), Chat: chat.New(api, chat.Config{}), Calendar: calendar.New(api), Attempts: attempts.New(api), Orgs: orgs.New(api, files.New(api, nil, files.Limits{})), Files: files.New(api, nil, files.Limits{}), Academic: academic.New(api), Invites: invites.New(api, invites.Config{BaseURL: config.Default().PublicBaseURL, Auth: svc}), Professors: professors.New(api), Realtime: realtime.New(api, svc, nil, realtime.Options{}), AdminHome: adminhome.New(api, "test", nil), StudentMerge: studentmerge.New(api), Engagement: engagement.New(api), Risk: risk.New(api), Search: search.New(api), Overview: overview.New(api), Students: students.New(api, chat.New(api, chat.Config{})), Projects: projects.New(api), PhD: phd.New(api), Courses: courses.New(api), Classes: classes.New(api), Roster: roster.New(api, files.New(api, nil, files.Limits{})), Attendance: attendance.New(api, attendance.Config{}), Participation: participation.New(api), Feedback: feedback.New(api, files.New(api, nil, files.Limits{}), feedback.Config{}), Profiles: profiles.New(api, files.New(api, nil, files.Limits{})), OAuth: oauth.New(config.Default(), api), MCP: mcp.New(config.Default(), api, svc, oauth.New(config.Default(), api))})
 	world := authztest.NewWorld(t, svc, owner)
 	if n := authztest.CheckRegistry(t, mux, world, reg.Routes()); n < 1 {
 		t.Fatalf("checked %d routes", n)
@@ -500,6 +501,12 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"GET /app/me/classes/{id}/presentations":                       authz.Student, "GET /app/me/classes/{id}/presentations/{pid}": authz.Student,
 		"PUT /app/me/classes/{id}/presentations/{pid}/status": authz.Student, "POST /app/me/classes/{id}/presentations/{pid}/resources": authz.Student,
 		"GET /app/me/classes/{id}/presentations/{pid}/resources/{rid}": authz.Student, "DELETE /app/me/classes/{id}/presentations/{pid}/resources/{rid}": authz.Student,
+		// WE-T01: written exams and their scanned copies.
+		"GET /app/classes/{id}/written-exams": authz.Professor, "POST /app/classes/{id}/written-exams": authz.Professor,
+		"GET /app/classes/{id}/written-exams/{aid}": authz.Professor, "POST /app/classes/{id}/written-exams/{aid}/copies": authz.Professor,
+		"GET /app/classes/{id}/written-exams/{aid}/copies/{cid}": authz.Professor, "DELETE /app/classes/{id}/written-exams/{aid}/copies/{cid}": authz.Professor,
+		"GET /app/me/classes/{id}/written-exams/{aid}/copies/{cid}": authz.Student,
+		"POST /app/classes/{id}/written-exams/{aid}/copies/inline":  authz.Professor,
 		// SV-T01s: surveys (the professor's, the students', the public link).
 		"GET /app/surveys/templates":    authz.Professor,
 		"GET /app/classes/{id}/surveys": authz.Professor, "POST /app/classes/{id}/surveys": authz.Professor,

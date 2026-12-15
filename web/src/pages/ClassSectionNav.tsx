@@ -21,7 +21,7 @@ import { SectionTile } from './SectionTile'
 // classe" sheet (every section with a summary from the overview's counts, the
 // class settings, and the choice of the four pinned ones).
 
-export type SectionId = ClassSection | 'presentations' | 'surveys' | 'settings'
+export type SectionId = ClassSection | 'presentations' | 'exams' | 'surveys' | 'settings'
 
 interface Props {
   /** The class tab on show. */
@@ -177,6 +177,24 @@ function SectionsSheet({ open, onClose, active, counts, pinned, onSelect }: { op
               </span>
             </span>
             <Icon testId="class-sections-presentations-chevron" name="chevronRight" size={16} className="text-fg-muted rtl:-scale-x-100" />
+          </button>
+          <button
+            type="button"
+            data-testid="class-sections-exams"
+            aria-current={active === 'exams' ? 'page' : undefined}
+            onClick={() => onSelect('exams')}
+            className="mt-3 flex min-h-11 w-full items-center gap-3 rounded-2xl border border-border px-3.5 py-3 text-start"
+          >
+            <Icon testId="class-sections-exams-icon" name="fileText" size={20} />
+            <span data-testid="class-sections-exams-text" className="flex min-w-0 flex-1 flex-col">
+              <span data-testid="class-sections-exams-label" className="text-body font-semibold">
+                {t('class.tab.exams')}
+              </span>
+              <span data-testid="class-sections-exams-hint" className="text-caption text-fg-muted">
+                {t('class.sections.examsHint')}
+              </span>
+            </span>
+            <Icon testId="class-sections-exams-chevron" name="chevronRight" size={16} className="text-fg-muted rtl:-scale-x-100" />
           </button>
           <button
             type="button"

@@ -74,6 +74,7 @@ import type { TranslateFn } from '../i18n/translate'
 // The Supports tab (UX6-T02) leaves the app shell: it loads when the tab opens.
 const SurveysTab = lazy(() => import('./ClassSurveys').then((m) => ({ default: m.SurveysTab })))
 const PresentationsTab = lazy(() => import('./ClassPresentations').then((m) => ({ default: m.PresentationsTab })))
+const WrittenExamsTab = lazy(() => import('./ClassWrittenExams').then((m) => ({ default: m.WrittenExamsTab })))
 const MaterialsTab = lazy(() => import('./ClassMaterials').then((m) => ({ default: m.MaterialsTab })))
 
 const listRoute = getRouteApi('/workspace/$orgId/')
@@ -87,7 +88,7 @@ declare module '@tanstack/history' {
 }
 
 /** The class page's tabs, in the artboard's order; the settings come last, pushed to the end (UX2-T02). */
-const CLASS_TABS = ['overview', 'announcements', 'discussion', 'students', 'attendance', 'materials', 'quizzes', 'assignments', 'labs', 'presentations', 'surveys', 'grades', 'settings'] as const
+const CLASS_TABS = ['overview', 'announcements', 'discussion', 'students', 'attendance', 'materials', 'quizzes', 'assignments', 'labs', 'presentations', 'exams', 'surveys', 'grades', 'settings'] as const
 type ClassTab = (typeof CLASS_TABS)[number]
 
 type FieldError = ReturnType<typeof classError>
@@ -659,6 +660,10 @@ export function ClassPage() {
     ) : id === 'presentations' ? (
       <Suspense fallback={<SkeletonText testId="presentations-chunk-loading" lines={4} />}>
         <PresentationsTab key={c.id} classId={c.id} readOnly={c.archived_at !== null} />
+      </Suspense>
+    ) : id === 'exams' ? (
+      <Suspense fallback={<SkeletonText testId="written-exams-chunk-loading" lines={4} />}>
+        <WrittenExamsTab key={c.id} classId={c.id} readOnly={c.archived_at !== null} />
       </Suspense>
     ) : (
       <GradesTab key={c.id} classId={c.id} readOnly={c.archived_at !== null} />

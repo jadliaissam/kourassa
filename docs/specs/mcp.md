@@ -153,6 +153,7 @@ About 45 tools grouped by what a professor wants done, each mapped to the servic
 | Assignments | `assignments_list`, `submissions_list`, `submission_get` \[1\] | `assignment_create`, `assignment_update`, `assignment_publish`, `extension_grant` \[2\]; `assignment_delete` (D) \[3\] |
 | Quizzes | `quizzes_list`, `quiz_get`, `quiz_results` \[1\] | `quiz_create`, `questions_add`, `questions_generate` (Task, uses the AI caps), `quiz_publish`, `quiz_delete` (D) \[2\]; `questions_update` (C if a quiz using it is open), `questions_delete` (D), `quiz_update` (C past draft), `quiz_questions_add` (over 20 rows) \[3\] |
 | Grades | `gradebook_get`, `grading_queue` \[1\] | `grade_set`, `grades_release` (C) \[2\] |
+| Written exams | `written_exams_list`, `written_exam_get` | `written_exam_create`, `written_exam_copy_add` (a scan page in the call, base64, at most 5 MB); marks through `grade_set`, release through `grades_release` |
 | Communication | `announcements_list`, `chat_threads_list`, `chat_thread_get` \[1\] | `announcement_draft`, `announcement_publish` (C), `chat_reply` \[2\] |
 | Surveys (sondages) | `surveys_list`, `survey_results` \[1\] | `survey_create`, `survey_open` (C), `survey_close` \[2\] |
 | Calendar | `timetable_get`, `calendar_upcoming` \[1\] | `timetable_slot_set` \[2\] |
