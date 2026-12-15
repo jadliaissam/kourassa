@@ -67,6 +67,7 @@ func withFiles(store *memStore) func(*pgxpool.Pool, *server.Services) {
 		fs := files.New(api, store, files.Limits{MaxBytes: 1 << 20, Types: config.DefaultUploadTypes})
 		svc.Files = fs
 		svc.Courses = svc.Courses.WithFiles(fs)
+		svc.WrittenExams = svc.WrittenExams.WithFiles(fs)
 	}
 }
 

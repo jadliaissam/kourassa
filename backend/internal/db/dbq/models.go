@@ -1946,6 +1946,23 @@ type WeeklySummarySend struct {
 	SentAt    time.Time
 }
 
+type WrittenExam struct {
+	AssessmentID uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	CreatedAt    time.Time
+}
+
+type WrittenExamCopy struct {
+	ID           uuid.UUID
+	AssessmentID uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	MemberID     uuid.UUID
+	FileID       uuid.UUID
+	CreatedAt    time.Time
+}
+
 type WsDedupe struct {
 	AccountID uuid.UUID
 	MsgID     string

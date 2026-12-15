@@ -102,7 +102,20 @@ const (
 	// uploader here; the presentation's professor and assigned students
 	// read it through the presentation routes (internal/presentations).
 	PurposePresentationResource = "presentation_resource"
+	// PurposeWrittenExamCopy is a scan of a student's copy of a written
+	// exam (WE-T01): a phone photo or a file the class's professor uploads,
+	// WrittenExamCopyTypes, at most WrittenExamCopyMaxBytes. Read by its
+	// uploader here; the student reads her own through the written exam
+	// routes once the exam is published (internal/writtenexams).
+	PurposeWrittenExamCopy = "written_exam_copy"
 )
+
+// WrittenExamCopyMaxBytes caps a scan of a copy (a phone photo of a page, or
+// a scanned PDF of the whole copy).
+const WrittenExamCopyMaxBytes = 20 << 20
+
+// WrittenExamCopyTypes are the extensions a scan of a copy may have.
+var WrittenExamCopyTypes = []string{"pdf", "png", "jpg", "jpeg", "webp"}
 
 // ChatAttachmentMaxBytes caps a chat attachment (M8 decision 7: the org's
 // limit, at most 10 MiB).
@@ -424,7 +437,7 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) error {
 			})
 			return err
 		})
-	case PurposeRoster, PurposeFeedbackScreenshot, PurposeProfilePhoto, PurposeJustification, PurposeLabFile, PurposeLabSubmission, PurposeAssignmentSubmission, PurposeProjectReport, PurposePhdReport, PurposePresentationResource:
+	case PurposeRoster, PurposeFeedbackScreenshot, PurposeProfilePhoto, PurposeJustification, PurposeLabFile, PurposeLabSubmission, PurposeAssignmentSubmission, PurposeProjectReport, PurposePhdReport, PurposePresentationResource, PurposeWrittenExamCopy:
 		if err := authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: a.ActiveOrgID}, authz.Create); err != nil {
 			return err
 		}
@@ -460,6 +473,8 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) error {
 		case PurposePresentationResource:
 			// The org's own limits (UPLOAD_MAX_BYTES, UPLOAD_TYPES).
 			purpose, maxBytes, types = PurposePresentationResource, math.MaxInt64, nil
+		case PurposeWrittenExamCopy:
+			purpose, maxBytes, types = PurposeWrittenExamCopy, WrittenExamCopyMaxBytes, WrittenExamCopyTypes
 		}
 		org := a.ActiveOrgID
 		err = db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) error {
@@ -584,7 +599,7 @@ func authorizeRead(a auth.Actor, f dbq.File) error {
 		if f.Purpose == PurposeChatAttachment {
 			return httpx.NotFound("not_found")
 		}
-		if (f.Purpose == PurposeRoster || f.Purpose == PurposeLabFile || f.Purpose == PurposeLabSubmission || f.Purpose == PurposeAssignmentSubmission || f.Purpose == PurposeProjectReport || f.Purpose == PurposePhdReport || f.Purpose == PurposePresentationResource) && f.OwnerID != a.AccountID {
+		if (f.Purpose == PurposeRoster || f.Purpose == PurposeLabFile || f.Purpose == PurposeLabSubmission || f.Purpose == PurposeAssignmentSubmission || f.Purpose == PurposeProjectReport || f.Purpose == PurposePhdReport || f.Purpose == PurposePresentationResource || f.Purpose == PurposeWrittenExamCopy) && f.OwnerID != a.AccountID {
 			return httpx.NotFound("not_found")
 		}
 		// A feedback screenshot: its uploader, and the platform admin who
@@ -884,4 +899,45 @@ func RecordCourseFile(ctx context.Context, q *dbq.Queries, owner, id uuid.UUID, 
 		return dbq.File{}, err
 	}
 	return f, nil
+}
+
+// StoreWrittenExamCopy stores data, sent in the request itself, as a
+// professor's written exam scan in their active org (the limits of an
+// upload of that purpose), and records it not yet uploaded: attaching it
+// marks it uploaded, and an unattached one is cleaned like any upload.
+func (s *Service) StoreWrittenExamCopy(ctx context.Context, a auth.Actor, name string, data []byte) (dbq.File, error) {
+	if s.store == nil {
+		return dbq.File{}, ErrNotConfigured
+	}
+	if a.Kind != db.RoleProfessor {
+		return dbq.File{}, httpx.Forbidden(authz.CodeForbidden)
+	}
+	name, ext, err := cleanName(name)
+	if err != nil {
+		return dbq.File{}, err
+	}
+	org := a.ActiveOrgID
+	var f dbq.File
+	err = db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
+		q := dbq.New(tx)
+		o, err := q.GetOrg(ctx, org)
+		if err != nil {
+			return err
+		}
+		l := s.OrgLimits(o)
+		l.MaxBytes, l.Types = min(l.MaxBytes, WrittenExamCopyMaxBytes), WrittenExamCopyTypes
+		if err := l.check(ext, int64(len(data))); err != nil {
+			return err
+		}
+		id := db.NewID()
+		f, err = q.CreateFile(ctx, dbq.CreateFileParams{
+			ID: id, OwnerKind: OwnerOrg, OrgID: &org, OwnerID: a.AccountID, Purpose: PurposeWrittenExamCopy,
+			ObjectKey: "orgs/" + org.String() + "/" + id.String(), Name: name, Mime: ContentType(ext), Size: int64(len(data)),
+		})
+		return err
+	})
+	if err != nil {
+		return f, err
+	}
+	return f, s.store.Put(ctx, f.ObjectKey, data, f.Mime)
 }

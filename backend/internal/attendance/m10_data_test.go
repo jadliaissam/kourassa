@@ -322,6 +322,9 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 		// texts cleared in survey_answers, 00173) and respondent counts stay
 		// with the "former" member; her drafts are deleted.
 		"survey_responses.member_id": kept, "survey_respondents.member_id": kept, "survey_drafts.member_id": deleted,
+		// WE-T01: the scans of her written exam copies go with their files
+		// (her marks are grades, kept as the others).
+		"written_exam_copies.member_id":    deleted,
 		"absence_justifications.member_id": deleted,
 		// Badges (M11-T02a) and the professor's risk snoozes with their notes
 		// (M11-T03a): deleted from the "former" member (M11-T04a, 00119).

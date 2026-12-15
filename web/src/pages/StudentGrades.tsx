@@ -169,6 +169,27 @@ function GradeRow({ testId, c, g, replaces }: { testId: string; c: MyGradeColumn
         </div>
       </div>
       {c.feedback && <Feedback testId={`${testId}-feedback`} f={c.feedback} maxPoints={c.max_points} />}
+      {c.copies && c.copies.length > 0 && (
+        <div data-testid={`${testId}-copy`} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+          <span data-testid={`${testId}-copy-label`} className="text-xs font-medium text-fg-muted">
+            {t('grades.copy.title')}
+          </span>
+          {c.copies.map((p, i) => (
+            <a
+              key={p.id}
+              data-testid={`${testId}-copy-${p.id}`}
+              href={p.url}
+              target="_blank"
+              rel="noopener"
+              aria-label={t('grades.copy.open', { n: i + 1, title: c.title })}
+              className="inline-flex min-h-11 items-center gap-1.5 font-medium text-accent hover:underline"
+            >
+              <Icon testId={`${testId}-copy-${p.id}-icon`} name={p.mime.startsWith('image/') ? 'image' : 'file'} className="size-4" />
+              {t('grades.copy.page', { n: i + 1 })}
+            </a>
+          ))}
+        </div>
+      )}
       {c.stats ? (
         <Stats testId={`${testId}-stats`} stats={c.stats} scale={scale} />
       ) : (

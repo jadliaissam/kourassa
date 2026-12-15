@@ -53,6 +53,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/studentmerge"
 	"github.com/jadliaissam/kourassa/backend/internal/students"
 	"github.com/jadliaissam/kourassa/backend/internal/surveys"
+	"github.com/jadliaissam/kourassa/backend/internal/writtenexams"
 )
 
 // Pinger checks the database (*pgxpool.Pool implements it).
@@ -95,6 +96,8 @@ type Services struct {
 	Assignments *assignments.Service
 	// Presentations: the student presentations (PR-T01s).
 	Presentations *presentations.Service
+	// WrittenExams: the written exams and their scanned copies (WE-T01).
+	WrittenExams *writtenexams.Service
 	// Surveys: the class surveys and their public links (SV-T01s).
 	Surveys *surveys.Service
 	// Attempts serves the students' quiz attempts (M3-T06).
@@ -255,6 +258,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.Presentations != nil {
 		svc.Presentations.Routes(reg)
+	}
+	if svc.WrittenExams != nil {
+		svc.WrittenExams.Routes(reg)
 	}
 	if svc.Surveys != nil {
 		svc.Surveys.Routes(reg)

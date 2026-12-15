@@ -69,6 +69,9 @@ func TestMemberDeleteCoversEveryReference(t *testing.T) {
 		"class_members>presentation_marks.member_id":                          cascade,
 		"class_members>presentation_resources.member_id":                      cascade,
 		"presentation_assignees>presentation_marks.member_id+presentation_id": cascade,
+		// WE-T01: the scans of a written exam copy (their files by
+		// app_delete_class_member).
+		"class_members>written_exam_copies.member_id": cascade,
 		// SV-T01s: a survey's identified responses (their answers with them),
 		// respondents and drafts.
 		"class_members>survey_responses.member_id":              cascade,

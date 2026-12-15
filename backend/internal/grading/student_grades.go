@@ -123,6 +123,21 @@ type StudentColumn struct {
 	// Excluded: the professor left the column out of the averages
 	// (UX11-T01s): it counts in nothing.
 	Excluded bool `json:"excluded"`
+	// WrittenExam: the column is a written exam (WE-T01); Copies are then
+	// the scans of the student's copy, by upload.
+	WrittenExam bool          `json:"written_exam,omitempty"`
+	Copies      []StudentCopy `json:"copies,omitempty"`
+}
+
+// StudentCopy is one scan of the student's copy of a published written
+// exam; URL redirects to a signed URL.
+type StudentCopy struct {
+	ID        uuid.UUID `json:"id"`
+	Name      string    `json:"name"`
+	Mime      string    `json:"mime"`
+	Size      int64     `json:"size"`
+	CreatedAt time.Time `json:"created_at"`
+	URL       string    `json:"url"`
 }
 
 // ColumnFeedback is the professor's feedback on the student's work for a
@@ -307,6 +322,9 @@ func (s *Service) myGrades(w http.ResponseWriter, r *http.Request, a auth.Actor,
 		return httpx.NotFound("not_found")
 	}
 	if err := addFeedback(r.Context(), q, &v, mine.Class, mine.MemberID); err != nil {
+		return err
+	}
+	if err := addCopies(r.Context(), q, &v, mine.Class, mine.MemberID); err != nil {
 		return err
 	}
 	v.Rules, v.ServerTime = rulesOf(mine.Class), now
@@ -506,6 +524,37 @@ func addFeedback(ctx context.Context, q *dbq.Queries, v *StudentGradesView, c db
 		if fb.Comment != "" || fb.Rubric != nil || fb.LatePenalty != nil {
 			col.Feedback = &fb
 		}
+	}
+	return nil
+}
+
+// addCopies marks the student's published written exam columns (WE-T01) and
+// puts the scans of the student's copy on them. Only the columns already
+// listed get any.
+func addCopies(ctx context.Context, q *dbq.Queries, v *StudentGradesView, c dbq.Class, member uuid.UUID) error {
+	ids, err := q.WrittenExamIDs(ctx, dbq.WrittenExamIDsParams{ClassID: c.ID, OrgID: c.OrgID})
+	if err != nil {
+		return err
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	for i := range v.Columns {
+		if slices.Contains(ids, v.Columns[i].ID) {
+			v.Columns[i].WrittenExam = true
+		}
+	}
+	rows, err := q.MyWrittenExamCopies(ctx, dbq.MyWrittenExamCopiesParams{MemberID: member, ClassID: c.ID, OrgID: c.OrgID})
+	if err != nil {
+		return err
+	}
+	for _, x := range rows {
+		at := slices.IndexFunc(v.Columns, func(col StudentColumn) bool { return col.ID == x.AssessmentID })
+		if at < 0 {
+			continue
+		}
+		v.Columns[at].Copies = append(v.Columns[at].Copies, StudentCopy{ID: x.ID, Name: x.Name, Mime: x.Mime, Size: x.Size, CreatedAt: x.CreatedAt,
+			URL: "/app/me/classes/" + c.ID.String() + "/written-exams/" + x.AssessmentID.String() + "/copies/" + x.ID.String()})
 	}
 	return nil
 }
