@@ -265,7 +265,13 @@ type body struct {
 	Minutes          *int32          `json:"minutes"`
 	LateAfterMinutes *int32          `json:"late_after_minutes"`
 	PlannedFor       *string         `json:"planned_for"`
+	// HeldAt (create only): the local start of a session that already took
+	// place; it is recorded closed, its expected students absent.
+	HeldAt *string `json:"held_at"`
 }
+
+// heldWindow bounds how far back a past session is recorded.
+const heldWindow = 366 * 24 * time.Hour
 
 func validMinutes(m int32) error {
 	if m < 10 || m > 480 {
@@ -306,6 +312,21 @@ func group(ctx context.Context, q *dbq.Queries, c dbq.Class, raw json.RawMessage
 // the future.
 // keep is a start already stored, accepted even in the past.
 func plannedStart(ctx context.Context, q *dbq.Queries, c dbq.Class, local string, now time.Time, keep time.Time) (time.Time, error) {
+	t, err := localTime(ctx, q, c, local)
+	if err != nil {
+		return time.Time{}, err
+	} else if t.IsZero() {
+		return time.Time{}, httpx.BadRequest("invalid_planned_for", "planned_for must be a local date and time, YYYY-MM-DDTHH:MM")
+	}
+	if !t.After(now) && !t.Equal(keep) {
+		return time.Time{}, httpx.BadRequest("planned_in_past", "planned_for must be in the future")
+	}
+	return t, nil
+}
+
+// localTime reads a wall-clock date and time in the org's time zone; the
+// zero time when it does not parse.
+func localTime(ctx context.Context, q *dbq.Queries, c dbq.Class, local string) (time.Time, error) {
 	org, err := q.GetOrg(ctx, c.OrgID)
 	if err != nil {
 		return time.Time{}, err
@@ -316,12 +337,28 @@ func plannedStart(ctx context.Context, q *dbq.Queries, c dbq.Class, local string
 	}
 	t, err := time.ParseInLocation(plannedLayout, local, loc)
 	if err != nil {
-		return time.Time{}, httpx.BadRequest("invalid_planned_for", "planned_for must be a local date and time, YYYY-MM-DDTHH:MM")
-	}
-	if !t.After(now) && !t.Equal(keep) {
-		return time.Time{}, httpx.BadRequest("planned_in_past", "planned_for must be in the future")
+		return time.Time{}, nil
 	}
 	return t, nil
+}
+
+// heldSession reads a past session's start and end: it ended by now and
+// started within heldWindow.
+func heldSession(ctx context.Context, q *dbq.Queries, c dbq.Class, local string, minutes int32, now time.Time) (time.Time, time.Time, error) {
+	start, err := localTime(ctx, q, c, local)
+	if err != nil {
+		return start, start, err
+	} else if start.IsZero() {
+		return start, start, httpx.BadRequest("invalid_held_at", "held_at must be a local date and time, YYYY-MM-DDTHH:MM")
+	}
+	end := start.Add(time.Duration(minutes) * time.Minute)
+	if end.After(now) {
+		return start, end, httpx.BadRequest("held_not_ended", "a past session must have ended: start it now instead")
+	}
+	if start.Before(now.Add(-heldWindow)) {
+		return start, end, httpx.BadRequest("held_too_old", "a past session is at most a year old")
+	}
+	return start, end, nil
 }
 
 func newSecret() ([]byte, error) {
@@ -386,6 +423,12 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request, a auth.Actor, t
 		return err
 	}
 	now := s.now()
+	if in.HeldAt != nil {
+		if in.PlannedFor != nil {
+			return httpx.BadRequest("invalid_held_at", "held_at and planned_for cannot both be set")
+		}
+		return s.createHeld(w, r, a, tx, c, g, gid, *in.HeldAt, minutes, late, secret, now)
+	}
 	p := dbq.CreateAttendanceSessionParams{ID: db.NewID(), OrgID: c.OrgID, ClassID: c.ID, GroupID: gid, LateAfterMinutes: late,
 		Secret: secret, CreatedBy: a.AccountID}
 	action := "attendance.session_started"
@@ -410,6 +453,51 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request, a auth.Actor, t
 	v := Session{ID: x.ID, GroupID: x.GroupID, GroupName: g.Name, GroupKind: g.Kind, Status: x.Status, PlannedFor: x.PlannedFor,
 		OpenedAt: x.OpenedAt, EndsAt: x.EndsAt, LateAfterMinutes: x.LateAfterMinutes}
 	if err := emit(ctx, tx, x); err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusCreated, map[string]Session{"session": v})
+}
+
+// createHeld records a session that already took place (held_at): created
+// closed at its end, its expected students absent (as at a close), then
+// corrected like any closed session. Their absence alerts are evaluated as
+// at a close; it emits, then the bells.
+func (s *Service) createHeld(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx, c dbq.Class, g dbq.ClassGroup, gid *uuid.UUID,
+	local string, minutes, late int32, secret []byte, now time.Time) error {
+	ctx := r.Context()
+	q := dbq.New(tx)
+	start, end, err := heldSession(ctx, q, c, local, minutes, now)
+	if err != nil {
+		return err
+	}
+	x, err := q.CreatePastAttendanceSession(ctx, dbq.CreatePastAttendanceSessionParams{ID: db.NewID(), OrgID: c.OrgID, ClassID: c.ID, GroupID: gid,
+		OpenedAt: start, EndsAt: end, LateAfterMinutes: late, Secret: secret, CreatedBy: a.AccountID})
+	if err != nil {
+		return err
+	}
+	n, err := q.WriteAbsentRecords(ctx, dbq.WriteAbsentRecordsParams{SessionID: x.ID, OrgID: x.OrgID, ClassID: x.ClassID, GroupID: x.GroupID})
+	if err != nil {
+		return err
+	}
+	if err := audit.Org(ctx, q, a, c.OrgID, "attendance.session_recorded", "class", c.ID, map[string]any{"session": x.ID, "group": x.GroupID, "absent": n}); err != nil {
+		return err
+	}
+	var told absence.Told
+	if c.AbsenceLimit != nil {
+		members, err := q.SessionRecordMembers(ctx, dbq.SessionRecordMembersParams{SessionID: x.ID, OrgID: x.OrgID})
+		if err != nil {
+			return err
+		}
+		if told, err = absence.Evaluate(ctx, q, c, members); err != nil {
+			return err
+		}
+	}
+	v := Session{ID: x.ID, GroupID: x.GroupID, GroupName: g.Name, GroupKind: g.Kind, Status: x.Status, OpenedAt: x.OpenedAt, EndsAt: x.EndsAt,
+		LateAfterMinutes: x.LateAfterMinutes, ClosedAt: x.ClosedAt, Counts: Counts{Absent: n}}
+	if err := emit(ctx, tx, x); err != nil {
+		return err
+	}
+	if err := told.Tell(ctx, q); err != nil {
 		return err
 	}
 	return httpx.JSON(w, http.StatusCreated, map[string]Session{"session": v})

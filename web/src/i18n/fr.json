@@ -7304,5 +7304,12 @@
   "mcp.providers.badName": "Le nom est obligatoire (80 caractères au plus).",
   "mcp.providers.badLogo": "Le logo doit être une adresse https.",
   "mcp.providers.badMatches": "Indiquez entre 1 et 20 hôtes valides, sans doublon.",
-  "mcp.providers.matchTaken": "Un de ces hôtes appartient déjà à un autre fournisseur."
+  "mcp.providers.matchTaken": "Un de ces hôtes appartient déjà à un autre fournisseur.",
+  "attendance.when.past": "Déjà passée (enregistrer)",
+  "attendance.record": "Enregistrer la séance",
+  "attendance.recorded": "Séance passée enregistrée.",
+  "attendance.heldAtHint": "La séance est enregistrée comme terminée, tous les étudiants absents. Corrigez ensuite la présence dans l'historique.",
+  "attendance.error.heldAt": "Choisissez une date et une heure passées.",
+  "attendance.error.heldNotEnded": "Cette séance n'est pas encore terminée : démarrez-la maintenant.",
+  "attendance.error.heldTooOld": "Une séance passée date d'un an au plus."
 }

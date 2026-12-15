@@ -6,6 +6,14 @@ VALUES (sqlc.arg(id), sqlc.arg(org_id), sqlc.arg(class_id), sqlc.narg(group_id),
         sqlc.arg(ends_at), sqlc.arg(late_after_minutes), sqlc.arg(secret), sqlc.arg(created_by))
 RETURNING *;
 
+-- A session that already took place, recorded afterwards: created closed,
+-- opened at its start and closed at its end by the professor who records it.
+-- name: CreatePastAttendanceSession :one
+INSERT INTO attendance_sessions (id, org_id, class_id, group_id, status, opened_at, ends_at, late_after_minutes, secret, created_by, closed_by, closed_at)
+VALUES (sqlc.arg(id), sqlc.arg(org_id), sqlc.arg(class_id), sqlc.narg(group_id), 'closed', sqlc.arg(opened_at)::timestamptz, sqlc.arg(ends_at)::timestamptz,
+        sqlc.arg(late_after_minutes), sqlc.arg(secret), sqlc.arg(created_by)::uuid, sqlc.arg(created_by)::uuid, sqlc.arg(ends_at)::timestamptz)
+RETURNING *;
+
 -- name: GetAttendanceSessionForUpdate :one
 SELECT * FROM attendance_sessions WHERE id = @id AND org_id = @org_id AND class_id = @class_id FOR NO KEY UPDATE;
 

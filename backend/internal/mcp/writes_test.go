@@ -199,6 +199,17 @@ func TestWriteTools(t *testing.T) {
 	if s["session"].(map[string]any)["status"] != "planned" {
 		t.Errorf("planned: %v", s)
 	}
+	// A past session: created closed, its students absent, then marked.
+	casa, _ := time.LoadLocation("Africa/Casablanca")
+	held := c.ok("attendance_session_create", map[string]any{"class_id": class, "held_at": time.Now().Add(-48 * time.Hour).In(casa).Format("2006-01-02T15:04"), "minutes": 60})
+	hs := held["session"].(map[string]any)
+	if hs["status"] != "closed" {
+		t.Errorf("held: %v", held)
+	}
+	if m := c.ok("attendance_mark", map[string]any{"class_id": class, "session_id": hs["id"], "records": []any{
+		map[string]any{"member_id": w.students[0].String(), "status": "present"}}}); m["updated"] != float64(1) {
+		t.Errorf("mark a held session: %v", m)
+	}
 	marked := c.ok("attendance_mark", map[string]any{"class_id": class, "session_id": w.sessions[2].String(), "records": []any{
 		map[string]any{"member_id": w.students[0].String(), "status": "late"}, map[string]any{"member_id": w.students[1].String(), "status": "excused"}}})
 	if marked["updated"] != float64(2) || len(marked["errors"].([]any)) != 0 || strings.Contains(mustJSON(t, marked), `"name"`) {
@@ -293,7 +304,7 @@ func TestWriteTools(t *testing.T) {
 	// The audit: one mcp.tool_called per write call (the previews too),
 	// and the domain rows through MCP with the grant.
 	for tool, n := range map[string]int{"class_create": 1, "class_update": 3, "class_settings_update": 1, "class_join_code_rotate": 1,
-		"attendance_session_create": 1, "attendance_mark": 3, "justification_decide": 1, "students_add": 1, "member_remove": 4,
+		"attendance_session_create": 2, "attendance_mark": 4, "justification_decide": 1, "students_add": 1, "member_remove": 4,
 		"attendance_session_delete": 5, "class_archive": 2} {
 		if got := f.scalar(`SELECT count(*) FROM audit_log WHERE action = 'mcp.tool_called' AND meta->>'tool' = $1 AND meta->>'grant_id' = $2
 			AND meta->>'via' = 'mcp' AND meta->>'method' = 'tools/call' AND length(meta->>'args_sha256') = 64`, tool, grant); got != n {
@@ -304,7 +315,7 @@ func TestWriteTools(t *testing.T) {
 		t.Errorf("previews audited: %d", n)
 	}
 	for _, action := range []string{"class.created", "class.updated", "class.email_settings_changed", "class.ai_settings_changed",
-		"class.attendance_settings_changed", "class.join_code_regenerated", "attendance.session_planned", "attendance.record_corrected",
+		"class.attendance_settings_changed", "class.join_code_regenerated", "attendance.session_planned", "attendance.session_recorded", "attendance.record_corrected",
 		"attendance.justification_approved", "class.join_approved", "class.member_removed", "attendance.session_deleted", "class.archived"} {
 		if n := f.scalar(`SELECT count(*) FROM audit_log WHERE action = $1 AND meta->>'via' = 'mcp' AND meta->>'grant_id' = $2`, action, grant); n == 0 {
 			t.Errorf("%s not audited via mcp", action)
@@ -312,7 +323,7 @@ func TestWriteTools(t *testing.T) {
 	}
 	// Previews and refusals are not writes; the hour's writes count the
 	// writes that ran.
-	if n := f.scalar(`SELECT count FROM mcp_usage WHERE account_id = $1 AND bucket = 'writes_hour'`, prof); n != 16 {
+	if n := f.scalar(`SELECT count FROM mcp_usage WHERE account_id = $1 AND bucket = 'writes_hour'`, prof); n != 18 {
 		t.Errorf("writes counted: %d", n)
 	}
 }
