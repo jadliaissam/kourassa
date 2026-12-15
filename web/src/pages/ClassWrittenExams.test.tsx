@@ -133,7 +133,7 @@ describe('on a desktop', () => {
     fireEvent.click(await screen.findByTestId('written-exams-e-e1-open'))
     const sw = await screen.findByTestId('written-exam-final')
     expect(sw).not.toBeChecked()
-    expect(screen.getByTestId('written-exam-final-hint')).toHaveTextContent('ne comptent dans aucune moyenne')
+    expect(screen.getByTestId('written-exam-final-hint')).toHaveTextContent('hors des moyennes')
     expectNoDuplicateTestIds(r.container)
     expectEveryElementHasTestId(r.container)
     fireEvent.click(sw)

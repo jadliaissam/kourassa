@@ -288,7 +288,7 @@ export function GradebookGrid({ classId, readOnly, settings }: { classId: string
                 <Icon testId="gradebook-finalize-icon" name="check" className="size-4" />
                 {t('gradebook.final.open')}
                 {provisional > 0 && (
-                  <span data-testid="gradebook-finalize-count" aria-label={t('gradebook.final.count', { count: provisional })} className="inline-flex h-5 min-w-5 items-center justify-center rounded-pill bg-neutral-subtle px-1.5 text-micro tabular-nums">
+                  <span data-testid="gradebook-finalize-count" aria-label={`${t('gradebook.kpi.provisional')} : ${provisional}`} className="inline-flex h-5 min-w-5 items-center justify-center rounded-pill bg-neutral-subtle px-1.5 text-micro tabular-nums">
                     {provisional}
                   </span>
                 )}
@@ -462,7 +462,7 @@ function BookTab({
         <StatCard testId="gradebook-kpi-to-grade" label={t('gradebook.kpi.toGrade')} value={fmt.number(s.to_grade)} tone={s.to_grade > 0 ? 'todo' : 'default'} note={t('gradebook.kpi.toGradeNote')} />
         <StatCard testId="gradebook-kpi-drafts" label={t('gradebook.kpi.drafts')} value={t('gradebook.kpi.draftsValue', { count: s.drafts })} note={t('gradebook.kpi.draftsNote')} />
         {s.provisional > 0 && (
-          <StatCard testId="gradebook-kpi-provisional" label={t('gradebook.kpi.provisional')} value={t('gradebook.kpi.draftsValue', { count: s.provisional })} tone="todo" note={t('gradebook.kpi.provisionalNote')} />
+          <StatCard testId="gradebook-kpi-provisional" label={t('gradebook.kpi.provisional')} value={t('gradebook.kpi.draftsValue', { count: s.provisional })} tone="todo" />
         )}
       </StatGrid>
       {checks.map((c) => (
@@ -1113,7 +1113,7 @@ function ColumnHead({
             data-testid={`${id}-final`}
             data-final={column.final_at !== null}
             title={column.final_at ? t('gradebook.final.finalOn', { date: fmt.dateTime(column.final_at) }) : t('gradebook.final.provisionalHint')}
-            aria-label={t(column.final_at ? 'gradebook.final.removeOf' : 'gradebook.final.addOf', { title: column.title })}
+            aria-label={`${t(column.final_at ? 'gradebook.final.remove' : 'gradebook.final.open')} « ${column.title} »`}
             onClick={onFinal}
             className={cn(
               'rounded-sm text-micro font-semibold normal-case tracking-normal hover:underline focus-visible:outline-2 focus-visible:outline-ring',
@@ -1601,7 +1601,7 @@ function PublishDialog({
       toast.push({
         kind: 'success',
         message: fin
-          ? t('gradebook.final.done', { count: done.published })
+          ? t('gradebook.final.added')
           : t('gradebook.publish.done', {
               count: done.published,
               students: done.notified,
@@ -1622,7 +1622,7 @@ function PublishDialog({
       busy={publish.isPending}
       size="lg"
       icon={fin ? 'check' : 'send'}
-      title={t(fin ? 'gradebook.final.title' : 'gradebook.publish.title')}
+      title={t(fin ? 'gradebook.final.open' : 'gradebook.publish.title')}
       description={t(fin ? 'gradebook.final.lead' : 'gradebook.publish.lead')}
       closeLabel={t('common.close')}
       footer={
@@ -1631,16 +1631,18 @@ function PublishDialog({
             {t('common.cancel')}
           </Button>
           <Button testId={`${k}-submit`} type="submit" form={`${k}-form`} disabled={ids.length === 0 || blocked} loading={publish.isPending}>
-            {t(fin ? 'gradebook.final.submit' : 'gradebook.publish.submit', { count: ids.length })}
+            {fin ? t('gradebook.final.open') : t('gradebook.publish.submit', { count: ids.length })}
           </Button>
         </>
       }
     >
       <form id={`${k}-form`} data-testid={`${k}-form`} noValidate onSubmit={submit} className="flex flex-col gap-3.5">
-        <p data-testid={`${k}-hint`} className="text-body-sm text-fg-muted">
-          {t(fin ? 'gradebook.final.hint' : 'gradebook.publish.hint')}
-          {auto && ` ${t('gradebook.publish.autoHint')}`}
-        </p>
+        {!fin && (
+          <p data-testid={`${k}-hint`} className="text-body-sm text-fg-muted">
+            {t('gradebook.publish.hint')}
+            {auto && ` ${t('gradebook.publish.autoHint')}`}
+          </p>
+        )}
         <ChipRow testId={`${k}-filter`} label={t('gradebook.publish.filter')}>
           <FilterChip testId={`${k}-filter-ready`} pressed={readyOnly} count={readyCount} onClick={() => setReadyOnly(true)}>
             {t('gradebook.publish.filterReady')}

@@ -279,7 +279,7 @@ test('a published grade not counted yet is marked provisional (GF-T01)', async (
   }, { ...STUDENT, locale: 'fr', prefs_saved: true })
   const { container } = renderApp('/home/grades')
   const id = 'grades-k1'
-  expect(await screen.findByTestId(`${id}-col-q1-provisional`)).toHaveTextContent('ne compte pas encore dans votre moyenne')
+  expect(await screen.findByTestId(`${id}-col-q1-provisional`)).toHaveTextContent('hors des moyennes')
   expect(screen.queryByTestId(`${id}-col-q2-provisional`)).not.toBeInTheDocument()
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)

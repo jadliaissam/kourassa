@@ -72,8 +72,8 @@ export function FinalSwitch({ classId, columnId, testId, readOnly = false, onCha
       <ConfirmModal
         testId={`${testId}-confirm`}
         open={ask !== null}
-        title={ask === 'remove' ? t('gradebook.final.removeTitle', { title: column.title }) : t('gradebook.final.confirmTitle')}
-        body={ask === 'remove' ? t('gradebook.final.removeBodyPublished') : t('gradebook.final.confirmBody')}
+        title={ask === 'remove' ? t('gradebook.final.removeTitle', { title: column.title }) : t('gradebook.final.open')}
+        body={ask === 'remove' ? t('gradebook.final.removeBodyPublished') : t('gradebook.publish.ungraded')}
         confirmLabel={ask === 'remove' ? t('gradebook.final.remove') : t('gradebook.final.confirmUngraded')}
         pending={change.isPending}
         onConfirm={() => change.mutate(ask === 'remove' ? { on: false } : { on: true, confirmUngraded: true })}

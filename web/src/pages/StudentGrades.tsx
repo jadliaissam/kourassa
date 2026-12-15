@@ -123,8 +123,8 @@ function GradeRow({ testId, c, g, replaces }: { testId: string; c: MyGradeColumn
             {c.title}
           </span>
           {c.provisional && (
-            <span data-testid={`${testId}-provisional`} title={t('grades.provisionalHint')} className="text-xs text-fg-muted">
-              {t('grades.provisionalHint')}
+            <span data-testid={`${testId}-provisional`} className="text-xs text-fg-muted">
+              {t('gradebook.final.provisionalHint')}
             </span>
           )}
           {replaces !== undefined && (

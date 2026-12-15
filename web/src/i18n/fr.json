@@ -1660,7 +1660,7 @@
     "one": "{count} note",
     "other": "{count} notes"
   },
-  "gradebook.publish.hint": "Les étudiants ne voient rien d’une colonne tant qu’elle est en brouillon. À la publication, chaque étudiant concerné reçoit un seul e-mail, sans aucune note dedans. Vous pouvez retirer une publication à tout moment en cliquant sur « Publiée » dans l’en-tête de la colonne. Publier ne fait pas compter les notes dans le carnet : c’est « Ajouter au carnet ».",
+  "gradebook.publish.hint": "Les étudiants ne voient rien d’une colonne tant qu’elle est en brouillon. À la publication, chaque étudiant concerné reçoit un seul e-mail, sans aucune note dedans. Vous pouvez retirer une publication à tout moment en cliquant sur « Publiée » dans l’en-tête de la colonne.",
   "gradebook.publish.open": "Publier",
   "gradebook.publish.published": "Publiée",
   "gradebook.publish.publishedOn": "Notes publiées le {date}",
@@ -2178,7 +2178,7 @@
   "labs.grade.excused": "Disp.",
   "labs.grade.gradebook": "carnet de notes",
   "labs.grade.gridHint": "Tapez une note sur 20 : Entrée enregistre et passe à l’étudiant suivant. Les dérogations se font dans le carnet de notes.",
-  "labs.grade.hint": "La note devient une colonne du carnet de notes, dans la catégorie choisie : provisoire jusqu’à son ajout au carnet, en brouillon jusqu’à sa publication.",
+  "labs.grade.hint": "La note devient une colonne du carnet de notes, dans la catégorie choisie, en brouillon jusqu’à sa publication.",
   "labs.grade.invalid": "Une note de 0 à 20, deux décimales au plus.",
   "labs.grade.missing": "abs.",
   "labs.grade.noCategory": "Hors catégorie (ne compte pas)",
@@ -7387,40 +7387,18 @@
   "grades.copy.page": "Page {n}",
   "grades.copy.open": "Ouvrir la page {n} de votre copie de « {title} »",
   "gradebook.final.open": "Ajouter au carnet",
-  "gradebook.final.count": {
-    "one": "{count} colonne provisoire",
-    "other": "{count} colonnes provisoires"
-  },
   "gradebook.final.final": "Comptée",
   "gradebook.final.provisional": "Provisoire",
-  "gradebook.final.finalOn": "Comptée dans le carnet depuis le {date}",
-  "gradebook.final.provisionalHint": "Provisoire : ces notes ne comptent dans aucune moyenne.",
-  "gradebook.final.addOf": "Provisoire : ajouter « {title} » au carnet",
-  "gradebook.final.removeOf": "Comptée : retirer « {title} » du carnet",
-  "gradebook.final.title": "Ajouter les notes au carnet",
-  "gradebook.final.lead": "Les notes comptent dans les moyennes et la note finale. Rien n’est publié et personne n’est prévenu.",
-  "gradebook.final.hint": "Ajouter au carnet et publier sont deux choses distinctes : une colonne peut compter dans le carnet sans être visible des étudiants. Retirable à tout moment en cliquant sur « Comptée » dans l’en-tête de la colonne.",
-  "gradebook.final.submit": {
-    "zero": "Ajouter",
-    "one": "Ajouter {count} colonne",
-    "other": "Ajouter {count} colonnes"
-  },
-  "gradebook.final.done": {
-    "zero": "Rien de nouveau à ajouter.",
-    "one": "{count} colonne ajoutée au carnet.",
-    "other": "{count} colonnes ajoutées au carnet."
-  },
-  "gradebook.final.confirmUngraded": "Ajouter quand même, sans ces notes",
+  "gradebook.final.finalOn": "Comptée depuis le {date}",
+  "gradebook.final.provisionalHint": "Provisoire : hors des moyennes.",
+  "gradebook.final.lead": "Rien n’est publié.",
+  "gradebook.final.confirmUngraded": "Ajouter quand même",
   "gradebook.final.removeTitle": "Retirer « {title} » du carnet ?",
-  "gradebook.final.removeBody": "Les notes sont conservées mais ne comptent plus dans les moyennes ni dans la note finale. La publication ne change pas.",
-  "gradebook.final.removeBodyPublished": "Les notes sont conservées mais ne comptent plus dans les moyennes ni dans la note finale. La colonne reste publiée : les moyennes que voient les étudiants changeront.",
+  "gradebook.final.removeBody": "Les notes ne comptent plus.",
+  "gradebook.final.removeBodyPublished": "Les notes ne comptent plus, aussi pour les étudiants.",
   "gradebook.final.remove": "Retirer du carnet",
-  "gradebook.final.removed": "Colonne retirée du carnet : ses notes ne comptent plus.",
-  "gradebook.final.added": "Ajoutée au carnet : ses notes comptent dans les moyennes.",
+  "gradebook.final.removed": "Notes retirées du carnet.",
+  "gradebook.final.added": "Notes ajoutées au carnet.",
   "gradebook.final.switch": "Compter dans le carnet",
-  "gradebook.final.confirmTitle": "Des travaux ne sont pas encore notés",
-  "gradebook.final.confirmBody": "Tant qu’ils ne sont pas notés, ces travaux ne comptent ni dans la moyenne ni dans la note finale de ces étudiants.",
-  "gradebook.kpi.provisional": "Provisoires",
-  "gradebook.kpi.provisionalNote": "hors des moyennes",
-  "grades.provisionalHint": "Note provisoire : elle ne compte pas encore dans votre moyenne."
+  "gradebook.kpi.provisional": "Colonnes provisoires"
 }
