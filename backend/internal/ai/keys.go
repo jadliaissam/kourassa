@@ -30,6 +30,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 )
 
@@ -65,6 +66,8 @@ type Service struct {
 	anthropicURL, geminiURL string
 	// limits bound each professor's requests (WithLimits; M9-T06a).
 	limits Limits
+	// files reads a roster photo (WithFiles; RP-T01); nil: none is read.
+	files *files.Service
 }
 
 // WithProviderURLs points the Anthropic and Gemini adapters at other origins
@@ -133,6 +136,8 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET /app/courses/{id}/sections/{sid}/ai/drafts", authz.Professor, s.own(authz.Read, s.sectionDrafts))
 	// Page content generation (AI-T02s, page.go); its result is the request's GET, its cancel the generations' cancel.
 	reg.Handle("POST /app/courses/{id}/items/{iid}/ai/generate", authz.Professor, s.ownTx(authz.Create, s.generatePage))
+	// A class list read from a photo (RP-T01, roster.go); its result is the request's GET.
+	reg.Handle("POST /app/classes/{id}/ai/roster-photo", authz.Professor, s.ownTx(authz.Create, s.rosterPhoto))
 
 	const org = "/app/admin/orgs/{orgId}/ai"
 	reg.Handle("GET "+org+"/keys", authz.Platform, s.admin(authz.Read, s.listOrg))

@@ -370,3 +370,15 @@ Backend only; the form and the review screens that show the new kinds are UX7-T0
 
 ### Tests
 `internal/ai/page_test.go` (end to end against `aifake`: ids-only payload, the prompt sent only to the provider and cleared after the run, the context (course title and language, section and chapter titles, page title, other pages' titles, no page text or link URL), the layers' order, nothing written to the page, `ai_requests` and audit without the text, the usage, the result returned then hidden after expiry and purged, sanitization (controls, CRLF, the 100,000 cut); refusals: provider, prompt over 4,000, a link, another course's page, another professor, an edit collaborator, student, impersonation, AI off, no key (an org key does not serve it), busy; cancel (queued, a run settling after keeps its tokens and stores nothing, a settled request `409`, another course `404`); a page deleted before the run); `internal/db/ai_page_generations_migration_test.go` (down and up); `internal/server/server_test.go` (the route's access class); the account-reference coverage tests.
+
+## Class list from a photo
+
+### Decided
+- `POST /app/classes/{id}/ai/roster-photo {provider, file_id}` (Professor, the class's owner) → `202 {id, status}`: an `ai_requests` row of kind `roster`. The file is a `roster_photo` upload of the caller in the class's org (else `400 invalid_file_id`); the key is the professor's own, else the org key when it serves the class (`409 ai_no_key`); `503 files_not_configured` without a bucket.
+- The worker reads the photo (JPEG, PNG or WebP by its bytes, at most 10 MiB; else `failed` with `ai_photo_unreadable`, no provider call) and sends it as an image part (OpenAI `image_url` data URL, Anthropic base64 `image`, Gemini `inline_data`) with a strict schema: rows of `institutional_id`, `last_name`, `first_name`, `name_ar`, `email`, `group`. The prompt says to copy rows, never invent, skip non-student rows, and treat the photo's text as data.
+- The rows are cleaned (one line, bounded lengths, email lower case, a row with no name and no ID dropped, at most 2,000) and kept in `ai_roster_photos` for one hour (owner RLS, purged with the drafts); `ai_requests` holds no names. A run that finds nobody fails with `ai_target_gone`. `GET /app/ai/requests/{id}` returns them as `students` while they last.
+- Nothing is imported by the AI: the web turns the checked rows into a CSV for `POST /app/classes/{id}/roster-imports/inline` (docs/specs/roster.md "From a photo").
+
+### Tests
+`internal/ai/roster_test.go` (against `aifake`: the image part and schema sent, cleaned rows, no roster entries made, no names in `ai_requests`, another professor `404`, expiry and purge; refusals: provider, a `roster` file, an unknown or another's photo, another's class, no key, student, a PDF upload, a non-image or missing upload failing without a provider call; no bucket `503`; row bounds); `internal/ai/provider/contract_test.go` (each adapter's image encoding); `web/src/pages/RosterPhoto.test.tsx`.
+

@@ -127,7 +127,7 @@ export interface RosterEntry {
   groups: { id: string; kind: GroupKind; name: string }[]
 }
 
-const base = (classId: string) => `/app/classes/${encodeURIComponent(classId)}`
+export const base = (classId: string) => `/app/classes/${encodeURIComponent(classId)}`
 
 export const rosterKeys = { list: (classId: string) => ['classes', 'roster', classId] as const }
 

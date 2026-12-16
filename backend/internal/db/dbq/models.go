@@ -161,6 +161,16 @@ type AiRequest struct {
 	FinishedAt   *time.Time
 }
 
+type AiRosterPhoto struct {
+	RequestID uuid.UUID
+	OwnerID   uuid.UUID
+	ClassID   uuid.UUID
+	FileID    uuid.UUID
+	Students  []byte
+	CreatedAt time.Time
+	ExpiresAt time.Time
+}
+
 type AiSectionDraft struct {
 	RequestID uuid.UUID
 	OwnerID   uuid.UUID

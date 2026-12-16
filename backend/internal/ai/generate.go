@@ -1119,7 +1119,7 @@ func storeDrafts(ctx context.Context, q *dbq.Queries, req dbq.AiRequest, g *dbq.
 // PurgeDrafts is the sweeper task: drafts past their 7 days, and
 // generations older than 7 days, are deleted; so are section drafts
 // (M9-T09s) and grading suggestions (M9-T05a) past their 7 days, and page
-// generations (AI-T02s) past their hour.
+// generations (AI-T02s) and roster photos (RP-T01) past their hour.
 func (s *Service) PurgeDrafts(ctx context.Context) error {
 	return db.InTx(ctx, s.pool, db.Scope{}, func(tx pgx.Tx) error {
 		if _, err := dbq.New(tx).PurgeAIDrafts(ctx, time.Now()); err != nil {
@@ -1129,6 +1129,9 @@ func (s *Service) PurgeDrafts(ctx context.Context) error {
 			return err
 		}
 		if _, err := dbq.New(tx).PurgeAIPageGenerations(ctx, time.Now()); err != nil {
+			return err
+		}
+		if _, err := dbq.New(tx).PurgeAIRosterPhotos(ctx, time.Now()); err != nil {
 			return err
 		}
 		return purgeSuggestions(ctx, tx)

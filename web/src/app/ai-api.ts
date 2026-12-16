@@ -140,6 +140,8 @@ export interface AiRequest {
   finished_at: string | null
   /** A done `page` request's text (AI-T02s), kept one hour. */
   markdown?: string
+  /** A done `roster` request's students read from the photo, kept one hour. */
+  students?: { institutional_id: string; last_name: string; first_name: string; name_ar: string; email: string; group: string }[]
 }
 
 export const isSettled = (r: AiRequest | undefined) => r?.status === 'done' || r?.status === 'failed' || r?.status === 'canceled'

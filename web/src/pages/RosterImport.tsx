@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import { FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
@@ -34,6 +34,9 @@ import {
   type RosterMapping,
   type RosterPreview,
 } from '../workspace/roster-api'
+
+// Loaded when the photo option is opened: most imports are files.
+const RosterPhotoRead = lazy(() => import('./RosterPhoto').then((m) => ({ default: m.RosterPhotoRead })))
 
 const IMPORT_ERRORS: Record<string, MessageKey> = {
   file_too_large: 'roster.error.fileTooLarge',
@@ -138,11 +141,15 @@ export function RosterImportModal({
   const [removeConfirmed, setRemoveConfirmed] = useState(false)
   const mappingRef = useRef<RosterMapping | null>(null)
   const [pickError, setPickError] = useState<MessageKey | null>(null)
+  // The file step reads a photo of a printed list instead of a file.
+  const [photo, setPhoto] = useState(false)
   // The near matches of the preview that was committed: the result step points to Correspondances.
   const [nearCommitted, setNearCommitted] = useState(0)
 
   // Bumped on close: an upload that finishes after it is a stale draft.
   const session = useRef(0)
+  // The session the photo step opened in: a draft it makes after a close is dropped.
+  const photoSession = useRef(0)
   // The opt-ins and the confirmation of new groups belong to one preview.
   const clearPreview = () => {
     setPreview(null)
@@ -162,6 +169,7 @@ export function RosterImportModal({
     setRemoveConfirmed(false)
     setPickError(null)
     setNearCommitted(0)
+    setPhoto(false)
   }
   const close = () => {
     session.current++
@@ -186,17 +194,19 @@ export function RosterImportModal({
       const started = session.current
       return { draft: await startImport(classId, file), session: started }
     },
-    onSuccess: ({ draft: d, session: started }) => {
-      if (started !== session.current) {
-        // Closed while uploading: drop the draft nobody will see.
-        void discardImport(classId, d.id).catch(() => {})
-        return
-      }
-      setDraft(d)
-      // The server can send `name: null` when no column looks like a name (a nil list): read it as none.
-      setMapping({ ...d.mapping, name: d.mapping.name ?? [], name_ar: d.mapping.name_ar ?? [] })
-    },
+    onSuccess: ({ draft: d, session: started }) => adopt(d, started),
   })
+  const adopt = (d: RosterImport, started: number) => {
+    if (started !== session.current) {
+      // Closed while uploading: drop the draft nobody will see.
+      void discardImport(classId, d.id).catch(() => {})
+      return
+    }
+    setPhoto(false)
+    setDraft(d)
+    // The server can send `name: null` when no column looks like a name (a nil list): read it as none.
+    setMapping({ ...d.mapping, name: d.mapping.name ?? [], name_ar: d.mapping.name_ar ?? [] })
+  }
   const check = useMutation({
     mutationFn: async (m: RosterMapping) => {
       const started = session.current
@@ -342,7 +352,12 @@ export function RosterImportModal({
   const body = (
     <div data-testid="roster-import-content" className="flex flex-col gap-4">
       <Steps current={step} />
-      {step === 'file' && (
+      {step === 'file' && photo && (
+        <Suspense fallback={<SkeletonText testId="roster-photo-loading" lines={2} />}>
+          <RosterPhotoRead classId={classId} onDraft={(d) => adopt(d, photoSession.current)} onCancel={() => setPhoto(false)} />
+        </Suspense>
+      )}
+      {step === 'file' && !photo && (
         <>
           <p data-testid="roster-import-hint" className="text-sm text-fg-muted">
             {t('roster.fileHint')}
@@ -371,6 +386,12 @@ export function RosterImportModal({
             />
           </label>
           {start.isPending && <SkeletonText testId="roster-import-reading" lines={2} />}
+          <Button testId="roster-import-photo" variant="secondary" icon="image" disabled={start.isPending} onClick={() => {
+              photoSession.current = session.current
+              setPhoto(true)
+            }}>
+            {t('roster.photo.open')}
+          </Button>
         </>
       )}
       {step === 'columns' && draft && mapping && (

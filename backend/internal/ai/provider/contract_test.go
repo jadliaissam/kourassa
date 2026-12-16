@@ -365,3 +365,61 @@ func TestFixedDefaultHosts(t *testing.T) {
 		t.Fatal(g.baseURL)
 	}
 }
+
+// TestContractImages: a request with images sends each one, in its
+// provider's form, before the user text; a text-only request still sends the
+// text as a plain string (OpenAI, Anthropic).
+func TestContractImages(t *testing.T) {
+	img := Image{MediaType: "image/jpeg", Data: []byte("\xff\xd8\xffphoto")}
+	b64 := img.b64()
+	for _, a := range adapters {
+		t.Run(a.name, func(t *testing.T) {
+			fake := aifake.New(aifake.Reply{Content: `{"ok":true}`})
+			p := a.against(t, fake, testKey)
+			req := testReq
+			req.Images = []Image{img}
+			if _, err := p.Complete(t.Context(), req); err != nil {
+				t.Fatal(err)
+			}
+			r, _ := fake.Last()
+			var body map[string]any
+			if err := json.Unmarshal(r.Body, &body); err != nil {
+				t.Fatal(err)
+			}
+			var parts []any
+			switch a.shape {
+			case aifake.ShapeOpenAI:
+				msgs := body["messages"].([]any)
+				parts = msgs[len(msgs)-1].(map[string]any)["content"].([]any)
+				img0 := parts[0].(map[string]any)
+				if img0["type"] != "image_url" || img0["image_url"].(map[string]any)["url"] != "data:image/jpeg;base64,"+b64 {
+					t.Fatalf("image part %v", img0)
+				}
+			case aifake.ShapeAnthropic:
+				parts = body["messages"].([]any)[0].(map[string]any)["content"].([]any)
+				src := parts[0].(map[string]any)["source"].(map[string]any)
+				if parts[0].(map[string]any)["type"] != "image" || src["type"] != "base64" || src["media_type"] != "image/jpeg" || src["data"] != b64 {
+					t.Fatalf("image block %v", parts[0])
+				}
+			case aifake.ShapeGemini:
+				parts = body["contents"].([]any)[0].(map[string]any)["parts"].([]any)
+				in := parts[0].(map[string]any)["inlineData"].(map[string]any)
+				if in["mimeType"] != "image/jpeg" || in["data"] != b64 || parts[0].(map[string]any)["text"] != nil {
+					t.Fatalf("inline part %v", parts[0])
+				}
+			}
+			if len(parts) != 2 || parts[1].(map[string]any)["text"] != testReq.User {
+				t.Fatalf("parts %v", parts)
+			}
+
+			// Without images: the text alone, as before.
+			if _, err := p.Complete(t.Context(), testReq); err != nil {
+				t.Fatal(err)
+			}
+			r, _ = fake.Last()
+			if strings.Contains(string(r.Body), "image") || strings.Contains(string(r.Body), "inlineData") {
+				t.Fatalf("text-only request carries an image field: %s", r.Body)
+			}
+		})
+	}
+}

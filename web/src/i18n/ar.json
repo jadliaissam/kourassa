@@ -8193,5 +8193,41 @@
   "gradebook.final.removed": "سُحبت النقط من السجل.",
   "gradebook.final.added": "أُضيفت النقط إلى السجل.",
   "gradebook.final.switch": "الاحتساب في السجل",
-  "gradebook.kpi.provisional": "أعمدة مؤقتة"
+  "gradebook.kpi.provisional": "أعمدة مؤقتة",
+  "roster.photo.open": "صورة لائحة مطبوعة",
+  "roster.photo.hint": "ينسخ الذكاء الاصطناعي أسطر الصورة، وتتحقق منها قبل الاستيراد.",
+  "roster.photo.pick": "التقاط صورة أو اختيارها",
+  "roster.photo.back": "الرجوع إلى الملف",
+  "roster.photo.running": "جارٍ قراءة الصورة…",
+  "roster.photo.reviewHint": {
+    "zero": "لم يُقرأ أي طالب.",
+    "one": "قُرئ طالب واحد. تحقق قبل المتابعة.",
+    "two": "قُرئ طالبان. تحقق قبل المتابعة.",
+    "few": "قُرئ {count} طلبة. تحقق قبل المتابعة.",
+    "many": "قُرئ {count} طالبًا. تحقق قبل المتابعة.",
+    "other": "قُرئ {count} طالب. تحقق قبل المتابعة."
+  },
+  "roster.photo.incomplete": {
+    "zero": "كل الأسطر كاملة.",
+    "one": "سطر واحد ناقص.",
+    "two": "سطران ناقصان.",
+    "few": "{count} أسطر ناقصة.",
+    "many": "{count} سطرًا ناقصًا.",
+    "other": "{count} سطر ناقص."
+  },
+  "roster.photo.deleteRow": "حذف السطر {n}",
+  "roster.photo.addRow": "إضافة سطر",
+  "roster.photo.again": "صورة أخرى",
+  "roster.photo.continue": "متابعة",
+  "roster.photo.col.id": "الرقم",
+  "roster.photo.col.last": "النسب",
+  "roster.photo.col.first": "الاسم الشخصي",
+  "roster.photo.col.ar": "الاسم بالعربية",
+  "roster.photo.col.email": "البريد الإلكتروني",
+  "roster.photo.col.group": "المجموعة",
+  "roster.photo.error.tooLarge": "صورة كبيرة جدًا (10 ميغابايت على الأكثر).",
+  "roster.photo.error.tooManyDrafts": "استيرادات كثيرة جارية. أعد المحاولة بعد ساعة.",
+  "roster.photo.failure.unreadable": "صورة غير مقروءة. أعد التقاطها أوضح.",
+  "roster.photo.failure.empty": "لم يُعثر على أي طالب في هذه الصورة.",
+  "roster.photo.error.type": "اختر صورة."
 }

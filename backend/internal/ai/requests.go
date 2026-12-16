@@ -251,6 +251,9 @@ type RequestView struct {
 	// Markdown is a done page generation's text while it is kept (1 hour;
 	// AI-T02s); left out for every other request.
 	Markdown *string `json:"markdown,omitempty"`
+	// Students are a done roster photo's rows while they are kept (1 hour;
+	// RP-T01); left out for every other request.
+	Students []RosterPhotoRow `json:"students,omitempty"`
 }
 
 // getRequest answers GET /app/ai/requests/{id}: the professor's own request
@@ -280,6 +283,11 @@ func (s *Service) getRequest(w http.ResponseWriter, r *http.Request, a auth.Acto
 		}
 		v.Markdown = md
 	}
+	if x.Kind == KindRoster && x.Status == "done" {
+		if v.Students, err = rosterPhotoRows(r.Context(), q, x.ID, a.AccountID); err != nil {
+			return err
+		}
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, v)
 }
@@ -296,6 +304,10 @@ type call struct {
 	req      provider.Request
 	validate func(json.RawMessage) error
 	store    storeFunc
+	// images, when set, reads the request's images just before the call,
+	// outside any transaction (a roster photo); fail set: the request
+	// fails with that code, with no call.
+	images func(ctx context.Context) (imgs []provider.Image, fail string, err error)
 }
 
 // storeFunc keeps a done request's result (q in the professor's scope, in
@@ -425,7 +437,12 @@ func (s *Service) runRequest(ctx context.Context, j jobs.Job) error {
 		if fail != "" {
 			return settle(ctx, tx, req, failed(fail, req.Model), nil)
 		}
-		if x.call, fail, err = callFor(ctx, q, req, p.OrgID); err != nil {
+		if req.Kind == KindRoster {
+			x.call, fail, err = s.rosterCall(ctx, q, req, p.OrgID)
+		} else {
+			x.call, fail, err = callFor(ctx, q, req, p.OrgID)
+		}
+		if err != nil {
 			clear(x.key)
 			return err
 		}
@@ -540,6 +557,19 @@ func (s *Service) call(ctx context.Context, pr *prepared) outcome {
 	p, ok := s.newProvider(pr.req.Provider, string(pr.key), pr.model, pr.baseURL)
 	if !ok {
 		return failed(CodeUnsupported, pr.model)
+	}
+	if c.images != nil {
+		imgs, fail, err := c.images(ctx)
+		switch {
+		case err != nil && ctx.Err() != nil:
+			return outcome{}
+		case err != nil:
+			// The bucket failed: the professor may try again.
+			return failed(CodePhotoUnreadable, pr.model)
+		case fail != "":
+			return failed(fail, pr.model)
+		}
+		c.req.Images = imgs
 	}
 	resp, err := provider.CompleteJSON(ctx, p, c.req, c.validate)
 	if err != nil && ctx.Err() != nil {
