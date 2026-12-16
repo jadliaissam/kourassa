@@ -42,7 +42,15 @@ func TestFormToken(t *testing.T) {
 	if _, err := g.checkForm(tok, other); errCodeOf(err) != "invalid_form_token" {
 		t.Errorf("another survey: %v", err)
 	}
-	for _, bad := range []string{"", "x", tok + "x", "A" + tok[1:], tok[:len(tok)-2] + "AA"} {
+	// Each changes the token, whatever its first and last characters are.
+	first, last := "A", "AA"
+	if tok[0] == 'A' {
+		first = "B"
+	}
+	if tok[len(tok)-2:] == "AA" {
+		last = "BB"
+	}
+	for _, bad := range []string{"", "x", tok + "x", first + tok[1:], tok[:len(tok)-2] + last} {
 		if _, err := g.checkForm(bad, survey); errCodeOf(err) != "invalid_form_token" {
 			t.Errorf("token %q: %v", bad, err)
 		}
