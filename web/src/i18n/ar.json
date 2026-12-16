@@ -7926,6 +7926,7 @@
   "mcp.consent.unverifiedHint": "تعذر على كراسة التحقق من هذا التطبيق (يقدم نفسه من {domain}). لا تتابع إلا إذا كنت أنت من بدأ هذا الربط للتو.",
   "mcp.consent.asks": "يطلب هذا التطبيق من {provider} الوصول إلى حسابك على كراسة.",
   "mcp.consent.redirectTo": "بعد ردك، ستُوجَّه إلى",
+  "mcp.consent.signedInAs": "متصل بصفتك",
   "mcp.consent.noOrg": "لا مؤسسة نشطة: لا يمكن السماح لمساعد.",
   "mcp.consent.org": "المؤسسة: {org}",
   "mcp.consent.orgSelect": "المؤسسة",

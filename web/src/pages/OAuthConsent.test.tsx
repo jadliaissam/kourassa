@@ -12,7 +12,7 @@ stubDesktopViewport()
 // errors, sign-in first, the request's facts, the answer and its failures.
 
 const ID = '0b4f6c1e-6a3e-4c4f-9d6e-2f2a1b0c9d8e'
-const PROF = { ...PROFESSOR, active_org_id: 'org-b', has_password: true }
+const PROF = { ...PROFESSOR, display_name: 'Aissam Jadli', display_name_ar: 'عصام جدلي', active_org_id: 'org-b', has_password: true }
 
 const REQUEST: ConsentRequest = {
   id: ID,
@@ -79,6 +79,9 @@ test('the request: provider, unverified client, redirect host, org preselected, 
   expect(screen.getByTestId('consent-unverified')).toHaveTextContent('Non vérifié')
   expect(screen.getByTestId('consent-unverified-hint')).toHaveTextContent('claude.ai')
   expect(screen.getByTestId('consent-redirect-host')).toHaveTextContent('claude.ai')
+  expect(screen.getByTestId('consent-account-label')).toHaveTextContent('Connecté en tant que')
+  expect(screen.getByTestId('consent-account-name')).toHaveTextContent('Aissam Jadli')
+  expect(screen.getByTestId('consent-account-email')).toHaveTextContent('prof@example.com')
   expect(screen.getByTestId('consent-org-select')).toHaveValue('org-b')
   expect(screen.getByTestId('consent-access-write')).toBeChecked()
   expect(screen.getByTestId('consent-access')).toHaveTextContent("aucune action d'écriture")
@@ -113,6 +116,13 @@ test('a verified read-only request with one org; deny goes to redirect_to', asyn
   expect(screen.getByTestId('consent-scope-title')).toHaveTextContent('Lecture seule')
   fireEvent.click(screen.getByTestId('consent-deny'))
   await waitFor(() => expect(go).toHaveBeenCalledWith('https://claude.ai/cb?error=access_denied'))
+})
+
+test('the Arabic interface shows the Arabic-script name and the same email', async () => {
+  fakeApi({ account: { ...PROF, locale: 'ar', prefs_saved: true }, routes: { [`GET /app/oauth/requests/${ID}`]: () => json(200, { request: REQUEST }) } })
+  renderApp(`/oauth/consent?request=${ID}`)
+  await waitFor(() => expect(screen.getByTestId('consent-account-name')).toHaveTextContent('عصام جدلي'))
+  expect(screen.getByTestId('consent-account-email')).toHaveTextContent('prof@example.com')
 })
 
 test('a stale sign-in confirms the password, then the request reads again', async () => {
