@@ -6,9 +6,13 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
+	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 )
 
 func newLoginEmailFixture(t *testing.T) *resetFixture {
@@ -25,6 +29,7 @@ func newLoginEmailFixture(t *testing.T) *resetFixture {
 	reg.Handle("GET /app/me/emails", authz.Self, f.svc.HandleMyEmails)
 	reg.Handle("POST /app/me/emails/{emailId}/password", authz.Self, f.svc.HandleMyEmailPassword)
 	reg.Handle("DELETE /app/me/emails/{emailId}", authz.Self, f.svc.HandleMyEmailRemove)
+	reg.Handle("POST /app/me/emails/{emailId}/accept", authz.Self, f.svc.HandleMyEmailAccept)
 	old := f.h
 	f.h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, pattern := mux.Handler(r); pattern != "" {
@@ -369,5 +374,116 @@ func TestLoginEmailPathsRevokeMCPGrants(t *testing.T) {
 	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM mcp_grants WHERE account_id = $1 AND revoked_reason = $2 AND revoked_by = $3`,
 		prof.ID, auth.MCPRevokedLoginEmailRemoved, f.world.Admin.ID).Scan(&byAdmin); err != nil || byAdmin != 1 {
 		t.Errorf("admin removal: %d %v", byAdmin, err)
+	}
+}
+
+// TestAttachLoginEmail: an address of an official list attached once the
+// professor confirms a match (roster's confirm calls it): no email sent; the
+// student sets its first password with "forgot password", then signs in.
+func TestAttachLoginEmail(t *testing.T) {
+	f := newLoginEmailFixture(t)
+	ctx := context.Background()
+	stu := f.world.StudentA
+	var acct dbq.Account
+	attach := func(email string) string {
+		t.Helper()
+		var out string
+		err := pgx.BeginFunc(ctx, f.owner, func(tx pgx.Tx) error {
+			var err error
+			if acct, err = dbq.New(tx).GetAccount(ctx, stu.ID); err != nil {
+				return err
+			}
+			out, _, err = auth.AttachLoginEmail(ctx, tx, acct, email, f.world.A.Professor.ID, time.Now())
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if got := attach("Liste@Univ.test"); got != auth.LoginEmailAdded {
+		t.Fatalf("attach: %s", got)
+	}
+	for email, want := range map[string]string{
+		"liste@univ.test":         auth.LoginEmailAlready,
+		stu.Email:                 auth.LoginEmailAlready,
+		f.world.A.Professor.Email: auth.LoginEmailTaken,
+		"not an address":          auth.LoginEmailInvalid,
+		"nodot@localhost":         auth.LoginEmailInvalid,
+	} {
+		if got := attach(email); got != want {
+			t.Errorf("%s: %s, want %s", email, got, want)
+		}
+	}
+	if n := len(f.mailTokens(t, "login_email_added", "Liste@Univ.test")); n != 0 {
+		t.Errorf("%d emails sent on attach", n)
+	}
+	// Proposed: no reset link and no sign-in until the student accepts it.
+	if rec := f.forgot("liste@univ.test"); rec.Code != http.StatusAccepted {
+		t.Fatalf("forgot: %d", rec.Code)
+	}
+	if n := len(f.mailTokens(t, "login_email_added", "Liste@Univ.test")); n != 0 {
+		t.Errorf("%d links sent to a proposed address", n)
+	}
+	var mine auth.MyLogins
+	_ = json.Unmarshal(f.req(f.world.StudentAC, "GET", "/app/me/emails", "").Body.Bytes(), &mine)
+	if len(mine.Emails) != 1 || !mine.Emails[0].Pending {
+		t.Fatalf("my emails: %+v", mine)
+	}
+	id := mine.Emails[0].ID.String()
+	// The admin cannot send it a link either.
+	if rec := f.req(f.world.AdminC, "POST", "/app/admin/accounts/"+stu.ID.String()+"/emails/"+id+"/password-reset", ""); code(rec) != "email_pending" {
+		t.Errorf("admin link to a proposal: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.req(f.world.ProfA, "POST", "/app/me/emails/"+id+"/accept", ""); rec.Code != http.StatusNotFound {
+		t.Errorf("someone else accepts: %d", rec.Code)
+	}
+	if rec := f.req(f.world.StudentAC, "POST", "/app/me/emails/"+id+"/accept", ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("accept: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.req(f.world.StudentAC, "POST", "/app/me/emails/"+id+"/accept", ""); rec.Code != http.StatusNotFound {
+		t.Errorf("accept twice: %d", rec.Code)
+	}
+	_ = json.Unmarshal(f.req(f.world.StudentAC, "GET", "/app/me/emails", "").Body.Bytes(), &mine)
+	if len(mine.Emails) != 1 || mine.Emails[0].Pending {
+		t.Errorf("accepted: %+v", mine)
+	}
+	if rec := f.forgot("liste@univ.test"); rec.Code != http.StatusAccepted {
+		t.Fatalf("forgot: %d", rec.Code)
+	}
+	toks := f.mailTokens(t, "login_email_added", "Liste@Univ.test")
+	if len(toks) != 1 {
+		t.Fatalf("%d first-password links", len(toks))
+	}
+	if rec := f.reset(toks[0], "liste-password-1"); rec.Code != http.StatusNoContent {
+		t.Fatalf("set password: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.login("liste@univ.test", "liste-password-1"); rec.Code != http.StatusOK {
+		t.Errorf("login with the list's address: %d %s", rec.Code, rec.Body)
+	}
+	// Refusing a proposal removes the address.
+	if got := attach("refused@univ.test"); got != auth.LoginEmailAdded {
+		t.Fatalf("attach: %s", got)
+	}
+	_ = json.Unmarshal(f.req(f.world.StudentAC, "GET", "/app/me/emails", "").Body.Bytes(), &mine)
+	var refused string
+	for _, e := range mine.Emails {
+		if e.Email == "refused@univ.test" && e.Pending {
+			refused = e.ID.String()
+		}
+	}
+	if rec := f.req(f.world.StudentAC, "DELETE", "/app/me/emails/"+refused, ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("refuse: %d %s", rec.Code, rec.Body)
+	}
+	var left int
+	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM account_email_proposals`).Scan(&left); err != nil || left != 0 {
+		t.Errorf("proposals left: %d %v", left, err)
+	}
+	// An account that is not active gets nothing.
+	if _, err := f.owner.Exec(ctx, `UPDATE accounts SET status = 'disabled' WHERE id = $1`, stu.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := attach("other@univ.test"); got != auth.LoginEmailInactive {
+		t.Errorf("inactive: %s", got)
 	}
 }

@@ -17,6 +17,8 @@ export interface LoginEmail {
   has_password: boolean
   created_at: string
   verified_at: string | null
+  /** From an official list: signs in only once the account accepts it. */
+  pending: boolean
 }
 
 export interface LoginAccount {
@@ -103,6 +105,12 @@ export const changeMyEmailPassword = (emailId: string, current: string, next: st
     new_password: next,
   })
 
+/** The owner accepts a login email from an official list: it signs in from now on. */
+export async function acceptMyEmail(qc: QueryClient, emailId: string) {
+  await api.post<undefined>(`/app/me/emails/${encodeURIComponent(emailId)}/accept`)
+  await qc.invalidateQueries({ queryKey: loginKeys.mine })
+}
+
 export async function removeMyEmail(qc: QueryClient, emailId: string) {
   await api.delete<undefined>(`/app/me/emails/${encodeURIComponent(emailId)}`)
   await qc.invalidateQueries({ queryKey: loginKeys.mine })
@@ -121,6 +129,7 @@ const ERRORS: Record<string, MessageKey> = {
   reauth_locked: 'account.password.locked',
   password_changed: 'account.password.changedElsewhere',
   password_not_set: 'logins.error.passwordNotSet',
+  email_pending: 'logins.error.pending',
 }
 
 export const loginsErrorKey = (err: unknown): MessageKey => errorMessageKey(err, ERRORS)

@@ -1,6 +1,7 @@
 package roster
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -216,11 +217,47 @@ func (s *Service) confirm(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 	if byID {
 		by = "id"
 	}
-	if err := audit.Org(ctx, q, a, c.OrgID, "class.roster_matched", "class", c.ID,
-		map[string]any{"member": m.ID, "entry": e.ID, "account": m.AccountID, "by": by, "groups": len(e.GroupIds), "confirmed_id_kept": idKept}); err != nil {
+	loginEmail, err := attachEntryEmail(ctx, tx, q, a, c, m.AccountID, e.Email)
+	if err != nil {
 		return err
 	}
-	return httpx.JSON(w, http.StatusOK, map[string]any{"matched": map[string]any{"member_id": m.ID, "entry_id": e.ID, "confirmed_id_kept": idKept}})
+	meta := map[string]any{"member": m.ID, "entry": e.ID, "account": m.AccountID, "by": by, "groups": len(e.GroupIds), "confirmed_id_kept": idKept}
+	if loginEmail != nil {
+		meta["login_email"] = *loginEmail
+	}
+	if err := audit.Org(ctx, q, a, c.OrgID, "class.roster_matched", "class", c.ID, meta); err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]any{"matched": map[string]any{"member_id": m.ID, "entry_id": e.ID, "confirmed_id_kept": idKept, "login_email": loginEmail}})
+}
+
+// attachEntryEmail makes the confirmed entry's email a login email of the
+// student's account (auth.AttachLoginEmail): the official list is the
+// institution's, so its address lets the student sign in too, with its own
+// password: no email is sent (owner, 2026-12-16), the student sets it with
+// "forgot password". An address the account already
+// has, or that another account or an open invitation holds, is left alone:
+// the match stands either way. nil when the entry has no email; else the
+// outcome (auth.LoginEmail*).
+func attachEntryEmail(ctx context.Context, tx pgx.Tx, q *dbq.Queries, a auth.Actor, c dbq.Class, account uuid.UUID, email *string) (*string, error) {
+	if email == nil || strings.TrimSpace(*email) == "" {
+		return nil, nil
+	}
+	acct, err := q.GetAccount(ctx, account)
+	if err != nil {
+		return nil, err
+	}
+	outcome, added, err := auth.AttachLoginEmail(ctx, tx, acct, *email, a.AccountID, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	if added != nil {
+		if err := audit.Org(ctx, q, a, c.OrgID, "account.login_email_added", "account", acct.ID,
+			map[string]any{"login_email": added.ID, "from": "roster", "class": c.ID}); err != nil {
+			return nil, err
+		}
+	}
+	return &outcome, nil
 }
 
 // Review is a student's pending request to change a confirmed ID.

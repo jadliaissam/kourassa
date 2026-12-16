@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"net/mail"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -48,6 +49,9 @@ type LoginEmail struct {
 	HasPassword bool       `json:"has_password"`
 	CreatedAt   time.Time  `json:"created_at"`
 	VerifiedAt  *time.Time `json:"verified_at"`
+	// From an official list: it waits for the account's yes and signs in
+	// only once accepted (POST /app/me/emails/{emailId}/accept).
+	Pending bool `json:"pending"`
 }
 
 func loginEmailOf(e dbq.AccountEmail) LoginEmail {
@@ -55,12 +59,30 @@ func loginEmailOf(e dbq.AccountEmail) LoginEmail {
 		CreatedAt: e.CreatedAt, VerifiedAt: e.VerifiedAt}
 }
 
-func loginEmailsOf(rows []dbq.AccountEmail) []LoginEmail {
+// isProposed: the login email came from an official list and the account
+// has not accepted it yet. It takes no link and no password until then.
+func isProposed(ctx context.Context, q *dbq.Queries, accountID, emailID uuid.UUID) (bool, error) {
+	proposed, err := q.ListProposedAccountEmails(ctx, accountID)
+	return slices.Contains(proposed, emailID), err
+}
+
+// loginEmailsOf lists an account's login emails, the proposed ones marked.
+func loginEmailsOf(ctx context.Context, q *dbq.Queries, accountID uuid.UUID) ([]LoginEmail, error) {
+	rows, err := q.ListAccountEmails(ctx, accountID)
+	if err != nil {
+		return nil, err
+	}
+	proposed, err := q.ListProposedAccountEmails(ctx, accountID)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]LoginEmail, 0, len(rows))
 	for _, e := range rows {
-		out = append(out, loginEmailOf(e))
+		le := loginEmailOf(e)
+		le.Pending = slices.Contains(proposed, e.ID)
+		out = append(out, le)
 	}
-	return out
+	return out, nil
 }
 
 // validAddress trims an address and checks it like the student sign-up.
@@ -121,6 +143,90 @@ func (s *Service) issueLoginEmailLink(ctx context.Context, tx pgx.Tx, acct dbq.A
 	}
 	_, err = mailer.Enqueue(ctx, tx, mailer.Payload{Template: template, To: e.Email, Locale: acct.Locale, Data: data})
 	return err
+}
+
+// Outcomes of AttachLoginEmail.
+const (
+	// LoginEmailAdded: the address is now a login email of the account,
+	// proposed: it signs in once the account accepts it.
+	LoginEmailAdded = "added"
+	// LoginEmailAlready: the account's primary address or one of its login
+	// emails already; nothing changes.
+	LoginEmailAlready = "already"
+	// LoginEmailTaken: another account's address (primary or login email,
+	// any institution) or an open invitation's; nothing changes.
+	LoginEmailTaken = "taken"
+	// LoginEmailLimit: the account holds MaxLoginEmails already.
+	LoginEmailLimit = "limit"
+	// LoginEmailInvalid: not a valid address.
+	LoginEmailInvalid = "invalid"
+	// LoginEmailInactive: the account is not active.
+	LoginEmailInactive = "inactive"
+)
+
+// AttachLoginEmail adds email as a login email of acct inside the caller's
+// transaction, with the admin's add's limit and uniqueness, for an address
+// of the professor's official list once the professor confirmed the
+// student's match (docs/specs/roster.md). No email is sent (owner,
+// 2026-12-16): the address has no password until its holder asks for one
+// with "forgot password" (forgotLoginEmail sends the first password's link).
+// A refused address is an outcome (LoginEmail*), never an error, and changes
+// nothing: the insert runs in a savepoint, so a lost race on the address
+// leaves the caller's transaction usable. The row is set when added.
+func AttachLoginEmail(ctx context.Context, tx pgx.Tx, acct dbq.Account, email string, by uuid.UUID, now time.Time) (string, *dbq.AccountEmail, error) {
+	email, err := validAddress(email)
+	if err != nil || !strings.Contains(email[strings.LastIndex(email, "@")+1:], ".") {
+		return LoginEmailInvalid, nil, nil
+	}
+	if strings.EqualFold(email, acct.Email) {
+		return LoginEmailAlready, nil, nil
+	}
+	if acct.Status != "active" {
+		return LoginEmailInactive, nil, nil
+	}
+	q := dbq.New(tx)
+	if err := q.LockAccountEmails(ctx, acct.ID); err != nil {
+		return "", nil, err
+	}
+	own, err := q.ListAccountEmails(ctx, acct.ID)
+	if err != nil {
+		return "", nil, err
+	}
+	for _, e := range own {
+		if strings.EqualFold(e.Email, email) {
+			return LoginEmailAlready, nil, nil
+		}
+	}
+	if len(own) >= MaxLoginEmails {
+		return LoginEmailLimit, nil, nil
+	}
+	if used, err := addressInUse(ctx, tx, email, now); err != nil {
+		return "", nil, err
+	} else if used {
+		return LoginEmailTaken, nil, nil
+	}
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	defer func() { _ = sp.Rollback(ctx) }()
+	e, err := dbq.New(sp).CreateAccountEmail(ctx, dbq.CreateAccountEmailParams{ID: db.NewID(), AccountID: acct.ID, Email: email, CreatedBy: &by})
+	if isUniqueViolation(err) {
+		// Another account's primary address (the guard trigger sees every
+		// institution) or a concurrent add.
+		return LoginEmailTaken, nil, sp.Rollback(ctx)
+	} else if err != nil {
+		return "", nil, err
+	}
+	// The professor wrote the list: the address signs in only once the
+	// student accepts it (migration 00185).
+	if err := dbq.New(sp).ProposeAccountEmail(ctx, e.ID); err != nil {
+		return "", nil, err
+	}
+	if err := sp.Commit(ctx); err != nil {
+		return "", nil, err
+	}
+	return LoginEmailAdded, &e, nil
 }
 
 // loginByEmail is Login for an address that is neither a global account's
@@ -257,6 +363,13 @@ func (s *Service) resetLoginEmail(ctx context.Context, tx pgx.Tx, pr dbq.Passwor
 	} else if err != nil {
 		return "", err
 	}
+	// Second guard: a link never reaches a proposed address, but a password
+	// set there would sign in the moment the student accepts it.
+	if p, err := isProposed(ctx, q, e.AccountID, e.ID); err != nil {
+		return "", err
+	} else if p {
+		return "", errReset("reset_not_found")
+	}
 	now := s.now()
 	if _, err := q.SetAccountEmailPassword(ctx, dbq.SetAccountEmailPasswordParams{PasswordHash: &hash, Now: &now, ID: e.ID, AccountID: e.AccountID}); err != nil {
 		return "", err
@@ -303,11 +416,11 @@ func adminAccountOf(a dbq.Account) AdminAccount {
 }
 
 func accountLogins(ctx context.Context, q *dbq.Queries, a dbq.Account) (AccountLogins, error) {
-	rows, err := q.ListAccountEmails(ctx, a.ID)
+	emails, err := loginEmailsOf(ctx, q, a.ID)
 	if err != nil {
 		return AccountLogins{}, err
 	}
-	return AccountLogins{Account: adminAccountOf(a), Emails: loginEmailsOf(rows)}, nil
+	return AccountLogins{Account: adminAccountOf(a), Emails: emails}, nil
 }
 
 // adminAccountTx runs fn as the platform admin over the professor or student
@@ -616,12 +729,19 @@ func (s *Service) HandleAdminRemoveEmail(w http.ResponseWriter, r *http.Request)
 // HandleAdminEmailReset answers POST
 // /app/admin/accounts/{accountId}/emails/{emailId}/password-reset (Platform):
 // the link again (the first password's while the address is unproven, else a
-// reset), at most once per ResetCooldown (429).
+// reset), at most once per ResetCooldown (429). An address from an official
+// list that the student has not accepted takes no link (409 email_pending):
+// whoever reads that mailbox would choose the password.
 func (s *Service) HandleAdminEmailReset(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	err := s.adminEmail(r, func(tx pgx.Tx, q *dbq.Queries, admin Actor, acct dbq.Account, e dbq.AccountEmail) error {
 		if err := requireActive(acct); err != nil {
 			return err
+		}
+		if p, err := isProposed(ctx, q, acct.ID, e.ID); err != nil {
+			return err
+		} else if p {
+			return httpx.Conflict("email_pending", "the student has not accepted this address yet")
 		}
 		if err := s.cooldown(ctx, q, acct.ID, &e.ID); err != nil {
 			return err
@@ -661,11 +781,11 @@ func (s *Service) HandleMyEmails(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		rows, err := q.ListAccountEmails(ctx, a.AccountID)
+		emails, err := loginEmailsOf(ctx, q, a.AccountID)
 		if err != nil {
 			return err
 		}
-		out = MyLogins{Primary: acct.Email, GoogleLinked: acct.GoogleSub != nil, Emails: loginEmailsOf(rows)}
+		out = MyLogins{Primary: acct.Email, GoogleLinked: acct.GoogleSub != nil, Emails: emails}
 		return nil
 	})
 	if err != nil {
@@ -797,6 +917,36 @@ func (s *Service) HandleMyEmailRemove(w http.ResponseWriter, r *http.Request) er
 		}
 		return insertAuditIn(ctx, q, a.orgOfOwn(), &a.AccountID, "account.login_email_removed", &a.AccountID,
 			map[string]any{"login_email": id, "by": "self"})
+	})
+	if err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// HandleMyEmailAccept answers POST /app/me/emails/{emailId}/accept (Self):
+// the account says yes to a login email from an official list, which signs
+// in, and takes a reset link, from now on. Refusing is DELETE on the same
+// address. 404 for an address that is not the account's or not proposed.
+func (s *Service) HandleMyEmailAccept(w http.ResponseWriter, r *http.Request) error {
+	a, _ := ActorFrom(r.Context())
+	id, err := uuid.Parse(r.PathValue("emailId"))
+	if err != nil {
+		return httpx.NotFound("not_found")
+	}
+	ctx := r.Context()
+	err = db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
+		q := dbq.New(tx)
+		n, err := q.AcceptAccountEmail(ctx, dbq.AcceptAccountEmailParams{ID: id, AccountID: a.AccountID})
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return httpx.NotFound("not_found")
+		}
+		return insertAuditIn(ctx, q, a.orgOfOwn(), &a.AccountID, "account.login_email_accepted", &a.AccountID,
+			map[string]any{"login_email": id})
 	})
 	if err != nil {
 		return err

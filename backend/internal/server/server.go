@@ -211,6 +211,7 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 		reg.Handle("GET /app/me/emails", authz.Self, authn.HandleMyEmails)
 		reg.Handle("POST /app/me/emails/{emailId}/password", authz.Self, authn.HandleMyEmailPassword)
 		reg.Handle("DELETE /app/me/emails/{emailId}", authz.Self, authn.HandleMyEmailRemove)
+		reg.Handle("POST /app/me/emails/{emailId}/accept", authz.Self, authn.HandleMyEmailAccept)
 		// Read-only impersonation (M0-T20): stop is the one write an
 		// impersonation session may make.
 		reg.Handle("POST /app/auth/reauth", authz.Self, authn.HandleReauth)

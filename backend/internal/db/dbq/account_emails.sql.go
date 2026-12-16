@@ -12,6 +12,25 @@ import (
 	"github.com/google/uuid"
 )
 
+const acceptAccountEmail = `-- name: AcceptAccountEmail :execrows
+DELETE FROM account_email_proposals p USING account_emails e
+WHERE p.email_id = e.id AND e.id = $1 AND e.account_id = $2
+`
+
+type AcceptAccountEmailParams struct {
+	ID        uuid.UUID
+	AccountID uuid.UUID
+}
+
+// The account says yes to a proposed login email: it signs in from now on.
+func (q *Queries) AcceptAccountEmail(ctx context.Context, arg AcceptAccountEmailParams) (int64, error) {
+	result, err := q.db.Exec(ctx, acceptAccountEmail, arg.ID, arg.AccountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const accountHome = `-- name: AccountHome :one
 SELECT d.kind::text AS kind, coalesce(d.org_id, '00000000-0000-0000-0000-000000000000')::uuid AS org_id
 FROM app_account_home($1::uuid) AS d (kind, org_id)
@@ -228,6 +247,33 @@ func (q *Queries) ListAccountEmails(ctx context.Context, accountID uuid.UUID) ([
 	return items, nil
 }
 
+const listProposedAccountEmails = `-- name: ListProposedAccountEmails :many
+SELECT p.email_id FROM account_email_proposals p
+JOIN account_emails e ON e.id = p.email_id
+WHERE e.account_id = $1
+`
+
+// The account's login emails that wait for its yes.
+func (q *Queries) ListProposedAccountEmails(ctx context.Context, accountID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listProposedAccountEmails, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var email_id uuid.UUID
+		if err := rows.Scan(&email_id); err != nil {
+			return nil, err
+		}
+		items = append(items, email_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockAccountEmails = `-- name: LockAccountEmails :exec
 SELECT pg_advisory_xact_lock(hashtextextended('account_emails:' || $1::uuid::text, 0))
 `
@@ -281,6 +327,17 @@ func (q *Queries) LoginEmail(ctx context.Context, email string) ([]LoginEmailRow
 		return nil, err
 	}
 	return items, nil
+}
+
+const proposeAccountEmail = `-- name: ProposeAccountEmail :exec
+INSERT INTO account_email_proposals (email_id) VALUES ($1)
+`
+
+// A login email from an official list waits for its account's yes
+// (migration 00185): it signs in only once accepted.
+func (q *Queries) ProposeAccountEmail(ctx context.Context, emailID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, proposeAccountEmail, emailID)
+	return err
 }
 
 const setAccountEmailPassword = `-- name: SetAccountEmailPassword :execrows

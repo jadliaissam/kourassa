@@ -82,6 +82,11 @@ type AccountEmail struct {
 	CreatedAt    time.Time
 }
 
+type AccountEmailProposal struct {
+	EmailID   uuid.UUID
+	CreatedAt time.Time
+}
+
 type AiGeneration struct {
 	RequestID        uuid.UUID
 	OwnerID          uuid.UUID

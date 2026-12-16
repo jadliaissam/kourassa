@@ -127,14 +127,14 @@ export function AccountLogins({ accountId, testId }: { accountId: string; testId
                 </p>
               </div>
               <div data-testid={`${testId}-email-${e.id}-actions`} className="flex flex-wrap items-center gap-2">
-                <Badge testId={`${testId}-email-${e.id}-status`} tone={e.has_password ? 'success' : 'warning'}>
-                  {t(e.has_password ? 'logins.status.ready' : 'logins.status.pending')}
+                <Badge testId={`${testId}-email-${e.id}-status`} tone={e.pending ? 'neutral' : e.has_password ? 'success' : 'warning'}>
+                  {t(e.pending ? 'logins.status.proposed' : e.has_password ? 'logins.status.ready' : 'logins.status.pending')}
                 </Badge>
                 <Button
                   testId={`${testId}-email-${e.id}-link`}
                   variant="secondary"
                   size="sm"
-                  disabled={!active}
+                  disabled={!active || e.pending}
                   loading={link.isPending && link.variables?.id === e.id}
                   onClick={() => link.mutate(e)}
                 >

@@ -45,6 +45,7 @@ const email = (over: Partial<LoginEmail> & Pick<LoginEmail, 'id' | 'email'>): Lo
   has_password: false,
   created_at: '2026-12-01T08:00:00Z',
   verified_at: null,
+  pending: false,
   ...over,
 })
 
@@ -182,6 +183,46 @@ test('the account page lists the login emails: the password changes, one is remo
   fireEvent.click(await screen.findByTestId('account-logins-remove-confirm-submit'))
   await waitFor(() => expect(screen.queryByTestId('account-logins-e2')).not.toBeInTheDocument())
   expect(api.calls('DELETE /app/me/emails/e2')).toHaveLength(1)
+})
+
+test('an address from an official list waits for the student: accept, or refuse', async () => {
+  const mine: MyLogins = {
+    primary: 'amina@etu.test',
+    google_linked: false,
+    emails: [email({ id: 'e3', email: 'amina@uh2.ac.ma', pending: true }), email({ id: 'e4', email: 'amina2@uh2.ac.ma', pending: true })],
+  }
+  const api = fakeApi({
+    account: STUDENT,
+    routes: {
+      'GET /app/me/emails': () => json(200, mine),
+      'POST /app/me/emails/*/accept': (_i, url) => {
+        const id = url.pathname.split('/').at(-2)
+        mine.emails = mine.emails.map((e) => (e.id === id ? { ...e, pending: false } : e))
+        return new Response(null, { status: 204 })
+      },
+      'DELETE /app/me/emails/*': (_i, url) => {
+        mine.emails = mine.emails.filter((e) => e.id !== url.pathname.split('/').pop())
+        return new Response(null, { status: 204 })
+      },
+    },
+  })
+  const { container } = renderApp('/account')
+  expect(await screen.findByTestId('account-logins-e3-proposed')).toBeInTheDocument()
+  expect(screen.queryByTestId('account-logins-e3-pending')).toBeNull()
+  expect(screen.getByTestId('account-logins-e4-remove')).toHaveTextContent('Refuser')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  fireEvent.click(screen.getByTestId('account-logins-e3-accept'))
+  await waitFor(() => expect(screen.queryByTestId('account-logins-e3-proposed')).not.toBeInTheDocument())
+  expect(api.calls('POST /app/me/emails/e3/accept')).toHaveLength(1)
+  expect(screen.getByTestId('account-logins-e3-pending')).toBeInTheDocument()
+  expect(screen.queryByTestId('account-logins-e3-accept')).toBeNull()
+
+  fireEvent.click(screen.getByTestId('account-logins-e4-remove'))
+  fireEvent.click(await screen.findByTestId('account-logins-remove-confirm-submit'))
+  await waitFor(() => expect(screen.queryByTestId('account-logins-e4')).not.toBeInTheDocument())
+  expect(api.calls('DELETE /app/me/emails/e4')).toHaveLength(1)
 })
 
 test('without login emails the account page shows no section', async () => {
