@@ -45,7 +45,6 @@ function PendingInvite({ testId, invite }: { testId: string; invite: MyInvite })
     onSuccess: async ({ org_id }) => {
       await queryClient.invalidateQueries({ queryKey: myOrgsQuery.queryKey })
       void queryClient.invalidateQueries({ queryKey: myInvitesQuery.queryKey })
-      toast.push({ kind: 'success', message: t('myInvites.joined', { org: invite.org_name }) })
       // The workspace route switches the session to the new org.
       void navigate({ to: '/workspace/$orgId', params: { orgId: org_id } })
     },
@@ -61,11 +60,11 @@ function PendingInvite({ testId, invite }: { testId: string; invite: MyInvite })
       icon="building"
       actions={
         <Button testId={`${testId}-join`} size="sm" loading={join.isPending} onClick={() => join.mutate()}>
-          {t('myInvites.join')}
+          {t('inviteAccept.join', { org: invite.org_name })}
         </Button>
       }
     >
-      {t('myInvites.text', { org: invite.org_name })}
+      {t('inviteAccept.intro', { org: invite.org_name })}
     </InfoBanner>
   )
 }
