@@ -101,9 +101,9 @@ test('the official list\'s email: a hint, then what became of it on confirmation
   backend({ entryEmail: 'amina.benali@uh2.ac.ma', confirm: () => json(200, { matched: { member_id: 'm1', entry_id: 'e1', login_email: 'added' } }) })
   renderApp('/workspace/org-a/classes/k?tab=students')
   fireEvent.click(await screen.findByTestId('students-view-matches'))
-  expect(await screen.findByTestId('matches-login-email-hint')).toHaveTextContent('aucun e-mail n’est envoyé')
+  expect(await screen.findByTestId('matches-login-email-hint')).toHaveTextContent('proposé à l’étudiant(e)')
   fireEvent.click(screen.getByTestId('matches-row-m1-e1-confirm'))
-  expect(await screen.findByText(/amina\.benali@uh2\.ac\.ma devient aussi une adresse de connexion/)).toBeInTheDocument()
+  expect(await screen.findByText(/amina\.benali@uh2\.ac\.ma proposée/)).toBeInTheDocument()
 })
 
 test('an official list email another account uses is not added, and the professor is told', async () => {
@@ -111,7 +111,7 @@ test('an official list email another account uses is not added, and the professo
   renderApp('/workspace/org-a/classes/k?tab=students')
   fireEvent.click(await screen.findByTestId('students-view-matches'))
   fireEvent.click(await screen.findByTestId('matches-row-m1-e1-confirm'))
-  expect(await screen.findByText(/n’est pas ajoutée comme adresse de connexion : un autre compte l’utilise déjà/)).toBeInTheDocument()
+  expect(await screen.findByText(/déjà utilisée : non ajoutée/)).toBeInTheDocument()
 })
 
 test('no email on the list: no hint', async () => {
