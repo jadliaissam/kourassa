@@ -28,7 +28,7 @@ import (
 // columns, students, attempts, extensions, grades, overrides, the
 // assignments' submissions and their extensions (10), plus the
 // transaction's own (begin, role and scope, commit).
-const maxBookQueries = 13
+const maxBookQueries = 14
 
 type bookFixture struct {
 	fixture

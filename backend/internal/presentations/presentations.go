@@ -106,6 +106,8 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("DELETE "+base+"/{pid}/marks/publish", authz.Professor, s.run(authz.Update, s.publish))
 	reg.Handle("PUT "+base+"/{pid}/status", authz.Professor, s.run(authz.Update, s.setStatus))
 	reg.Handle("PUT "+base+"/{pid}/uploads", authz.Professor, s.run(authz.Update, s.setUploads))
+	reg.Handle("PUT "+base+"/{pid}/gradebook", authz.Professor, s.run(authz.Update, s.setGradebook))
+	reg.Handle("DELETE "+base+"/{pid}/gradebook", authz.Professor, s.run(authz.Update, s.removeGradebook))
 	reg.Handle("POST "+base+"/{pid}/resources", authz.Professor, s.addResource)
 	reg.Handle("GET "+base+"/{pid}/resources/{rid}", authz.Professor, s.run(authz.Read, s.download))
 	reg.Handle("DELETE "+base+"/{pid}/resources/{rid}", authz.Professor, s.run(authz.Update, s.removeResource))
@@ -231,20 +233,24 @@ type Presentation struct {
 	Marks            []Mark     `json:"marks"`
 	Totals           []Total    `json:"totals"`
 	Resources        []Resource `json:"resources"`
-	CreatedAt        time.Time  `json:"created_at"`
-	UpdatedAt        time.Time  `json:"updated_at"`
+	// Gradebook: the gradebook column the presentation feeds (PR-T05); null:
+	// none. The professor's answer only.
+	Gradebook *GradeLink `json:"gradebook"`
+	CreatedAt time.Time  `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
 }
 
 // row is a presentation's stored fields (either list query).
 type row struct {
 	p      Presentation
-	member uuid.UUID // the reading student's membership
+	member uuid.UUID  // the reading student's membership
+	column *uuid.UUID // the gradebook column it feeds (the professor's list)
 }
 
 func fromList(x dbq.ListPresentationsRow) row {
 	return row{p: Presentation{ID: x.ID, ClassID: x.ClassID, Title: x.Title, Description: x.Description, ScheduledAt: x.ScheduledAt,
 		DurationMinutes: x.DurationMinutes, Room: x.Room, Status: x.Status, Motif: x.StatusMotif, StatusChangedAt: x.StatusChangedAt,
-		UploadsReopened: x.UploadsReopened, MarksPublishedAt: x.MarksPublishedAt, CreatedAt: x.CreatedAt, UpdatedAt: x.UpdatedAt}}
+		UploadsReopened: x.UploadsReopened, MarksPublishedAt: x.MarksPublishedAt, CreatedAt: x.CreatedAt, UpdatedAt: x.UpdatedAt}, column: x.AssessmentID}
 }
 
 func fromMine(x dbq.MyPresentationsRow) row {
@@ -260,7 +266,8 @@ type viewer struct {
 }
 
 // build completes rows of one class with their groups, categories, marks,
-// totals and resources: five statements whatever their number.
+// totals and resources, and for the professor their gradebook columns: six
+// statements whatever their number.
 func build(ctx context.Context, q *dbq.Queries, org, class uuid.UUID, rows []row, v viewer) ([]Presentation, error) {
 	out := make([]Presentation, 0, len(rows))
 	if len(rows) == 0 {
@@ -336,9 +343,23 @@ func build(ctx context.Context, q *dbq.Queries, org, class uuid.UUID, rows []row
 		p.Resources = append(p.Resources, Resource{ID: x.ID, Name: x.Name, Mime: x.Mime, Size: x.Size, UploadedBy: x.UploaderName,
 			ByProfessor: x.MemberID == nil, Mine: mine, CreatedAt: x.CreatedAt, URL: url})
 	}
+	var cols map[uuid.UUID]GradeLink
+	for _, x := range rows {
+		if x.column != nil && !v.student {
+			if cols, err = links(ctx, q, org, class); err != nil {
+				return nil, err
+			}
+			break
+		}
+	}
 	for i := range rows {
 		p := &rows[i].p
 		p.Totals = totals(p, rows[i].member, v)
+		if x := rows[i].column; x != nil {
+			if l, ok := cols[*x]; ok {
+				p.Gradebook = &l
+			}
+		}
 		out = append(out, *p)
 	}
 	return out, nil

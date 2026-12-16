@@ -483,7 +483,7 @@ func catalog() []*Tool {
 				return out, "The quiz's results.", err
 			}),
 		bulk(read("gradebook_get", "Gradebook",
-			"A class's gradebook: the grade columns (assignments, quizzes, manual grades), each student's grades and averages. A column counts in the averages once final (final_at set; grades_finalize) and students see it once released (published_at set; grades_release): two separate switches.",
+			"A class's gradebook: the grade columns (assignments, quizzes, manual grades, presentations), each student's grades and averages. A presentation column (presentation true) takes each assigned student's presentation marks on 20; its other students' cells are outside it (outside true). A column counts in the averages once final (final_at set; grades_finalize) and students see it once released (published_at set; grades_release): two separate switches.",
 			input(Schema{"class_id": classArg}, "class_id"), output(Schema{"columns": objects("The grade columns."),
 				"categories": objects("The grade categories."), "students": objects("Each student's cells and averages, in column order."),
 				"rules": object("The class's grading rules."), "summary": object("Class-level figures.")}, "columns", "students"), []string{rGradebook},

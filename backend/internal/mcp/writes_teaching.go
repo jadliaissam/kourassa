@@ -887,6 +887,9 @@ func gradeSet(ctx context.Context, c *Call, args map[string]any) (any, string, e
 		if err != nil {
 			return nil, "", err
 		}
+		if col["presentation"] == true {
+			return nil, "", toolErr("invalid_argument", "a presentation column's marks come from its presentations (marked in the web app): they are not set here")
+		}
 		switch col["kind"] {
 		case "manual":
 		case "quiz":

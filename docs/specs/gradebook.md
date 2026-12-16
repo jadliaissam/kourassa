@@ -123,6 +123,9 @@ Code: `internal/grading/finalize.go`, migration `00183_grades_final.sql`; web `G
 - **MCP:** `grades_finalize` (`counted`, default true), always confirmed (`docs/specs/mcp.md`).
 - Tests: `finalize_test.go`, MCP `writes2_test.go`, web `Gradebook.test.tsx`, `ClassWrittenExams.test.tsx`, `StudentGrades.test.tsx`.
 
+## Presentation columns (PR-T05)
+A manual column fed by presentations (`docs/specs/presentations.md`, §8): `presentation: true` in the column view, cells computed from the presentations' marks, a student assigned to none of them `outside` (counted nowhere, hidden from students). Grades are not typed there (`409 presentation_column`), overrides are; its points and date are fixed (`400 presentation_column`). The web marks it "Exposé" and greys outside cells.
+
 ## Student grades (M3-T17)
 Code: `internal/grading/student_grades.go` (`StudentGrades`, `Stats`), queries `MyGradesClass`, `GradesMember`, `MemberQuizAttempts`; web `web/src/pages/StudentGrades.tsx`, `web/src/auth/student-grades-api.ts`. No migration.
 

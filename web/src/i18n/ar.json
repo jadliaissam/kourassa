@@ -8193,5 +8193,17 @@
   "gradebook.final.removed": "سُحبت النقط من السجل.",
   "gradebook.final.added": "أُضيفت النقط إلى السجل.",
   "gradebook.final.switch": "الاحتساب في السجل",
-  "gradebook.kpi.provisional": "أعمدة مؤقتة"
+  "gradebook.kpi.provisional": "أعمدة مؤقتة",
+  "gradebook.kind.presentation": "عرض",
+  "gradebook.error.presentationColumn": "نقط مأخوذة من العروض: نقّط من صفحة العرض أو استعمل تعديلاً استثنائياً.",
+  "gradebook.outsideShort": "خارج العروض",
+  "gradebook.column.presentationNote": "نقط مأخوذة من العروض، على 20.",
+  "presentations.gradebook.hint": "المجموع على 20 بعد تنقيط الكل؛ المعدل إن تعددت العروض.",
+  "presentations.gradebook.column": "العمود",
+  "presentations.gradebook.in": "العمود «{title}»",
+  "presentations.gradebook.removeBody": "يُحذف العمود إن لم يعد يغذيه أي عرض.",
+  "presentations.gradebook.where": "انظر",
+  "presentations.error.invalidColumn": "لم يعد هذا العمود عمود عروض.",
+  "presentations.error.hasGrades": "في العمود تعديلات استثنائية: احذفها أولاً.",
+  "presentations.error.hasRattrapage": "للعمود استدراك: احذفه أولاً."
 }

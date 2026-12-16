@@ -656,7 +656,7 @@ function BookGrid({
     const student = data.students.find((s) => s.member_id === ref.member)
     return j >= 0 && student ? { student, column: data.columns[j]!, cell: student.cells[j]! } : null
   }
-  const editable = (column: BookColumn, cell: BookCell) => !readOnly && column.kind === 'manual' && !cell.overridden
+  const editable = (column: BookColumn, cell: BookCell) => !readOnly && column.kind === 'manual' && !column.presentation && !cell.overridden
 
   const save = (ref: CellRef, value: number | null) => {
     const key = keyOf(ref.member, ref.col)
@@ -1075,7 +1075,7 @@ function ColumnHead({
   const id = `gradebook-col-${column.id}`
   // A quiz is always on 20: only the manual columns (a rattrapage included) say their points.
   const over = column.kind === 'manual' ? `/${fmt.number(column.max_points)}` : null
-  const kind = column.lab_id ? t('gradebook.lab') : column.replaces_id ? t('gradebook.kind.rattrapage') : t(column.kind === 'quiz' ? 'gradebook.quiz' : 'gradebook.kind.manual')
+  const kind = column.lab_id ? t('gradebook.lab') : column.presentation ? t('gradebook.kind.presentation') : column.replaces_id ? t('gradebook.kind.rattrapage') : t(column.kind === 'quiz' ? 'gradebook.quiz' : 'gradebook.kind.manual')
   const title = (
     <span data-testid={`${id}-title`} dir="auto" className="line-clamp-3 text-start text-body-sm font-semibold leading-snug [overflow-wrap:anywhere]">
       {column.title}
@@ -1088,6 +1088,7 @@ function ColumnHead({
       data-kind={column.kind}
       data-rattrapage={column.replaces_id ? 'true' : undefined}
       data-lab={column.lab_id ? 'true' : undefined}
+      data-presentation={column.presentation ? 'true' : undefined}
       data-excluded={column.excluded ? 'true' : undefined}
       data-provisional={column.final_at === null ? 'true' : undefined}
       role="columnheader"
@@ -1273,6 +1274,7 @@ function GridCell({
       data-below={below ? 'true' : undefined}
       data-counts={counts}
       data-dropped={dropped ? 'true' : undefined}
+      data-outside={cell.outside ? 'true' : undefined}
       role="gridcell"
       tabIndex={tabStop && !editing ? 0 : -1}
       aria-selected={active}
@@ -1283,7 +1285,7 @@ function GridCell({
         (counts !== undefined ? ` ${t('gradebook.countsWith', { grade: num(counts), scale: SCALE })}` : '') +
         (dropped ? ` ${t('gradebook.droppedNote')}` : '')
       }
-      title={cell.overridden ? t('gradebook.overriddenBy', { reason: cell.reason ?? '' }) : cell.status === 'missing' ? t('gradebook.status.missing') : toGrade ? t('gradebook.status.toGrade') : undefined}
+      title={cell.overridden ? t('gradebook.overriddenBy', { reason: cell.reason ?? '' }) : cell.status === 'missing' ? t('gradebook.status.missing') : toGrade ? t('gradebook.status.toGrade') : cell.outside ? t('gradebook.outsideShort') : undefined}
       onFocus={onFocus}
       onKeyDown={onKeyDown}
       onDoubleClick={onOpen}
@@ -1296,6 +1298,7 @@ function GridCell({
         below && 'text-danger-fg',
         toGrade && 'justify-center',
         column.excluded && 'opacity-60',
+        cell.outside && 'bg-neutral-subtle/50',
         saving && 'opacity-60',
       )}
       style={{ scrollMarginBlockStart: HEAD_HEIGHT, scrollMarginInlineStart: `${NAME_W}rem` }}
@@ -1822,9 +1825,14 @@ function ColumnDialogIn({ classId, categories, columns, column, onDone, tz }: Co
                 onChange={(e) => setCategory(e.target.value)}
               />
             )}
-            <Input testId="gradebook-column-points" label={t('gradebook.column.points')} inputMode="decimal" dir="ltr" value={points} maxLength={8} error={tried && max === null ? t('gradebook.error.points') : undefined} onChange={(e) => setPoints(e.target.value)} />
+            {!column?.presentation && <Input testId="gradebook-column-points" label={t('gradebook.column.points')} inputMode="decimal" dir="ltr" value={points} maxLength={8} error={tried && max === null ? t('gradebook.error.points') : undefined} onChange={(e) => setPoints(e.target.value)} />}
           </div>
-          {!rattrapage && <Input testId="gradebook-column-date" type="date" label={t('gradebook.column.date', { zone: tz })} hint={t('gradebook.column.dateHint')} value={day} error={tried && closes === undefined ? t('gradebook.error.date') : undefined} onChange={(e) => setDay(e.target.value)} />}
+          {column?.presentation && (
+            <p data-testid="gradebook-column-presentation" className="text-sm text-fg-muted">
+              {t('gradebook.column.presentationNote')}
+            </p>
+          )}
+          {!rattrapage && !column?.presentation && <Input testId="gradebook-column-date" type="date" label={t('gradebook.column.date', { zone: tz })} hint={t('gradebook.column.dateHint')} value={day} error={tried && closes === undefined ? t('gradebook.error.date') : undefined} onChange={(e) => setDay(e.target.value)} />}
           {!rattrapage && share !== null && (
             <InfoBanner testId="gradebook-column-share" tone="warning" live="none" icon="info">
               {t('gradebook.column.shareNote', {

@@ -7,6 +7,7 @@ import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 import { uploadFile } from '../api/files'
 import type { MessageKey } from '../i18n/messages'
+import { gradebookKey } from './grading-api'
 
 export const PRESENTATION_STATUSES = ['in_progress', 'ready_to_present', 'done', 'cancelled', 'excused'] as const
 export type PresentationStatus = (typeof PRESENTATION_STATUSES)[number]
@@ -76,8 +77,23 @@ export interface Presentation {
   marks: PresentationMark[]
   totals: PresentationTotal[]
   resources: PresentationResource[]
+  /** The gradebook column the presentation feeds (PR-T05; the professor's answers only): null, none. */
+  gradebook?: PresentationGradeLink | null
   created_at: string
   updated_at: string
+}
+
+/** A presentation's gradebook column: its marks, on 20, are each assigned student's cell. */
+export interface PresentationGradeLink {
+  column_id: string
+  title: string
+  category_id: string | null
+  /** Counted in the averages since then (the gradebook's final switch); null: provisional. */
+  final_at: string | null
+  /** Published to the students since then; null: a draft. Apart from the marks' own publication. */
+  published_at: string | null
+  /** How many presentations feed the column, this one included. */
+  presentations: number
 }
 
 /** The server's limits (docs/specs/presentations.md, §3). */
@@ -166,6 +182,23 @@ export const setStatus = (qc: QueryClient, classId: string, id: string, status: 
 export const setUploadsReopened = (qc: QueryClient, classId: string, id: string, reopened: boolean) =>
   answered(qc, classId, api.put(`${one(classId, id)}/uploads`, { reopened }))
 
+/** Either an existing presentation column of the class, or a new column (title: the presentation's by default). */
+export type GradebookInput = { column_id: string } | { title?: string; category_id: string | null }
+
+/** Makes the presentation feed a gradebook column; the gradebook is read again. */
+export async function setPresentationGradebook(qc: QueryClient, classId: string, id: string, input: GradebookInput) {
+  const p = await answered(qc, classId, api.put(`${one(classId, id)}/gradebook`, input))
+  await qc.invalidateQueries({ queryKey: gradebookKey(classId) })
+  return p
+}
+
+/** Takes the presentation out of the gradebook (its column goes when nothing else feeds it). */
+export async function removePresentationGradebook(qc: QueryClient, classId: string, id: string) {
+  const p = await answered(qc, classId, api.delete(`${one(classId, id)}/gradebook`))
+  await qc.invalidateQueries({ queryKey: gradebookKey(classId) })
+  return p
+}
+
 /** Signs, uploads and attaches a file (the professor's own upload: the closing status does not apply). */
 export async function addResource(qc: QueryClient, classId: string, id: string, file: File) {
   const f = await uploadFile({ purpose: 'presentation_resource', file })
@@ -195,6 +228,12 @@ export const PRESENTATION_ERRORS: Partial<Record<string, MessageKey>> = {
   file_too_large: 'items.error.fileTooLarge',
   type_not_allowed: 'items.error.fileType',
   not_found: 'presentations.error.gone',
+  invalid_column: 'presentations.error.invalidColumn',
+  invalid_title: 'gradebook.error.title',
+  invalid_category: 'labs.grade.errorCategory',
+  has_grades: 'presentations.error.hasGrades',
+  has_rattrapage: 'presentations.error.hasRattrapage',
+  too_many: 'gradebook.error.tooMany',
 }
 
 /** A total or mark as text with at most two decimals (the server keeps two). */

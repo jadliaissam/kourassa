@@ -34,12 +34,14 @@ interface Override {
  * given per student) and the manual columns; the final is the mean of the
  * counted cells. `missing` students have no quiz score after its close.
  */
-function backend({ students = 3, archived = false, quiz = {} as Record<string, number>, missing = [] as string[], groups = false, toGrade = [] as string[], dropped = [] as string[], provisional = [] as string[] } = {}) {
+function backend({ students = 3, archived = false, quiz = {} as Record<string, number>, missing = [] as string[], groups = false, toGrade = [] as string[], dropped = [] as string[], provisional = [] as string[], presentation = {} as Record<string, BookCell> } = {}) {
   const names = Array.from({ length: students }, (_, i) => ({ member_id: `m${i + 1}`, name: `Étudiant ${String(i + 1).padStart(2, '0')}`, group_ids: groups && i % 2 === 0 ? ['g-td1'] : [] }))
   let columns: Omit<BookColumnInput, 'graded' | 'mean'>[] = [
     { id: 'q1', kind: 'quiz', title: 'Quiz 1', category_id: 'cat', replaces_id: null, max_points: 10, state: 'closed', closes_at: '2026-11-01T10:00:00Z', published_at: null },
     { id: 'x1', kind: 'manual', title: 'Examen écrit', category_id: 'cat', replaces_id: null, max_points: 40, state: 'open', closes_at: null, published_at: null },
   ]
+  // A presentation column: its cells come from the presentations' marks (`presentation`, by member).
+  if (Object.keys(presentation).length) columns.push({ id: 'p1', kind: 'manual', title: 'Exposés', category_id: 'cat', replaces_id: null, max_points: 20, state: 'open', closes_at: null, published_at: null, presentation: true })
   // Provisional columns (GF-T01): counted in no average until added to the gradebook.
   columns = columns.map((c) => (provisional.includes(c.id) ? { ...c, final_at: null } : c))
   const grades = new Map<string, number>()
@@ -49,7 +51,8 @@ function backend({ students = 3, archived = false, quiz = {} as Record<string, n
   const cell = (c: (typeof columns)[number], m: string): BookCell => {
     const key = `${m}:${c.id}`
     let out: BookCell = { status: 'pending', value: null }
-    if (c.kind === 'manual') {
+    if (c.presentation) out = presentation[m] ?? out
+    else if (c.kind === 'manual') {
       const g = grades.get(key)
       if (g !== undefined) out = { status: 'graded', value: (g / c.max_points) * 20, points: g }
     } else if (quiz[m] !== undefined) out = { status: 'graded', value: quiz[m] }
@@ -395,6 +398,24 @@ test('a manual cell is excused with Shift+Enter; overridden, it is no longer typ
   expect(screen.queryByTestId(`${cellId('m2', 'x1')}-input`)).not.toBeInTheDocument()
   key('Enter')
   expect(await screen.findByTestId('gradebook-override-remove')).toBeInTheDocument()
+})
+
+test('a presentation column: its grades come from the presentations, so none is typed; a student with no presentation there is outside', async () => {
+  const { sent } = backend({ presentation: { m1: { status: 'graded', value: 16, points: 16 }, m2: { status: 'pending', value: null, to_grade: true }, m3: { status: 'pending', value: null, outside: true } } })
+  renderApp('/workspace/org-a/classes/k?tab=grades')
+  const cell = await screen.findByTestId(cellId('m1', 'p1'))
+  expect(screen.getByTestId('gradebook-col-p1')).toHaveAttribute('data-presentation', 'true')
+  expect(screen.getByTestId('gradebook-col-p1-kind')).toHaveTextContent('Exposé')
+  expect(cell).toHaveAttribute('aria-readonly', 'true')
+  expect(screen.getByTestId(cellId('m3', 'p1'))).toHaveAttribute('data-outside', 'true')
+  expect(screen.getByTestId(cellId('m1', 'p1'))).not.toHaveAttribute('data-outside')
+  cell.focus()
+  key('5')
+  expect(screen.queryByTestId(`${cellId('m1', 'p1')}-input`)).not.toBeInTheDocument()
+  // Enter opens its override, as for a quiz.
+  key('Enter')
+  expect(await screen.findByTestId('gradebook-override-dialog')).toBeInTheDocument()
+  expect(sent('PUT', /\/grades\//)).toHaveLength(0)
 })
 
 test('a missing grade counts 0 and is marked; the group filter keeps its students', async () => {
