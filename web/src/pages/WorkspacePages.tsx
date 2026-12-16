@@ -6,6 +6,7 @@ import { PageHeader } from '../layouts/PageHeader'
 import { buttonClasses } from '../ui/button-styles'
 import { EmptyState } from '../ui/EmptyState'
 import { Icon } from '../ui/Icon'
+import { PendingInvites } from '../workspace/PendingInvites'
 import { myOrgsQuery } from '../workspace/workspace-api'
 
 /**
@@ -17,6 +18,7 @@ export function WorkspaceHomePage() {
   const orgs = useQuery(myOrgsQuery).data ?? []
   return (
     <SignedInShell testId="pick-shell" nav={[]} activeId="">
+      <PendingInvites testId="pick-shell-invites" />
       {orgs.length === 0 ? (
         <EmptyState testId="workspace-no-org" icon="building" title={t('workspace.noOrg.title')} description={t('workspace.noOrg.description')} />
       ) : (

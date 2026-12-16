@@ -8217,5 +8217,8 @@
   "matches.loginEmail.added": "اقتُرح {email} على الطالب عنوانًا لتسجيل الدخول.",
   "matches.loginEmail.taken": "{email} مستعمل: لم يُضف.",
   "matches.loginEmail.limit": "لم يُضف {email}: بلغ الحد الأقصى.",
-  "matches.loginEmailHint": "سيُقترح بريد اللائحة على الطالب عنوانًا لتسجيل الدخول."
+  "matches.loginEmailHint": "سيُقترح بريد اللائحة على الطالب عنوانًا لتسجيل الدخول.",
+  "myInvites.join": "انضمام",
+  "myInvites.joined": "انضممت إلى {org}.",
+  "myInvites.text": "أنت مدعو للانضمام إلى {org} بصفتك أستاذًا."
 }

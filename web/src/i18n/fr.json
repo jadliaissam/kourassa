@@ -7424,5 +7424,8 @@
   "matches.loginEmail.added": "{email} proposée à l’étudiant(e) comme adresse de connexion.",
   "matches.loginEmail.taken": "{email} déjà utilisée : non ajoutée.",
   "matches.loginEmail.limit": "{email} non ajoutée : maximum atteint.",
-  "matches.loginEmailHint": "L’e-mail de la liste sera proposé à l’étudiant(e) comme adresse de connexion."
+  "matches.loginEmailHint": "L’e-mail de la liste sera proposé à l’étudiant(e) comme adresse de connexion.",
+  "myInvites.join": "Rejoindre",
+  "myInvites.joined": "Vous avez rejoint {org}.",
+  "myInvites.text": "Vous êtes invité(e) à rejoindre {org} en tant que professeur."
 }

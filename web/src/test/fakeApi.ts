@@ -43,6 +43,7 @@ export function fakeApi({ account = null, routes = {} }: { account?: Account | n
     'GET /revision.txt': () => new Response('abc123\n', { status: 200 }),
     'GET /app/me': () => (state.account ? json(200, { account: state.account }) : apiError(401, 'unauthenticated')),
     'GET /app/me/orgs': () => json(200, { orgs: [] }),
+    'GET /app/me/invites': () => json(200, { invites: [] }),
     // A student's profile: its org's zone (M7-T09) for the student's own dates.
     'GET /app/me/profile': () =>
       json(200, {

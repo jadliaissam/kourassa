@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import { keptInviteToken } from '../auth/google-api'
@@ -20,7 +20,7 @@ import { Button } from '../ui/Button'
 import { MediaImage } from '../ui/MediaImage'
 import { PasswordInput } from '../ui/PasswordInput'
 import { MIN_PASSWORD } from '../workspace/password'
-import { acceptInvite, lookupInvite, type AcceptResult, type InviteLink } from '../workspace/invite-api'
+import { acceptInvite, lookupInvite, myInvitesQuery, type AcceptResult, type InviteLink } from '../workspace/invite-api'
 import { myOrgsQuery } from '../workspace/workspace-api'
 
 const LINK_ERRORS: Record<string, MessageKey> = {
@@ -103,6 +103,7 @@ function InviteForm({ token, link }: { token: string; link: InviteLink }) {
     onSuccess: async (r: AcceptResult) => {
       const to = `/workspace/${r.org_id}`
       void queryClient.invalidateQueries({ queryKey: myOrgsQuery.queryKey })
+      void queryClient.invalidateQueries({ queryKey: myInvitesQuery.queryKey })
       if (r.result === 'signed_in') {
         await queryClient.invalidateQueries({ queryKey: meQuery.queryKey })
         void navigate({ to: '/workspace/$orgId', params: { orgId: r.org_id }, replace: true })
@@ -114,6 +115,16 @@ function InviteForm({ token, link }: { token: string; link: InviteLink }) {
     },
   })
   const signOut = useMutation({ mutationFn: () => logout(queryClient) })
+  // Signed in as the invited professor: opening the link joins the org, with
+  // no click (the button stays for a retry after an error).
+  const signedInAsInvited = Boolean(link.has_account && me?.kind === 'professor' && me.email.toLowerCase() === link.email.toLowerCase())
+  const autoJoined = useRef(false)
+  const { mutate: join } = accept
+  useEffect(() => {
+    if (!signedInAsInvited || autoJoined.current) return
+    autoJoined.current = true
+    join()
+  }, [signedInAsInvited, join])
   const err = accept.error
   // Signed in as another account: joining must happen as the invited address.
   const otherAccount = me && me.email.toLowerCase() !== link.email.toLowerCase() ? me : null
