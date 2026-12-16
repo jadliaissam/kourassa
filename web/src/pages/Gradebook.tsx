@@ -1285,7 +1285,7 @@ function GridCell({
         (counts !== undefined ? ` ${t('gradebook.countsWith', { grade: num(counts), scale: SCALE })}` : '') +
         (dropped ? ` ${t('gradebook.droppedNote')}` : '')
       }
-      title={cell.overridden ? t('gradebook.overriddenBy', { reason: cell.reason ?? '' }) : cell.status === 'missing' ? t('gradebook.status.missing') : toGrade ? t('gradebook.status.toGrade') : cell.outside ? t('gradebook.outside') : undefined}
+      title={cell.overridden ? t('gradebook.overriddenBy', { reason: cell.reason ?? '' }) : cell.status === 'missing' ? t('gradebook.status.missing') : toGrade ? t('gradebook.status.toGrade') : cell.outside ? t('gradebook.outsideShort') : undefined}
       onFocus={onFocus}
       onKeyDown={onKeyDown}
       onDoubleClick={onOpen}

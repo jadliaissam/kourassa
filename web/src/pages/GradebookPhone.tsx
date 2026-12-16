@@ -317,7 +317,7 @@ function StaticCell({ testId, column, cell, num }: { testId: string; column: Boo
   if (cell.to_grade) return <Badge testId={testId} tone="todo">{t('gradebook.toGradeShort')}</Badge>
   if (cell.outside)
     return (
-      <span data-testid={testId} data-outside="true" title={t('gradebook.outside')} aria-label={t('gradebook.outside')} className="text-caption text-fg-muted">
+      <span data-testid={testId} data-outside="true" title={t('gradebook.outsideShort')} aria-label={t('gradebook.outsideShort')} className="text-caption text-fg-muted">
         {t('gradebook.outsideShort')}
       </span>
     )

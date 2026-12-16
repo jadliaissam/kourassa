@@ -260,7 +260,7 @@ describe('on a desktop', () => {
     expect(screen.queryByTestId('presentation-gradebook-name')).not.toBeInTheDocument()
     fireEvent.click(screen.getByTestId('presentation-gradebook-on'))
     await waitFor(() => expect(bodies.at(-1)).toEqual({ key: 'gradebook', body: { column_id: 'col-x' } }))
-    expect(await screen.findByTestId('presentation-gradebook-shared')).toHaveTextContent('2 exposés dans cette colonne')
+    expect(await screen.findByTestId('presentation-gradebook-shared')).toHaveTextContent('2 exposés')
   })
 
   test('the status: a cancellation asks a motif, any status applies, a reset goes back', async () => {

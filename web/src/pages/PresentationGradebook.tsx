@@ -60,13 +60,13 @@ export function PresentationGradebook({ classId, p, readOnly }: { classId: strin
       const input: GradebookInput = target !== NEW ? { column_id: target } : { title: title.trim() || p.title, category_id: picked || null }
       return setPresentationGradebook(qc, classId, p.id, input)
     },
-    onSuccess: () => toast.push({ kind: 'success', message: t('presentations.gradebook.added') }),
+    onSuccess: () => toast.push({ kind: 'success', message: t('gradebook.final.added') }),
   })
   const remove = useMutation({
     mutationFn: () => removePresentationGradebook(qc, classId, p.id),
     onSuccess: () => {
       setAsking(null)
-      toast.push({ kind: 'success', message: t('presentations.gradebook.removed') })
+      toast.push({ kind: 'success', message: t('gradebook.final.removed') })
     },
   })
   const publish = useMutation({
@@ -78,7 +78,7 @@ export function PresentationGradebook({ classId, p, readOnly }: { classId: strin
     onSuccess: (on) => {
       setAsking(null)
       reread()
-      toast.push({ kind: 'success', message: t(on ? 'presentations.gradebook.publishedToast' : 'presentations.gradebook.withdrawnToast') })
+      toast.push({ kind: 'success', message: t(on ? 'gradebook.publish.published' : 'gradebook.publish.withdrawn') })
     },
     onError: (err) => {
       if (isApiError(err) && err.code === 'ungraded_work') setAsking('ungraded')
@@ -95,11 +95,11 @@ export function PresentationGradebook({ classId, p, readOnly }: { classId: strin
     <Card testId="presentation-gradebook" as="section" aria-labelledby="presentation-gradebook-title" className="flex flex-col gap-3">
       <div data-testid="presentation-gradebook-head" className="flex flex-wrap items-center justify-between gap-2">
         <h3 id="presentation-gradebook-title" data-testid="presentation-gradebook-title" className="text-title-3">
-          {t('presentations.gradebook.title')}
+          {t('gradebook.title')}
         </h3>
         {link && (
           <Badge testId="presentation-gradebook-state" tone={published ? 'success' : 'neutral'}>
-            {published ? t('presentations.gradebook.published', { date: fmt.dateTime(published, 'short') }) : t('presentations.gradebook.draft')}
+            {published ? t('gradebook.publish.publishedOn', { date: fmt.dateTime(published, 'short') }) : t('gradebook.publish.draft')}
           </Badge>
         )}
       </div>
@@ -113,7 +113,7 @@ export function PresentationGradebook({ classId, p, readOnly }: { classId: strin
             {link.presentations > 1 && (
               <span data-testid="presentation-gradebook-shared" className="text-fg-muted">
                 {' · '}
-                {t('presentations.gradebook.shared', { count: link.presentations })}
+                {t('presentations.summary', { count: link.presentations })}
               </span>
             )}
           </p>
@@ -121,8 +121,7 @@ export function PresentationGradebook({ classId, p, readOnly }: { classId: strin
           {column && (
             <Switch
               testId="presentation-gradebook-publish"
-              label={t('presentations.gradebook.publish')}
-              hint={t('presentations.gradebook.publishHint')}
+              label={t('gradebook.publish.open')}
               checked={published !== null}
               disabled={readOnly || publish.isPending}
               onChange={(e) => {
@@ -136,13 +135,13 @@ export function PresentationGradebook({ classId, p, readOnly }: { classId: strin
               <p data-testid="presentation-gradebook-where" className="text-body-sm text-fg-muted">
                 {t('presentations.gradebook.where')}{' '}
                 <Link data-testid="presentation-gradebook-link" to="/workspace/$orgId/classes/$classId" params={{ orgId, classId }} search={{ tab: 'grades' }} className="font-medium text-accent hover:underline">
-                  {t('presentations.gradebook.link')}
+                  {t('labs.grade.gradebook')}
                 </Link>
               </p>
             )}
             {!readOnly && (
               <Button testId="presentation-gradebook-remove" size="sm" variant="danger-outline" icon="trash" onClick={() => setAsking('remove')}>
-                {t('presentations.gradebook.remove')}
+                {t('gradebook.final.remove')}
               </Button>
             )}
           </div>
@@ -151,7 +150,7 @@ export function PresentationGradebook({ classId, p, readOnly }: { classId: strin
         <>
           <Checkbox
             testId="presentation-gradebook-on"
-            label={t('presentations.gradebook.on')}
+            label={t('gradebook.final.open')}
             checked={false}
             disabled={readOnly || busy || (target === NEW && title.trim() === '')}
             onChange={(e) => {
@@ -167,14 +166,14 @@ export function PresentationGradebook({ classId, p, readOnly }: { classId: strin
                   label={t('presentations.gradebook.column')}
                   value={target}
                   disabled={busy}
-                  options={[{ value: NEW, label: t('presentations.gradebook.newColumn') }, ...shared.map((c) => ({ value: c.id, label: c.title }))]}
+                  options={[{ value: NEW, label: t('gradebook.column.addTitle') }, ...shared.map((c) => ({ value: c.id, label: c.title }))]}
                   onChange={(e) => setTarget(e.target.value)}
                 />
               )}
               {target === NEW && (
                 <Input
                   testId="presentation-gradebook-name"
-                  label={t('presentations.gradebook.columnTitle')}
+                  label={t('gradebook.column.title')}
                   dir="auto"
                   value={title}
                   maxLength={COLUMN_TITLE_MAX}
@@ -185,10 +184,10 @@ export function PresentationGradebook({ classId, p, readOnly }: { classId: strin
               {target === NEW && (
                 <Select
                   testId="presentation-gradebook-category"
-                  label={t('presentations.gradebook.category')}
+                  label={t('labs.grade.category')}
                   value={picked}
                   disabled={busy}
-                  options={[...categories.map((c) => ({ value: c.id, label: c.name })), { value: '', label: t('presentations.gradebook.noCategory') }]}
+                  options={[...categories.map((c) => ({ value: c.id, label: c.name })), { value: '', label: t('gradebook.noCategory') }]}
                   onChange={(e) => setCategory(e.target.value)}
                 />
               )}
@@ -201,9 +200,9 @@ export function PresentationGradebook({ classId, p, readOnly }: { classId: strin
       <ConfirmModal
         testId="presentation-gradebook-remove-confirm"
         open={asking === 'remove'}
-        title={t('presentations.gradebook.removeTitle', { title: p.title })}
+        title={t('gradebook.final.removeTitle', { title: p.title })}
         body={t('presentations.gradebook.removeBody')}
-        confirmLabel={t('presentations.gradebook.remove')}
+        confirmLabel={t('gradebook.final.remove')}
         pending={remove.isPending}
         error={remove.isError ? t(errorMessageKey(remove.error, PRESENTATION_ERRORS)) : undefined}
         onConfirm={() => remove.mutate()}

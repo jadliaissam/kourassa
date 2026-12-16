@@ -229,11 +229,11 @@ export const PRESENTATION_ERRORS: Partial<Record<string, MessageKey>> = {
   type_not_allowed: 'items.error.fileType',
   not_found: 'presentations.error.gone',
   invalid_column: 'presentations.error.invalidColumn',
-  invalid_title: 'presentations.error.columnTitle',
-  invalid_category: 'presentations.error.category',
+  invalid_title: 'gradebook.error.title',
+  invalid_category: 'labs.grade.errorCategory',
   has_grades: 'presentations.error.hasGrades',
   has_rattrapage: 'presentations.error.hasRattrapage',
-  too_many: 'presentations.error.tooManyColumns',
+  too_many: 'gradebook.error.tooMany',
 }
 
 /** A total or mark as text with at most two decimals (the server keeps two). */
