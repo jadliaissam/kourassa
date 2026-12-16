@@ -7149,6 +7149,7 @@
   "mcp.consent.unverifiedHint": "Kourassa n'a pas pu vérifier cette application (elle se présente depuis {domain}). Continuez seulement si vous venez de lancer cette connexion vous-même.",
   "mcp.consent.asks": "Cette application de {provider} demande l'accès à votre compte Kourassa.",
   "mcp.consent.redirectTo": "Après votre réponse, vous serez renvoyé vers",
+  "mcp.consent.signedInAs": "Connecté en tant que",
   "mcp.consent.noOrg": "Aucun établissement actif : impossible d'autoriser un assistant.",
   "mcp.consent.org": "Établissement : {org}",
   "mcp.consent.orgSelect": "Établissement",

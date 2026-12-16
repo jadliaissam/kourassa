@@ -23,9 +23,10 @@ import {
 import { GoogleReauthButton } from '../auth/GoogleSignIn'
 import { browser } from '../auth/google-api'
 import { reauthenticate } from '../auth/impersonation-api'
-import { homePath, meQuery } from '../auth/session'
+import { homePath, meQuery, type Account } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import type { MessageKey } from '../i18n/messages'
+import { personName } from '../i18n/person-name'
 import { AuthLayout } from '../layouts/AuthLayout'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -175,8 +176,27 @@ function Reauth({ onDone, compact = false }: { onDone: () => void; compact?: boo
   )
 }
 
+/** Which account the professor is authorizing: their full name and the email they signed in with. */
+function ConsentAccount({ me }: { me: Account }) {
+  const { t, locale } = useI18n()
+  return (
+    <div data-testid="consent-account" className="rounded-xl border border-border px-3 py-2.5">
+      <p data-testid="consent-account-label" className="text-xs text-fg-muted">
+        {t('mcp.consent.signedInAs')}
+      </p>
+      <p data-testid="consent-account-name" className="font-semibold">
+        <bdi data-testid="consent-account-name-text">{personName(locale, me.display_name, me.display_name_ar)}</bdi>
+      </p>
+      <p data-testid="consent-account-email" dir="ltr" className="break-all text-start text-sm text-fg-muted">
+        {me.email}
+      </p>
+    </div>
+  )
+}
+
 function ConsentForm({ request: r }: { request: ConsentRequest }) {
   const { t } = useI18n()
+  const me = useQuery(meQuery).data
   const writeAsked = r.scopes.includes(SCOPE_WRITE)
   const [access, setAccess] = useState<'read' | 'write'>(writeAsked ? 'write' : 'read')
   const preset = r.orgs.find((o) => o.id === r.active_org_id)?.id ?? r.orgs[0]?.id ?? ''
@@ -236,6 +256,7 @@ function ConsentForm({ request: r }: { request: ConsentRequest }) {
       <p data-testid="consent-asks" className="text-sm">
         {t('mcp.consent.asks', { provider: r.provider.name })}
       </p>
+      {me && <ConsentAccount me={me} />}
       {!r.client.verified && (
         <Notice testId="consent-unverified-hint" tone="warning">
           {t('mcp.consent.unverifiedHint', { domain: r.client.domain || r.redirect_host })}
