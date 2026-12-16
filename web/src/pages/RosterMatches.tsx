@@ -11,7 +11,7 @@ import { EmptyState } from '../ui/EmptyState'
 import { Icon } from '../ui/Icon'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
-import { confirmMatch, decideReview, matchesQuery, reviewsQuery, type IdentityReview, type Match } from '../workspace/roster-api'
+import { confirmMatch, decideReview, matchesQuery, reviewsQuery, type IdentityReview, type Match, type MatchLoginEmail } from '../workspace/roster-api'
 
 // The Students tab's "Correspondances" view (M1-T09): the students' requests
 // to change a confirmed ID, the suggested roster matches to confirm, and the
@@ -41,6 +41,13 @@ function Section({ testId, title, count, children }: { testId: string; title: st
 }
 
 const idText = (id: string | null) => id ?? '—'
+
+// A note on the entry's email after a confirmation (the other outcomes say nothing).
+const LOGIN_EMAIL = {
+  added: { kind: 'info', key: 'matches.loginEmail.added' },
+  taken: { kind: 'error', key: 'matches.loginEmail.taken' },
+  limit: { kind: 'error', key: 'matches.loginEmail.limit' },
+} as const
 
 export function RosterMatches({ classId }: { classId: string }) {
   const { t } = useI18n()
@@ -80,11 +87,18 @@ export function RosterMatches({ classId }: { classId: string }) {
             {t('matches.noSuggestion')}
           </p>
         ) : (
-          <ul data-testid="matches-suggested-list" className="divide-y divide-border">
-            {suggested.map((m) => (
-              <MatchRow key={`${m.member.id}-${m.entry.id}`} classId={classId} match={m} />
-            ))}
-          </ul>
+          <>
+            {suggested.some((m) => m.entry.email) && (
+              <p data-testid="matches-login-email-hint" className="text-sm text-fg-muted">
+                {t('matches.loginEmailHint')}
+              </p>
+            )}
+            <ul data-testid="matches-suggested-list" className="divide-y divide-border">
+              {suggested.map((m) => (
+                <MatchRow key={`${m.member.id}-${m.entry.id}`} classId={classId} match={m} />
+              ))}
+            </ul>
+          </>
         )}
       </Section>
       {unmatched.length > 0 && (
@@ -118,7 +132,11 @@ function MatchRow({ classId, match: m }: { classId: string; match: Match }) {
   const key = `matches-row-${m.member.id}-${m.entry.id}`
   const confirm = useMutation({
     mutationFn: () => confirmMatch(qc, classId, m.member.id, m.entry.id),
-    onSuccess: () => toast.push({ kind: 'success', message: t('matches.confirmed', { name: m.member.display_name }) }),
+    onSuccess: (loginEmail: MatchLoginEmail) => {
+      toast.push({ kind: 'success', message: t('matches.confirmed', { name: m.member.display_name }) })
+      const note = loginEmail && m.entry.email ? LOGIN_EMAIL[loginEmail as keyof typeof LOGIN_EMAIL] : undefined
+      if (note) toast.push({ kind: note.kind, message: t(note.key, { email: m.entry.email ?? '' }) })
+    },
     onError: (err) => {
       toast.push({ kind: 'error', message: t(errorKey(err)) })
       void qc.invalidateQueries({ queryKey: matchesQuery(classId).queryKey })

@@ -123,6 +123,84 @@ func (s *Service) issueLoginEmailLink(ctx context.Context, tx pgx.Tx, acct dbq.A
 	return err
 }
 
+// Outcomes of AttachLoginEmail.
+const (
+	// LoginEmailAdded: the address is now a login email of the account.
+	LoginEmailAdded = "added"
+	// LoginEmailAlready: the account's primary address or one of its login
+	// emails already; nothing changes.
+	LoginEmailAlready = "already"
+	// LoginEmailTaken: another account's address (primary or login email,
+	// any institution) or an open invitation's; nothing changes.
+	LoginEmailTaken = "taken"
+	// LoginEmailLimit: the account holds MaxLoginEmails already.
+	LoginEmailLimit = "limit"
+	// LoginEmailInvalid: not a valid address.
+	LoginEmailInvalid = "invalid"
+	// LoginEmailInactive: the account is not active.
+	LoginEmailInactive = "inactive"
+)
+
+// AttachLoginEmail adds email as a login email of acct inside the caller's
+// transaction, with the admin's add's limit and uniqueness, for an address
+// of the professor's official list once the professor confirmed the
+// student's match (docs/specs/roster.md). No email is sent (owner,
+// 2026-12-16): the address has no password until its holder asks for one
+// with "forgot password" (forgotLoginEmail sends the first password's link).
+// A refused address is an outcome (LoginEmail*), never an error, and changes
+// nothing: the insert runs in a savepoint, so a lost race on the address
+// leaves the caller's transaction usable. The row is set when added.
+func AttachLoginEmail(ctx context.Context, tx pgx.Tx, acct dbq.Account, email string, by uuid.UUID, now time.Time) (string, *dbq.AccountEmail, error) {
+	email, err := validAddress(email)
+	if err != nil || !strings.Contains(email[strings.LastIndex(email, "@")+1:], ".") {
+		return LoginEmailInvalid, nil, nil
+	}
+	if strings.EqualFold(email, acct.Email) {
+		return LoginEmailAlready, nil, nil
+	}
+	if acct.Status != "active" {
+		return LoginEmailInactive, nil, nil
+	}
+	q := dbq.New(tx)
+	if err := q.LockAccountEmails(ctx, acct.ID); err != nil {
+		return "", nil, err
+	}
+	own, err := q.ListAccountEmails(ctx, acct.ID)
+	if err != nil {
+		return "", nil, err
+	}
+	for _, e := range own {
+		if strings.EqualFold(e.Email, email) {
+			return LoginEmailAlready, nil, nil
+		}
+	}
+	if len(own) >= MaxLoginEmails {
+		return LoginEmailLimit, nil, nil
+	}
+	if used, err := addressInUse(ctx, tx, email, now); err != nil {
+		return "", nil, err
+	} else if used {
+		return LoginEmailTaken, nil, nil
+	}
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	defer func() { _ = sp.Rollback(ctx) }()
+	e, err := dbq.New(sp).CreateAccountEmail(ctx, dbq.CreateAccountEmailParams{ID: db.NewID(), AccountID: acct.ID, Email: email, CreatedBy: &by})
+	if isUniqueViolation(err) {
+		// Another account's primary address (the guard trigger sees every
+		// institution) or a concurrent add.
+		return LoginEmailTaken, nil, sp.Rollback(ctx)
+	} else if err != nil {
+		return "", nil, err
+	}
+	if err := sp.Commit(ctx); err != nil {
+		return "", nil, err
+	}
+	return LoginEmailAdded, &e, nil
+}
+
 // loginByEmail is Login for an address that is neither a global account's
 // nor a student's: a login email. Only an active account signs in this way
 // (a student frozen for her own deletion signs in with her primary address

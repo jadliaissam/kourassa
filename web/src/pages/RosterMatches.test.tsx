@@ -20,9 +20,9 @@ const mem = (id: string, name: string, inst: string | null, alt: string | null =
   id, account_id: `a-${id}`, display_name: name, alt_name: alt, email: `${id}@gmail.test`, institutional_id: inst, institutional_email: null,
 })
 
-function backend(opts: { confirm?: () => Response } = {}) {
+function backend(opts: { confirm?: () => Response; entryEmail?: string } = {}) {
   let matches: Match[] = [
-    { member: mem('m1', 'Amina', 'R130045', 'أمينة'), entry: { id: 'e1', name: 'Benali Amina', alt_name: 'بنعلي أمينة', institutional_id: 'R13-0045', email: null, groups: [{ id: 'td1', kind: 'td', name: 'TD1' }] }, by: 'id' },
+    { member: mem('m1', 'Amina', 'R130045', 'أمينة'), entry: { id: 'e1', name: 'Benali Amina', alt_name: 'بنعلي أمينة', institutional_id: 'R13-0045', email: opts.entryEmail ?? null, groups: [{ id: 'td1', kind: 'td', name: 'TD1' }] }, by: 'id' },
   ]
   let unmatched = [mem('m2', 'Youssef', null)]
   let reviews: IdentityReview[] = [
@@ -95,6 +95,31 @@ test('a suggestion taken meanwhile is explained and the list refetched', async (
   fireEvent.click(await screen.findByTestId('matches-row-m1-e1-confirm'))
   expect(await screen.findByText('Un autre étudiant est déjà rattaché à cette ligne de la liste.')).toBeInTheDocument()
   await waitFor(() => expect(calls('GET /app/classes/k/matches').length).toBeGreaterThan(1))
+})
+
+test('the official list\'s email: a hint, then what became of it on confirmation', async () => {
+  backend({ entryEmail: 'amina.benali@uh2.ac.ma', confirm: () => json(200, { matched: { member_id: 'm1', entry_id: 'e1', login_email: 'added' } }) })
+  renderApp('/workspace/org-a/classes/k?tab=students')
+  fireEvent.click(await screen.findByTestId('students-view-matches'))
+  expect(await screen.findByTestId('matches-login-email-hint')).toHaveTextContent('aucun e-mail n’est envoyé')
+  fireEvent.click(screen.getByTestId('matches-row-m1-e1-confirm'))
+  expect(await screen.findByText(/amina\.benali@uh2\.ac\.ma devient aussi une adresse de connexion/)).toBeInTheDocument()
+})
+
+test('an official list email another account uses is not added, and the professor is told', async () => {
+  backend({ entryEmail: 'amina.benali@uh2.ac.ma', confirm: () => json(200, { matched: { member_id: 'm1', entry_id: 'e1', login_email: 'taken' } }) })
+  renderApp('/workspace/org-a/classes/k?tab=students')
+  fireEvent.click(await screen.findByTestId('students-view-matches'))
+  fireEvent.click(await screen.findByTestId('matches-row-m1-e1-confirm'))
+  expect(await screen.findByText(/n’est pas ajoutée comme adresse de connexion : un autre compte l’utilise déjà/)).toBeInTheDocument()
+})
+
+test('no email on the list: no hint', async () => {
+  backend()
+  renderApp('/workspace/org-a/classes/k?tab=students')
+  fireEvent.click(await screen.findByTestId('students-view-matches'))
+  await screen.findByTestId('matches-row-m1-e1')
+  expect(screen.queryByTestId('matches-login-email-hint')).toBeNull()
 })
 
 test('nothing to match: an empty state', async () => {

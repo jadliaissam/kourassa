@@ -294,3 +294,128 @@ func TestIdentityReviews(t *testing.T) {
 		t.Errorf("%d audits %v", audits, err)
 	}
 }
+
+// TestMatchAttachesLoginEmail: confirming a match makes the entry's email a
+// login email of the student's account, without any email sent; an address
+// the account has, another account holds, or past the limit is left alone and
+// the match stands.
+func TestMatchAttachesLoginEmail(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	org := f.world.A.Org.ID
+	outcome := func(member, entry uuid.UUID) *string {
+		t.Helper()
+		rec := f.do("POST", f.base(f.class)+"/matches/confirm", `{"member_id":"`+member.String()+`","entry_id":"`+entry.String()+`"}`, f.world.ProfA)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("confirm: %d %s", rec.Code, rec.Body)
+		}
+		return decode[struct {
+			Matched struct {
+				LoginEmail *string `json:"login_email"`
+			}
+		}](t, rec).Matched.LoginEmail
+	}
+	logins := func(account uuid.UUID) []string {
+		t.Helper()
+		rows, err := f.owner.Query(ctx, `SELECT email FROM account_emails WHERE account_id = $1 AND password_hash IS NULL AND verified_at IS NULL ORDER BY created_at`, account)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var e string
+			if err := rows.Scan(&e); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, e)
+		}
+		return out
+	}
+	claimed := func(entry uuid.UUID) bool {
+		t.Helper()
+		var c bool
+		if err := f.owner.QueryRow(ctx, `SELECT claimed_by IS NOT NULL FROM roster_entries WHERE id = $1`, entry).Scan(&c); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+
+	// Added: matched by ID, the list's email becomes a login email; no email sent.
+	m1, a1 := f.member(t, "Amina", "A1", "")
+	e1 := f.entry(t, "Benali Amina", "A1", "amina.benali@uh2.ac.ma")
+	if got := outcome(m1, e1); got == nil || *got != "added" {
+		t.Fatalf("added: %v", got)
+	}
+	if l := logins(a1); len(l) != 1 || l[0] != "amina.benali@uh2.ac.ma" {
+		t.Errorf("login emails %v", l)
+	}
+	var mails, audits int
+	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM jobs WHERE kind = 'send_email'`).Scan(&mails); err != nil || mails != 0 {
+		t.Errorf("%d emails sent %v", mails, err)
+	}
+	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action = 'account.login_email_added' AND target_id = $1 AND org_id = $2 AND meta->>'from' = 'roster'`, a1, org).Scan(&audits); err != nil || audits != 1 {
+		t.Errorf("%d audits %v", audits, err)
+	}
+	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action = 'class.roster_matched' AND meta->>'login_email' = 'added'`).Scan(&audits); err != nil || audits != 1 {
+		t.Errorf("%d match audits %v", audits, err)
+	}
+
+	// Already: matched by its verified institutional email, which is the address.
+	m2, a2 := f.member(t, "Karim", "", "k.alaoui@uh2.ac.ma")
+	if _, err := f.owner.Exec(ctx, `UPDATE accounts SET email = 'k.alaoui@uh2.ac.ma' WHERE id = $1`, a2); err != nil {
+		t.Fatal(err)
+	}
+	e2 := f.entry(t, "Alaoui Karim", "", "K.Alaoui@uh2.ac.ma")
+	if got := outcome(m2, e2); got == nil || *got != "already" {
+		t.Errorf("already: %v", got)
+	}
+
+	// Taken: another account's primary address; another account's login
+	// email. The match stands, nothing is attached.
+	m3, a3 := f.member(t, "Nora", "N3", "")
+	e3 := f.entry(t, "Idrissi Nora", "N3", "")
+	var other string
+	if err := f.owner.QueryRow(ctx, `SELECT email FROM accounts WHERE kind = 'professor' LIMIT 1`).Scan(&other); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.Exec(ctx, `UPDATE roster_entries SET email = $1 WHERE id = $2`, strings.ToUpper(other), e3); err != nil {
+		t.Fatal(err)
+	}
+	if got := outcome(m3, e3); got == nil || *got != "taken" {
+		t.Errorf("taken (primary): %v", got)
+	}
+	if !claimed(e3) || len(logins(a3)) != 0 {
+		t.Errorf("taken: claimed %v, logins %v", claimed(e3), logins(a3))
+	}
+	if _, err := f.owner.Exec(ctx, `INSERT INTO account_emails (id, account_id, email) VALUES ($1, $2, 'shared@uh2.ac.ma')`, db.NewID(), a1); err != nil {
+		t.Fatal(err)
+	}
+	m4, a4 := f.member(t, "Omar", "O4", "")
+	e4 := f.entry(t, "Tazi Omar", "O4", "shared@uh2.ac.ma")
+	if got := outcome(m4, e4); got == nil || *got != "taken" {
+		t.Errorf("taken (login email): %v", got)
+	}
+	if !claimed(e4) || len(logins(a4)) != 0 {
+		t.Errorf("taken twice: claimed %v, logins %v", claimed(e4), logins(a4))
+	}
+
+	// Limit: an account with MaxLoginEmails keeps them.
+	m5, a5 := f.member(t, "Sara", "S5", "")
+	for i := range 5 {
+		if _, err := f.owner.Exec(ctx, `INSERT INTO account_emails (id, account_id, email) VALUES ($1, $2, $3)`, db.NewID(), a5, uuid.NewString()+"@x.test"); err != nil {
+			t.Fatal(i, err)
+		}
+	}
+	e5 := f.entry(t, "Sara", "S5", "sara@uh2.ac.ma")
+	if got := outcome(m5, e5); got == nil || *got != "limit" {
+		t.Errorf("limit: %v", got)
+	}
+
+	// No email on the entry: nothing to attach (null).
+	m6, _ := f.member(t, "Hind", "H6", "")
+	e6 := f.entry(t, "Hind", "H6", "")
+	if got := outcome(m6, e6); got != nil {
+		t.Errorf("no email: %v", *got)
+	}
+}

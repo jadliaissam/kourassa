@@ -7413,5 +7413,9 @@
   "presentations.gradebook.where": "Voir le",
   "presentations.error.invalidColumn": "Cette colonne n’est plus une colonne d’exposés.",
   "presentations.error.hasGrades": "La colonne a des dérogations : retirez-les d’abord.",
-  "presentations.error.hasRattrapage": "La colonne a un rattrapage : supprimez-le d’abord."
+  "presentations.error.hasRattrapage": "La colonne a un rattrapage : supprimez-le d’abord.",
+  "matches.loginEmail.added": "{email} devient aussi une adresse de connexion : l’étudiant(e) choisit son mot de passe avec « Mot de passe oublié ».",
+  "matches.loginEmail.taken": "{email} n’est pas ajoutée comme adresse de connexion : un autre compte l’utilise déjà.",
+  "matches.loginEmail.limit": "{email} n’est pas ajoutée comme adresse de connexion : ce compte en a déjà le nombre maximum.",
+  "matches.loginEmailHint": "À la confirmation, l’e-mail de la liste officielle devient une adresse de connexion du compte de l’étudiant (aucun e-mail n’est envoyé)."
 }

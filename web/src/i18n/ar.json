@@ -8206,5 +8206,9 @@
   "presentations.gradebook.where": "انظر",
   "presentations.error.invalidColumn": "لم يعد هذا العمود عمود عروض.",
   "presentations.error.hasGrades": "في العمود تعديلات استثنائية: احذفها أولاً.",
-  "presentations.error.hasRattrapage": "للعمود استدراك: احذفه أولاً."
+  "presentations.error.hasRattrapage": "للعمود استدراك: احذفه أولاً.",
+  "matches.loginEmail.added": "أصبح {email} أيضًا عنوانًا لتسجيل الدخول: يختار الطالب كلمة المرور عبر «نسيت كلمة المرور».",
+  "matches.loginEmail.taken": "لم يُضف {email} كعنوان لتسجيل الدخول: يستعمله حساب آخر.",
+  "matches.loginEmail.limit": "لم يُضف {email} كعنوان لتسجيل الدخول: بلغ هذا الحساب الحد الأقصى.",
+  "matches.loginEmailHint": "عند التأكيد، يصبح البريد الإلكتروني الوارد في اللائحة الرسمية عنوانًا لتسجيل الدخول إلى حساب الطالب (دون إرسال أي رسالة)."
 }
