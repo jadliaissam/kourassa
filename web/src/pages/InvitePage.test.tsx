@@ -80,14 +80,34 @@ test('an existing professor joins, then signs in and comes back to the org', asy
   expect(app.router.state.location.search).toEqual({ returnTo: '/workspace/org-a' })
 })
 
-test('a professor already signed in as the invited address goes straight to the org', async () => {
-  const prof: Account = { ...PROFESSOR, email: 'new@univ.test', active_org_id: 'org-a' }
-  inviteBackend(() => json(200, { invite: link({ has_account: true }) }), { result: 'sign_in', account: prof })
+test('a professor already signed in as the invited address joins on opening the link, with no click', async () => {
+  const prof: Account = { ...PROFESSOR, email: 'New@Univ.test', active_org_id: 'org-a' }
+  const { bodies } = inviteBackend(() => json(200, { invite: link({ has_account: true }) }), { result: 'sign_in', account: prof })
   const { app } = renderApp('/invite#tok-9')
 
-  fireEvent.click(await screen.findByTestId('invite-submit'))
   expect(await screen.findByTestId('classes-header')).toBeInTheDocument()
   expect(app.router.state.location.pathname).toBe('/workspace/org-a')
+  expect(bodies).toEqual([{ token: 'tok-9', password: '' }])
+})
+
+test('the automatic join shows its error and keeps the button for a retry', async () => {
+  const prof: Account = { ...PROFESSOR, email: 'new@univ.test', active_org_id: 'org-a' }
+  let calls = 0
+  fakeApi({
+    account: prof,
+    routes: {
+      'POST /public/invites/lookup': () => json(200, { invite: link({ has_account: true }) }),
+      'POST /public/invites/accept': () => (++calls === 1 ? apiError(409, 'account_disabled') : json(200, { result: 'sign_in', org_id: 'org-a' })),
+      'GET /app/me/orgs': () => json(200, { orgs: [ORG_A] }),
+    },
+  })
+  const { app } = renderApp('/invite#tok-9')
+
+  expect(await screen.findByTestId('invite-accept-error')).toHaveTextContent('désactivé')
+  expect(calls).toBe(1)
+  fireEvent.click(screen.getByTestId('invite-submit'))
+  await waitFor(() => expect(app.router.state.location.pathname).toBe('/workspace/org-a'))
+  expect(calls).toBe(2)
 })
 
 test('signed in as another account: sign out first, then join as the invited address', async () => {
@@ -234,4 +254,57 @@ test('invite: a Latin name with the wrong script is refused under its field', as
   fireEvent.click(screen.getByTestId('invite-submit'))
   expect(await screen.findByTestId('invite-name-first-error')).toHaveTextContent('lettres latines')
   expect(screen.queryByTestId('invite-accept-error')).not.toBeInTheDocument()
+})
+
+describe('open invitations in the workspace', () => {
+  function backend() {
+    const prof: Account = { ...PROFESSOR, active_org_id: 'org-a' }
+    const accepted: string[] = []
+    const switches: string[] = []
+    let orgs = [ORG_A]
+    let invites = [{ id: 'inv-1', org_id: 'org-b', org_name: 'UM5', expires_at: '2026-12-20T10:00:00Z' }]
+    const api = fakeApi({
+      account: prof,
+      routes: {
+        'GET /app/me/orgs': () => json(200, { orgs }),
+        'GET /app/me/invites': () => json(200, { invites }),
+        'POST /app/me/invites/inv-1/accept': () => {
+          accepted.push('inv-1')
+          orgs = [ORG_A, ORG_B]
+          invites = []
+          return json(200, { org_id: 'org-b' })
+        },
+        'POST /app/me/active-org': (init) => {
+          const { org_id } = JSON.parse(String(init!.body)) as { org_id: string }
+          switches.push(org_id)
+          api.state.account = { ...prof, active_org_id: org_id }
+          return json(200, { account: api.state.account })
+        },
+      },
+    })
+    return { accepted, switches }
+  }
+
+  test('an existing professor who did not join from the link joins from the banner and lands in the new org', async () => {
+    const { accepted, switches } = backend()
+    const { app, container } = renderApp('/workspace/org-a')
+
+    expect(await screen.findByTestId('prof-shell-invites-inv-1-text')).toHaveTextContent('UM5')
+    expectNoDuplicateTestIds(container)
+    expectEveryElementHasTestId(container)
+    fireEvent.click(screen.getByTestId('prof-shell-invites-inv-1-join'))
+
+    await waitFor(() => expect(app.router.state.location.pathname).toBe('/workspace/org-b'))
+    expect(await screen.findByTestId('classes-header-description')).toHaveTextContent('UM5')
+    expect(accepted).toEqual(['inv-1'])
+    expect(switches).toEqual(['org-b'])
+    await waitFor(() => expect(screen.queryByTestId('prof-shell-invites')).not.toBeInTheDocument())
+  })
+
+  test('no open invitation: no banner', async () => {
+    fakeApi({ account: { ...PROFESSOR, active_org_id: 'org-a' }, routes: { 'GET /app/me/orgs': () => json(200, { orgs: [ORG_A] }) } })
+    renderApp('/workspace/org-a')
+    expect(await screen.findByTestId('classes-header-description')).toBeInTheDocument()
+    expect(screen.queryByTestId('prof-shell-invites')).not.toBeInTheDocument()
+  })
 })

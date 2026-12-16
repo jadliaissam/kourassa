@@ -10,6 +10,7 @@ import { cn } from '../ui/cn'
 import { Icon } from '../ui/Icon'
 import { MediaImage } from '../ui/MediaImage'
 import { Menu, MenuItem } from '../ui/Menu'
+import { PendingInvites } from './PendingInvites'
 import { myOrgsQuery } from './workspace-api'
 
 /** `search` is the search page: it highlights no entry. */
@@ -37,6 +38,7 @@ export function ProfessorShell({ orgId, active, children }: { orgId: string; act
       search={<HeaderSearch testId="prof-shell-topbar-search" orgId={orgId} />}
       actionsStart={<PhoneSearchButton testId="prof-shell-topbar-search-open" orgId={orgId} />}
     >
+      <PendingInvites testId="prof-shell-invites" />
       {children}
     </SignedInShell>
   )
