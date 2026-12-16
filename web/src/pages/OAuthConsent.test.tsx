@@ -44,6 +44,7 @@ test.each([
   const { container, app } = renderApp(`/oauth/consent?error=${code}`)
   expect(await screen.findByTestId('consent-error')).toHaveTextContent(text)
   expect(screen.getByTestId('consent-title')).toHaveTextContent('Connexion impossible')
+  expect(screen.getByTestId('consent-card')).toHaveAttribute('data-width', 'narrow')
   expect(app.router.state.location.pathname).toBe('/oauth/consent')
   expect(api.fetchMock.mock.calls.some(([u]) => String(u).includes('/app/oauth/'))).toBe(false)
   expectEveryElementHasTestId(container)
@@ -82,6 +83,10 @@ test('the request: provider, unverified client, redirect host, org preselected, 
   expect(screen.getByTestId('consent-account-label')).toHaveTextContent('Connecté en tant que')
   expect(screen.getByTestId('consent-account-name')).toHaveTextContent('Aissam Jadli')
   expect(screen.getByTestId('consent-account-email')).toHaveTextContent('prof@example.com')
+  // The request uses the wide card: the facts on one side, the choices and the answer on the other.
+  expect(screen.getByTestId('consent-card')).toHaveAttribute('data-width', 'wide')
+  expect(screen.getByTestId('consent-side')).toContainElement(screen.getByTestId('consent-redirect'))
+  expect(screen.getByTestId('consent-main')).toContainElement(screen.getByTestId('consent-approve'))
   expect(screen.getByTestId('consent-org-select')).toHaveValue('org-b')
   expect(screen.getByTestId('consent-access-write')).toBeChecked()
   expect(screen.getByTestId('consent-access')).toHaveTextContent("aucune action d'écriture")
