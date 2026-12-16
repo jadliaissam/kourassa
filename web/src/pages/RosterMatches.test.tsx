@@ -129,3 +129,57 @@ test('nothing to match: an empty state', async () => {
   fireEvent.click(await screen.findByTestId('students-view-matches'))
   expect(await screen.findByTestId('matches-empty-title')).toHaveTextContent('Tout est rattaché')
 })
+
+test('the list’s remaining students: accounts created for the picked ones with an email; a prepared account merged into a student', async () => {
+  let entries = [
+    { id: 'e5', name: 'Idrissi Nora', alt_name: null, institutional_id: 'R130050', email: 'nora@uh2.test', groups: [] },
+    { id: 'e6', name: 'Alaoui Karim', alt_name: null, institutional_id: null, email: null, groups: [] },
+  ]
+  let prepared = [{ id: 'p1', account_id: 'a-p1', display_name: 'Benali Amina', alt_name: null, email: 'amina@uh2.test', institutional_id: 'R130045' }]
+  let unmatched = [mem('m2', 'Amina', null)]
+  const { calls } = fakeApi({
+    account: PROF,
+    routes: {
+      'GET /app/me/orgs': () => json(200, { orgs: [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }] }),
+      'GET /app/classes/k': () => json(200, { class: CLASS }),
+      'GET /app/classes/k/groups': () => json(200, { groups: [] }),
+      'GET /app/classes/k/members': () => json(200, { members: [], next: '' }),
+      'GET /app/classes/k/matches': () => json(200, { matches: [], unmatched, unclaimed_entries: entries, prepared }),
+      'GET /app/classes/k/identity-reviews': () => json(200, { reviews: [] }),
+      'POST /app/classes/k/roster/accounts': () => {
+        entries = entries.filter((e) => e.id !== 'e5')
+        return json(200, { result: { created: 1, enrolled: 0, skipped: [] } })
+      },
+      'POST /app/classes/k/prepared-merges': () => {
+        prepared = []
+        unmatched = []
+        return json(200, { kept_id: 'a-m2', counts: {}, login_emails: ['amina@uh2.test'] })
+      },
+    },
+  })
+  const { container } = renderApp('/workspace/org-a/classes/k?tab=students')
+  fireEvent.click(await screen.findByTestId('students-view-matches'))
+  await screen.findByTestId('matches-unclaimed')
+  expect(screen.getByTestId('matches-unclaimed-e6-pick')).toBeDisabled()
+  expect(screen.getByTestId('matches-unclaimed-e6-pick-hint')).toHaveTextContent('E-mail manquant')
+  expect(screen.getByTestId('matches-unclaimed-create')).toBeDisabled()
+  expect(screen.getByTestId('matches-prepared-p1-badge')).toHaveTextContent('Non activé')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  fireEvent.click(screen.getByTestId('matches-unclaimed-all'))
+  expect(screen.getByTestId('matches-unclaimed-create')).toHaveTextContent('Créer les comptes (1)')
+  fireEvent.click(screen.getByTestId('matches-unclaimed-create'))
+  expect(await screen.findByTestId('matches-unclaimed-dialog-text')).toHaveTextContent('Aucun e-mail n’est envoyé')
+  fireEvent.click(screen.getByTestId('matches-unclaimed-dialog-confirm'))
+  await waitFor(() => expect(calls('POST /app/classes/k/roster/accounts')).toHaveLength(1))
+  expect(JSON.parse(String(calls('POST /app/classes/k/roster/accounts')[0]![1]?.body))).toEqual({ entry_ids: ['e5'] })
+  await waitFor(() => expect(screen.queryByTestId('matches-unclaimed-e5')).toBeNull())
+
+  fireEvent.click(screen.getByTestId('matches-unmatched-m2-merge'))
+  fireEvent.change(await screen.findByTestId('matches-unmatched-m2-merge-select'), { target: { value: 'p1' } })
+  fireEvent.click(screen.getByTestId('matches-unmatched-m2-merge-confirm'))
+  await waitFor(() => expect(calls('POST /app/classes/k/prepared-merges')).toHaveLength(1))
+  expect(JSON.parse(String(calls('POST /app/classes/k/prepared-merges')[0]![1]?.body))).toEqual({ prepared_member_id: 'p1', member_id: 'm2' })
+  await waitFor(() => expect(screen.queryByTestId('matches-prepared')).toBeNull())
+})

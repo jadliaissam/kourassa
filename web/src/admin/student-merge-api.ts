@@ -85,6 +85,8 @@ export interface MergePreview {
 export interface MergeResult {
   kept_id: string
   counts: MergeCounts
+  /** The absorbed account's addresses, now login emails of the kept one. */
+  login_emails?: string[]
 }
 
 const base = (orgId: string) => `/app/admin/orgs/${encodeURIComponent(orgId)}`

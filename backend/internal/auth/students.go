@@ -231,7 +231,9 @@ type signupBody struct {
 // from an older client, {name, name_ar?} instead of the parts): a student account in the org of the class the code
 // opens, unverified, signed in, with the verification email queued. 201
 // {account}. An address that already has an account, of any kind in any org:
-// 409 email_taken (log in, or use another address).
+// 409 email_taken (log in, or use another address); 409 account_prepared
+// when the address is an account the professor made from the class list
+// that nobody has claimed (set its password with "forgot password").
 func (s *Service) HandleSignup(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
 	if err := s.limitSignup(w, r); err != nil {
@@ -292,6 +294,16 @@ func (s *Service) HandleSignup(w http.ResponseWriter, r *http.Request) error {
 	})
 	if err != nil {
 		release()
+		var he *httpx.Error
+		if errors.As(err, &he) && he.Code == "email_taken" {
+			// A prepared account (PA-T01s) is the student's to claim:
+			// "forgot password" proves the mailbox and sets the password.
+			if prepared, perr := s.preparedAddress(ctx, class.OrgID, in.Email); perr != nil {
+				return perr
+			} else if prepared {
+				return httpx.Conflict("account_prepared", "your professor already made your account with this address: use \"forgot password\" to set its password")
+			}
+		}
 		return err
 	}
 	c := Client{UserAgent: r.UserAgent()}
@@ -521,4 +533,15 @@ func (s *Service) HandleVerifyResend(w http.ResponseWriter, r *http.Request) err
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
+}
+
+// preparedAddress tells whether email is an unclaimed prepared account of
+// the org (PA-T01s).
+func (s *Service) preparedAddress(ctx context.Context, org uuid.UUID, email string) (bool, error) {
+	var ok bool
+	err := db.InTx(ctx, s.pool, db.Scope{OrgID: org, ReadOnly: true}, func(tx pgx.Tx) (err error) {
+		ok, err = dbq.New(tx).IsPreparedAddress(ctx, dbq.IsPreparedAddressParams{OrgID: &org, Email: email})
+		return err
+	})
+	return ok, err
 }

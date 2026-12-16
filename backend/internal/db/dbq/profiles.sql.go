@@ -327,7 +327,7 @@ UPDATE accounts SET display_name = $1, display_name_ar = $2, phone = $3,
        first_name = $4, last_name = $5,
        first_name_ar = $6, last_name_ar = $7
 WHERE id = $8 AND org_id = $9
-RETURNING id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar, first_name, last_name, first_name_ar, last_name_ar
+RETURNING id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar, first_name, last_name, first_name_ar, last_name_ar, prepared_at
 `
 
 type SetStudentContactParams struct {
@@ -380,6 +380,7 @@ func (q *Queries) SetStudentContact(ctx context.Context, arg SetStudentContactPa
 		&i.LastName,
 		&i.FirstNameAr,
 		&i.LastNameAr,
+		&i.PreparedAt,
 	)
 	return i, err
 }

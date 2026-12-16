@@ -103,7 +103,15 @@ func (s *Service) matches(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 		// Truncated: more rows than maxMatchRows; the rest come once these
 		// are confirmed.
 		Truncated bool `json:"truncated"`
+		// UnclaimedEntries: the list's active entries no member claims (a
+		// prepared account can be made for each); Prepared: the members whose
+		// account is a prepared one nobody claimed yet (PA-T01s).
+		UnclaimedEntries []UnclaimedEntry `json:"unclaimed_entries"`
+		Prepared         []PreparedMember `json:"prepared"`
 	}{Matches: []Match{}, Unmatched: []MatchMember{}}
+	if out.UnclaimedEntries, out.Prepared, err = unclaimed(ctx, q, c); err != nil {
+		return err
+	}
 	if len(rows) > maxMatchRows {
 		out.Truncated = true
 		// Never cut a member in half: drop the last member's rows entirely.
