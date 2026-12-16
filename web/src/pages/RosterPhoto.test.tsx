@@ -5,7 +5,7 @@ import { renderApp } from '../test/renderApp'
 import { expectNoDuplicateTestIds } from '../test/testids'
 import { stubDesktopViewport } from '../test/viewport'
 import type { SchoolClass } from '../workspace/classes-api'
-import { photoCsv } from '../workspace/roster-api'
+import { photoCsv } from '../workspace/roster-photo-api'
 
 stubDesktopViewport()
 
@@ -88,7 +88,7 @@ test('an unreadable photo says so and lets another be taken', async () => {
     json(200, { id: 'r1', kind: 'roster', provider: 'gemini', model: 'm', status: 'failed', error_code: 'ai_photo_unreadable', provider_code: null, tokens_in: 0, tokens_out: 0, created_at: '', finished_at: '' }),
   )
   await openPhoto()
-  expect(await screen.findByTestId('roster-photo-failure')).toHaveTextContent('Cette photo ne peut pas être lue')
+  expect(await screen.findByTestId('roster-photo-failure')).toHaveTextContent('Photo illisible')
   expect(screen.getByTestId('roster-photo-file')).toBeInTheDocument()
   fireEvent.click(screen.getByTestId('roster-photo-back'))
   expect(screen.getByTestId('roster-import-file')).toBeInTheDocument()

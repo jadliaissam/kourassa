@@ -26,12 +26,11 @@ import {
   startInlineImport,
   startPhotoRead,
   type PhotoStudent,
-  type RosterImport,
-} from '../workspace/roster-api'
+} from '../workspace/roster-photo-api'
+import type { RosterImport } from '../workspace/roster-api'
 
 const START_ERRORS: Partial<Record<string, MessageKey>> = {
   ...GENERATE_ERRORS,
-  invalid_file_id: 'roster.photo.error.photo',
   file_too_large: 'roster.photo.error.tooLarge',
   type_not_allowed: 'roster.photo.error.type',
   files_not_configured: 'files.error.files_not_configured',
@@ -198,7 +197,7 @@ export function RosterPhotoRead({ classId, onDraft, onCancel }: { classId: strin
     )
   }
 
-  const failure = failed ? t(FAILURES[expired ? 'ai_target_gone' : (r?.error_code ?? '')] ?? 'roster.photo.failure.generic') : null
+  const failure = failed ? t(FAILURES[expired ? 'ai_target_gone' : (r?.error_code ?? '')] ?? 'pageAi.failedGeneric') : null
   const startError = pickError ? t(pickError) : start.isError ? t(errorMessageKey(start.error, START_ERRORS)) : null
   return (
     <div data-testid="roster-photo" className="flex flex-col gap-3">
@@ -211,7 +210,6 @@ export function RosterPhotoRead({ classId, onDraft, onCancel }: { classId: strin
         value={provider}
         onChange={(e) => setChosen(e.target.value as Provider)}
         options={PROVIDERS.map((p) => ({ value: p, label: own.includes(p) ? t('aiGen.ownKey', { provider: t(PROVIDER_NAME[p]) }) : t(PROVIDER_NAME[p]) }))}
-        hint={t('roster.photo.keyHint')}
       />
       <label
         data-testid="roster-photo-pick"

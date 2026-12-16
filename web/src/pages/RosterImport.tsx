@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import { FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
@@ -20,7 +20,6 @@ import { StatCard, StatGrid } from '../ui/StatCard'
 import { Table } from '../ui/Table'
 import { useToast } from '../ui/toast-context'
 import { useIsPhone } from '../ui/useIsPhone'
-import { RosterPhotoRead } from './RosterPhoto'
 import { classQuery } from '../workspace/classes-api'
 import {
   commitImport,
@@ -35,6 +34,9 @@ import {
   type RosterMapping,
   type RosterPreview,
 } from '../workspace/roster-api'
+
+// Loaded when the photo option is opened: most imports are files.
+const RosterPhotoRead = lazy(() => import('./RosterPhoto').then((m) => ({ default: m.RosterPhotoRead })))
 
 const IMPORT_ERRORS: Record<string, MessageKey> = {
   file_too_large: 'roster.error.fileTooLarge',
@@ -350,7 +352,11 @@ export function RosterImportModal({
   const body = (
     <div data-testid="roster-import-content" className="flex flex-col gap-4">
       <Steps current={step} />
-      {step === 'file' && photo && <RosterPhotoRead classId={classId} onDraft={(d) => adopt(d, photoSession.current)} onCancel={() => setPhoto(false)} />}
+      {step === 'file' && photo && (
+        <Suspense fallback={<SkeletonText testId="roster-photo-loading" lines={2} />}>
+          <RosterPhotoRead classId={classId} onDraft={(d) => adopt(d, photoSession.current)} onCancel={() => setPhoto(false)} />
+        </Suspense>
+      )}
       {step === 'file' && !photo && (
         <>
           <p data-testid="roster-import-hint" className="text-sm text-fg-muted">
