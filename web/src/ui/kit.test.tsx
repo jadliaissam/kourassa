@@ -1,8 +1,9 @@
 // The restyled kit primitives (UX0-T04): rendering, variants, accessible
 // names and keyboard paths. The looks themselves are checked by eye on
 // /dev/kit against the artboards (docs/ui-redesign/shots/UX0-T04/).
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
+import { vi } from 'vitest'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import { Avatar, AvatarStack } from './Avatar'
 import { AVATAR_TONES, avatarTone, initials } from './avatar-tone'
@@ -533,6 +534,109 @@ describe('Tabs', () => {
     expect(settings).toHaveAttribute('aria-selected', 'true')
     expectNoDuplicateTestIds(container)
     expectEveryElementHasTestId(container)
+  })
+})
+
+describe('Tabs with icons when narrow', () => {
+  /** The row's width (the scroll box) and the width the names need (the hidden copy of the row). */
+  let rowWidth = 1000
+  const needed = 600
+  let observers: (() => void)[] = []
+  beforeEach(() => {
+    observers = []
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.dataset.testid === 't-scroll' ? rowWidth : 0
+    })
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.dataset.testid === 't-measure' ? needed : 0
+    })
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        cb: () => void
+        constructor(cb: () => void) {
+          this.cb = cb
+        }
+        observe() {
+          observers.push(this.cb)
+        }
+        disconnect() {}
+      },
+    )
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+  const resize = (w: number) => {
+    rowWidth = w
+    act(() => observers.forEach((cb) => cb()))
+  }
+
+  function Demo({ iconsWhenNarrow = true }: { iconsWhenNarrow?: boolean }) {
+    const [tab, setTab] = useState('overview')
+    return (
+      <Tabs
+        testId="t"
+        label="Sections"
+        value={tab}
+        onChange={setTab}
+        iconsWhenNarrow={iconsWhenNarrow}
+        tabs={[
+          { id: 'overview', label: 'Aperçu', icon: 'dashboard', content: <p data-testid="t-narrow-overview">a</p> },
+          { id: 'chat', label: 'Discussion', icon: 'message', badge: { text: '4', label: '4 non lus' } },
+          { id: 'students', label: 'Étudiants', icon: 'users', badge: { text: '48', label: '48 étudiants', tone: 'muted' } },
+          { id: 'settings', label: 'Réglages', end: true, icon: 'settings' },
+        ]}
+      />
+    )
+  }
+
+  test('names with icons when they fit, icons alone when the row is narrower, back when it widens', () => {
+    rowWidth = 1000
+    const { container } = render(<Demo />)
+    expect(screen.getByTestId('t-root')).toHaveAttribute('data-narrow', 'false')
+    expect(screen.getByTestId('t-tab-overview')).toHaveTextContent('Aperçu')
+    expect(screen.getByTestId('t-tab-overview')).not.toHaveAttribute('title')
+    expect(screen.queryByTestId('t-tab-overview-label')).not.toBeInTheDocument()
+    expect(screen.getByTestId('t-tab-students-badge')).toHaveTextContent('48')
+    // The hidden copy draws the names by CSS: no second "Aperçu" in the page's text.
+    expect(screen.getByTestId('t-measure-box')).toHaveAttribute('aria-hidden', 'true')
+    expect(screen.getByTestId('t-measure-box')).toHaveTextContent('')
+    expect(screen.getAllByText('Aperçu')).toHaveLength(1)
+
+    resize(500)
+    expect(screen.getByTestId('t-root')).toHaveAttribute('data-narrow', 'true')
+    const overview = screen.getByRole('tab', { name: 'Aperçu' })
+    expect(overview).toHaveAttribute('title', 'Aperçu')
+    expect(overview).toHaveClass('min-w-11', 'justify-center')
+    expect(screen.getByTestId('t-tab-overview-label')).toHaveClass('sr-only')
+    expect(screen.getByTestId('t-tab-overview-icon')).toBeInTheDocument()
+    // The unread pill stays; the plain count goes, still said in the tab's name.
+    expect(screen.getByTestId('t-tab-chat-badge')).toHaveTextContent('4')
+    expect(screen.getByRole('tab', { name: 'Discussion 4 non lus' })).toHaveAttribute('title', 'Discussion 4 non lus')
+    expect(screen.queryByTestId('t-tab-students-badge')).not.toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Étudiants 48 étudiants' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Réglages' })).toHaveClass('ms-auto')
+    // Still keyboard tabs.
+    fireEvent.keyDown(overview, { key: 'ArrowRight' })
+    expect(screen.getByRole('tab', { name: 'Discussion 4 non lus' })).toHaveAttribute('aria-selected', 'true')
+    expectNoDuplicateTestIds(container)
+    expectEveryElementHasTestId(container)
+
+    resize(700)
+    expect(screen.getByTestId('t-root')).toHaveAttribute('data-narrow', 'false')
+    expect(screen.getByTestId('t-tab-overview')).not.toHaveAttribute('title')
+    expect(screen.getByTestId('t-tab-students-badge')).toBeInTheDocument()
+  })
+
+  test('without the option the row keeps its names and scrolls', () => {
+    rowWidth = 300
+    render(<Demo iconsWhenNarrow={false} />)
+    expect(screen.queryByTestId('t-measure')).not.toBeInTheDocument()
+    expect(screen.getByTestId('t-root')).not.toHaveAttribute('data-narrow')
+    expect(screen.getByTestId('t-tab-overview')).toHaveTextContent('Aperçu')
+    expect(screen.getByTestId('t-tab-overview')).not.toHaveAttribute('title')
   })
 })
 
