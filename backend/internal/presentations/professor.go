@@ -173,7 +173,9 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 
 // delete answers DELETE /app/classes/{id}/presentations/{pid}: 204; the
 // group, categories, marks and resources go with it (their files with the
-// unreferenced-file cleanup). Audited presentation.deleted.
+// unreferenced-file cleanup). Its gradebook column goes too when nothing
+// else feeds it, unless it holds overrides or has a rattrapage: it then
+// stays as an ordinary manual column. Audited presentation.deleted.
 func (s *Service) delete(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
 	c, p, err := locked(r, a, q)
 	if err != nil {
@@ -182,6 +184,11 @@ func (s *Service) delete(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	ctx := r.Context()
 	if _, err := q.DeletePresentation(ctx, dbq.DeletePresentationParams{ID: p.ID, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
 		return err
+	}
+	if p.AssessmentID != nil {
+		if err := release(ctx, q, c, *p.AssessmentID, true); err != nil {
+			return err
+		}
 	}
 	if err := audit.Org(ctx, q, a, c.OrgID, "presentation.deleted", "presentation", p.ID, map[string]any{"class": c.ID}); err != nil {
 		return err

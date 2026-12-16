@@ -9,6 +9,7 @@ package grading
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"time"
 
@@ -70,6 +71,10 @@ func LoadBook(ctx context.Context, q *dbq.Queries, c dbq.Class, now time.Time) (
 	if err != nil {
 		return Book{}, err
 	}
+	marks, err := q.GradebookPresentationMarks(ctx, dbq.GradebookPresentationMarksParams{ClassID: c.ID, OrgID: c.OrgID})
+	if err != nil {
+		return Book{}, err
+	}
 
 	cats := make([]BookCategory, len(catRows))
 	for i, x := range catRows {
@@ -79,7 +84,7 @@ func LoadBook(ctx context.Context, q *dbq.Queries, c dbq.Class, now time.Time) (
 	for i, x := range colRows {
 		cols[i] = BookColumn{ID: x.ID, Kind: x.Kind, Title: x.Title, CategoryID: x.CategoryID, MaxPoints: x.MaxPoints, State: x.State,
 			OpensAt: x.OpensAt, ClosesAt: x.ClosesAt, Policy: x.ScoringPolicy, Rounding: x.ScoreRounding, CreatedAt: x.CreatedAt, Replaces: x.ReplacesAssessmentID, PublishedAt: x.GradesPublishedAt, FinalAt: x.GradesFinalAt, Provisional: x.GradesFinalAt == nil, Excluded: x.ExcludedFromAverage,
-			WrittenExam: x.WrittenExam}
+			WrittenExam: x.WrittenExam, Presentation: x.Presentation}
 		if x.LabID != nil {
 			cols[i].LabID = x.LabID
 			cols[i].ClosesAt = labDue(x)
@@ -96,6 +101,7 @@ func LoadBook(ctx context.Context, q *dbq.Queries, c dbq.Class, now time.Time) (
 		Overrides:  make(map[CellKey]Override, len(overrides)),
 		Submitted:  make(map[CellKey]bool, len(submitted)),
 		Until:      make(map[CellKey]time.Time, len(until)),
+		Assigned:   make(map[CellKey]bool, len(marks)),
 	}
 	for _, x := range until {
 		f.Until[CellKey{x.AssessmentID, x.MemberID}] = x.Until
@@ -124,6 +130,7 @@ func LoadBook(ctx context.Context, q *dbq.Queries, c dbq.Class, now time.Time) (
 	for _, o := range overrides {
 		f.Overrides[CellKey{o.AssessmentID, o.MemberID}] = Override{Value: o.Value, Excused: o.Excused, Reason: o.Reason}
 	}
+	presentationCells(f, marks)
 	return Compute(ParseConfig(c.GradingConfig), cats, cols, students, f, now), nil
 }
 
@@ -178,4 +185,32 @@ func (s *Service) gradebook(w http.ResponseWriter, r *http.Request, a auth.Actor
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, GradebookView{Rules: rulesOf(c), Book: book, ServerTime: now})
+}
+
+// presentationCells fills the cells of the presentation columns (PR-T05)
+// from their presentations' marks. A student's mark in one presentation is
+// their total on 20 once every category is marked; their cell is the mean
+// of their marks in the column's presentations, in the column's 20 points
+// (two decimals, as a typed grade). A presentation done with a category
+// still unmarked waits for the professor (Submitted: to grade, never
+// missing). Any row makes the student assigned: inside the column.
+func presentationCells(f Facts, rows []dbq.GradebookPresentationMarksRow) {
+	sum := map[CellKey]float64{}
+	n := map[CellKey]int{}
+	for _, x := range rows {
+		k := CellKey{x.AssessmentID, x.MemberID}
+		f.Assigned[k] = true
+		switch {
+		case x.Categories > 0 && x.Marked >= x.Categories && x.MaxTotal > 0:
+			sum[k] += min(On20(x.Total, x.MaxTotal), 20)
+			n[k]++
+		case x.Status == "done":
+			f.Submitted[k] = true
+		}
+	}
+	for k, c := range n {
+		f.Grades[k] = math.Round(sum[k]/float64(c)*100) / 100
+		// Graded: whatever else the column holds for the student is not owed.
+		delete(f.Submitted, k)
+	}
 }

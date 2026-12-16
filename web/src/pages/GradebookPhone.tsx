@@ -196,7 +196,7 @@ export function PhoneBook({
   const column = data.columns[j]!
   const done = students.filter((s) => s.cells[j]!.status === 'graded').length
   const draft = column.published_at === null
-  const kind = column.lab_id ? t('gradebook.lab') : column.replaces_id ? t('gradebook.kind.rattrapage') : t(column.kind === 'quiz' ? 'gradebook.quiz' : 'gradebook.kind.manual')
+  const kind = column.lab_id ? t('gradebook.lab') : column.presentation ? t('gradebook.kind.presentation') : column.replaces_id ? t('gradebook.kind.rattrapage') : t(column.kind === 'quiz' ? 'gradebook.quiz' : 'gradebook.kind.manual')
   const categoryName = (c: BookColumn) => data.categories.find((x) => x.id === c.category_id)?.name ?? t('gradebook.noCategory')
   const meta = (c: BookColumn) =>
     [c.published_at === null ? t('gradebook.phone.draft') : t('gradebook.phone.published'), c.final_at === null ? t('gradebook.final.provisional') : null, c.mean === null ? null : t('gradebook.mean', { mean: num(c.mean) }), (c.to_grade ?? 0) > 0 ? t('gradebook.phone.toGrade', { count: c.to_grade ?? 0 }) : null]
@@ -248,7 +248,7 @@ export function PhoneBook({
           <ul data-testid="gradebook-phone-rows">
             {students.map((s) => {
               const cell = s.cells[j]!
-              const editable = !readOnly && column.kind === 'manual' && !cell.overridden
+              const editable = !readOnly && column.kind === 'manual' && !column.presentation && !cell.overridden
               return (
                 <li key={s.member_id} data-testid={`gradebook-phone-row-${s.member_id}`} className="flex min-h-14 items-center gap-2.5 border-t border-divider">
                   <Avatar testId={`gradebook-phone-row-${s.member_id}-avatar`} name={s.name} toneKey={s.member_id} size={30} />
@@ -315,6 +315,12 @@ function StaticCell({ testId, column, cell, num }: { testId: string; column: Boo
   if (cell.status === 'excused') return <Badge testId={testId}>{t('gradebook.legend.excused')}</Badge>
   if (cell.status === 'missing') return <Badge testId={testId} tone="danger">{t('gradebook.phone.absent')}</Badge>
   if (cell.to_grade) return <Badge testId={testId} tone="todo">{t('gradebook.toGradeShort')}</Badge>
+  if (cell.outside)
+    return (
+      <span data-testid={testId} data-outside="true" title={t('gradebook.outside')} aria-label={t('gradebook.outside')} className="text-caption text-fg-muted">
+        {t('gradebook.outsideShort')}
+      </span>
+    )
   if (cell.status === 'pending')
     return (
       <span data-testid={testId} aria-label={t('gradebook.status.pending')} className="text-fg-muted">

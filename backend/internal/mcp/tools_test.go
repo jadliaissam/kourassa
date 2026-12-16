@@ -55,6 +55,7 @@ func calls(w world) map[string]map[string]any {
 		"join_requests_list":       {"class_id": class},
 		"justifications_list":      {"class_id": class, "status": "pending"},
 		"groups_list":              {"class_id": class},
+		"presentations_list":       {"class_id": class},
 	}
 }
 
@@ -256,7 +257,7 @@ func TestExports(t *testing.T) {
 func TestToolRegistry(t *testing.T) {
 	f := newFixture(t)
 	tools := f.m.Tools()
-	if len(tools) != 87 || len(readTools(f.m)) != 37 {
+	if len(tools) != 89 || len(readTools(f.m)) != 38 {
 		t.Errorf("%d tools, %d reads", len(tools), len(readTools(f.m)))
 	}
 	destructive := map[string]bool{"class_archive": true, "member_remove": true, "attendance_session_delete": true, "quiz_delete": true,

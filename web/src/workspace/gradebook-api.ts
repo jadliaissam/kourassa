@@ -27,6 +27,8 @@ export interface BookCell {
   to_grade?: boolean
   /** Counted but one of the category's lowest: left out of its average and the final (drop-lowest). */
   dropped?: boolean
+  /** A presentation column's cell of a student assigned to none of its presentations (PR-T05): pending, counted in nothing, hidden from the student. */
+  outside?: boolean
 }
 
 export interface BookColumn {
@@ -49,6 +51,8 @@ export interface BookColumn {
   lab_id?: string | null
   /** The column is a written exam (WE-T01): its copies' scans are on the exam's page. */
   written_exam?: boolean
+  /** The column is fed by presentations (PR-T05): its cells come from their marks, on 20, with no date; only overrides are typed here. */
+  presentation?: boolean
   /** The graded cells of the class, and their mean on 20. */
   graded: number
   mean: number | null
@@ -311,6 +315,7 @@ export const GRADEBOOK_ERRORS: Partial<Record<string, MessageKey>> = {
   rattrapage_exists: 'gradebook.error.rattrapageExists',
   has_rattrapage: 'gradebook.error.hasRattrapage',
   lab_column: 'gradebook.error.labColumn',
+  presentation_column: 'gradebook.error.presentationColumn',
   rattrapage_column: 'gradebook.error.rattrapageColumn',
   invalid_excluded: 'gradebook.error.gone',
   too_many: 'gradebook.error.tooMany',

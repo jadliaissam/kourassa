@@ -35,9 +35,21 @@ const FULL = pres('Expose A', {
   resources: [{ id: 'r1', name: 'slides.pdf', mime: 'application/pdf', size: 2048, uploaded_by: 'Ada Lovelace', by_professor: false, mine: false, created_at: '2026-12-02T10:00:00Z', url: '/app/classes/k/presentations/Expose A/resources/r1' }],
 })
 
+const RULES = { scale: 20, pass_mark: 10, rattrapage_rule: 'best_of_two', final_rounding: 0, grade_release: 'manual' }
+const ORAL = { id: 'cat1', name: 'Oral', weight: 30, share: 1, position: 0, drop_lowest: 0, updated_at: '' }
+const column = (id: string, title: string, patch: Record<string, unknown> = {}) => ({
+  id, kind: 'manual', title, category_id: 'cat1', replaces_id: null, max_points: 20, state: 'open', closes_at: null, published_at: null as string | null, final_at: null as string | null,
+  presentation: true, graded: 0, mean: null, excluded: false, missing: 0, pending: 0, readiness: 'empty', ...patch,
+})
+const book = (columns: ReturnType<typeof column>[]) => ({
+  rules: RULES, categories: [ORAL], columns, students: [], server_time: '2026-12-10T10:00:00Z',
+  summary: { students: 0, class_average: null, with_final: 0, validated: 0, with_to_grade: 0, with_missing: 0, to_grade: 0, drafts: 0, ready: 0, provisional: 0, provisional_ready: 0, counted_categories: [] },
+})
+
 function backend(initial: Presentation[] | 'fail', archived: string | null = null) {
   let items = initial === 'fail' ? [] : initial
   const bodies: { key: string; body: unknown }[] = []
+  let columns = [column('col-x', 'Exposés groupe 1')]
   const swap = (id: string, patch: Partial<Presentation>) => {
     items = items.map((x) => (x.id === id ? { ...x, ...patch } : x))
     return json(200, { presentation: items.find((x) => x.id === id) })
@@ -49,6 +61,27 @@ function backend(initial: Presentation[] | 'fail', archived: string | null = nul
       'GET /app/classes/k': () => json(200, { class: cls(archived) }),
       'GET /app/classes/k/groups': () => json(200, { groups: [] }),
       'GET /app/classes/k/members': () => json(200, { members: MEMBERS, next: '' }),
+      'GET /app/classes/k/grading': () => json(200, { rules: RULES, categories: [ORAL] }),
+      'GET /app/classes/k/gradebook': () => json(200, book(columns)),
+      'POST /app/classes/k/gradebook/publish': (init) => {
+        bodies.push({ key: 'gradebook-publish', body: JSON.parse(String(init?.body)) })
+        columns = columns.map((c) => ({ ...c, published_at: '2026-12-10T10:00:00Z' }))
+        return json(200, { ...book(columns), published: 1, notified: 0 })
+      },
+      'PUT /app/classes/k/presentations/*/gradebook': (init, url) => {
+        const b = JSON.parse(String(init?.body)) as { column_id?: string; title?: string; category_id?: string | null }
+        bodies.push({ key: 'gradebook', body: b })
+        const id = b.column_id ?? 'col-new'
+        if (!b.column_id) columns = [...columns, column('col-new', b.title ?? '')]
+        const c = columns.find((x) => x.id === id)!
+        return swap(decodeURIComponent(url.pathname.split('/')[5]!), {
+          gradebook: { column_id: id, title: c.title, category_id: 'cat1', final_at: null, published_at: null, presentations: b.column_id ? 2 : 1 },
+        })
+      },
+      'DELETE /app/classes/k/presentations/*/gradebook': (_i, url) => {
+        bodies.push({ key: 'ungrade', body: null })
+        return swap(decodeURIComponent(url.pathname.split('/')[5]!), { gradebook: null })
+      },
       'GET /app/classes/k/presentations': () => (initial === 'fail' ? apiError(500, 'internal') : json(200, { presentations: items })),
       'POST /app/classes/k/presentations': (init) => {
         const b = JSON.parse(String(init?.body)) as Partial<Presentation>
@@ -200,6 +233,34 @@ describe('on a desktop', () => {
     await waitFor(() => expect(screen.getByTestId('presentation-marks-state')).toHaveTextContent('Publiées'))
     expect(bodies.at(-1)?.key).toBe('publish')
     expect(screen.getByTestId('presentation-marks-publish')).toHaveTextContent('Masquer les notes')
+  })
+
+  test('the gradebook: a new column, or one shared with other presentations; published; then taken out', async () => {
+    const { bodies } = backend([FULL])
+    const r = renderApp('/workspace/org-a/classes/k?tab=presentations')
+    fireEvent.click(await screen.findByTestId('presentations-p-Expose A-open'))
+    expect(await screen.findByTestId('presentation-gradebook-name')).toHaveValue('Expose A')
+    await waitFor(() => expect(screen.getByTestId('presentation-gradebook-category')).toHaveValue('cat1'))
+    fireEvent.change(screen.getByTestId('presentation-gradebook-name'), { target: { value: 'Exposés' } })
+    fireEvent.click(screen.getByTestId('presentation-gradebook-on'))
+    await waitFor(() => expect(bodies.at(-1)).toEqual({ key: 'gradebook', body: { title: 'Exposés', category_id: 'cat1' } }))
+    expect(await screen.findByTestId('presentation-gradebook-column')).toHaveTextContent('Colonne « Exposés »')
+    expect(screen.getByTestId('presentation-gradebook-state')).toHaveTextContent('Brouillon')
+    expect(await screen.findByTestId('presentation-gradebook-final')).not.toBeChecked()
+    fireEvent.click(screen.getByTestId('presentation-gradebook-publish'))
+    await waitFor(() => expect(bodies.at(-1)).toEqual({ key: 'gradebook-publish', body: { assessment_ids: ['col-new'] } }))
+    await waitFor(() => expect(screen.getByTestId('presentation-gradebook-publish')).toBeChecked())
+    expectNoDuplicateTestIds(r.container)
+    expectEveryElementHasTestId(r.container)
+    fireEvent.click(screen.getByTestId('presentation-gradebook-remove'))
+    fireEvent.click(await screen.findByTestId('presentation-gradebook-remove-confirm-submit'))
+    await waitFor(() => expect(bodies.at(-1)?.key).toBe('ungrade'))
+    // Out again: an existing presentation column is offered.
+    fireEvent.change(await screen.findByTestId('presentation-gradebook-target'), { target: { value: 'col-x' } })
+    expect(screen.queryByTestId('presentation-gradebook-name')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('presentation-gradebook-on'))
+    await waitFor(() => expect(bodies.at(-1)).toEqual({ key: 'gradebook', body: { column_id: 'col-x' } }))
+    expect(await screen.findByTestId('presentation-gradebook-shared')).toHaveTextContent('2 exposés dans cette colonne')
   })
 
   test('the status: a cancellation asks a motif, any status applies, a reset goes back', async () => {

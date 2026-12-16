@@ -1486,6 +1486,7 @@ type Presentation struct {
 	MarksPublishedAt *time.Time
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
+	AssessmentID     *uuid.UUID
 }
 
 type PresentationAssignee struct {

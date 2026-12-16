@@ -36,6 +36,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/mcp"
 	"github.com/jadliaissam/kourassa/backend/internal/oauth"
 	"github.com/jadliaissam/kourassa/backend/internal/overview"
+	"github.com/jadliaissam/kourassa/backend/internal/presentations"
 	"github.com/jadliaissam/kourassa/backend/internal/quizzes"
 	"github.com/jadliaissam/kourassa/backend/internal/risk"
 	"github.com/jadliaissam/kourassa/backend/internal/roster"
@@ -95,7 +96,7 @@ func newFixture(t *testing.T, opts ...func(api *pgxpool.Pool, svc *server.Servic
 		Attendance: attendance.New(api, attendance.Config{}), Materials: materials.New(api), Assignments: assignments.New(api),
 		Grading: grading.New(api), Rubrics: rubrics.New(api), Quizzes: quizzes.New(api), Announcements: announcements.New(api), Chat: chatSvc,
 		Surveys: surveys.New(api, surveys.Config{}), Calendar: calendar.New(api), OAuth: oa, MCP: m,
-		WrittenExams: writtenexams.New(api)}
+		WrittenExams: writtenexams.New(api), Presentations: presentations.New(api)}
 	for _, o := range opts {
 		o(api, &svc)
 	}

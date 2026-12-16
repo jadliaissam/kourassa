@@ -1,7 +1,7 @@
 // One presentation, the professor's side (PR-T02): its details, group,
 // status (any status, a motif for a cancellation or an excuse, a reset, the
-// uploads' reopening), mark categories and marks (PresentationMarks) and
-// files. Writes are hidden when the class is read only.
+// uploads' reopening), mark categories and marks (PresentationMarks), the
+// gradebook column they feed (PresentationGradebook) and files. Writes are hidden when the class is read only.
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { ConfirmModal, FormError } from '../admin/period-ui'
@@ -38,6 +38,7 @@ import {
   type Presentation,
   type PresentationStatus,
 } from '../workspace/presentations-api'
+import { PresentationGradebook } from './PresentationGradebook'
 import { PresentationMarks } from './PresentationMarks'
 import { STATUS_TONE, whenText } from './presentation-shared'
 
@@ -102,6 +103,7 @@ export function PresentationDetail({ classId, p, readOnly, onBack, onEdit }: Pro
       <GroupCard classId={classId} p={p} readOnly={readOnly} />
       <StatusCard classId={classId} p={p} readOnly={readOnly} />
       <PresentationMarks classId={classId} p={p} readOnly={readOnly} />
+      <PresentationGradebook classId={classId} p={p} readOnly={readOnly} />
       <ResourcesCard classId={classId} p={p} readOnly={readOnly} />
       <ConfirmModal
         testId="presentation-delete-confirm"

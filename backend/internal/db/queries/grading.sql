@@ -64,12 +64,14 @@ RETURNING *;
 -- A lab's column (M4-T07) takes its date from the lab (LoadBook, labDue):
 -- the lab's state, kind, due date and close, and a live lab's session's
 -- status and end. written_exam: the column is a written exam (WE-T01).
+-- presentation: presentations feed the column (PR-T05).
 -- name: GradebookColumns :many
 SELECT a.id, a.kind, a.title, a.category_id, a.max_points::float8 AS max_points, a.state, a.opens_at, a.closes_at,
        a.scoring_policy, a.score_rounding::float8 AS score_rounding, a.created_at, a.replaces_assessment_id, a.grades_published_at,
        a.grades_final_at, a.excluded_from_average, a.lab_id, l.state AS lab_state, l.kind AS lab_kind, l.closes_at AS lab_closes_at, l.closed_at AS lab_closed_at,
        s.status AS session_status, s.ends_at AS session_ends_at,
-       EXISTS (SELECT 1 FROM written_exams w WHERE w.assessment_id = a.id AND w.org_id = a.org_id) AS written_exam
+       EXISTS (SELECT 1 FROM written_exams w WHERE w.assessment_id = a.id AND w.org_id = a.org_id) AS written_exam,
+       EXISTS (SELECT 1 FROM presentations p WHERE p.assessment_id = a.id AND p.org_id = a.org_id) AS presentation
 FROM assessments a
 LEFT JOIN labs l ON l.id = a.lab_id AND l.org_id = a.org_id
 LEFT JOIN attendance_sessions s ON s.id = l.session_id AND s.org_id = l.org_id
@@ -123,6 +125,24 @@ SELECT assessment_id, member_id, value::float8 AS value
 FROM grades
 WHERE class_id = @class_id AND org_id = @org_id;
 
+-- The presentation columns' sources (PR-T05): one row per presentation
+-- that feeds a column and student assigned to it, with the presentation's
+-- status, its categories (how many, and the sum of their maximums) and the
+-- student's marks (how many, and their sum). 200 presentations of 20
+-- students at most per class.
+-- name: GradebookPresentationMarks :many
+SELECT p.assessment_id::uuid AS assessment_id, p.id AS presentation_id, p.status, pa.member_id,
+       coalesce(c.n, 0)::integer AS categories, coalesce(c.max_total, 0)::float8 AS max_total,
+       count(pm.value)::integer AS marked, coalesce(sum(pm.value), 0)::float8 AS total
+FROM presentations p
+JOIN presentation_assignees pa ON pa.presentation_id = p.id AND pa.org_id = p.org_id
+LEFT JOIN LATERAL (
+  SELECT count(*) AS n, sum(pc.max_points) AS max_total FROM presentation_categories pc
+  WHERE pc.presentation_id = p.id AND pc.org_id = p.org_id) c ON true
+LEFT JOIN presentation_marks pm ON pm.presentation_id = p.id AND pm.member_id = pa.member_id AND pm.org_id = p.org_id
+WHERE p.class_id = @class_id AND p.org_id = @org_id AND p.assessment_id IS NOT NULL
+GROUP BY p.assessment_id, p.id, p.status, pa.member_id, c.n, c.max_total;
+
 -- The overridden cells: a value (0 here for an excusal, which has none) or
 -- an excusal, with its reason.
 -- name: GradebookOverrides :many
@@ -151,11 +171,14 @@ VALUES (@id, @org_id, @class_id, 'manual', @title, sqlc.narg(category_id), (@max
 SELECT EXISTS (SELECT 1 FROM assessments WHERE replaces_assessment_id = @assessment_id AND class_id = @class_id AND org_id = @org_id);
 
 -- A column of the gradebook (a manual column, or a published quiz), locked.
+-- presentation: presentations feed it (PR-T05).
 -- name: LockGradebookColumn :one
-SELECT id, kind, title, category_id, max_points::float8 AS max_points, state, closes_at, replaces_assessment_id, lab_id, excluded_from_average
-FROM assessments
-WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND (kind = 'manual' OR state <> 'draft')
-FOR UPDATE;
+SELECT a.id, a.kind, a.title, a.category_id, a.max_points::float8 AS max_points, a.state, a.closes_at, a.replaces_assessment_id, a.lab_id,
+       a.excluded_from_average,
+       EXISTS (SELECT 1 FROM presentations p WHERE p.assessment_id = a.id AND p.org_id = a.org_id) AS presentation
+FROM assessments a
+WHERE a.id = @id AND a.class_id = @class_id AND a.org_id = @org_id AND (a.kind = 'manual' OR a.state <> 'draft')
+FOR UPDATE OF a;
 
 -- name: UpdateManualColumn :exec
 UPDATE assessments SET title = @title, category_id = sqlc.narg(category_id), max_points = (@max_points::float8)::numeric(7,2),

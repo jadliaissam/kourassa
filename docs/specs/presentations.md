@@ -191,9 +191,24 @@ The coverage tests are updated:
 - the cleanup's file-reference list;
 - the server route list.
 
-## 8. Deferred
+## 8. Gradebook (PR-T05, migration 00185)
 
-- The gradebook link (marks as a gradebook column) is not built.
+Code: `internal/presentations/gradebook.go`, the cells in `internal/grading/gradebook_api.go`; web `PresentationGradebook.tsx`.
+
+- **Link.** `presentations.assessment_id` names a manual column of the class's gradebook (20 points, no date). Several presentations may feed one column, such as one "Exposés" column for every group. A column fed by a presentation is a **presentation column** (`presentation: true` in the column view).
+- **Routes** (Professor, the class's owner, as the other presentation writes):
+  - `PUT /app/classes/{id}/presentations/{pid}/gradebook` with `{title?, category_id?}` makes a new column (title defaults to the presentation's, at most 200 characters), or with `{column_id}` joins an existing presentation column. `400 invalid_title`, `invalid_category`, `invalid_column` (not a presentation column of this class), `409 too_many` (100 manual columns). Linking to the column it already feeds changes nothing. Audit `presentation.gradebook_linked`.
+  - `DELETE` the same path unlinks it. Audit `presentation.gradebook_unlinked`.
+  - Moving or unlinking the last presentation of a column deletes the column, unless it holds overrides or grades (`409 has_grades`) or has a rattrapage (`409 has_rattrapage`). Deleting a presentation keeps such a held column as an ordinary manual column; an empty one is deleted.
+- **Cells** are computed, not stored. An assigned student's cell is total ÷ max total × 20 (capped at 20) once every category is marked; with several presentations, the mean of theirs, rounded to 2 decimals. A presentation that is done but not fully marked gives a "to grade" cell. A student assigned to none of the column's presentations has an **outside** cell (`outside: true`): pending, counted nowhere and not shown to the student.
+- **Writes.** Typing a grade in a presentation column is `409 presentation_column`; overrides work as for any cell. Changing its points or date is `400 presentation_column`; its title and category can change.
+- **Switches.** The column is provisional when made, like every new column; "Compter dans le carnet" (finalize) and publishing work as for any column (`docs/specs/gradebook.md`). The presentation's page shows both switches.
+- **Presentation view.** The professor's `Presentation` carries `gradebook` (`column_id`, `title`, `category_id`, `final_at`, `published_at`, `presentations`) or null; students never see it.
+- **MCP:** `presentations_list` (read) and `presentation_gradebook_set` (write: `column_id`, or `title`/`category_id`, or `remove`).
+- Tests: `grading/presentation_column_test.go`, MCP `writes_presentations_test.go`, web `ClassPresentations.test.tsx`, `Gradebook.test.tsx`.
+
+## 9. Deferred
+
 - Web screens and notification copy: PR-T02 and PR-T03.
 - No realtime refresh of an open presentation.
 - No reuse of rubrics.

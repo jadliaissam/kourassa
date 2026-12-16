@@ -147,6 +147,10 @@ type BookColumn struct {
 	// WrittenExam: the manual column is a written exam (WE-T01), whose
 	// copies' scans its page keeps. Nothing else differs.
 	WrittenExam bool
+	// Presentation: presentations feed the manual column (PR-T05): its
+	// cells come from their marks (Facts.Grades, filled by LoadBook), never
+	// typed; a student assigned to none of them is outside it.
+	Presentation bool
 }
 
 // BookStudent is a member of the class; only active ones are listed.
@@ -197,6 +201,9 @@ type Facts struct {
 	// Until: the student's extension of the column's assignment (M5-T02c):
 	// before it ends an empty cell is not missing yet.
 	Until map[CellKey]time.Time
+	// Assigned: the student is assigned to a presentation that feeds the
+	// column (PR-T05); a presentation column's other cells are outside it.
+	Assigned map[CellKey]bool
 }
 
 // Decimals is the precision of the numbers a Book carries: the millionth.
@@ -235,6 +242,10 @@ type Cell struct {
 	// is left out of its average and the final (the category's DropLowest).
 	// Its Value stays what it is.
 	Dropped bool `json:"dropped,omitempty"`
+	// Outside: a presentation column's cell (PR-T05) of a student assigned
+	// to none of its presentations, with no override: pending for ever,
+	// counted in nothing, and not shown to the student.
+	Outside bool `json:"outside,omitempty"`
 }
 
 // BookColumnView is a column as the book lists it.
@@ -267,6 +278,9 @@ type BookColumnView struct {
 	LabID *uuid.UUID `json:"lab_id"`
 	// WrittenExam: the column is a written exam (WE-T01).
 	WrittenExam bool `json:"written_exam"`
+	// Presentation: presentations feed the column (PR-T05): its cells are
+	// their marks on 20, never typed in the gradebook.
+	Presentation bool `json:"presentation"`
 	// Graded counts the listed students' graded cells; Mean is their mean
 	// on 20 (null without any). Missing, excused and pending cells are out.
 	Graded int      `json:"graded"`
@@ -428,7 +442,7 @@ func Compute(cfg Config, cats []BookCategory, cols []BookColumn, students []Book
 		catOf[j] = of(x)
 		view := BookColumnView{ID: c.ID, Kind: c.Kind, Title: c.Title, CategoryID: x.CategoryID,
 			MaxPoints: c.MaxPoints, State: columnState(c, now), ClosesAt: c.ClosesAt, PublishedAt: c.PublishedAt, FinalAt: c.FinalAt, Provisional: c.Provisional, LabID: c.LabID,
-			WrittenExam: c.WrittenExam, Excluded: x.Excluded}
+			WrittenExam: c.WrittenExam, Presentation: c.Presentation, Excluded: x.Excluded}
 		if x.Excluded || c.Provisional {
 			// Shown under its category, counted in nothing.
 			catOf[j] = -1
@@ -610,6 +624,10 @@ func cellOf(c BookColumn, k CellKey, f Facts, now time.Time, nums []float64) (Ce
 			nums[1] = o.Value
 			cell.Points = &nums[1]
 		}
+	}
+	if cell.Status == Pending && c.Presentation && !cell.Overridden && !f.Assigned[k] {
+		cell.Outside = true
+		return cell, 0
 	}
 	if cell.Status == Pending {
 		// Handed in and not graded: it waits for the professor.

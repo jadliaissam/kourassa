@@ -217,8 +217,10 @@ func StudentGrades(book Book, member uuid.UUID) (StudentGradesView, bool) {
 	// not.
 	shown := make([]bool, len(book.Categories))
 	counting, drafts := 0, 0 // the columns of the categories that weigh in the final
-	for _, c := range book.Columns {
-		if c.CategoryID == nil {
+	for j, c := range book.Columns {
+		// A presentation column the student presents nothing in (PR-T05) is
+		// not theirs: neither listed nor waited for.
+		if c.CategoryID == nil || row.Cells[j].Outside {
 			continue
 		}
 		i, ok := catAt[*c.CategoryID]
@@ -245,7 +247,7 @@ func StudentGrades(book Book, member uuid.UUID) (StudentGradesView, bool) {
 
 	values := make([]float64, 0, len(book.Students))
 	for j, c := range book.Columns {
-		if c.PublishedAt == nil {
+		if c.PublishedAt == nil || row.Cells[j].Outside {
 			continue
 		}
 		cell := row.Cells[j]
