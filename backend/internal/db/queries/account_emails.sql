@@ -63,3 +63,19 @@ DELETE FROM email_verifications WHERE account_id = @account_id;
 -- name: LockAccountEmails :exec
 -- Serializes the admin's adds to one account, so the count limit holds.
 SELECT pg_advisory_xact_lock(hashtextextended('account_emails:' || sqlc.arg(account_id)::uuid::text, 0));
+
+-- name: ProposeAccountEmail :exec
+-- A login email from an official list waits for its account's yes
+-- (migration 00185): it signs in only once accepted.
+INSERT INTO account_email_proposals (email_id) VALUES (@email_id);
+
+-- name: ListProposedAccountEmails :many
+-- The account's login emails that wait for its yes.
+SELECT p.email_id FROM account_email_proposals p
+JOIN account_emails e ON e.id = p.email_id
+WHERE e.account_id = @account_id;
+
+-- name: AcceptAccountEmail :execrows
+-- The account says yes to a proposed login email: it signs in from now on.
+DELETE FROM account_email_proposals p USING account_emails e
+WHERE p.email_id = e.id AND e.id = @id AND e.account_id = @account_id;

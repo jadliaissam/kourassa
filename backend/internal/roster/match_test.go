@@ -350,9 +350,13 @@ func TestMatchAttachesLoginEmail(t *testing.T) {
 	if l := logins(a1); len(l) != 1 || l[0] != "amina.benali@uh2.ac.ma" {
 		t.Errorf("login emails %v", l)
 	}
-	var mails, audits int
+	var mails, audits, pending int
 	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM jobs WHERE kind = 'send_email'`).Scan(&mails); err != nil || mails != 0 {
 		t.Errorf("%d emails sent %v", mails, err)
+	}
+	// It waits for the student's yes before it signs in.
+	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM account_email_proposals p JOIN account_emails e ON e.id = p.email_id WHERE e.account_id = $1`, a1).Scan(&pending); err != nil || pending != 1 {
+		t.Errorf("%d proposals %v", pending, err)
 	}
 	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action = 'account.login_email_added' AND target_id = $1 AND org_id = $2 AND meta->>'from' = 'roster'`, a1, org).Scan(&audits); err != nil || audits != 1 {
 		t.Errorf("%d audits %v", audits, err)

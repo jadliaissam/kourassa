@@ -1,11 +1,13 @@
 // The account page's login emails (spec docs/specs/auth.md "Login emails"):
 // the addresses an admin added that also sign in to this account, each with
 // its own password. The owner changes a login email's password or removes it;
-// the primary address stays and cannot be removed. Shown only when there is one.
+// the primary address stays and cannot be removed. An address from a
+// professor's official list waits for the owner's yes (Accept or Refuse)
+// before it signs in. Shown only when there is one.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
 import { ConfirmModal, FormError } from '../admin/period-ui'
-import { changeMyEmailPassword, loginsErrorKey, myEmailsQuery, removeMyEmail, type LoginEmail } from '../admin/login-emails-api'
+import { acceptMyEmail, changeMyEmailPassword, loginsErrorKey, myEmailsQuery, removeMyEmail, type LoginEmail } from '../admin/login-emails-api'
 import { useI18n } from '../i18n/i18n-context'
 import { MIN_PASSWORD } from '../workspace/password'
 import { Badge } from '../ui/Badge'
@@ -29,6 +31,11 @@ export function LoginEmailsSection() {
       toast.push({ kind: 'success', message: t('logins.removed') })
     },
   })
+  const accept = useMutation({
+    mutationFn: (e: LoginEmail) => acceptMyEmail(qc, e.id),
+    onSuccess: () => toast.push({ kind: 'success', message: t('logins.mine.accepted') }),
+    onError: (err) => toast.push({ kind: 'error', message: t(loginsErrorKey(err)) }),
+  })
   if (!mine.data || mine.data.emails.length === 0) return null
 
   return (
@@ -49,20 +56,36 @@ export function LoginEmailsSection() {
               <p data-testid={`account-logins-${e.id}-email`} className="break-all text-fg">
                 <bdi data-testid={`account-logins-${e.id}-email-value`}>{e.email}</bdi>
               </p>
-              {!e.has_password && (
-                <p data-testid={`account-logins-${e.id}-pending`} className="text-xs text-fg-muted">
-                  {t('logins.mine.pending')}
+              {e.pending ? (
+                <p data-testid={`account-logins-${e.id}-proposed`} className="text-xs text-fg-muted">
+                  {t('logins.mine.proposed')}
                 </p>
+              ) : (
+                !e.has_password && (
+                  <p data-testid={`account-logins-${e.id}-pending`} className="text-xs text-fg-muted">
+                    {t('logins.mine.pending')}
+                  </p>
+                )
               )}
             </div>
             <div data-testid={`account-logins-${e.id}-actions`} className="flex flex-wrap gap-2">
-              {e.has_password && (
+              {e.pending && (
+                <Button
+                  testId={`account-logins-${e.id}-accept`}
+                  size="sm"
+                  loading={accept.isPending && accept.variables?.id === e.id}
+                  onClick={() => accept.mutate(e)}
+                >
+                  {t('logins.mine.accept')}
+                </Button>
+              )}
+              {e.has_password && !e.pending && (
                 <Button testId={`account-logins-${e.id}-password`} variant="secondary" size="sm" onClick={() => setEditing(e)}>
                   {t('account.password.submit')}
                 </Button>
               )}
               <Button testId={`account-logins-${e.id}-remove`} variant="ghost" size="sm" onClick={() => setRemoving(e)}>
-                {t('logins.remove')}
+                {e.pending ? t('logins.mine.refuse') : t('logins.remove')}
               </Button>
             </div>
           </li>

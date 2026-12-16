@@ -7085,6 +7085,7 @@
   "logins.addedOn": "Ajoutée le {when}",
   "logins.status.ready": "Active",
   "logins.status.pending": "Mot de passe à définir",
+  "logins.status.proposed": "En attente de l’accord de l’étudiant",
   "logins.remove": "Retirer",
   "logins.removed": "Adresse retirée.",
   "logins.remove.title": "Retirer cette adresse ?",
@@ -7111,9 +7112,13 @@
   "logins.error.passwordNotSet": "Cette adresse n’a pas encore de mot de passe.",
   "logins.mine.title": "Adresses de connexion",
   "logins.mine.hint": "Ces adresses se connectent aussi à votre compte, chacune avec son mot de passe. L’adresse principale ne peut pas être retirée.",
-  "logins.mine.pending": "Mot de passe à définir depuis le lien reçu par e-mail.",
+  "logins.mine.pending": "Mot de passe à définir depuis le lien reçu par e-mail, ou avec « Mot de passe oublié ».",
   "logins.mine.passwordTitle": "Mot de passe de cette adresse",
   "logins.mine.removeBody": "{email} ne pourra plus se connecter à votre compte.",
+  "logins.mine.proposed": "Ajoutée depuis la liste officielle de votre professeur. Elle ne se connecte qu’après votre accord.",
+  "logins.mine.accept": "Accepter",
+  "logins.mine.refuse": "Refuser",
+  "logins.mine.accepted": "Adresse acceptée. Pour lui choisir un mot de passe, utilisez « Mot de passe oublié » avec cette adresse.",
   "studentLogins.link": "Adresses de connexion des étudiants",
   "studentLogins.title": "Adresses de connexion des étudiants",
   "studentLogins.description": "Trouvez un étudiant pour changer son adresse, lui envoyer un lien de réinitialisation ou gérer ses adresses de connexion supplémentaires.",
@@ -7414,8 +7419,8 @@
   "presentations.error.invalidColumn": "Cette colonne n’est plus une colonne d’exposés.",
   "presentations.error.hasGrades": "La colonne a des dérogations : retirez-les d’abord.",
   "presentations.error.hasRattrapage": "La colonne a un rattrapage : supprimez-le d’abord.",
-  "matches.loginEmail.added": "{email} devient aussi une adresse de connexion : l’étudiant(e) choisit son mot de passe avec « Mot de passe oublié ».",
+  "matches.loginEmail.added": "{email} est proposée comme adresse de connexion : elle se connectera dès que l’étudiant(e) l’accepte sur sa page Compte.",
   "matches.loginEmail.taken": "{email} n’est pas ajoutée comme adresse de connexion : un autre compte l’utilise déjà.",
   "matches.loginEmail.limit": "{email} n’est pas ajoutée comme adresse de connexion : ce compte en a déjà le nombre maximum.",
-  "matches.loginEmailHint": "À la confirmation, l’e-mail de la liste officielle devient une adresse de connexion du compte de l’étudiant (aucun e-mail n’est envoyé)."
+  "matches.loginEmailHint": "À la confirmation, l’e-mail de la liste officielle est proposé comme adresse de connexion : l’étudiant(e) l’accepte ou le refuse sur sa page Compte (aucun e-mail n’est envoyé)."
 }
