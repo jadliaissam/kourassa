@@ -95,9 +95,9 @@ export function LoginEmailsSection() {
       <ConfirmModal
         testId="account-logins-remove-confirm"
         open={removing !== null}
-        title={t('logins.remove.title')}
-        body={t('logins.mine.removeBody', { email: removing?.email ?? '' })}
-        confirmLabel={t('logins.remove')}
+        title={t(removing?.pending ? 'logins.mine.refuseTitle' : 'logins.remove.title')}
+        body={t(removing?.pending ? 'logins.mine.refuseBody' : 'logins.mine.removeBody', { email: removing?.email ?? '' })}
+        confirmLabel={t(removing?.pending ? 'logins.mine.refuse' : 'logins.remove')}
         pending={remove.isPending}
         error={remove.error ? t(loginsErrorKey(remove.error)) : undefined}
         onConfirm={() => removing && remove.mutate(removing)}

@@ -173,7 +173,7 @@ Code: `internal/auth/login_emails.go`, migration `00175`. The platform admin man
 | `POST /app/admin/accounts/{accountId}/password-reset` (Platform) | `202`. `409 google_account`, `409 account_disabled`, `429`. Audit `auth.password_reset_sent`. |
 | `POST /app/admin/accounts/{accountId}/emails` `{email}` (Platform) | `201` as the `GET`, the link mailed. `400 invalid_email`, `409 email_taken`, `409 too_many_emails`, `409 account_disabled`. Audit `account.login_email_added`. |
 | `DELETE /app/admin/accounts/{accountId}/emails/{emailId}` (Platform) | `200` as the `GET`. Audit `account.login_email_removed`. |
-| `POST /app/admin/accounts/{accountId}/emails/{emailId}/password-reset` (Platform) | `202`: the first-password link while none is set, else a reset link; one a minute per address (`429`). |
+| `POST /app/admin/accounts/{accountId}/emails/{emailId}/password-reset` (Platform) | `202`: the first-password link while none is set, else a reset link; one a minute per address (`429`). `409 email_pending` for an address from an official list the student has not accepted. |
 | `GET /app/me/emails` (Self) | `200 {primary, google_linked, emails: [LoginEmail]}`. |
 | `POST /app/me/emails/{emailId}/password` `{current_password, new_password}` (Self) | `200 {sessions_ended}`: that address's other sessions end. `403 wrong_password`, `401 reauth_locked`, `409 password_not_set`, `409 password_changed`, `400 invalid_password`. Audit `auth.login_email_password_changed`. |
 | `DELETE /app/me/emails/{emailId}` (Self) | `204`. Audit `account.login_email_removed`. The primary address has no id here (`404`). Also refuses a proposal. |
@@ -214,7 +214,7 @@ Unset, every user behind the proxy shares one bucket.
 
 `auth.login`, `auth.logout`, `auth.login_failed` (meta `{reason}`: `unknown_account`,
 `no_password`, `bad_hash`, `bad_password`, `inactive`, `deletion_scheduled`), `auth.reauthenticated`,
-`auth.reauth_failed`, `auth.password_set`, `auth.login_email_password_changed`, `account.email_changed`, `account.login_email_added`, `account.login_email_removed`, `auth.google_linked`, `auth.google_unlinked`, `auth.account_claimed` and `auth.admin_seeded`, all with `org_id` NULL
+`auth.reauth_failed`, `auth.password_set`, `auth.login_email_password_changed`, `account.email_changed`, `account.login_email_added`, `account.login_email_removed`, `account.login_email_accepted`, `auth.google_linked`, `auth.google_unlinked`, `auth.account_claimed` and `auth.admin_seeded`, all with `org_id` NULL
 (`impersonation.*` rows carry the org). A failed attempt is audited even if the client disconnects mid-request. Meta holds IDs and codes only: never the email tried, the
 password or the IP.
 

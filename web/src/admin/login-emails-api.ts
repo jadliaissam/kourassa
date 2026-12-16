@@ -129,6 +129,7 @@ const ERRORS: Record<string, MessageKey> = {
   reauth_locked: 'account.password.locked',
   password_changed: 'account.password.changedElsewhere',
   password_not_set: 'logins.error.passwordNotSet',
+  email_pending: 'logins.error.pending',
 }
 
 export const loginsErrorKey = (err: unknown): MessageKey => errorMessageKey(err, ERRORS)

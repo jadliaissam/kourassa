@@ -431,6 +431,10 @@ func TestAttachLoginEmail(t *testing.T) {
 		t.Fatalf("my emails: %+v", mine)
 	}
 	id := mine.Emails[0].ID.String()
+	// The admin cannot send it a link either.
+	if rec := f.req(f.world.AdminC, "POST", "/app/admin/accounts/"+stu.ID.String()+"/emails/"+id+"/password-reset", ""); code(rec) != "email_pending" {
+		t.Errorf("admin link to a proposal: %d %s", rec.Code, rec.Body)
+	}
 	if rec := f.req(f.world.ProfA, "POST", "/app/me/emails/"+id+"/accept", ""); rec.Code != http.StatusNotFound {
 		t.Errorf("someone else accepts: %d", rec.Code)
 	}

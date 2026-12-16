@@ -59,6 +59,13 @@ func loginEmailOf(e dbq.AccountEmail) LoginEmail {
 		CreatedAt: e.CreatedAt, VerifiedAt: e.VerifiedAt}
 }
 
+// isProposed: the login email came from an official list and the account
+// has not accepted it yet. It takes no link and no password until then.
+func isProposed(ctx context.Context, q *dbq.Queries, accountID, emailID uuid.UUID) (bool, error) {
+	proposed, err := q.ListProposedAccountEmails(ctx, accountID)
+	return slices.Contains(proposed, emailID), err
+}
+
 // loginEmailsOf lists an account's login emails, the proposed ones marked.
 func loginEmailsOf(ctx context.Context, q *dbq.Queries, accountID uuid.UUID) ([]LoginEmail, error) {
 	rows, err := q.ListAccountEmails(ctx, accountID)
@@ -355,6 +362,13 @@ func (s *Service) resetLoginEmail(ctx context.Context, tx pgx.Tx, pr dbq.Passwor
 		return "", errReset("reset_not_found")
 	} else if err != nil {
 		return "", err
+	}
+	// Second guard: a link never reaches a proposed address, but a password
+	// set there would sign in the moment the student accepts it.
+	if p, err := isProposed(ctx, q, e.AccountID, e.ID); err != nil {
+		return "", err
+	} else if p {
+		return "", errReset("reset_not_found")
 	}
 	now := s.now()
 	if _, err := q.SetAccountEmailPassword(ctx, dbq.SetAccountEmailPasswordParams{PasswordHash: &hash, Now: &now, ID: e.ID, AccountID: e.AccountID}); err != nil {
@@ -715,12 +729,19 @@ func (s *Service) HandleAdminRemoveEmail(w http.ResponseWriter, r *http.Request)
 // HandleAdminEmailReset answers POST
 // /app/admin/accounts/{accountId}/emails/{emailId}/password-reset (Platform):
 // the link again (the first password's while the address is unproven, else a
-// reset), at most once per ResetCooldown (429).
+// reset), at most once per ResetCooldown (429). An address from an official
+// list that the student has not accepted takes no link (409 email_pending):
+// whoever reads that mailbox would choose the password.
 func (s *Service) HandleAdminEmailReset(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	err := s.adminEmail(r, func(tx pgx.Tx, q *dbq.Queries, admin Actor, acct dbq.Account, e dbq.AccountEmail) error {
 		if err := requireActive(acct); err != nil {
 			return err
+		}
+		if p, err := isProposed(ctx, q, acct.ID, e.ID); err != nil {
+			return err
+		} else if p {
+			return httpx.Conflict("email_pending", "the student has not accepted this address yet")
 		}
 		if err := s.cooldown(ctx, q, acct.ID, &e.ID); err != nil {
 			return err

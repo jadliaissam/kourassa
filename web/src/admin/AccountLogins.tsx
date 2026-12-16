@@ -134,7 +134,7 @@ export function AccountLogins({ accountId, testId }: { accountId: string; testId
                   testId={`${testId}-email-${e.id}-link`}
                   variant="secondary"
                   size="sm"
-                  disabled={!active}
+                  disabled={!active || e.pending}
                   loading={link.isPending && link.variables?.id === e.id}
                   onClick={() => link.mutate(e)}
                 >
