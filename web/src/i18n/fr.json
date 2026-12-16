@@ -7400,5 +7400,36 @@
   "gradebook.final.removed": "Notes retirées du carnet.",
   "gradebook.final.added": "Notes ajoutées au carnet.",
   "gradebook.final.switch": "Compter dans le carnet",
-  "gradebook.kpi.provisional": "Colonnes provisoires"
+  "gradebook.kpi.provisional": "Colonnes provisoires",
+  "roster.photo.open": "Photo d'une liste imprimée",
+  "roster.photo.hint": "Prenez en photo la liste imprimée, ou choisissez une photo. L'IA en recopie les lignes, que vous vérifiez avant l'importation. La photo est supprimée ensuite.",
+  "roster.photo.keyHint": "Votre clé IA, ou celle de l'établissement si elle sert cette classe.",
+  "roster.photo.pick": "Prendre ou choisir une photo",
+  "roster.photo.back": "Revenir au fichier",
+  "roster.photo.running": "Lecture de la photo…",
+  "roster.photo.reviewHint": {
+    "one": "{count} étudiant lu. Vérifiez et corrigez avant de continuer.",
+    "other": "{count} étudiants lus. Vérifiez et corrigez avant de continuer."
+  },
+  "roster.photo.incomplete": {
+    "one": "{count} ligne n'a pas de nom ou ni numéro ni e-mail : elle ne sera pas importée telle quelle.",
+    "other": "{count} lignes n'ont pas de nom ou ni numéro ni e-mail : elles ne seront pas importées telles quelles."
+  },
+  "roster.photo.deleteRow": "Supprimer la ligne {n}",
+  "roster.photo.addRow": "Ajouter une ligne",
+  "roster.photo.again": "Autre photo",
+  "roster.photo.continue": "Continuer",
+  "roster.photo.col.id": "Numéro",
+  "roster.photo.col.last": "Nom",
+  "roster.photo.col.first": "Prénom",
+  "roster.photo.col.ar": "Nom en arabe",
+  "roster.photo.col.email": "E-mail",
+  "roster.photo.col.group": "Groupe",
+  "roster.photo.error.photo": "Cette photo n'est plus disponible. Choisissez-la de nouveau.",
+  "roster.photo.error.tooLarge": "Cette photo est trop lourde (10 Mo au plus).",
+  "roster.photo.error.type": "Choisissez une photo (JPEG, PNG ou WebP).",
+  "roster.photo.error.tooManyDrafts": "Trop d'importations en cours pour cette classe. Réessayez dans une heure.",
+  "roster.photo.failure.unreadable": "Cette photo ne peut pas être lue. Reprenez-la, nette et bien éclairée.",
+  "roster.photo.failure.empty": "Aucun étudiant trouvé sur cette photo.",
+  "roster.photo.failure.generic": "La lecture a échoué. Réessayez."
 }

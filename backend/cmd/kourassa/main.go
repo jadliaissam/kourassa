@@ -334,7 +334,7 @@ func run(ctx context.Context) error {
 	labSvc := labs.New(pool).WithFiles(fs)
 	ann := announcements.New(pool)
 	// Every AI provider call goes through the one guarded client (M9-T02a).
-	aiSvc := ai.New(pool, ring).WithClient(netguard.New(netguard.Options{AllowInsecureLocal: cfg.AIAllowInsecureLocal, Timeout: ai.CallTimeout})).WithInsecureLocal(cfg.AIAllowInsecureLocal).WithProviderURLs(cfg.AIAnthropicBaseURL, cfg.AIGeminiBaseURL).WithLimits(ai.Limits{MonthlyRequests: cfg.AIMonthlyRequests, PerMinute: cfg.AIRatePerMinute})
+	aiSvc := ai.New(pool, ring).WithClient(netguard.New(netguard.Options{AllowInsecureLocal: cfg.AIAllowInsecureLocal, Timeout: ai.CallTimeout})).WithInsecureLocal(cfg.AIAllowInsecureLocal).WithProviderURLs(cfg.AIAnthropicBaseURL, cfg.AIGeminiBaseURL).WithLimits(ai.Limits{MonthlyRequests: cfg.AIMonthlyRequests, PerMinute: cfg.AIRatePerMinute}).WithFiles(fs)
 	eng := engagement.New(pool)
 	oauthSvc := oauth.New(cfg, pool)
 	srv := surveys.New(pool, surveys.Config{TrustProxyHeaders: cfg.TrustProxyHeaders, CookieSecure: cfg.CookieSecure, ReadPerIPMin: cfg.SurveyReadPerIPMin, ReadPerLinkMin: cfg.SurveyReadPerLinkMin, SubmitPerIPMin: cfg.SurveySubmitPerIPMin, SubmitPerLinkMin: cfg.SurveySubmitPerLinkMin, SubmitGlobalPerLinkMin: cfg.SurveySubmitGlobalPerLinkMin, MissPerIPMin: cfg.SurveyMissPerIPMin})

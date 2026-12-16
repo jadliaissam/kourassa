@@ -45,9 +45,24 @@ func (g Gemini) String() string { return fmt.Sprintf("%v", g) }
 // GoString is Format's text.
 func (g Gemini) GoString() string { return g.String() }
 
+// geminiPart is a text part, or an image (inlineData) sent with a request.
 type geminiPart struct {
-	Text    string `json:"text"`
-	Thought bool   `json:"thought,omitempty"`
+	Text       string        `json:"text,omitempty"`
+	Thought    bool          `json:"thought,omitempty"`
+	InlineData *geminiInline `json:"inlineData,omitempty"`
+}
+
+type geminiInline struct {
+	MimeType string `json:"mimeType"`
+	Data     string `json:"data"`
+}
+
+func geminiUserParts(req Request) []geminiPart {
+	parts := make([]geminiPart, 0, len(req.Images)+1)
+	for _, im := range req.Images {
+		parts = append(parts, geminiPart{InlineData: &geminiInline{MimeType: im.MediaType, Data: im.b64()}})
+	}
+	return append(parts, geminiPart{Text: req.User})
 }
 
 type geminiContent struct {
@@ -99,7 +114,7 @@ func (g *Gemini) Complete(ctx context.Context, req Request) (Response, error) {
 	if req.System != "" {
 		body.SystemInstruction = &geminiContent{Parts: []geminiPart{{Text: req.System}}}
 	}
-	body.Contents = []geminiContent{{Role: "user", Parts: []geminiPart{{Text: req.User}}}}
+	body.Contents = []geminiContent{{Role: "user", Parts: geminiUserParts(req)}}
 	body.GenerationConfig.ResponseMimeType = "application/json"
 	body.GenerationConfig.ResponseJSONSchema = req.Schema
 	body.GenerationConfig.MaxOutputTokens = req.MaxTokens

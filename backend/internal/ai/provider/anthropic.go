@@ -49,9 +49,34 @@ func (a Anthropic) String() string { return fmt.Sprintf("%v", a) }
 // GoString is Format's text.
 func (a Anthropic) GoString() string { return a.String() }
 
+// anthropicMessage's content is the user text (a string), or, with images,
+// content blocks: the images, then the text.
 type anthropicMessage struct {
 	Role    string `json:"role"`
-	Content string `json:"content"`
+	Content any    `json:"content"`
+}
+
+type anthropicBlock struct {
+	Type   string          `json:"type"`
+	Text   string          `json:"text,omitempty"`
+	Source *anthropicImage `json:"source,omitempty"`
+}
+
+type anthropicImage struct {
+	Type      string `json:"type"`
+	MediaType string `json:"media_type"`
+	Data      string `json:"data"`
+}
+
+func anthropicContent(req Request) any {
+	if len(req.Images) == 0 {
+		return req.User
+	}
+	blocks := make([]anthropicBlock, 0, len(req.Images)+1)
+	for _, im := range req.Images {
+		blocks = append(blocks, anthropicBlock{Type: "image", Source: &anthropicImage{Type: "base64", MediaType: im.MediaType, Data: im.b64()}})
+	}
+	return append(blocks, anthropicBlock{Type: "text", Text: req.User})
 }
 
 type anthropicRequest struct {
@@ -92,7 +117,7 @@ func (a *Anthropic) Complete(ctx context.Context, req Request) (Response, error)
 		body.MaxTokens = anthropicMaxTokens
 	}
 	body.System = req.System
-	body.Messages = []anthropicMessage{{Role: "user", Content: req.User}}
+	body.Messages = []anthropicMessage{{Role: "user", Content: anthropicContent(req)}}
 	body.OutputConfig.Format.Type = "json_schema"
 	body.OutputConfig.Format.Schema = req.Schema
 

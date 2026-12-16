@@ -25,7 +25,8 @@
 // "grading_suggestion", M9-T05) gets, with a rubric, the highest level of
 // each criterion the prompt lists plus one repeat (dropped by the server),
 // else 14.5 points (clamped by the server to the item's points); and a
-// French comment either way. A section generation (its schema named
+// French comment either way. A class list photo (its schema has name_ar
+// and first_name, RP-T01) gets three students. A section generation (its schema named
 // "section_content", M9-T09s) gets a short French Markdown text.
 package main
 
@@ -71,12 +72,18 @@ func main() {
 				return
 			}
 		}
-		body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		body, err := io.ReadAll(io.LimitReader(r.Body, 16<<20))
 		if err != nil {
 			http.Error(w, "bad body", http.StatusBadRequest)
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
+		if bytes.Contains(body, []byte(`"name_ar"`)) && bytes.Contains(body, []byte(`"first_name"`)) {
+			ros := aifake.New()
+			ros.SetDefault(aifake.Reply{Content: rosterPhoto, TokensIn: 1600, TokensOut: 220})
+			ros.ServeHTTP(w, r)
+			return
+		}
 		if bytes.Contains(body, []byte(`grading_suggestion`)) {
 			sug := aifake.New()
 			sug.SetDefault(aifake.Reply{Content: suggestion(body), TokensIn: 700, TokensOut: 150})
@@ -106,6 +113,13 @@ Une **pile** suit le principe LIFO : le dernier élément empilé est le premier
 	log.Printf("aifake: listening on http://%s (OpenAI base URL http://%s/v1)", *addr, *addr)
 	log.Fatal(srv.ListenAndServe())
 }
+
+// rosterPhoto is the fake's reading of any class list photo: three students,
+// the third with no number (the review shows it to complete).
+const rosterPhoto = `{"students":[` +
+	`{"institutional_id":"D130000001","last_name":"EL AMRANI","first_name":"Salma","name_ar":"سلمى العمراني","email":"","group":"G1"},` +
+	`{"institutional_id":"D130000002","last_name":"BENNANI","first_name":"Youssef","name_ar":"","email":"","group":"G1"},` +
+	`{"institutional_id":"","last_name":"TAZI","first_name":"Imane","name_ar":"","email":"","group":"G2"}]}`
 
 // pageRe finds the first course page's text in a request (JSON-escaped: the
 // fence's angle brackets come as \u003c).

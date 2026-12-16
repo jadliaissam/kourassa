@@ -51,9 +51,32 @@ func (o OpenAI) String() string { return fmt.Sprintf("%v", o) }
 // GoString is Format's text.
 func (o OpenAI) GoString() string { return o.String() }
 
+// openAIMessage's content is a string, or, for a user message with images,
+// content parts: the images (data URLs), then the text.
 type openAIMessage struct {
 	Role    string `json:"role"`
-	Content string `json:"content"`
+	Content any    `json:"content"`
+}
+
+type openAIPart struct {
+	Type     string       `json:"type"`
+	Text     string       `json:"text,omitempty"`
+	ImageURL *openAIImage `json:"image_url,omitempty"`
+}
+
+type openAIImage struct {
+	URL string `json:"url"`
+}
+
+func openAIContent(req Request) any {
+	if len(req.Images) == 0 {
+		return req.User
+	}
+	parts := make([]openAIPart, 0, len(req.Images)+1)
+	for _, im := range req.Images {
+		parts = append(parts, openAIPart{Type: "image_url", ImageURL: &openAIImage{URL: "data:" + im.MediaType + ";base64," + im.b64()}})
+	}
+	return append(parts, openAIPart{Type: "text", Text: req.User})
 }
 
 type openAIRequest struct {
@@ -89,7 +112,7 @@ func (o *OpenAI) Complete(ctx context.Context, req Request) (Response, error) {
 	if req.System != "" {
 		body.Messages = append(body.Messages, openAIMessage{Role: "system", Content: req.System})
 	}
-	body.Messages = append(body.Messages, openAIMessage{Role: "user", Content: req.User})
+	body.Messages = append(body.Messages, openAIMessage{Role: "user", Content: openAIContent(req)})
 	body.ResponseFormat.Type = "json_schema"
 	body.ResponseFormat.JSONSchema.Name = req.SchemaName
 	body.ResponseFormat.JSONSchema.Schema = req.Schema

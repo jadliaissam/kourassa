@@ -108,7 +108,21 @@ const (
 	// uploader here; the student reads her own through the written exam
 	// routes once the exam is published (internal/writtenexams).
 	PurposeWrittenExamCopy = "written_exam_copy"
+	// PurposeRosterPhoto is a photo of a printed class list a professor
+	// uploads for the AI to read (internal/ai, roster.go): RosterPhotoTypes,
+	// at most RosterPhotoMaxBytes. Read by its uploader here and by the AI
+	// worker; nothing points to it, so the unreferenced cleanup deletes it
+	// after UnreferencedGrace.
+	PurposeRosterPhoto = "roster_photo"
 )
+
+// RosterPhotoMaxBytes caps a photo of a class list (the web sends a
+// downscaled JPEG of a few hundred KB; a phone's original fits too).
+const RosterPhotoMaxBytes = 10 << 20
+
+// RosterPhotoTypes are the extensions a photo of a class list may have:
+// the image types the three AI providers read.
+var RosterPhotoTypes = []string{"png", "jpg", "jpeg", "webp"}
 
 // WrittenExamCopyMaxBytes caps a scan of a copy (a phone photo of a page, or
 // a scanned PDF of the whole copy).
@@ -437,7 +451,7 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) error {
 			})
 			return err
 		})
-	case PurposeRoster, PurposeFeedbackScreenshot, PurposeProfilePhoto, PurposeJustification, PurposeLabFile, PurposeLabSubmission, PurposeAssignmentSubmission, PurposeProjectReport, PurposePhdReport, PurposePresentationResource, PurposeWrittenExamCopy:
+	case PurposeRoster, PurposeFeedbackScreenshot, PurposeProfilePhoto, PurposeJustification, PurposeLabFile, PurposeLabSubmission, PurposeAssignmentSubmission, PurposeProjectReport, PurposePhdReport, PurposePresentationResource, PurposeWrittenExamCopy, PurposeRosterPhoto:
 		if err := authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: a.ActiveOrgID}, authz.Create); err != nil {
 			return err
 		}
@@ -475,6 +489,8 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) error {
 			purpose, maxBytes, types = PurposePresentationResource, math.MaxInt64, nil
 		case PurposeWrittenExamCopy:
 			purpose, maxBytes, types = PurposeWrittenExamCopy, WrittenExamCopyMaxBytes, WrittenExamCopyTypes
+		case PurposeRosterPhoto:
+			purpose, maxBytes, types = PurposeRosterPhoto, RosterPhotoMaxBytes, RosterPhotoTypes
 		}
 		org := a.ActiveOrgID
 		err = db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) error {
@@ -591,7 +607,7 @@ func authorizeRead(a auth.Actor, f dbq.File) error {
 		if (f.Purpose == PurposeOrgLogo || f.Purpose == PurposeOrgBanner) && a.Kind == db.RolePlatformAdmin {
 			return authz.Authorize(a, authz.Resource{Category: authz.PlatformData}, authz.Read)
 		}
-		// A roster lists students: its uploader only (an impersonation of
+		// A roster (or a photo of one) lists students: its uploader only (an impersonation of
 		// them reads it too). A lab file too: students read it through a
 		// lab they see (LabFileStudentReader, in HandleDownload).
 		// A chat attachment is read only through its message (chatReader
@@ -599,7 +615,7 @@ func authorizeRead(a auth.Actor, f dbq.File) error {
 		if f.Purpose == PurposeChatAttachment {
 			return httpx.NotFound("not_found")
 		}
-		if (f.Purpose == PurposeRoster || f.Purpose == PurposeLabFile || f.Purpose == PurposeLabSubmission || f.Purpose == PurposeAssignmentSubmission || f.Purpose == PurposeProjectReport || f.Purpose == PurposePhdReport || f.Purpose == PurposePresentationResource || f.Purpose == PurposeWrittenExamCopy) && f.OwnerID != a.AccountID {
+		if (f.Purpose == PurposeRoster || f.Purpose == PurposeLabFile || f.Purpose == PurposeLabSubmission || f.Purpose == PurposeAssignmentSubmission || f.Purpose == PurposeProjectReport || f.Purpose == PurposePhdReport || f.Purpose == PurposePresentationResource || f.Purpose == PurposeWrittenExamCopy || f.Purpose == PurposeRosterPhoto) && f.OwnerID != a.AccountID {
 			return httpx.NotFound("not_found")
 		}
 		// A feedback screenshot: its uploader, and the platform admin who

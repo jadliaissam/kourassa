@@ -6,6 +6,7 @@ package provider
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,6 +33,16 @@ type Request struct {
 	SchemaName string
 	Schema     json.RawMessage
 	MaxTokens  int
+	// Images are sent before the user text, in order (a photo to read);
+	// none: a text-only request, sent as before.
+	Images []Image
+}
+
+// Image is one picture sent with a request: its media type (image/jpeg,
+// image/png or image/webp) and its bytes.
+type Image struct {
+	MediaType string
+	Data      []byte
 }
 
 // Usage is the provider's token count.
@@ -182,3 +193,6 @@ func CompleteJSON(ctx context.Context, p Provider, req Request, validate func(js
 		}
 	}
 }
+
+// b64 is an image's bytes as standard base64, as the three APIs take them.
+func (i Image) b64() string { return base64.StdEncoding.EncodeToString(i.Data) }
