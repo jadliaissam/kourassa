@@ -78,7 +78,12 @@ export function OAuthConsentPage() {
   const { t } = useI18n()
   const { request, error } = route.useSearch()
   return (
-    <AuthLayout testId="consent" title={t(request ? 'mcp.consent.title' : 'mcp.consent.errorTitle')} footer={<Preferences testId="consent-prefs" />}>
+    <AuthLayout
+      testId="consent"
+      width={request ? 'wide' : 'narrow'}
+      title={t(request ? 'mcp.consent.title' : 'mcp.consent.errorTitle')}
+      footer={<Preferences testId="consent-prefs" />}
+    >
       {request ? <ConsentRequestView id={request} /> : <ConsentError code={consentErrorCode(error)} />}
     </AuthLayout>
   )
@@ -118,7 +123,7 @@ function ConsentRequestView({ id }: { id: string }) {
     if (code === 'reauth_required') return <Reauth onDone={() => void q.refetch()} />
     const key = API_TEXT[code]
     return (
-      <div data-testid="consent-failed" data-code={code} className="flex flex-col gap-4">
+      <div data-testid="consent-failed" data-code={code} className="flex max-w-md flex-col gap-4">
         <Notice testId="consent-failed-text" tone="error">
           {key ? t(key) : t(errorMessageKey(q.error))}
         </Notice>
@@ -148,7 +153,7 @@ function Reauth({ onDone, compact = false }: { onDone: () => void; compact?: boo
     ? errorMessageKey(confirm.error, { wrong_password: 'account.password.wrong', reauth_locked: 'account.password.locked', no_password: 'account.password.none' })
     : null
   return (
-    <div data-testid="consent-reauth" className="flex flex-col gap-4">
+    <div data-testid="consent-reauth" className="flex max-w-md flex-col gap-4">
       <Notice testId="consent-reauth-text" tone={compact ? 'warning' : 'info'}>
         {t('mcp.consent.reauth')}
       </Notice>
@@ -180,11 +185,11 @@ function Reauth({ onDone, compact = false }: { onDone: () => void; compact?: boo
 function ConsentAccount({ me }: { me: Account }) {
   const { t, locale } = useI18n()
   return (
-    <div data-testid="consent-account" className="rounded-xl border border-border px-3 py-2.5">
+    <div data-testid="consent-account" className="min-w-0 rounded-xl border border-border px-3 py-2.5">
       <p data-testid="consent-account-label" className="text-xs text-fg-muted">
         {t('mcp.consent.signedInAs')}
       </p>
-      <p data-testid="consent-account-name" className="font-semibold">
+      <p data-testid="consent-account-name" className="truncate font-semibold">
         <bdi data-testid="consent-account-name-text">{personName(locale, me.display_name, me.display_name_ar)}</bdi>
       </p>
       <p data-testid="consent-account-email" dir="ltr" className="break-all text-start text-sm text-fg-muted">
@@ -232,118 +237,125 @@ function ConsentForm({ request: r }: { request: ConsentRequest }) {
   }
 
   return (
-    <div data-testid="consent-view" className="flex flex-col gap-5">
-      <div data-testid="consent-who" className="flex items-center gap-3">
-        <McpProviderLogo testId="consent-provider-logo" provider={r.provider} size="lg" />
-        <div data-testid="consent-who-text" className="min-w-0">
-          <p data-testid="consent-provider" className="text-heading font-semibold">
-            <bdi data-testid="consent-provider-name">{r.provider.name}</bdi>
-          </p>
-          <p data-testid="consent-client" className="flex flex-wrap items-center gap-2 text-sm text-fg-muted">
-            <bdi data-testid="consent-client-name">{r.client.name}</bdi>
-            {r.client.verified ? (
-              <Badge testId="consent-verified" tone="success">
-                {t('mcp.consent.verified')}
-              </Badge>
-            ) : (
-              <Badge testId="consent-unverified" tone="warning">
-                {t('mcp.consent.unverified')}
-              </Badge>
-            )}
-          </p>
+    <div data-testid="consent-view" className="grid gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:gap-10">
+      <section data-testid="consent-side" className="flex min-w-0 flex-col gap-4 lg:border-e lg:border-border lg:pe-10">
+        <div data-testid="consent-who" className="flex items-center gap-3">
+          <McpProviderLogo testId="consent-provider-logo" provider={r.provider} size="lg" />
+          <div data-testid="consent-who-text" className="min-w-0">
+            <p data-testid="consent-provider" className="text-heading font-semibold">
+              <bdi data-testid="consent-provider-name">{r.provider.name}</bdi>
+            </p>
+            <p data-testid="consent-client" className="flex flex-wrap items-center gap-2 text-sm text-fg-muted">
+              <bdi data-testid="consent-client-name">{r.client.name}</bdi>
+              {r.client.verified ? (
+                <Badge testId="consent-verified" tone="success">
+                  {t('mcp.consent.verified')}
+                </Badge>
+              ) : (
+                <Badge testId="consent-unverified" tone="warning">
+                  {t('mcp.consent.unverified')}
+                </Badge>
+              )}
+            </p>
+          </div>
         </div>
-      </div>
-      <p data-testid="consent-asks" className="text-sm">
-        {t('mcp.consent.asks', { provider: r.provider.name })}
-      </p>
-      {me && <ConsentAccount me={me} />}
-      {!r.client.verified && (
-        <Notice testId="consent-unverified-hint" tone="warning">
-          {t('mcp.consent.unverifiedHint', { domain: r.client.domain || r.redirect_host })}
-        </Notice>
-      )}
-      <div data-testid="consent-redirect" className="rounded-xl border border-border bg-surface-muted px-3 py-2.5">
-        <p data-testid="consent-redirect-label" className="text-xs text-fg-muted">
-          {t('mcp.consent.redirectTo')}
+        <p data-testid="consent-asks" className="text-sm">
+          {t('mcp.consent.asks', { provider: r.provider.name })}
         </p>
-        <p data-testid="consent-redirect-host" dir="ltr" className="break-all text-start text-lg font-semibold">
-          {r.redirect_host}
-        </p>
-      </div>
-      {r.orgs.length === 0 ? (
-        <Notice testId="consent-no-org" tone="error">
-          {t('mcp.consent.noOrg')}
-        </Notice>
-      ) : r.orgs.length === 1 ? (
-        <p data-testid="consent-org" className="text-sm">
-          {t('mcp.consent.org', { org: orgName })}
-        </p>
-      ) : (
-        <Select
-          testId="consent-org-select"
-          label={t('mcp.consent.orgSelect')}
-          value={orgId}
-          options={r.orgs.map((o) => ({ value: o.id, label: o.name }))}
-          onChange={(e) => setOrgId(e.target.value)}
-        />
-      )}
-      {writeAsked ? (
-        <RadioCardGroup
-          testId="consent-access"
-          legend={t('mcp.consent.access')}
-          name="consent-access"
-          value={access}
-          onChange={(v) => setAccess(v === 'read' ? 'read' : 'write')}
-          options={[
-            { value: 'read', title: t('mcp.scope.read'), description: t('mcp.scope.readHint') },
-            { value: 'write', title: t('mcp.scope.write'), description: `${t('mcp.scope.writeHint')} ${t('mcp.scope.writeNone')}` },
-          ]}
-        />
-      ) : (
-        <div data-testid="consent-scope" className="flex flex-col gap-1">
-          <p data-testid="consent-scope-title" className="text-sm font-semibold">
-            {t('mcp.scope.read')}
-          </p>
-          <p data-testid="consent-scope-hint" className="text-sm text-fg-muted">
-            {t('mcp.scope.readHint')}
-          </p>
+        {!r.client.verified && (
+          <Notice testId="consent-unverified-hint" tone="warning">
+            {t('mcp.consent.unverifiedHint', { domain: r.client.domain || r.redirect_host })}
+          </Notice>
+        )}
+        <div data-testid="consent-facts" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1">
+          {me && <ConsentAccount me={me} />}
+          <div data-testid="consent-redirect" className="min-w-0 rounded-xl border border-border bg-surface-muted px-3 py-2.5">
+            <p data-testid="consent-redirect-label" className="text-xs text-fg-muted">
+              {t('mcp.consent.redirectTo')}
+            </p>
+            <p data-testid="consent-redirect-host" dir="ltr" className="break-all text-start text-lg font-semibold">
+              {r.redirect_host}
+            </p>
+          </div>
         </div>
-      )}
-      <p data-testid="consent-acts-as" className="text-sm text-fg-muted">
-        {t('mcp.consent.actsAs', { org: orgName || '—' })}
-      </p>
-      {reauth && (
-        <Reauth
-          compact
-          onDone={() => {
-            setReauth(false)
-            approve.reset()
-            deny.reset()
-          }}
-        />
-      )}
-      {failure != null && !(reauth && failCode === 'reauth_required') && (
-        <Notice testId="consent-answer-error" tone="error">
-          {API_TEXT[failCode] ? t(API_TEXT[failCode]) : t(errorMessageKey(failure))}
-        </Notice>
-      )}
-      {finished ? (
-        <HomeLink />
-      ) : (
-        <div data-testid="consent-actions" className="flex flex-wrap justify-end gap-2">
-          <Button testId="consent-deny" variant="secondary" disabled={busy && !deny.isPending} loading={deny.isPending} onClick={() => deny.mutate()}>
-            {t('mcp.consent.deny')}
-          </Button>
-          <Button
-            testId="consent-approve"
-            disabled={(busy && !approve.isPending) || !orgId || reauth}
-            loading={approve.isPending}
-            onClick={() => approve.mutate()}
-          >
-            {t(failCode === 'grant_conflict' ? 'mcp.consent.retry' : 'mcp.consent.approve')}
-          </Button>
-        </div>
-      )}
+      </section>
+      <section data-testid="consent-main" className="flex min-w-0 flex-col gap-5">
+        {r.orgs.length === 0 ? (
+          <Notice testId="consent-no-org" tone="error">
+            {t('mcp.consent.noOrg')}
+          </Notice>
+        ) : r.orgs.length === 1 ? (
+          <p data-testid="consent-org" className="text-sm">
+            {t('mcp.consent.org', { org: orgName })}
+          </p>
+        ) : (
+          <Select
+            testId="consent-org-select"
+            label={t('mcp.consent.orgSelect')}
+            value={orgId}
+            options={r.orgs.map((o) => ({ value: o.id, label: o.name }))}
+            onChange={(e) => setOrgId(e.target.value)}
+          />
+        )}
+        {writeAsked ? (
+          <RadioCardGroup
+            testId="consent-access"
+            legend={t('mcp.consent.access')}
+            name="consent-access"
+            value={access}
+            layout="wrap"
+            onChange={(v) => setAccess(v === 'read' ? 'read' : 'write')}
+            options={[
+              { value: 'read', title: t('mcp.scope.read'), description: t('mcp.scope.readHint') },
+              { value: 'write', title: t('mcp.scope.write'), description: `${t('mcp.scope.writeHint')} ${t('mcp.scope.writeNone')}` },
+            ]}
+          />
+        ) : (
+          <div data-testid="consent-scope" className="flex flex-col gap-1">
+            <p data-testid="consent-scope-title" className="text-sm font-semibold">
+              {t('mcp.scope.read')}
+            </p>
+            <p data-testid="consent-scope-hint" className="text-sm text-fg-muted">
+              {t('mcp.scope.readHint')}
+            </p>
+          </div>
+        )}
+        <p data-testid="consent-acts-as" className="text-sm text-fg-muted">
+          {t('mcp.consent.actsAs', { org: orgName || '—' })}
+        </p>
+        {reauth && (
+          <Reauth
+            compact
+            onDone={() => {
+              setReauth(false)
+              approve.reset()
+              deny.reset()
+            }}
+          />
+        )}
+        {failure != null && !(reauth && failCode === 'reauth_required') && (
+          <Notice testId="consent-answer-error" tone="error">
+            {API_TEXT[failCode] ? t(API_TEXT[failCode]) : t(errorMessageKey(failure))}
+          </Notice>
+        )}
+        {finished ? (
+          <HomeLink />
+        ) : (
+          <div data-testid="consent-actions" className="mt-auto flex flex-wrap justify-end gap-2 border-t border-border pt-4">
+            <Button testId="consent-deny" variant="secondary" disabled={busy && !deny.isPending} loading={deny.isPending} onClick={() => deny.mutate()}>
+              {t('mcp.consent.deny')}
+            </Button>
+            <Button
+              testId="consent-approve"
+              disabled={(busy && !approve.isPending) || !orgId || reauth}
+              loading={approve.isPending}
+              onClick={() => approve.mutate()}
+            >
+              {t(failCode === 'grant_conflict' ? 'mcp.consent.retry' : 'mcp.consent.approve')}
+            </Button>
+          </div>
+        )}
+      </section>
     </div>
   )
 }
