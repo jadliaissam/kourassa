@@ -134,6 +134,10 @@ test('the class page: tabs in the URL (the settings last), the join card on the 
   expect(await screen.findByTestId('class-header')).toHaveTextContent('L3 Info')
   const tabs = within(screen.getByTestId('class-tabs')).getAllByRole('tab')
   expect(tabs.map((t) => t.textContent)).toEqual(['Aperçu', 'Annonces', 'Discussion', 'Étudiants', 'Présence', 'Supports', 'Quiz', 'Devoirs', 'TP', 'Exposés', 'Examens écrits', 'Polls', 'Notes', 'Réglages'])
+  // Every tab has an icon (alone when the row is too narrow for the names), each its own, and the row may drop to icons.
+  const icons = tabs.map((t) => within(t).getByTestId(`${t.dataset.testid}-icon`).innerHTML)
+  expect(new Set(icons).size).toBe(tabs.length)
+  expect(screen.getByTestId('class-tabs-root')).toHaveAttribute('data-narrow', 'false')
   expect(screen.getByTestId('class-join-code')).toHaveAttribute('data-code', 'ABCD2345')
   expect(screen.getByTestId('overview-join-state')).toHaveTextContent('Ouvert · avec validation')
   // The settings are not on the overview any more.
