@@ -123,6 +123,9 @@ type StudentColumn struct {
 	// Excluded: the professor left the column out of the averages
 	// (UX11-T01s): it counts in nothing.
 	Excluded bool `json:"excluded"`
+	// Provisional: published, not yet added to the gradebook as final
+	// (GF-T01): it counts in nothing for now.
+	Provisional bool `json:"provisional"`
 	// WrittenExam: the column is a written exam (WE-T01); Copies are then
 	// the scans of the student's copy, by upload.
 	WrittenExam bool          `json:"written_exam,omitempty"`
@@ -223,8 +226,9 @@ func StudentGrades(book Book, member uuid.UUID) (StudentGradesView, bool) {
 			continue
 		}
 		shown[i] = shown[i] || c.PublishedAt != nil
-		// A column left out of the averages holds nothing back (UX11-T01s).
-		if c.Excluded {
+		// A column left out of the averages (UX11-T01s), or provisional
+		// (GF-T01), counts in nothing: it holds nothing back.
+		if c.Excluded || c.Provisional {
 			continue
 		}
 		total[i]++
@@ -246,7 +250,8 @@ func StudentGrades(book Book, member uuid.UUID) (StudentGradesView, bool) {
 		}
 		cell := row.Cells[j]
 		col := StudentColumn{ID: c.ID, Kind: c.Kind, Title: c.Title, CategoryID: c.CategoryID, MaxPoints: c.MaxPoints, PublishedAt: *c.PublishedAt,
-			Cell: StudentCell{Status: cell.Status, Value: cell.Value, Points: cell.Points, Overridden: cell.Overridden}, Excluded: c.Excluded}
+			Cell: StudentCell{Status: cell.Status, Value: cell.Value, Points: cell.Points, Overridden: cell.Overridden}, Excluded: c.Excluded,
+			Provisional: c.Provisional}
 		if cell.Overridden && c.Kind == KindQuiz {
 			col.Cell.Raw = cell.Raw
 		}
@@ -342,7 +347,10 @@ type MemberColumn struct {
 	ReplacesID  *uuid.UUID `json:"replaces_id"`
 	MaxPoints   float64    `json:"max_points"`
 	PublishedAt *time.Time `json:"published_at"`
-	Cell        Cell       `json:"cell"`
+	// FinalAt: when its marks were added to the gradebook (GF-T01); null:
+	// provisional, counted in nothing.
+	FinalAt *time.Time `json:"final_at"`
+	Cell    Cell       `json:"cell"`
 	// Excluded: left out of the averages (UX11-T01s).
 	Excluded bool `json:"excluded"`
 }
@@ -438,7 +446,7 @@ func (s *Service) memberGrades(w http.ResponseWriter, r *http.Request, a auth.Ac
 		}
 		for j, col := range book.Columns {
 			out.Columns = append(out.Columns, MemberColumn{ID: col.ID, Kind: col.Kind, Title: col.Title, CategoryID: col.CategoryID, ReplacesID: col.ReplacesID,
-				MaxPoints: col.MaxPoints, PublishedAt: col.PublishedAt, Cell: row.Cells[j], Excluded: col.Excluded})
+				MaxPoints: col.MaxPoints, PublishedAt: col.PublishedAt, FinalAt: col.FinalAt, Cell: row.Cells[j], Excluded: col.Excluded})
 		}
 	}
 	attempts, err := q.MemberQuizAttempts(ctx, dbq.MemberQuizAttemptsParams{MemberID: m.ID, ClassID: c.ID, OrgID: c.OrgID})

@@ -5,7 +5,10 @@ import type { BookCategory, BookColumn, BookStudent, BookSummary, Gradebook, Rea
 // summary), computed from them by the spec's rules, so a test lists only what
 // it is about.
 
-export type BookColumnInput = Omit<BookColumn, 'excluded' | 'missing' | 'pending' | 'readiness'> & Partial<Pick<BookColumn, 'excluded' | 'missing' | 'pending' | 'readiness'>>
+// final_at left out: a column counted in the gradebook (the columns before GF-T01 all are).
+export type BookColumnInput = Omit<BookColumn, 'excluded' | 'missing' | 'pending' | 'readiness' | 'final_at'> & Partial<Pick<BookColumn, 'excluded' | 'missing' | 'pending' | 'readiness' | 'final_at'>>
+
+export const FINAL_AT = '2026-11-01T08:00:00Z'
 export type BookInput = Omit<Gradebook, 'columns' | 'summary'> & { columns: BookColumnInput[]; excluded?: string[] }
 
 function readinessOf(c: { to_grade?: number; graded: number; missing: number; pending: number }): Readiness {
@@ -28,6 +31,8 @@ export function summaryOf(columns: BookColumn[], students: BookStudent[], catego
     to_grade: columns.reduce((n, c) => n + (c.to_grade ?? 0), 0),
     drafts: drafts.length,
     ready: drafts.filter((c) => c.readiness === 'ready').length,
+    provisional: columns.filter((c) => c.final_at === null).length,
+    provisional_ready: columns.filter((c) => c.final_at === null && c.readiness === 'ready').length,
     counted_categories: categories.filter((_, i) => students.some((s) => (s.averages[i] ?? null) !== null)).map((c) => c.id),
   }
 }
@@ -37,7 +42,7 @@ export function completeBook({ excluded: out = [], ...b }: BookInput): Gradebook
   const columns = b.columns.map((c, j): BookColumn => {
     const missing = c.missing ?? b.students.filter((s) => s.cells[j]?.status === 'missing').length
     const pending = c.pending ?? b.students.filter((s) => s.cells[j]?.status === 'pending').length
-    return { ...c, excluded: c.excluded ?? out.includes(c.id), missing, pending, readiness: c.readiness ?? readinessOf({ to_grade: c.to_grade, graded: c.graded, missing, pending }) }
+    return { ...c, final_at: c.final_at === undefined ? FINAL_AT : c.final_at, excluded: c.excluded ?? out.includes(c.id), missing, pending, readiness: c.readiness ?? readinessOf({ to_grade: c.to_grade, graded: c.graded, missing, pending }) }
   })
   return { ...b, columns, summary: summaryOf(columns, b.students, b.categories) }
 }

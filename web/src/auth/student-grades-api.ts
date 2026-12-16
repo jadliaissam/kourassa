@@ -39,6 +39,8 @@ export interface MyGradeColumn {
   replaces_id: string | null
   max_points: number
   published_at: string
+  /** Published but not counted yet (GF-T01): shown, left out of the averages and the final. */
+  provisional?: boolean
   cell: MyGradeCell
   /** Null under five counted grades. */
   stats: GradeStats | null

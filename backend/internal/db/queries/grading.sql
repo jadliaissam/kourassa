@@ -67,7 +67,7 @@ RETURNING *;
 -- name: GradebookColumns :many
 SELECT a.id, a.kind, a.title, a.category_id, a.max_points::float8 AS max_points, a.state, a.opens_at, a.closes_at,
        a.scoring_policy, a.score_rounding::float8 AS score_rounding, a.created_at, a.replaces_assessment_id, a.grades_published_at,
-       a.excluded_from_average, a.lab_id, l.state AS lab_state, l.kind AS lab_kind, l.closes_at AS lab_closes_at, l.closed_at AS lab_closed_at,
+       a.grades_final_at, a.excluded_from_average, a.lab_id, l.state AS lab_state, l.kind AS lab_kind, l.closes_at AS lab_closes_at, l.closed_at AS lab_closed_at,
        s.status AS session_status, s.ends_at AS session_ends_at,
        EXISTS (SELECT 1 FROM written_exams w WHERE w.assessment_id = a.id AND w.org_id = a.org_id) AS written_exam
 FROM assessments a
@@ -221,6 +221,29 @@ RETURNING id;
 UPDATE assessments SET grades_published_at = NULL, grades_withheld = true, grades_auto_at = NULL
 WHERE id = ANY(@ids::uuid[]) AND class_id = @class_id AND org_id = @org_id AND grades_published_at IS NOT NULL
 RETURNING id;
+
+-- Final grades (GF-T01), apart from their publication. Marks the given
+-- columns of the class's gradebook final (counted in its averages and its
+-- final) where they are not yet: the ones it did.
+-- name: FinalizeGrades :many
+UPDATE assessments SET grades_final_at = @now
+WHERE id = ANY(@ids::uuid[]) AND class_id = @class_id AND org_id = @org_id AND grades_final_at IS NULL
+  AND (kind = 'manual' OR state <> 'draft')
+RETURNING id;
+
+-- Takes the given columns back to provisional (counted in nothing): the
+-- ones it did.
+-- name: UnfinalizeGrades :many
+UPDATE assessments SET grades_final_at = NULL
+WHERE id = ANY(@ids::uuid[]) AND class_id = @class_id AND org_id = @org_id AND grades_final_at IS NOT NULL
+RETURNING id;
+
+-- The gradebook's columns not final yet.
+-- name: ProvisionalColumnIDs :many
+SELECT id FROM assessments
+WHERE class_id = @class_id AND org_id = @org_id AND grades_final_at IS NULL AND (kind = 'manual' OR state <> 'draft')
+ORDER BY created_at, id
+LIMIT 600;
 
 -- The gradebook's columns not published yet.
 -- name: UnpublishedColumnIDs :many

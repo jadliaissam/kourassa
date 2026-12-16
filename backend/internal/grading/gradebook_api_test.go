@@ -101,8 +101,8 @@ func (f *bookFixture) quiz(t *testing.T, cat *uuid.UUID, state, policy string, r
 		o := f.now.Add(-48 * time.Hour)
 		opens, closesAt, published = &o, &closes, &o
 	}
-	f.exec(t, `INSERT INTO assessments (id, org_id, class_id, category_id, kind, title, max_points, opens_at, closes_at, scoring_policy, score_rounding, state, published_at, created_at)
-		VALUES ($1, $2, $3, $4, 'quiz', $5, 10, $6, $7, $8, $9, $10, $11, $12)`,
+	f.exec(t, `INSERT INTO assessments (id, org_id, class_id, category_id, kind, title, max_points, opens_at, closes_at, scoring_policy, score_rounding, state, published_at, created_at, grades_final_at)
+		VALUES ($1, $2, $3, $4, 'quiz', $5, 10, $6, $7, $8, $9, $10, $11, $12, $12)`,
 		id, f.org, f.class, cat, "Quiz "+state, opens, closesAt, policy, rounding, state, published, f.now.Add(-100*time.Hour).Add(time.Duration(f.n)*time.Minute))
 	return id
 }
@@ -111,7 +111,7 @@ func (f *bookFixture) manual(t *testing.T, cat *uuid.UUID, max float64, closes *
 	t.Helper()
 	f.n++
 	id := db.NewID()
-	f.exec(t, `INSERT INTO assessments (id, org_id, class_id, category_id, kind, title, max_points, closes_at, created_at) VALUES ($1, $2, $3, $4, 'manual', 'Examen écrit', $5, $6, $7)`,
+	f.exec(t, `INSERT INTO assessments (id, org_id, class_id, category_id, kind, title, max_points, closes_at, created_at, grades_final_at) VALUES ($1, $2, $3, $4, 'manual', 'Examen écrit', $5, $6, $7, $7)`,
 		id, f.org, f.class, cat, max, closes, f.now.Add(-100*time.Hour).Add(time.Duration(f.n)*time.Minute))
 	return id
 }
@@ -512,11 +512,11 @@ func TestGradebookLargeClass(t *testing.T) {
 		a AS (INSERT INTO accounts (id, kind, org_id, email, display_name) SELECT acc, 'student', $1, 'big-' || g || '@a.test', 'Étudiant ' || g FROM s)
 		INSERT INTO class_members (id, org_id, class_id, account_id, status) SELECT mem, $1, $2, acc, 'active' FROM s`, f.org, f.class)
 	at := f.now.Add(-200 * time.Hour)
-	f.exec(t, `INSERT INTO assessments (id, org_id, class_id, category_id, kind, title, max_points, opens_at, closes_at, scoring_policy, state, published_at, created_at)
-		SELECT gen_random_uuid(), $1, $2, $3, 'quiz', 'Quiz ' || g, 10, $4::timestamptz, $4::timestamptz + interval '1 hour', 'average', 'scheduled', $4::timestamptz, $4::timestamptz + g * interval '1 minute'
+	f.exec(t, `INSERT INTO assessments (id, org_id, class_id, category_id, kind, title, max_points, opens_at, closes_at, scoring_policy, state, published_at, created_at, grades_final_at)
+		SELECT gen_random_uuid(), $1, $2, $3, 'quiz', 'Quiz ' || g, 10, $4::timestamptz, $4::timestamptz + interval '1 hour', 'average', 'scheduled', $4::timestamptz, $4::timestamptz + g * interval '1 minute', $4::timestamptz
 		FROM generate_series(1, 40) g`, f.org, f.class, cc, at)
-	f.exec(t, `INSERT INTO assessments (id, org_id, class_id, category_id, kind, title, max_points, created_at)
-		SELECT gen_random_uuid(), $1, $2, $3, 'manual', 'Examen ' || g, 40, $4::timestamptz + g * interval '1 minute' FROM generate_series(41, 60) g`, f.org, f.class, exam, at)
+	f.exec(t, `INSERT INTO assessments (id, org_id, class_id, category_id, kind, title, max_points, created_at, grades_final_at)
+		SELECT gen_random_uuid(), $1, $2, $3, 'manual', 'Examen ' || g, 40, $4::timestamptz + g * interval '1 minute', $4::timestamptz FROM generate_series(41, 60) g`, f.org, f.class, exam, at)
 	f.exec(t, `WITH t AS (INSERT INTO attempts (id, org_id, class_id, assessment_id, member_id, attempt_no, started_at, deadline_at, state, submitted_at, score)
 			SELECT gen_random_uuid(), m.org_id, m.class_id, a.id, m.id, n, $2::timestamptz, $2::timestamptz + interval '1 hour', 'scored', $2::timestamptz + interval '1 minute', 4 + n
 			FROM class_members m JOIN assessments a ON a.class_id = m.class_id AND a.kind = 'quiz', generate_series(1, 2) n

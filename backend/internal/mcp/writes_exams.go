@@ -17,12 +17,12 @@ const (
 var writtenExamArg = id("The written exam's id (from written_exams_list); it is also its gradebook column's id.")
 
 // examTools are the written exams: a gradebook column of its own kind, with
-// the scans of the students' copies. Marks go through grade_set and
-// grades_release, as for any column.
+// the scans of the students' copies. Marks go through grade_set,
+// grades_finalize and grades_release, as for any column.
 func examTools() []*Tool {
 	return []*Tool{
 		read("written_exams_list", "List written exams",
-			"A class's written exams (exams on paper) with their date, points, how many students are marked and how many have a scanned copy. Their marks are gradebook columns: set them with grade_set, release them with grades_release.",
+			"A class's written exams (exams on paper) with their date, points, how many students are marked and how many have a scanned copy. Their marks are gradebook columns: set them with grade_set, count them in the averages with grades_finalize, release them to students with grades_release.",
 			input(Schema{"class_id": classArg, "limit": limitArg, "cursor": cursorArg}, "class_id"),
 			output(Schema{"exams": objects("The written exams."), "next_cursor": nextOut}, "exams", "next_cursor"), []string{rWrittenExams},
 			func(ctx context.Context, c *Call, args map[string]any) (any, string, error) {
@@ -48,7 +48,7 @@ func examTools() []*Tool {
 				return stripCopyURLs(keep(m, "exam")), "", nil
 			}),
 		write("written_exam_create", "Create a written exam",
-			"Add a written exam (an exam on paper) to a class. Its gradebook column is created with it, as a draft the students do not see until its marks are released with grades_release. Scans of the copies are added in the web app.",
+			"Add a written exam (an exam on paper) to a class. Its gradebook column is created with it, provisional (not counted until grades_finalize) and hidden from students until its marks are released with grades_release. Scans of the copies are added in the web app.",
 			input(Schema{"class_id": classArg, "title": titleArg("The exam's title."),
 				"max_points":  Schema{"type": "number", "exclusiveMinimum": 0, "maximum": 1000, "description": "Points the exam is marked on (default 20)."},
 				"category_id": nullableID("The gradebook category (from gradebook_get), or null."),

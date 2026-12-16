@@ -25,6 +25,8 @@ const (
 	rAssignmentGrade  = "PUT /app/classes/{id}/assignments/{aid}/grades/{memberId}"
 	rCellGrade        = "PUT /app/classes/{id}/gradebook/columns/{aid}/grades/{mid}"
 	rGradesPublish    = "POST /app/classes/{id}/gradebook/publish"
+	rGradesFinalize   = "POST /app/classes/{id}/gradebook/finalize"
+	rGradesUnfinalize = "POST /app/classes/{id}/gradebook/unfinalize"
 	rQuizCreate       = "POST /app/classes/{id}/quizzes"
 	rQuizUpdate       = "PUT /app/classes/{id}/quizzes/{qid}"
 	rQuizItems        = "PUT /app/classes/{id}/quizzes/{qid}/items"
@@ -34,7 +36,8 @@ const (
 	// localLayout is the institution's wall clock the routes take.
 	localLayout = "2006-01-02T15:04"
 	// maxGrades bounds grade_set (a grade is one route call), maxNewQuestions
-	// questions_add, maxReleaseColumns grades_release (the route's bound).
+	// questions_add, maxReleaseColumns grades_release and grades_finalize
+	// (the routes' bound).
 	maxGrades         = 200
 	maxNewQuestions   = 50
 	maxReleaseColumns = 600
@@ -522,7 +525,7 @@ func teachingWrites() []*Tool {
 					Details: map[string]any{"class_id": argStr(args, "class_id"), "quiz_id": argStr(args, "quiz_id"), "state": state}}, nil
 			}),
 		gradesRisky(bulky(write("grade_set", "Enter grades",
-			"Enter students' grades in a gradebook column: an assignment's (with an optional comment to the student; the class's late penalty applies as in the grading queue) or another manual column's. null empties a cell. A quiz's grades are not set here. If the column's grades are released, students see the change at once. A grade graded with a rubric keeps its rubric scores: its new points must be their total (else it is refused, rubric_graded). Confirmed by the professor first when the column is released, when the class releases grades automatically, or for more than 20 grades.",
+			"Enter students' grades in a gradebook column: an assignment's (with an optional comment to the student; the class's late penalty applies as in the grading queue) or another manual column's. null empties a cell. A quiz's grades are not set here. Saving grades neither counts them in the gradebook's averages (grades_finalize) nor shows them to students (grades_release). If the column's grades are released, students see the change at once. A grade graded with a rubric keeps its rubric scores: its new points must be their total (else it is refused, rubric_graded). Confirmed by the professor first when the column is released, when the class releases grades automatically, or for more than 20 grades.",
 			input(Schema{"class_id": classArg, "column_id": columnArg,
 				"grades": Schema{"type": "array", "minItems": 1, "maxItems": maxGrades, "description": "The grades (1 to 200).",
 					"items": Schema{"type": "object", "additionalProperties": false, "required": []string{"member_id", "value"},
@@ -557,7 +560,7 @@ func teachingWrites() []*Tool {
 					"grades": length(args, "grades"), "released": col["published_at"] != nil, "auto_release": auto}}, nil
 			})),
 		confirmed(write("grades_release", "Release grades to students",
-			"Release (publish) the grades of gradebook columns to the class's students: each student with something to see is notified, and e-mailed when the institution sends it (never a grade in the e-mail). Columns already released are left alone. A column with work still to grade is refused unless include_ungraded is true. Always confirmed by the professor first.",
+			"Release (publish) the grades of gradebook columns to the class's students: each student with something to see is notified, and e-mailed when the institution sends it (never a grade in the e-mail). Releasing does not count the grades in the averages: that is grades_finalize, a separate switch. Columns already released are left alone. A column with work still to grade is refused unless include_ungraded is true. Always confirmed by the professor first.",
 			input(Schema{"class_id": classArg,
 				"column_ids":       Schema{"type": "array", "minItems": 1, "maxItems": maxReleaseColumns, "items": columnArg, "description": "The columns to release (from gradebook_get)."},
 				"include_ungraded": boolean("Release even columns with submitted work not graded yet (those cells stay out of the averages).")},
@@ -577,7 +580,44 @@ func teachingWrites() []*Tool {
 					plural(int(pub), "colonne publiée", "colonnes publiées") + ", " + plural(int(n), "étudiant informé.", "étudiants informés."), nil
 			}),
 			releasePreview),
+		confirmed(write("grades_finalize", "Count grades in the gradebook",
+			"Add the grades of gradebook columns to the gradebook as final (counted: true), so they count in the averages, or take them back out as provisional (counted: false; the grades stay). This is separate from releasing them to students (grades_release): final grades students cannot see stay hidden from them, and nobody is told. A new column starts provisional. A column with work still to grade is refused unless include_ungraded is true. Always confirmed by the professor first.",
+			input(Schema{"class_id": classArg,
+				"column_ids":       Schema{"type": "array", "minItems": 1, "maxItems": maxReleaseColumns, "items": columnArg, "description": "The columns (from gradebook_get; final_at null is a provisional column)."},
+				"counted":          boolean("true (the default): count the columns' grades in the averages; false: take them out (provisional)."),
+				"include_ungraded": boolean("Count even columns with submitted work not graded yet (those cells stay out of the averages).")},
+				"class_id", "column_ids"),
+			output(Schema{"changed": Schema{"type": "integer", "description": "How many columns this call changed."},
+				"provisional": Schema{"type": "integer", "description": "Columns of the gradebook still provisional (not counted)."}}, "changed", "provisional"),
+			[]string{rClass, rOverview, rGradebook, rGradesFinalize, rGradesUnfinalize}, []string{rGradesFinalize, rGradesUnfinalize}, Annotations{IdempotentHint: true},
+			func(ctx context.Context, c *Call, args map[string]any) (any, string, error) {
+				body := map[string]any{"assessment_ids": args["column_ids"]}
+				route := rGradesUnfinalize
+				if counted(args) {
+					inc, _ := argBool(args, "include_ungraded")
+					body["confirm_ungraded"], route = inc, rGradesFinalize
+				}
+				m, err := c.send(ctx, route, class(args), body)
+				if err != nil {
+					return nil, "", err
+				}
+				n, _ := m["changed"].(float64)
+				summary, _ := m["summary"].(map[string]any)
+				left, _ := summary["provisional"].(float64)
+				msg := plural(int(n), "colonne ajoutée au carnet.", "colonnes ajoutées au carnet.")
+				if route == rGradesUnfinalize {
+					msg = plural(int(n), "colonne retirée du carnet.", "colonnes retirées du carnet.")
+				}
+				return map[string]any{"changed": int(n), "provisional": int(left)}, msg, nil
+			}),
+			finalizePreview),
 	}
+}
+
+// counted is grades_finalize's direction: true unless counted is false.
+func counted(args map[string]any) bool {
+	v, ok := argBool(args, "counted")
+	return v || !ok
 }
 
 func quizSettingProps() Schema {
@@ -987,4 +1027,74 @@ func releasePreview(ctx context.Context, c *Call, args map[string]any) (*Preview
 	}
 	return &Preview{Message: msg, Details: map[string]any{"class_id": argStr(args, "class_id"), "columns": drafts, "already_released": already,
 		"to_grade": toGrade, "students": int(st)}}, nil
+}
+
+// finalizePreview checks a grades_finalize call as the routes would (every
+// id a column of the class's gradebook, work to grade refused unless
+// included) and says what it would do.
+func finalizePreview(ctx context.Context, c *Call, args map[string]any) (*Preview, error) {
+	title, _, err := classPreview(ctx, c, argStr(args, "class_id"))
+	if err != nil {
+		return nil, err
+	}
+	gb, err := c.get(ctx, rGradebook, class(args), nil)
+	if err != nil {
+		return nil, err
+	}
+	cols := map[string]map[string]any{}
+	for _, x := range list(gb, "columns") {
+		if xm, ok := x.(map[string]any); ok {
+			cols[argStr(xm, "id")] = xm
+		}
+	}
+	add := counted(args)
+	var titles []string
+	changing, unchanged, toGrade, released := 0, 0, 0, 0
+	seen := map[string]bool{}
+	for _, v := range list(args, "column_ids") {
+		s, _ := v.(string)
+		col, ok := cols[s]
+		if !ok {
+			return nil, httpx.BadRequest("invalid_columns", "column_ids: columns of the class's gradebook")
+		}
+		if seen[s] {
+			continue
+		}
+		seen[s] = true
+		if (col["final_at"] != nil) == add {
+			unchanged++
+			continue
+		}
+		changing++
+		titles = append(titles, "« "+argStr(col, "title")+" »")
+		n, _ := col["to_grade"].(float64)
+		toGrade += int(n)
+		if col["published_at"] != nil {
+			released++
+		}
+	}
+	if inc, _ := argBool(args, "include_ungraded"); add && toGrade > 0 && !inc {
+		return nil, httpx.Conflict("ungraded_work", "submitted work is still to grade in these columns: grade it, or set include_ungraded")
+	}
+	var msg string
+	switch {
+	case changing == 0 && add:
+		msg = "Les colonnes choisies de la classe « " + title + " » comptent déjà dans le carnet : rien ne change."
+	case changing == 0:
+		msg = "Aucune des colonnes choisies de la classe « " + title + " » ne compte dans le carnet : rien ne change."
+	case add:
+		msg = "Ajouter au carnet les notes de " + plural(changing, "colonne", "colonnes") + " (" + strings.Join(titles, ", ") + ") de la classe « " + title +
+			" » : elles compteront dans les moyennes. Personne n'est informé, et les étudiants ne voient que les notes publiées."
+	default:
+		msg = "Retirer du carnet les notes de " + plural(changing, "colonne", "colonnes") + " (" + strings.Join(titles, ", ") + ") de la classe « " + title +
+			" » : elles ne compteront plus dans les moyennes (les notes sont conservées)."
+	}
+	if add && toGrade > 0 {
+		msg += " " + plural(toGrade, "travail rendu n'est pas encore noté et restera", "travaux rendus ne sont pas encore notés et resteront") + " hors des moyennes."
+	}
+	if released > 0 {
+		msg += " " + plural(released, "colonne est publiée", "colonnes sont publiées") + " : les moyennes que voient les étudiants changeront."
+	}
+	return &Preview{Message: msg, Details: map[string]any{"class_id": argStr(args, "class_id"), "counted": add, "columns": changing,
+		"unchanged": unchanged, "to_grade": toGrade, "released": released}}, nil
 }

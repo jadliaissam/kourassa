@@ -238,6 +238,11 @@ func TestRattrapageColumns(t *testing.T) {
 		t.Fatalf("created: %+v", v.Columns)
 	}
 	r := v.Columns[1].ID
+	if v.Columns[1].FinalAt != nil {
+		t.Errorf("a new rattrapage column is final: %+v", v.Columns[1])
+	}
+	// Added to the gradebook: its grades replace the exam's from now on.
+	bookOf(t, f.do("POST", f.path()+"/finalize", fmt.Sprintf(`{"assessment_ids": [%q]}`, r), w.ProfA), http.StatusOK)
 	if f.audits(t, "gradebook.column_created") != 1 {
 		t.Error("creation not audited")
 	}

@@ -7364,7 +7364,7 @@
   "writtenExams.withdraw": "Retirer la publication",
   "writtenExams.publishedToast": "Notes publiées : chaque étudiant voit sa note et sa copie.",
   "writtenExams.withdrawnToast": "Publication retirée : l’examen est de nouveau un brouillon.",
-  "writtenExams.draftHint": "Brouillon : les étudiants ne voient ni leur note ni leur copie. Les notes comptent dans le carnet dès leur publication.",
+  "writtenExams.draftHint": "Brouillon : les étudiants ne voient ni leur note ni leur copie.",
   "writtenExams.publishedHint": "Chaque étudiant voit sa note et sa propre copie, jamais celles des autres.",
   "writtenExams.students.title": {
     "one": "{count} étudiant",
@@ -7385,5 +7385,20 @@
   "writtenExams.copies.file": "Fichier",
   "grades.copy.title": "Votre copie",
   "grades.copy.page": "Page {n}",
-  "grades.copy.open": "Ouvrir la page {n} de votre copie de « {title} »"
+  "grades.copy.open": "Ouvrir la page {n} de votre copie de « {title} »",
+  "gradebook.final.open": "Ajouter au carnet",
+  "gradebook.final.final": "Comptée",
+  "gradebook.final.provisional": "Provisoire",
+  "gradebook.final.finalOn": "Comptée depuis le {date}",
+  "gradebook.final.provisionalHint": "Provisoire : hors des moyennes.",
+  "gradebook.final.lead": "Rien n’est publié.",
+  "gradebook.final.confirmUngraded": "Ajouter quand même",
+  "gradebook.final.removeTitle": "Retirer « {title} » du carnet ?",
+  "gradebook.final.removeBody": "Les notes ne comptent plus.",
+  "gradebook.final.removeBodyPublished": "Les notes ne comptent plus, aussi pour les étudiants.",
+  "gradebook.final.remove": "Retirer du carnet",
+  "gradebook.final.removed": "Notes retirées du carnet.",
+  "gradebook.final.added": "Notes ajoutées au carnet.",
+  "gradebook.final.switch": "Compter dans le carnet",
+  "gradebook.kpi.provisional": "Colonnes provisoires"
 }

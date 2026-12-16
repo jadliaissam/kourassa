@@ -122,6 +122,11 @@ function GradeRow({ testId, c, g, replaces }: { testId: string; c: MyGradeColumn
           <span data-testid={`${testId}-title`} dir="auto" className="font-medium">
             {c.title}
           </span>
+          {c.provisional && (
+            <span data-testid={`${testId}-provisional`} className="text-xs text-fg-muted">
+              {t('gradebook.final.provisionalHint')}
+            </span>
+          )}
           {replaces !== undefined && (
             <span data-testid={`${testId}-replaces`} className="text-xs text-fg-muted">
               {t('myGrades.rattrapageOf', { title: replaces })}

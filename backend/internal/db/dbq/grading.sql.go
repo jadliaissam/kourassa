@@ -503,6 +503,48 @@ func (q *Queries) DueGradePublications(ctx context.Context, arg DueGradePublicat
 	return items, nil
 }
 
+const finalizeGrades = `-- name: FinalizeGrades :many
+UPDATE assessments SET grades_final_at = $1
+WHERE id = ANY($2::uuid[]) AND class_id = $3 AND org_id = $4 AND grades_final_at IS NULL
+  AND (kind = 'manual' OR state <> 'draft')
+RETURNING id
+`
+
+type FinalizeGradesParams struct {
+	Now     *time.Time
+	Ids     []uuid.UUID
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+// Final grades (GF-T01), apart from their publication. Marks the given
+// columns of the class's gradebook final (counted in its averages and its
+// final) where they are not yet: the ones it did.
+func (q *Queries) FinalizeGrades(ctx context.Context, arg FinalizeGradesParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, finalizeGrades,
+		arg.Now,
+		arg.Ids,
+		arg.ClassID,
+		arg.OrgID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getGradeCategoryForUpdate = `-- name: GetGradeCategoryForUpdate :one
 SELECT id, name, weight::float8 AS weight, position, drop_lowest FROM grade_categories
 WHERE id = $1 AND class_id = $2 AND org_id = $3 FOR UPDATE
@@ -734,7 +776,7 @@ const gradebookColumns = `-- name: GradebookColumns :many
 
 SELECT a.id, a.kind, a.title, a.category_id, a.max_points::float8 AS max_points, a.state, a.opens_at, a.closes_at,
        a.scoring_policy, a.score_rounding::float8 AS score_rounding, a.created_at, a.replaces_assessment_id, a.grades_published_at,
-       a.excluded_from_average, a.lab_id, l.state AS lab_state, l.kind AS lab_kind, l.closes_at AS lab_closes_at, l.closed_at AS lab_closed_at,
+       a.grades_final_at, a.excluded_from_average, a.lab_id, l.state AS lab_state, l.kind AS lab_kind, l.closes_at AS lab_closes_at, l.closed_at AS lab_closed_at,
        s.status AS session_status, s.ends_at AS session_ends_at,
        EXISTS (SELECT 1 FROM written_exams w WHERE w.assessment_id = a.id AND w.org_id = a.org_id) AS written_exam
 FROM assessments a
@@ -764,6 +806,7 @@ type GradebookColumnsRow struct {
 	CreatedAt            time.Time
 	ReplacesAssessmentID *uuid.UUID
 	GradesPublishedAt    *time.Time
+	GradesFinalAt        *time.Time
 	ExcludedFromAverage  bool
 	LabID                *uuid.UUID
 	LabState             *string
@@ -806,6 +849,7 @@ func (q *Queries) GradebookColumns(ctx context.Context, arg GradebookColumnsPara
 			&i.CreatedAt,
 			&i.ReplacesAssessmentID,
 			&i.GradesPublishedAt,
+			&i.GradesFinalAt,
 			&i.ExcludedFromAverage,
 			&i.LabID,
 			&i.LabState,
@@ -1485,6 +1529,39 @@ func (q *Queries) MyGradesClass(ctx context.Context, arg MyGradesClassParams) (M
 	return i, err
 }
 
+const provisionalColumnIDs = `-- name: ProvisionalColumnIDs :many
+SELECT id FROM assessments
+WHERE class_id = $1 AND org_id = $2 AND grades_final_at IS NULL AND (kind = 'manual' OR state <> 'draft')
+ORDER BY created_at, id
+LIMIT 600
+`
+
+type ProvisionalColumnIDsParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+// The gradebook's columns not final yet.
+func (q *Queries) ProvisionalColumnIDs(ctx context.Context, arg ProvisionalColumnIDsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, provisionalColumnIDs, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const publicationContext = `-- name: PublicationContext :one
 SELECT o.grade_email_enabled, acc.display_name AS professor, acc.display_name_ar AS professor_ar
 FROM classes c
@@ -1741,6 +1818,40 @@ type SetGradesAutoAtParams struct {
 func (q *Queries) SetGradesAutoAt(ctx context.Context, arg SetGradesAutoAtParams) error {
 	_, err := q.db.Exec(ctx, setGradesAutoAt, arg.At, arg.ID, arg.OrgID)
 	return err
+}
+
+const unfinalizeGrades = `-- name: UnfinalizeGrades :many
+UPDATE assessments SET grades_final_at = NULL
+WHERE id = ANY($1::uuid[]) AND class_id = $2 AND org_id = $3 AND grades_final_at IS NOT NULL
+RETURNING id
+`
+
+type UnfinalizeGradesParams struct {
+	Ids     []uuid.UUID
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+// Takes the given columns back to provisional (counted in nothing): the
+// ones it did.
+func (q *Queries) UnfinalizeGrades(ctx context.Context, arg UnfinalizeGradesParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, unfinalizeGrades, arg.Ids, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const unpublishGrades = `-- name: UnpublishGrades :many

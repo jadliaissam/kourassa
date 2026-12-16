@@ -8153,7 +8153,7 @@
   "writtenExams.withdraw": "سحب النشر",
   "writtenExams.publishedToast": "نُشرت النقط: يرى كل طالب نقطته وورقته.",
   "writtenExams.withdrawnToast": "سُحب النشر: عاد الامتحان مسودة.",
-  "writtenExams.draftHint": "مسودة: لا يرى الطلبة نقطهم ولا أوراقهم. تُحتسب النقط في السجل عند نشرها.",
+  "writtenExams.draftHint": "مسودة: لا يرى الطلبة نقطهم ولا أوراقهم.",
   "writtenExams.publishedHint": "يرى كل طالب نقطته وورقته فقط، ولا يرى أوراق غيره.",
   "writtenExams.students.title": {
     "zero": "لا طلبة",
@@ -8178,5 +8178,20 @@
   "writtenExams.copies.file": "ملف",
   "grades.copy.title": "ورقتك",
   "grades.copy.page": "الصفحة {n}",
-  "grades.copy.open": "فتح الصفحة {n} من ورقتك في «{title}»"
+  "grades.copy.open": "فتح الصفحة {n} من ورقتك في «{title}»",
+  "gradebook.final.open": "إضافة إلى السجل",
+  "gradebook.final.final": "محتسب",
+  "gradebook.final.provisional": "مؤقت",
+  "gradebook.final.finalOn": "محتسب منذ {date}",
+  "gradebook.final.provisionalHint": "مؤقت: خارج المعدلات.",
+  "gradebook.final.lead": "لا يُنشر شيء.",
+  "gradebook.final.confirmUngraded": "الإضافة رغم ذلك",
+  "gradebook.final.removeTitle": "سحب «{title}» من السجل؟",
+  "gradebook.final.removeBody": "لم تعد النقط تُحتسب.",
+  "gradebook.final.removeBodyPublished": "لم تعد النقط تُحتسب، حتى لدى الطلبة.",
+  "gradebook.final.remove": "سحب من السجل",
+  "gradebook.final.removed": "سُحبت النقط من السجل.",
+  "gradebook.final.added": "أُضيفت النقط إلى السجل.",
+  "gradebook.final.switch": "الاحتساب في السجل",
+  "gradebook.kpi.provisional": "أعمدة مؤقتة"
 }

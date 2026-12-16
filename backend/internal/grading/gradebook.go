@@ -129,6 +129,12 @@ type BookColumn struct {
 	// PublishedAt: when the column's grades were published (M3-T16); nil: a
 	// draft, students see nothing of it.
 	PublishedAt *time.Time
+	// FinalAt: when the professor added the column's marks to the gradebook
+	// as final (GF-T01), shown; Provisional: they are not (FinalAt nil in
+	// the database), the column counts in nothing. Independent of
+	// PublishedAt.
+	FinalAt     *time.Time
+	Provisional bool
 	// Replaces: the column this one is the rattrapage of (a manual column
 	// only); nil for an ordinary column.
 	Replaces *uuid.UUID
@@ -249,6 +255,13 @@ type BookColumnView struct {
 	ClosesAt *time.Time `json:"closes_at"`
 	// PublishedAt: when its grades were published; null: a draft.
 	PublishedAt *time.Time `json:"published_at"`
+	// FinalAt: when its marks were added to the gradebook as final (GF-T01);
+	// null: provisional, shown and counted in nothing. A rattrapage's own
+	// switch: its grades replace nothing while it is provisional.
+	FinalAt *time.Time `json:"final_at"`
+	// Provisional: the column's marks are not final (FinalAt null in the
+	// database); not sent, FinalAt says it.
+	Provisional bool `json:"-"`
 	// LabID: the lab whose grade this manual column is (M4-T07); null
 	// otherwise. Its title, category and date are the lab's matter.
 	LabID *uuid.UUID `json:"lab_id"`
@@ -404,6 +417,9 @@ func Compute(cfg Config, cats []BookCategory, cols []BookColumn, students []Book
 	// without one.
 	catOf, rattOf := make([]int, len(kept)), make([]int, len(kept))
 	isRattOf := make([]bool, len(kept))
+	// uncounted[j]: column j counts in nothing, excluded by the professor
+	// (a rattrapage follows its exam) or provisional (its own FinalAt).
+	uncounted := make([]bool, len(kept))
 	for j := range rattOf {
 		rattOf[j] = -1
 	}
@@ -411,11 +427,12 @@ func Compute(cfg Config, cats []BookCategory, cols []BookColumn, students []Book
 		x, isRatt := anchor(c)
 		catOf[j] = of(x)
 		view := BookColumnView{ID: c.ID, Kind: c.Kind, Title: c.Title, CategoryID: x.CategoryID,
-			MaxPoints: c.MaxPoints, State: columnState(c, now), ClosesAt: c.ClosesAt, PublishedAt: c.PublishedAt, LabID: c.LabID,
+			MaxPoints: c.MaxPoints, State: columnState(c, now), ClosesAt: c.ClosesAt, PublishedAt: c.PublishedAt, FinalAt: c.FinalAt, Provisional: c.Provisional, LabID: c.LabID,
 			WrittenExam: c.WrittenExam, Excluded: x.Excluded}
-		if x.Excluded {
+		if x.Excluded || c.Provisional {
 			// Shown under its category, counted in nothing.
 			catOf[j] = -1
+			uncounted[j] = true
 		}
 		if catOf[j] == len(cats) {
 			catOf[j] = -1
@@ -478,7 +495,7 @@ func Compute(cfg Config, cats []BookCategory, cols []BookColumn, students []Book
 			v := exact[j]
 			// A rattrapage grade: the column counts for what the rule makes
 			// of the two, even where the student has nothing in it.
-			if r := rattOf[j]; r >= 0 && row.Cells[r].Status == Graded && !book.Columns[j].Excluded {
+			if r := rattOf[j]; r >= 0 && row.Cells[r].Status == Graded && !uncounted[j] && !uncounted[r] {
 				var own *float64
 				if has {
 					own = &exact[j]
