@@ -351,6 +351,7 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 		"ai_question_drafts.owner_id": notStudent, "ai_requests.owner_id": notStudent, "ai_suggestions.owner_id": notStudent,
 		"professor_ai_settings.owner_id": notStudent, "class_ai_prompts.owner_id": notStudent, "course_section_ai_prompts.owner_id": notStudent, "ai_section_drafts.owner_id": notStudent, // M9-T09s: a professor's prompts and section drafts
 		"ai_page_generations.owner_id":    notStudent, // AI-T02s: a professor's page generations
+		"ai_roster_photos.owner_id":       notStudent, // a professor's class list read from a photo (1 hour)
 		"office_hours.owner_id":           notStudent, // UX12-T02s: a professor's office hours
 		"surveys.owner_id":                notStudent, // SG-T01s: a global survey's owner, a professor
 		"weekly_summary_sends.account_id": notStudent, // UX12-T07s: the professor's weekly summary marker
@@ -385,7 +386,7 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 	// for these (the merge's list, each a professor's or the admin's row).
 	notStudentOnDelete := map[string]string{
 		"ai_requests.owner_id": "c", "ai_generations.owner_id": "c", "ai_question_drafts.owner_id": "c",
-		"professor_ai_settings.owner_id": "c", "class_ai_prompts.owner_id": "c", "course_section_ai_prompts.owner_id": "c", "ai_section_drafts.owner_id": "c", "ai_page_generations.owner_id": "c", "office_hours.owner_id": "c", "weekly_summary_sends.account_id": "c",
+		"professor_ai_settings.owner_id": "c", "class_ai_prompts.owner_id": "c", "course_section_ai_prompts.owner_id": "c", "ai_section_drafts.owner_id": "c", "ai_page_generations.owner_id": "c", "ai_roster_photos.owner_id": "c", "office_hours.owner_id": "c", "weekly_summary_sends.account_id": "c",
 		"ai_suggestions.owner_id": "c", "professor_ai_keys.owner_id": "c", "sessions.impersonator_id": "c",
 		// MCP-T01: a professor's MCP rows go with the professor's account; the
 		// admin who revoked or edited is set null.
