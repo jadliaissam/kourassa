@@ -472,6 +472,7 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"POST /app/me/email/verify": authz.Self, "POST /app/me/email/resend": authz.Self,
 		"POST /app/join": authz.Student, "GET /app/me/classes": authz.Student, "GET /app/me/classes/{id}": authz.Student, "GET /app/me/classes/{id}/attendance": authz.Student,
 		"GET /app/classes/{id}/matches": authz.Professor, "POST /app/classes/{id}/matches/confirm": authz.Professor,
+		"POST /app/classes/{id}/roster/accounts": authz.Professor, "POST /app/classes/{id}/prepared-merges": authz.Professor, // PA-T01s
 		"GET /app/classes/{id}/identity-reviews": authz.Professor, "POST /app/classes/{id}/identity-reviews/{reviewId}/approve": authz.Professor,
 		"POST /app/classes/{id}/identity-reviews/{reviewId}/reject": authz.Professor,
 		"GET /app/me/profile": authz.Student, "PUT /app/me/profile": authz.Student, "PUT /app/me/photo": authz.Student, "DELETE /app/me/photo": authz.Student,

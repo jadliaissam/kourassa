@@ -98,6 +98,13 @@ func errEmailTaken() error {
 	return httpx.Conflict("email_taken", "this address already belongs to an account")
 }
 
+// AddressInUse reports whether an address is a login email of any account
+// or has an open professor invitation (addressInUse, now): a roster's
+// prepared account refuses such an address.
+func AddressInUse(ctx context.Context, tx pgx.Tx, email string) (bool, error) {
+	return addressInUse(ctx, tx, email, time.Now())
+}
+
 // addressInUse reports whether an address is a login email of any account or
 // has an open professor invitation: such an address is refused before the
 // write (the unique indexes and the guard triggers decide a race).

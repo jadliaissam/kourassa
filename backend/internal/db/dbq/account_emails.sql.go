@@ -142,6 +142,45 @@ func (q *Queries) CreateAccountEmail(ctx context.Context, arg CreateAccountEmail
 	return i, err
 }
 
+const createCarriedAccountEmail = `-- name: CreateCarriedAccountEmail :one
+INSERT INTO account_emails (id, account_id, email, password_hash, verified_at, created_by)
+VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING id, account_id, email, password_hash, verified_at, created_by, created_at
+`
+
+type CreateCarriedAccountEmailParams struct {
+	ID           uuid.UUID
+	AccountID    uuid.UUID
+	Email        string
+	PasswordHash *string
+	VerifiedAt   *time.Time
+	CreatedBy    *uuid.UUID
+}
+
+// An address a merge carries from the absorbed account to the kept one
+// (its password and proof kept; an unproven one is proposed next).
+func (q *Queries) CreateCarriedAccountEmail(ctx context.Context, arg CreateCarriedAccountEmailParams) (AccountEmail, error) {
+	row := q.db.QueryRow(ctx, createCarriedAccountEmail,
+		arg.ID,
+		arg.AccountID,
+		arg.Email,
+		arg.PasswordHash,
+		arg.VerifiedAt,
+		arg.CreatedBy,
+	)
+	var i AccountEmail
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.Email,
+		&i.PasswordHash,
+		&i.VerifiedAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const deleteAccountEmail = `-- name: DeleteAccountEmail :execrows
 DELETE FROM account_emails WHERE id = $1 AND account_id = $2
 `

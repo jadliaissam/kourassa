@@ -78,6 +78,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("POST /app/classes/{id}/roster-imports/{importId}/commit", authz.Professor, s.run(authz.Update, s.commit))
 	reg.Handle("POST /app/classes/{id}/roster-imports/{importId}/discard", authz.Professor, s.run(authz.Update, s.discard))
 	reg.Handle("GET /app/classes/{id}/roster", authz.Professor, s.run(authz.Read, s.list))
+	reg.Handle("POST /app/classes/{id}/roster/accounts", authz.Professor, s.run(authz.Update, s.prepare))
 	s.matchRoutes(reg)
 }
 

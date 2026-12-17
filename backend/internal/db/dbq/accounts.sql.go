@@ -56,7 +56,7 @@ func (q *Queries) ClaimUnverifiedAccount(ctx context.Context, arg ClaimUnverifie
 const createAccount = `-- name: CreateAccount :one
 INSERT INTO accounts (id, kind, org_id, email, display_name)
 VALUES ($1, $2, $3, $4, $5)
-RETURNING id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar, first_name, last_name, first_name_ar, last_name_ar
+RETURNING id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar, first_name, last_name, first_name_ar, last_name_ar, prepared_at
 `
 
 type CreateAccountParams struct {
@@ -101,6 +101,7 @@ func (q *Queries) CreateAccount(ctx context.Context, arg CreateAccountParams) (A
 		&i.LastName,
 		&i.FirstNameAr,
 		&i.LastNameAr,
+		&i.PreparedAt,
 	)
 	return i, err
 }
@@ -111,7 +112,7 @@ INSERT INTO accounts (id, kind, org_id, email, email_verified_at, password_hash,
 VALUES ($1, $2, $3, $4, $5, $6, $7,
         $8, coalesce($9::text, 'fr'),
         $10, $11, $12, $13)
-RETURNING id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar, first_name, last_name, first_name_ar, last_name_ar
+RETURNING id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar, first_name, last_name, first_name_ar, last_name_ar, prepared_at
 `
 
 type CreatePasswordAccountParams struct {
@@ -174,6 +175,7 @@ func (q *Queries) CreatePasswordAccount(ctx context.Context, arg CreatePasswordA
 		&i.LastName,
 		&i.FirstNameAr,
 		&i.LastNameAr,
+		&i.PreparedAt,
 	)
 	return i, err
 }
@@ -193,7 +195,7 @@ func (q *Queries) DropUnverifiedAccountGoogle(ctx context.Context, id uuid.UUID)
 }
 
 const getAccount = `-- name: GetAccount :one
-SELECT id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar, first_name, last_name, first_name_ar, last_name_ar FROM accounts WHERE id = $1
+SELECT id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar, first_name, last_name, first_name_ar, last_name_ar, prepared_at FROM accounts WHERE id = $1
 `
 
 // scope-exempt: by primary key; RLS limits it to the scope (global rows, the scoped org, the account itself)
@@ -225,12 +227,13 @@ func (q *Queries) GetAccount(ctx context.Context, id uuid.UUID) (Account, error)
 		&i.LastName,
 		&i.FirstNameAr,
 		&i.LastNameAr,
+		&i.PreparedAt,
 	)
 	return i, err
 }
 
 const getGlobalAccountByEmail = `-- name: GetGlobalAccountByEmail :one
-SELECT id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar, first_name, last_name, first_name_ar, last_name_ar FROM accounts WHERE org_id IS NULL AND lower(email) = lower($1)
+SELECT id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar, first_name, last_name, first_name_ar, last_name_ar, prepared_at FROM accounts WHERE org_id IS NULL AND lower(email) = lower($1)
 `
 
 // Professors and platform admins (org_id NULL). RLS lets these rows through
@@ -263,12 +266,13 @@ func (q *Queries) GetGlobalAccountByEmail(ctx context.Context, email string) (Ac
 		&i.LastName,
 		&i.FirstNameAr,
 		&i.LastNameAr,
+		&i.PreparedAt,
 	)
 	return i, err
 }
 
 const getGlobalAccountByGoogleSub = `-- name: GetGlobalAccountByGoogleSub :one
-SELECT id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar, first_name, last_name, first_name_ar, last_name_ar FROM accounts WHERE org_id IS NULL AND google_sub = $1::text
+SELECT id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar, first_name, last_name, first_name_ar, last_name_ar, prepared_at FROM accounts WHERE org_id IS NULL AND google_sub = $1::text
 `
 
 func (q *Queries) GetGlobalAccountByGoogleSub(ctx context.Context, googleSub string) (Account, error) {
@@ -299,6 +303,7 @@ func (q *Queries) GetGlobalAccountByGoogleSub(ctx context.Context, googleSub str
 		&i.LastName,
 		&i.FirstNameAr,
 		&i.LastNameAr,
+		&i.PreparedAt,
 	)
 	return i, err
 }

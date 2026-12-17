@@ -25,6 +25,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jadliaissam/kourassa/backend/internal/audit"
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
@@ -146,6 +147,9 @@ type Preview struct {
 type Result struct {
 	KeptID uuid.UUID `json:"kept_id"`
 	Counts Counts    `json:"counts"`
+	// LoginEmails: the absorbed account's addresses that became login
+	// emails of the kept account (auth.CarryEmails).
+	LoginEmails []string `json:"login_emails"`
 }
 
 // plan is what the definers return: an error code, or the plan.
@@ -314,6 +318,57 @@ func (s *Service) handlePreview(w http.ResponseWriter, r *http.Request) error {
 	return httpx.JSON(w, http.StatusOK, out)
 }
 
+// merge runs the definer in the caller's transaction: the absorbed
+// account's addresses read first, the merge, then those addresses added to
+// the kept account's login emails (the owner, 2026-12-16: the kept account
+// signs in with both), and decision 6's events. A refusal is an error.
+func merge(ctx context.Context, tx pgx.Tx, q *dbq.Queries, a auth.Actor, org, keep, absorb uuid.UUID) (plan, []string, error) {
+	var carried []auth.CarriedEmail
+	if acct, err := q.GetAccount(ctx, absorb); err == nil && acct.OrgID != nil && *acct.OrgID == org {
+		if carried, err = auth.AbsorbedEmails(ctx, q, acct); err != nil {
+			return plan{}, nil, err
+		}
+	} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return plan{}, nil, err
+	}
+	raw, err := q.MergeStudents(ctx, dbq.MergeStudentsParams{OrgID: org, KeepID: keep, AbsorbID: absorb, ActorID: a.AccountID})
+	if err != nil {
+		return plan{}, nil, err
+	}
+	p, err := decodePlan(raw)
+	if err != nil {
+		return p, nil, err
+	}
+	switch {
+	case p.Error == "merge_conflict":
+		return p, nil, &conflictError{conflicts: p.Conflicts}
+	case p.Error != "":
+		return p, nil, refusal(p.Error)
+	}
+	kept, err := q.GetAccount(ctx, keep)
+	if err != nil {
+		return p, nil, err
+	}
+	added, err := auth.CarryEmails(ctx, tx, kept, carried, a.AccountID)
+	if err != nil {
+		return p, nil, err
+	}
+	if len(added) > 0 {
+		if err := audit.Org(ctx, q, a, org, "student.merge_emails_carried", "account", keep, map[string]any{"absorbed": absorb, "login_emails": len(added)}); err != nil {
+			return p, nil, err
+		}
+	}
+	// Decision 6: a signed-in kept account subscribes to the new classes at
+	// once (emitted last, in the merge's transaction).
+	for _, c := range p.Classes {
+		if _, err := realtime.Emit(ctx, tx, realtime.UserTopic(keep), realtime.MembershipChanged,
+			map[string]any{"class": c.ID, "status": c.Status}); err != nil {
+			return p, nil, err
+		}
+	}
+	return p, added, nil
+}
+
 // mergeAttempts is the merge's first try and its retries on a deadlock.
 const mergeAttempts = 1 + 3
 
@@ -387,29 +442,11 @@ func (s *Service) handleMerge(w http.ResponseWriter, r *http.Request) error {
 			} else if err != nil {
 				return err
 			}
-			raw, err := q.MergeStudents(ctx, dbq.MergeStudentsParams{OrgID: org, KeepID: keep, AbsorbID: absorb, ActorID: a.AccountID})
+			p, carried, err := merge(ctx, tx, q, a, org, keep, absorb)
 			if err != nil {
 				return err
 			}
-			p, err := decodePlan(raw)
-			if err != nil {
-				return err
-			}
-			switch {
-			case p.Error == "merge_conflict":
-				return &conflictError{conflicts: p.Conflicts}
-			case p.Error != "":
-				return refusal(p.Error)
-			}
-			// Decision 6: a signed-in kept account subscribes to the new classes
-			// at once (emitted last, in the merge's transaction).
-			for _, c := range p.Classes {
-				if _, err := realtime.Emit(ctx, tx, realtime.UserTopic(keep), realtime.MembershipChanged,
-					map[string]any{"class": c.ID, "status": c.Status}); err != nil {
-					return err
-				}
-			}
-			out = Result{KeptID: keep, Counts: p.Counts}
+			out = Result{KeptID: keep, Counts: p.Counts, LoginEmails: carried}
 			return nil
 		})
 	})

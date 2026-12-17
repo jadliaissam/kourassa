@@ -79,3 +79,10 @@ WHERE e.account_id = @account_id;
 -- The account says yes to a proposed login email: it signs in from now on.
 DELETE FROM account_email_proposals p USING account_emails e
 WHERE p.email_id = e.id AND e.id = @id AND e.account_id = @account_id;
+
+-- An address a merge carries from the absorbed account to the kept one
+-- (its password and proof kept; an unproven one is proposed next).
+-- name: CreateCarriedAccountEmail :one
+INSERT INTO account_emails (id, account_id, email, password_hash, verified_at, created_by)
+VALUES (@id, @account_id, @email, sqlc.narg(password_hash), sqlc.narg(verified_at), sqlc.narg(created_by))
+RETURNING *;

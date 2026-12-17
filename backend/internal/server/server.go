@@ -316,6 +316,7 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.StudentMerge != nil {
 		svc.StudentMerge.Routes(reg)
+		svc.StudentMerge.PreparedRoutes(reg)
 	}
 	if svc.Engagement != nil {
 		svc.Engagement.Routes(reg)

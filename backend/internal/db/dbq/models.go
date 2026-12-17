@@ -70,6 +70,7 @@ type Account struct {
 	LastName            *string
 	FirstNameAr         *string
 	LastNameAr          *string
+	PreparedAt          *time.Time
 }
 
 type AccountEmail struct {
