@@ -377,3 +377,31 @@ a new `base_url` on another host opens links in the browser until a new build.
   Arabic digits, two decimals, every criterion scored before a rubric grade
   is sent, the total capped at the assignment's points, nothing sent when
   unchanged. A gradebook override or excuse is shown and blocks grading here.
+
+### Professor quizzes and gradebook (MA7b, app 0.14.0)
+
+- Quizzes tab (`GET …/quizzes`): state, window, questions and points,
+  copies handed in, answers to grade, average; "New quiz" (title).
+- A quiz: publish a draft, back to draft (scheduled), close now (confirmed),
+  publish its grades (as an assignment's), settings (title, window in the
+  institution's wall clock, time limit, attempts, kept grade, sequential
+  navigation, shuffles; rules locked once open, as the server says), delete a
+  draft. Questions: the quiz's items and pools (remove an item from a
+  draft); questions are written on the web for now. Results (`GET
+  …/results`): handed in, average and median, under 10, published or not,
+  success rate by question, each student with grade and state; excuse an
+  absent student (a gradebook override with a reason) or take it back.
+- A student's attempt (`GET …/attempts/{id}`): every question with the
+  answer as text (choices, pairs and orders by their labels) and the points;
+  essays and code get hand grading (`PUT …/attempts/{id}/grades/{question}`).
+  "Grade the answers" opens one essay or code question's answers one after
+  another (`GET …/questions/{id}/grading`), with the rubric when it has one.
+- Gradebook tab (`GET …/gradebook`): average, validated, to grade, drafts;
+  export to Excel or CSV (downloaded with the session and opened in the
+  phone's apps); add a column (title, points). Three views: columns (kind,
+  points, mean, to grade, published or draft, counted or provisional;
+  publish or withdraw, count or remove from the final), students (final
+  grade and validated, search) and a grid that scrolls sideways. A tap on a
+  cell types a grade in a manual column (`PUT …/grades/{member}`) or sets an
+  override (a value on 20 or an excuse, with a reason) or removes it; the
+  answer is merged into the book as on the web.
