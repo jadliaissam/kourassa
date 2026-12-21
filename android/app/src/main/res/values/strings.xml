@@ -50,4 +50,5 @@
     <string name="mobile_switch_org">Changer d’établissement</string>
     <string name="mobile_join_next">Continuer</string>
     <string name="mobile_invite_web">Les invitations s’ouvrent sur le site.</string>
+    <string name="mobile_upcoming">À venir</string>
 </resources>

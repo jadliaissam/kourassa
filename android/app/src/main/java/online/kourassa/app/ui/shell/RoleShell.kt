@@ -22,6 +22,10 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import online.kourassa.app.i18n.trp
 import online.kourassa.app.ui.notifications.NotificationsScreen
+import online.kourassa.app.ui.student.ClassScreen
+import online.kourassa.app.ui.student.StudentCalendar
+import online.kourassa.app.ui.student.StudentClasses
+import online.kourassa.app.ui.student.StudentToday
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
@@ -125,11 +129,13 @@ fun RoleShell(
     settings: @Composable () -> Unit,
     openBell: Boolean = false,
     onBellOpened: () -> Unit = {},
-    content: @Composable (Dest) -> Unit = { SoonScreen(graph, it) },
+    content: (@Composable (Dest) -> Unit)? = null,
 ) {
     val tabs = tabsFor(account)
     var tab by rememberSaveable(account.kind) { mutableStateOf(tabs.first()) }
     if (tab !in tabs) tab = tabs.first()
+    // A student's open class (id to title), shown in place of Today or Classes.
+    var openClass by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
     // The platform admin has no bell (docs/specs/notifications.md).
     val hasBell = !account.isAdmin
     var bell by rememberSaveable { mutableStateOf(false) }
@@ -155,7 +161,7 @@ fun RoleShell(
     }) { d ->
         when (d) {
             Dest.Me, Dest.More -> MeScreen(graph, account, settings)
-            else -> content(d)
+            else -> if (content != null) content(d) else SpaceScreen(graph, d, openClass, onOpenClass = { openClass = it })
         }
     }
 }
@@ -317,5 +323,23 @@ private fun AskNotificationPermission(enabled: Boolean) {
             prefs.edit().putBoolean("asked", true).apply()
             launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+    }
+}
+
+/** What each destination shows; sections not built yet say so and open their web page. */
+@Composable
+private fun SpaceScreen(graph: AppGraph, d: Dest, openClass: Pair<String, String>?, onOpenClass: (Pair<String, String>?) -> Unit) {
+    when (d) {
+        Dest.StudentToday, Dest.StudentClasses -> {
+            if (openClass != null) {
+                ClassScreen(graph, openClass.first, openClass.second, onBack = { onOpenClass(null) })
+            } else if (d == Dest.StudentToday) {
+                StudentToday(graph, onClass = { onOpenClass(it.classId to it.title) })
+            } else {
+                StudentClasses(graph, onClass = { onOpenClass(it.classId to it.title) })
+            }
+        }
+        Dest.StudentCalendar -> StudentCalendar(graph)
+        else -> SoonScreen(graph, d)
     }
 }

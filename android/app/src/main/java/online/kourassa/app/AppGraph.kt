@@ -10,6 +10,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import online.kourassa.app.api.AuthApi
 import online.kourassa.app.api.NotificationsApi
+import online.kourassa.app.api.StudentApi
 import online.kourassa.app.notifications.NotificationsRepository
 import online.kourassa.app.push.PushRegistrar
 import online.kourassa.app.realtime.Realtime
@@ -63,6 +64,8 @@ class AppGraph(val context: Context) {
         }
 
     val notificationsApi: NotificationsApi by lazy { NotificationsApi(http) }
+
+    val studentApi: StudentApi by lazy { StudentApi(http) }
 
     val notifications: NotificationsRepository by lazy { NotificationsRepository(notificationsApi, scope) }
 

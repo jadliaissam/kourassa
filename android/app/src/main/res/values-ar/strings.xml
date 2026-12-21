@@ -49,4 +49,5 @@
     <string name="mobile_switch_org">تغيير المؤسسة</string>
     <string name="mobile_join_next">متابعة</string>
     <string name="mobile_invite_web">تُفتح الدعوات على الموقع.</string>
+    <string name="mobile_upcoming">القادم</string>
 </resources>

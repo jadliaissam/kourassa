@@ -160,3 +160,19 @@ a new `base_url` on another host opens links in the browser until a new build.
   (channel "Notifications"); tapping it opens the list. The permission is
   asked once on Android 13+. Needs `google-services.json` in the build and
   `FCM_CREDENTIALS_JSON` on the server.
+
+### Student space, part 1 (MA4a, app 0.4.0)
+
+- **Today:** what is open now (quizzes, labs, with their end), the next
+  7 days from the calendar, then the classes.
+- **Classes:** the list (pending and read-only shown), and the class page:
+  announcements (Markdown), materials (sections, chapters, items; a page
+  item is read in the app, a link, file or video opens outside; "Marquer
+  comme terminé"), grades (final, categories, columns, statuses) and the
+  course syllabus. The class's other tabs open on the site until MA4b.
+- **Calendar:** four weeks as an agenda, grouped by day in the class's
+  zone, with previous and next windows.
+- Screens refetch on the socket's events (the web's invalidations) and keep
+  the last value on screen while they reload.
+- Markdown: CommonMark with GFM tables, strikethrough and task lists, drawn
+  natively; raw HTML is dropped; only http(s) and mailto links open.
