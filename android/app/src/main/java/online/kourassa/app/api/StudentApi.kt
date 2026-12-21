@@ -213,6 +213,32 @@ data class SubmissionBody(val rev: Int, @SerialName("text_md") val textMd: Strin
 @Serializable
 private data class SubmissionResponse(val submission: MySubmission)
 
+@Serializable
+data class JustificationState(
+    val id: String,
+    val status: String = "pending",
+    @SerialName("decision_note") val decisionNote: String? = null,
+    @SerialName("created_at") val createdAt: String? = null,
+)
+
+@Serializable
+data class Justifiable(
+    @SerialName("session_id") val sessionId: String,
+    @SerialName("opened_at") val openedAt: String? = null,
+    @SerialName("group_name") val groupName: String = "",
+    val status: String = "absent",
+    val justification: JustificationState? = null,
+)
+
+@Serializable
+private data class JustifiableList(val records: List<Justifiable> = emptyList())
+
+@Serializable
+data class JustifyBody(@SerialName("session_id") val sessionId: String, val note: String, @SerialName("file_id") val fileId: String? = null)
+
+@Serializable
+private data class JustifyAnswer(val justification: JustificationState)
+
 class StudentApi(private val http: Http) {
     private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
@@ -240,6 +266,12 @@ class StudentApi(private val http: Http) {
 
     suspend fun checkIn(body: CheckInBody): ApiResult<CheckIn> =
         http.send("POST", "app/attendance/check-in", body, CheckInBody.serializer(), CheckInResponse.serializer()).map { it.checkIn }
+
+    suspend fun justifiable(id: String): ApiResult<List<Justifiable>> =
+        http.get("app/me/classes/${enc(id)}/justifications", JustifiableList.serializer()).map { it.records }
+
+    suspend fun justify(id: String, body: JustifyBody): ApiResult<JustificationState> =
+        http.send("POST", "app/me/classes/${enc(id)}/justifications", body, JustifyBody.serializer(), JustifyAnswer.serializer()).map { it.justification }
 
     suspend fun assignments(id: String): ApiResult<List<MyAssignment>> = http.get("app/me/classes/${enc(id)}/assignments", Assignments.serializer()).map { it.assignments }
 

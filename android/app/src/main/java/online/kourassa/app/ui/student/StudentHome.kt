@@ -35,7 +35,7 @@ import online.kourassa.app.ui.theme.KTheme
 import online.kourassa.app.ui.theme.Tone
 
 /** The class-list events that change what the student sees (the web's invalidations). */
-val CLASS_EVENTS = arrayOf("membership.changed", "quiz.*", "lab.*", "attendance.session", "content.*", "announcement.*", "grades.*", "assignment.*")
+val CLASS_EVENTS = arrayOf("membership.changed", "quiz.*", "lab.*", "attendance.*", "content.*", "announcement.*", "grades.*", "assignment.*", "engagement.*", "justification.*", "survey.*")
 
 /**
  * Today (the web's /home on a phone): what is open now and the next 7 days,

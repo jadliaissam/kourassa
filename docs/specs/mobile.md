@@ -244,3 +244,23 @@ a new `base_url` on another host opens links in the browser until a new build.
   `POST …/responses`, `PUT …/responses/{rid}`); the server checks the rest
   and its refusals (`error.fields`, now kept on `ApiResult.HttpError`) show
   under each question, on the first page that has one.
+
+### Student space, part 6: justifications, points, labs (MA4f, app 0.9.0)
+
+- Attendance tab: "Mes absences et retards" (`GET …/justifications`), each
+  record's justification state and the professor's note, and Justify (a note
+  of 1,000 characters and/or a PDF or picture of 5 MB, purpose
+  `justification`; `POST …/justifications {session_id, note, file_id}`).
+- Points tab, shown only when the class has points on: the total and its
+  lines, the six badges (earned with their date, or to earn with their
+  rule), and the leaderboard when the professor turned it on (join or
+  leave, rank, points, top 10).
+- TP tab: the labs with their due date (the student's reopening), live or
+  closed; one lab with its documents, the room message, the "not present"
+  notice, each exercise with the professor's quick feedback and the answer
+  (text and up to 5 files of 10 MB, `PUT …/exercises/{eid}/submission
+  {rev, text_md, file_ids}`; 409 submission_changed reloads the lab and
+  keeps the draft), and in a live lab the help request (exercise, a line
+  for the professor, withdraw).
+- Live refresh also listens to `engagement.*`, `justification.*`,
+  `survey.*` and every `attendance.*` event.

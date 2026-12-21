@@ -66,7 +66,7 @@ import online.kourassa.app.ui.theme.KTheme
 import online.kourassa.app.ui.theme.Tone
 
 /** The class page's tabs on the phone (the rest open on the site until their milestone). */
-enum class ClassTab { Announcements, Attendance, Materials, Assignments, Quizzes, Surveys, Grades, Syllabus, More }
+enum class ClassTab { Announcements, Attendance, Materials, Assignments, Labs, Quizzes, Surveys, Points, Grades, Syllabus, More }
 
 /**
  * A student's class (web /home/classes/{id}): announcements, materials (with
@@ -80,6 +80,7 @@ fun ClassScreen(graph: AppGraph, classId: String, title: String, onBack: () -> U
     var item by rememberSaveable(classId) { mutableStateOf<String?>(null) }
     val live = rememberLiveRefresh(graph, *CLASS_EVENTS)
     val klass = rememberLoaded(classId, refresh = live) { graph.studentApi.klass(classId) }
+    val points = rememberLoaded(classId) { graph.engagementApi.mine(classId) }
     val open = item
     if (open != null) {
         BackHandler { item = null }
@@ -104,14 +105,16 @@ fun ClassScreen(graph: AppGraph, classId: String, title: String, onBack: () -> U
             ClassTab.Attendance to stringResource(R.string.studentClass_section_attendance),
             ClassTab.Materials to stringResource(R.string.studentClass_section_materials),
             ClassTab.Assignments to stringResource(R.string.assignments_studentTitle),
+            ClassTab.Labs to stringResource(R.string.class_tab_labs),
             ClassTab.Quizzes to stringResource(R.string.take_title),
             ClassTab.Surveys to stringResource(R.string.class_tab_surveys),
+            ClassTab.Points to stringResource(R.string.engagement_column),
             ClassTab.Grades to stringResource(R.string.studentClass_section_grades),
             ClassTab.Syllabus to stringResource(R.string.syllabus_label),
             ClassTab.More to stringResource(R.string.mobile_more),
-        )
+        ).filter { it.first != ClassTab.Points || points.value?.enabled == true }
         ScrollableTabRow(
-            selectedTabIndex = tabs.indexOfFirst { it.first == tab },
+            selectedTabIndex = tabs.indexOfFirst { it.first == tab }.coerceAtLeast(0),
             containerColor = c.canvas,
             contentColor = c.primaryFg,
             edgePadding = 12.dp,
@@ -128,11 +131,13 @@ fun ClassScreen(graph: AppGraph, classId: String, title: String, onBack: () -> U
             val k = klass.value
             when (tab) {
                 ClassTab.Announcements -> AnnouncementsTab(graph, classId, k?.timezone, live)
-                ClassTab.Attendance -> AttendanceTab(graph, classId, k?.timezone, live)
+                ClassTab.Attendance -> AttendanceTab(graph, classId, k?.timezone, live, readOnly = k?.readOnly == true || graph.session.account?.impersonating == true)
                 ClassTab.Materials -> MaterialsTab(graph, classId, live, onItem = { item = it.id })
                 ClassTab.Assignments -> AssignmentsTab(graph, classId, k?.timezone, live, readOnly = k?.readOnly == true || graph.session.account?.impersonating == true)
+                ClassTab.Labs -> LabsTab(graph, classId, k?.timezone, live, readOnly = k?.readOnly == true || graph.session.account?.impersonating == true)
                 ClassTab.Quizzes -> QuizzesTab(graph, classId, k?.timezone, live, readOnly = k?.readOnly == true || graph.session.account?.impersonating == true)
                 ClassTab.Surveys -> SurveysTab(graph, classId, k?.timezone, live, readOnly = k?.readOnly == true || graph.session.account?.impersonating == true)
+                ClassTab.Points -> PointsTab(graph, classId, k?.timezone, live, readOnly = k?.readOnly == true || graph.session.account?.impersonating == true)
                 ClassTab.Grades -> GradesTab(graph, classId, live)
                 ClassTab.Syllabus -> SyllabusTab(graph, classId)
                 ClassTab.More -> MoreTab(graph, classId)
@@ -166,7 +171,7 @@ private fun AnnouncementsTab(graph: AppGraph, classId: String, zone: String?, li
 }
 
 @Composable
-private fun AttendanceTab(graph: AppGraph, classId: String, zone: String?, live: Int) {
+private fun AttendanceTab(graph: AppGraph, classId: String, zone: String?, live: Int, readOnly: Boolean) {
     val att = rememberLoaded(classId, refresh = live) { graph.studentApi.attendance(classId) }
     LoadedContent(att) { a ->
         Column(COLUMN.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -193,6 +198,7 @@ private fun AttendanceTab(graph: AppGraph, classId: String, zone: String?, live:
                     }
                 }
             }
+            JustificationsSection(graph, classId, zone, live, readOnly)
         }
     }
 }
