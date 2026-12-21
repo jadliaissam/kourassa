@@ -199,3 +199,29 @@ a new `base_url` on another host opens links in the browser until a new build.
   picked with the system picker and uploaded as the web does (signed by
   `POST /app/files`, sent straight to the bucket without cookies). Closed
   after the due date, in a read-only class and during an impersonation.
+
+### Student space, part 4: quizzes (MA4d, app 0.7.0)
+
+- The class page's "Quiz" tab: open and coming quizzes (window, time limit,
+  attempts left, the student's extension), Start or Resume, then the results
+  (score on 20 once released, the professor's override, excused, waiting for
+  grading) and "Revoir mes réponses" when the review is open.
+- Taking an attempt (`POST …/quizzes/{qid}/attempts`, `GET /app/attempts/{id}`):
+  every question kind (single, multiple, true/false, numeric, short text,
+  essay with its word limit, code, word bag, cloze, matching, ordering), a
+  question map with free navigation, forward only when sequential, and the
+  timer on the server's clock (its `server_time` plus the time passed on the
+  phone).
+- Answers are saved only over the socket, as the web's `quiz/autosave.ts`:
+  `attempt.answer_save {attempt_id, question_id, rev, answer}`, acked with
+  the stored rev (`Realtime.request` matches the ack by id). One save per
+  question in flight; a higher stored rev sends this phone's answer again
+  above it; sequential_locked, invalid_answer and too_many_words put the
+  server's answer back; attempt_closed ends it; anything else retries every
+  2 s and when the socket comes back. Unsaved answers are kept in the app's
+  preferences until the submit, so a restart loses nothing.
+- Submit: waits for every save (15 s), then `POST /app/attempts/{id}/submit
+  {revs}`, again on 409 unsaved_answers (3 tries). After the deadline the
+  answers are frozen and the submit sends no revs.
+- Review (`GET …/quizzes/{qid}/review`): per attempt, each answer, the points
+  and the professor's comment, and the right answers in "key" mode.
