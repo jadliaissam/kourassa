@@ -1,0 +1,68 @@
+package online.kourassa.app.ui
+
+import android.content.Context
+import android.content.pm.ActivityInfo
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
+import online.kourassa.app.appGraph
+import online.kourassa.app.i18n.AppLocale
+import online.kourassa.app.ui.dev.KitGallery
+import online.kourassa.app.ui.theme.KourassaTheme
+import online.kourassa.app.ui.theme.isDark
+import online.kourassa.app.ui.theme.presetOf
+
+class MainActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLocale.wrap(newBase))
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        // Display P3 tokens on wide-gamut screens (API 29+, as smsgate).
+        if (Build.VERSION.SDK_INT >= 29 && resources.configuration.isScreenWideColorGamut) {
+            window.colorMode = ActivityInfo.COLOR_MODE_WIDE_COLOR_GAMUT
+        }
+        val graph = appGraph
+        val locale = AppLocale.effective(AppLocale.stored(this))
+        setContent {
+            // Settings arrive from DataStore off the main thread; until then only
+            // the window background (the canvas colour) shows, never a wrong theme.
+            val mode by graph.appSettings.themeMode.collectAsStateWithLifecycle(initialValue = null)
+            val presetId by graph.appSettings.presetId.collectAsStateWithLifecycle(initialValue = null)
+            val current = mode ?: return@setContent
+            val pid = presetId ?: return@setContent
+            val dark = current.isDark()
+            val scope = rememberCoroutineScope()
+            LaunchedEffect(dark) {
+                val style = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { dark }
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
+            KourassaTheme(current, presetOf(pid), arabic = locale == "ar") {
+                KitGallery(
+                    version = graph.version,
+                    mode = current,
+                    presetId = pid,
+                    locale = locale,
+                    onMode = { scope.launch { graph.appSettings.setThemeMode(it) } },
+                    onPreset = { scope.launch { graph.appSettings.setPreset(it) } },
+                    onLocale = {
+                        if (it != locale) {
+                            AppLocale.store(this, it)
+                            recreate()
+                        }
+                    },
+                )
+            }
+        }
+    }
+}

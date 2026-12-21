@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Kourassa "K" glyph (web/public/favicon.svg), for the legacy icon and the in-app logo. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+    <path
+        android:fillColor="@color/token_white"
+        android:pathData="M18,14h8v14.5L38.5,14H48L34.5,29.5 49,50h-9.6L29,35.2l-3,3.3V50h-8z" />
+</vector>
