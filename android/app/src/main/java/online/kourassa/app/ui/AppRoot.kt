@@ -60,7 +60,13 @@ fun AppRoot(graph: AppGraph, link: DeepLink?, onAccountLocale: (String) -> Unit,
         Session.Loading -> Splash()
         Session.SignedOut -> AuthFlow(graph, authStepOf(link), notice = verifyNotice)
         is Session.SignedIn -> {
-            LaunchedEffect(s.account.id) { onAccountLocale(s.account.locale) }
+            LaunchedEffect(s.account.id) {
+                onAccountLocale(s.account.locale)
+                // Signed in from the app: the web stops showing its download card to this account.
+                if (!s.offline && !s.account.appInstalled && !s.account.impersonating) {
+                    graph.authApi.setAppInstalled().valueOrNull()?.let { graph.session.signedIn(it) }
+                }
+            }
             if (s.account.isStudent && !s.account.emailVerified) {
                 VerifyEmailScreen(graph, s.account)
             } else {

@@ -8241,5 +8241,11 @@
   "matches.merge.placeholder": "اختر حسابًا",
   "matches.merge.text": "تنتقل النقط والحضور إلى هذا الطالب. يُحذف الحساب المنشأ.",
   "matches.merge.confirm": "دمج",
-  "matches.merge.done": "دُمج الحسابان: يحتفظ {name} بالنقط والحضور."
+  "matches.merge.done": "دُمج الحسابان: يحتفظ {name} بالنقط والحضور.",
+  "androidApp.title": "كراسة على أندرويد",
+  "androidApp.lead": "التطبيق لهاتفك: أقسامك، تسجيل الحضور، الرسائل والإشعارات في الوقت الفعلي.",
+  "androidApp.download": "تنزيل التطبيق",
+  "androidApp.installed": "لديّ التطبيق",
+  "androidApp.footer": "كراسة متوفرة أيضًا كتطبيق أندرويد.",
+  "androidApp.note": "ملف APK، أندرويد 7 أو أحدث."
 }

@@ -49,6 +49,8 @@ if (missingSigning.isNotEmpty() && missingSigning.size < releaseSigning.size) {
 val hasReleaseSigning = missingSigning.isEmpty()
 
 val defaultServerUrl = providers.gradleProperty("kourassa.serverUrl").orNull ?: "https://kourassa.online"
+// App Links are declared for this host (the manifest's ${serverHost}).
+val serverHost: String = java.net.URI(defaultServerUrl).host
 // The web OAuth client id that native Google sign-in asks tokens for (not a
 // secret). Empty: the Google button asks the server and hides itself.
 val googleServerClientId = providers.gradleProperty("kourassa.googleServerClientId").orNull
@@ -66,7 +68,7 @@ android {
         versionName = appVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "SERVER_URL", "\"$defaultServerUrl\"")
-        manifestPlaceholders["serverHost"] = java.net.URI(defaultServerUrl).host
+        manifestPlaceholders["serverHost"] = serverHost
         buildConfigField("String", "GOOGLE_SERVER_CLIENT_ID", "\"$googleServerClientId\"")
         buildConfigField("boolean", "FIREBASE", "$hasFirebaseConfig")
     }

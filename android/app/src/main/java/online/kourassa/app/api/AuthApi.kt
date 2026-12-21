@@ -50,6 +50,10 @@ class AuthApi(private val http: Http) {
     suspend fun unregisterPush(token: String): ApiResult<Unit> =
         http.send("DELETE", "app/me/push-device", TokenBody(token), TokenBody.serializer(), null)
 
+    /** Tells the server this account has the app (PUT /app/me/app-installed): the web stops offering it. */
+    suspend fun setAppInstalled(): ApiResult<Account> =
+        http.send("PUT", "app/me/app-installed", AppInstalledBody(true), AppInstalledBody.serializer(), AccountResponse.serializer()).map { it.account }
+
     suspend fun lookupInvite(token: String): ApiResult<InviteLink> =
         http.send("POST", "public/invites/lookup", TokenBody(token), TokenBody.serializer(), InviteLookup.serializer()).map { it.invite }
 }

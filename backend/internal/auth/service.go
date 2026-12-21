@@ -94,6 +94,8 @@ type Actor struct {
 	// HasPassword and GoogleLinked: the ways in the account has.
 	HasPassword  bool
 	GoogleLinked bool
+	// AppInstalled: the account said it has the Android app (docs/specs/mobile.md).
+	AppInstalled bool
 	// Via is how the request reached the API when not through the web app:
 	// ViaMCP for an MCP client's call (docs/specs/mcp.md), with GrantID its
 	// OAuth grant. Audit rows written for such an actor carry both in meta.
@@ -605,7 +607,7 @@ func actorOf(a dbq.Account, activeOrg uuid.UUID) Actor {
 		AccountID: a.ID, Kind: a.Kind, Email: a.Email,
 		Locale: a.Locale, Theme: a.Theme, ActiveOrgID: activeOrg, EmailVerified: a.EmailVerifiedAt != nil,
 		PrefsSaved: a.PrefsSavedAt != nil, PinnedSections: a.PinnedClassSections,
-		HasPassword: a.PasswordHash != nil, GoogleLinked: a.GoogleSub != nil,
+		HasPassword: a.PasswordHash != nil, GoogleLinked: a.GoogleSub != nil, AppInstalled: a.AppInstalledAt != nil,
 	}
 	setActorNames(&out, storedOf(a))
 	return out

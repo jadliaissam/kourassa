@@ -24,6 +24,8 @@ data class Account(
     @SerialName("google_linked") val googleLinked: Boolean = false,
     @SerialName("active_org_timezone") val activeOrgTimezone: String? = null,
     @SerialName("active_org_logo_url") val activeOrgLogoUrl: String? = null,
+    /** The account said it has the app (the web then hides its download card). */
+    @SerialName("app_installed") val appInstalled: Boolean = false,
 ) {
     val isStudent: Boolean get() = kind == KIND_STUDENT
     val isProfessor: Boolean get() = kind == KIND_PROFESSOR
@@ -138,3 +140,6 @@ data class InviteLink(
 
 @Serializable
 data class InviteLookup(val invite: InviteLink)
+
+@Serializable
+data class AppInstalledBody(val installed: Boolean)

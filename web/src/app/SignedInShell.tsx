@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useState, type ReactNode } from 'react'
 import { meQuery, signOutNow } from '../auth/session'
+import { AndroidAppFooter } from './AndroidAppCard'
 import { VersionBadge } from './AppVersion'
 import { useI18n } from '../i18n/i18n-context'
 import { AppShell, type NavItem } from '../layouts/AppShell'
@@ -73,6 +74,7 @@ export function SignedInShell({ testId, nav, activeId, headerStart, search, acti
       }
     >
       {children}
+      <AndroidAppFooter testId={`${testId}-android`} />
       {canFeedback && <FeedbackDialog open={feedback} onClose={() => setFeedback(false)} />}
     </AppShell>
   )

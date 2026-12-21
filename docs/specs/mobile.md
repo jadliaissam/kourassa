@@ -71,6 +71,23 @@ Android opens these web links in the app: `/join?code=` and `/signup?code=`
 (class link and QR code), `/reset#token` and `/verify-email#token` (emails).
 Professor invitations (`/invite`) stay on the web.
 
+### Install prompt (v2.28.0)
+
+- The landing page has a card "Kourassa sur Android" with a download button.
+- Every signed-in web page ends with a small footer offering the app, with
+  "Télécharger l'application" and "Je l'ai déjà". Not shown during an
+  impersonation.
+- "Je l'ai déjà" calls `PUT /app/me/app-installed {installed: true}`
+  (Self; `{installed: false}` clears it). It sets `accounts.app_installed_at`
+  (migration `00189_app_installed.sql`, the first date stays) and `/app/me`
+  answers `app_installed: true`: the footer is gone on every device. The app
+  sends the same call after each sign-in, so its users never see the footer.
+- The download address is `ANDROID_DOWNLOAD_URL`
+  (`GET /public/app/android`; the web keeps it only when it is `https://`),
+  by default `https://github.com/jadliaissam/kourassa/releases/latest/download/kourassa.apk`:
+  GitHub serves the APK of the newest release there, so the link never
+  changes. Releases are made by CI (`android-release`, tag `android-v<version>`).
+
 ### Tests
 
 `internal/auth/google_native_test.go` (sign-in and link, nonce spent once,

@@ -59,7 +59,7 @@ fun MeScreen(graph: AppGraph, account: Account, settings: @Composable () -> Unit
     var failure by remember { mutableStateOf<ApiResult<*>?>(null) }
     var leaving by remember { mutableStateOf(false) }
     LaunchedEffect(account.id) {
-        if (!account.isStudent) graph.authApi.myOrgs().valueOrNull()?.let { orgs = it }
+        if (account.isProfessor) graph.authApi.myOrgs().valueOrNull()?.let { orgs = it }
     }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).testTag("me"),

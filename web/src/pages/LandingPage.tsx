@@ -8,6 +8,7 @@ import { useState, type FormEvent } from 'react'
 import { FormError } from '../admin/period-ui'
 import { api } from '../api/client'
 import { errorMessageKey } from '../api/messages'
+import { AndroidAppCard } from '../app/AndroidAppCard'
 import { Preferences } from '../app/Preferences'
 import { useI18n } from '../i18n/i18n-context'
 import type { MessageKey } from '../i18n/messages'
@@ -103,6 +104,8 @@ export function LandingPage() {
             </>
           }
         />
+
+        <AndroidAppCard />
 
         <ContactForm role={role} onRole={setRole} />
       </main>

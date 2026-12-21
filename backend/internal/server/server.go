@@ -183,6 +183,7 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 		reg.Handle("POST /app/me/password", authz.Self, authn.HandleChangePassword)
 		reg.Handle("PUT /app/me/preferences", authz.Self, authn.HandlePreferences)
 		reg.Handle("PUT /app/me/pinned-sections", authz.Professor, authn.HandlePinnedSections)
+		reg.Handle("PUT /app/me/app-installed", authz.Self, authn.HandleAppInstalled)
 		reg.Handle("PUT /app/me/name", authz.Professor, authn.HandleProfessorNames)
 		reg.Handle("POST /public/password/forgot", authz.Public, authn.HandleForgot)
 		reg.Handle("POST /public/password/reset", authz.Public, authn.HandleReset)
