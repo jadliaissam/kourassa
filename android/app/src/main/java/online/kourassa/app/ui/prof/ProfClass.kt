@@ -161,13 +161,14 @@ private fun OverviewTab(o: ClassOverview, onTab: (ProfTab) -> Unit) {
         val att = o.kpis.attendance
         val rate = att.rate?.let { "${Math.round(it * 100)} %" }
         val quiz = o.kpis.lastQuiz
+        val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp), maxItemsInEachRow = 2) {
             KpiTile(stringResource(R.string.overview_kpi_students), o.counts.students.toString(), if (o.counts.pendingRequests > 0) trp(R.plurals.overview_kpi_pending, o.counts.pendingRequests) else null, Modifier.weight(1f))
             KpiTile(stringResource(R.string.overview_kpi_attendance), rate ?: "—", if (rate == null) stringResource(R.string.overview_kpi_attendanceNone) else trp(R.plurals.overview_kpi_attendanceNote, att.sessions), Modifier.weight(1f))
             KpiTile(stringResource(R.string.overview_kpi_toGrade), o.kpis.toGrade.count.toString(), if (o.kpis.toGrade.count == 0) stringResource(R.string.overview_kpi_toGradeNone) else null, Modifier.weight(1f))
             KpiTile(
                 stringResource(R.string.overview_kpi_quiz),
-                quiz?.mean?.let { String.format(java.util.Locale.getDefault(), "%.1f", it) } ?: "—",
+                quiz?.mean?.let { String.format(locale, "%.1f", it) } ?: "—",
                 if (quiz == null) stringResource(R.string.overview_kpi_quizNone) else tr(R.string.overview_kpi_quizNote, "title" to quiz.title, "submitted" to quiz.submitted, "enrolled" to quiz.enrolled),
                 Modifier.weight(1f),
             )

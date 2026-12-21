@@ -295,6 +295,7 @@ private fun RiskReason(reason: String, f: RiskFlag) {
         "silence_days" -> R.string.risk_reason_silence_days
         else -> null
     } ?: return
-    val args = f.numbers.map { (k, v) -> k to (if (v % 1.0 == 0.0) v.toLong().toString() else String.format(Locale.getDefault(), "%.1f", v)) }.toTypedArray()
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+    val args = f.numbers.map { (k, v) -> k to (if (v % 1.0 == 0.0) v.toLong().toString() else String.format(locale, "%.1f", v)) }.toTypedArray()
     Text(tr(id, *args), style = MaterialTheme.typography.bodySmall, color = KTheme.colors.fg)
 }
