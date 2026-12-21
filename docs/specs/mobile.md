@@ -317,3 +317,42 @@ a new `base_url` on another host opens links in the browser until a new build.
   actions: react (the class's emoji set), reply, copy, delete one's own,
   report (kind and details, class channel, not one's own). The pinned
   messages show as a banner with their list.
+
+### Professor classes (MA6a, app 0.12.0)
+
+- Home (`GET /app/classes/summary` with the classes for their titles):
+  active classes, students, copies to grade, sessions this week; each active
+  class as a card with its students, pending requests, copies to grade and
+  today's or next session. Classes: every class with the Active, Archived and
+  All filter.
+- A class (`/app/classes/{id}`) has the tabs Overview, Students, Attendance,
+  Announcements, Discussion, Students to follow, Settings and More (the web
+  page, for what later milestones bring).
+- Overview (`GET …/overview`): the next or live session with "Launch" or
+  "Resume" the call, the four numbers, the join code and its state, the
+  attendance rate of the last sessions and the teaching hours by type.
+- Students: join requests to accept (one or all) or refuse
+  (`POST …/members/approve|reject`), then the active students with search,
+  group filter, net participation and risk flags; a tap gives +1 / −1
+  (`POST …/participation`), a private message (`POST …/chat/dms`) and remove
+  (`POST …/members/{id}/remove`, confirmed).
+- Attendance: the open and planned sessions with Open, Live, Projector,
+  Close (confirmed: absentees are marked absent), Delete and Cancel (reason
+  required); "Start now" (group, minutes, late after); the past sessions.
+  Live (socket `attendance.roster`, patched by `attendance.roster_update`,
+  read again on reconnect): counts, filters, search, "Mark present"
+  (`POST …/mark`) and corrections with a reason (`PUT …/records/{member}`).
+  Projector (socket `attendance.projector`): the QR of `url` (ZXing, drawn
+  on the phone), the code, the seconds to the next code (read again when it
+  expires, on server time), counts and the latest arrivals from
+  `attendance.checked_in`; the screen stays on. Leaving sends
+  `attendance.roster_leave` / `attendance.projector_leave`.
+- Announcements: published and scheduled, new (now, or a date and time in
+  the institution's time zone sent as `YYYY-MM-DDTHH:MM`), edit, delete.
+- Discussion: the class channel and the list of private conversations
+  (`GET …/chat/dms`), each opening the conversation.
+- Students to follow (`GET …/risk`): each flagged student with the rule and
+  the reason filled from its numbers; snoozes are shown.
+- Settings: title, join (open, auto-accept), projector names, default
+  minutes, late after, QR step (`PUT /app/classes/{id}` with every setting),
+  a new join code, archive and unarchive (confirmed).

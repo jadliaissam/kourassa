@@ -345,6 +345,15 @@ private fun SpaceScreen(graph: AppGraph, d: Dest, openClass: Pair<String, String
                 StudentClasses(graph, onClass = { onOpenClass(it.classId to it.title) })
             }
         }
+        Dest.ProfHome, Dest.ProfClasses -> {
+            if (openClass != null) {
+                online.kourassa.app.ui.prof.ProfClassScreen(graph, openClass.first, openClass.second, onBack = { onOpenClass(null) })
+            } else if (d == Dest.ProfHome) {
+                online.kourassa.app.ui.prof.ProfHome(graph, onClass = { onOpenClass(it.id to it.title) })
+            } else {
+                online.kourassa.app.ui.prof.ProfClasses(graph, onClass = { onOpenClass(it.id to it.title) })
+            }
+        }
         Dest.StudentCalendar -> StudentCalendar(graph)
         Dest.StudentChat -> online.kourassa.app.ui.chat.ChatHome(graph)
         else -> SoonScreen(graph, d)
