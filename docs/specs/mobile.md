@@ -188,3 +188,14 @@ a new `base_url` on another host opens links in the browser until a new build.
   (`/c/<session>#t=<token>`, an App Link) checks in at once once signed in.
   A random id per phone goes with it (`device`, the professor's "same
   device" flag). Errors use the web's words; 429 shows the wait.
+
+### Student space, part 3: assignments (MA4c, app 0.6.0)
+
+- The class page's "Devoirs" tab: the assignments with their due date (the
+  student's extension when later) and whether they handed in.
+- One assignment: the instructions (Markdown), the text (50,000 characters
+  at most) and up to 5 files of 10 MB, saved with
+  `PUT …/assignments/{id}/submission {rev, text_md, file_ids}`. Files are
+  picked with the system picker and uploaded as the web does (signed by
+  `POST /app/files`, sent straight to the bucket without cookies). Closed
+  after the due date, in a read-only class and during an impersonation.

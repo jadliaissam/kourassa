@@ -66,7 +66,7 @@ import online.kourassa.app.ui.theme.KTheme
 import online.kourassa.app.ui.theme.Tone
 
 /** The class page's tabs on the phone (the rest open on the site until their milestone). */
-enum class ClassTab { Announcements, Attendance, Materials, Grades, Syllabus, More }
+enum class ClassTab { Announcements, Attendance, Materials, Assignments, Grades, Syllabus, More }
 
 /**
  * A student's class (web /home/classes/{id}): announcements, materials (with
@@ -103,6 +103,7 @@ fun ClassScreen(graph: AppGraph, classId: String, title: String, onBack: () -> U
             ClassTab.Announcements to stringResource(R.string.announcements_title),
             ClassTab.Attendance to stringResource(R.string.studentClass_section_attendance),
             ClassTab.Materials to stringResource(R.string.studentClass_section_materials),
+            ClassTab.Assignments to stringResource(R.string.assignments_studentTitle),
             ClassTab.Grades to stringResource(R.string.studentClass_section_grades),
             ClassTab.Syllabus to stringResource(R.string.syllabus_label),
             ClassTab.More to stringResource(R.string.mobile_more),
@@ -127,6 +128,7 @@ fun ClassScreen(graph: AppGraph, classId: String, title: String, onBack: () -> U
                 ClassTab.Announcements -> AnnouncementsTab(graph, classId, k?.timezone, live)
                 ClassTab.Attendance -> AttendanceTab(graph, classId, k?.timezone, live)
                 ClassTab.Materials -> MaterialsTab(graph, classId, live, onItem = { item = it.id })
+                ClassTab.Assignments -> AssignmentsTab(graph, classId, k?.timezone, live, readOnly = k?.readOnly == true || graph.session.account?.impersonating == true)
                 ClassTab.Grades -> GradesTab(graph, classId, live)
                 ClassTab.Syllabus -> SyllabusTab(graph, classId)
                 ClassTab.More -> MoreTab(graph, classId)

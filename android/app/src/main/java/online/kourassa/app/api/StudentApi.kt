@@ -182,6 +182,37 @@ data class CheckInBody(
     val device: String? = null,
 )
 
+@Serializable
+data class MySubmission(val id: String, val rev: Int = 0, @SerialName("text_md") val textMd: String = "", val files: List<StudentFile> = emptyList(), @SerialName("updated_at") val updatedAt: String = "")
+
+@Serializable
+data class MyAssignment(
+    val id: String,
+    val title: String = "",
+    @SerialName("max_points") val maxPoints: Double = 20.0,
+    @SerialName("opens_at") val opensAt: String? = null,
+    @SerialName("closes_at") val closesAt: String? = null,
+    @SerialName("body_md") val bodyMd: String = "",
+    val submission: MySubmission? = null,
+    @SerialName("extension_until") val extensionUntil: String? = null,
+) {
+    /** When it ends for the student: the due date, or their extension when later. */
+    val endsAt: String? get() {
+        val c = closesAt ?: return null
+        val e = extensionUntil ?: return c
+        return if (e > c) e else c
+    }
+}
+
+@Serializable
+private data class Assignments(val assignments: List<MyAssignment> = emptyList())
+
+@Serializable
+data class SubmissionBody(val rev: Int, @SerialName("text_md") val textMd: String, @SerialName("file_ids") val fileIds: List<String>)
+
+@Serializable
+private data class SubmissionResponse(val submission: MySubmission)
+
 class StudentApi(private val http: Http) {
     private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
@@ -209,6 +240,11 @@ class StudentApi(private val http: Http) {
 
     suspend fun checkIn(body: CheckInBody): ApiResult<CheckIn> =
         http.send("POST", "app/attendance/check-in", body, CheckInBody.serializer(), CheckInResponse.serializer()).map { it.checkIn }
+
+    suspend fun assignments(id: String): ApiResult<List<MyAssignment>> = http.get("app/me/classes/${enc(id)}/assignments", Assignments.serializer()).map { it.assignments }
+
+    suspend fun saveSubmission(classId: String, id: String, body: SubmissionBody): ApiResult<MySubmission> =
+        http.send("PUT", "app/me/classes/${enc(classId)}/assignments/${enc(id)}/submission", body, SubmissionBody.serializer(), SubmissionResponse.serializer()).map { it.submission }
 
     suspend fun grades(id: String): ApiResult<MyGrades> = http.get("app/me/classes/${enc(id)}/grades", MyGrades.serializer())
 
