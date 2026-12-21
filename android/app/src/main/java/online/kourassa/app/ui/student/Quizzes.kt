@@ -437,7 +437,7 @@ private fun QuestionAnswer(q: AttemptQuestion, value: JsonElement?, enabled: Boo
 }
 
 @Composable
-private fun ChoiceRow(text: String, on: Boolean, enabled: Boolean, toggle: Modifier, control: @Composable () -> Unit) {
+internal fun ChoiceRow(text: String, on: Boolean, enabled: Boolean, toggle: Modifier, control: @Composable () -> Unit) {
     val c = KTheme.colors
     Row(
         Modifier.fillMaxWidth().heightIn(min = 52.dp)
@@ -603,7 +603,7 @@ private fun Matching(q: AttemptQuestion, value: Map<String, String>, enabled: Bo
 
 /** A labelled choice from a list, with an empty choice first. */
 @Composable
-private fun Picker(label: String, options: List<Choice>, value: String, none: String, enabled: Boolean, onPick: (String) -> Unit) {
+internal fun Picker(label: String, options: List<Choice>, value: String, none: String, enabled: Boolean, onPick: (String) -> Unit) {
     val c = KTheme.colors
     var open by remember { mutableStateOf(false) }
     val current = options.firstOrNull { it.id == value }?.text

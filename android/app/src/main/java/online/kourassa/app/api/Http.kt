@@ -71,14 +71,14 @@ class Http(baseUrl: String, val client: OkHttpClient) {
         }
         val code = envelope?.code?.takeIf { it.isNotBlank() } ?: "http_${raw.status}"
         val message = envelope?.message?.takeIf { it.isNotBlank() } ?: "HTTP ${raw.status}"
-        return ApiResult.HttpError(raw.status, code, message, raw.retryAfter?.trim()?.toLongOrNull()?.takeIf { it >= 0 })
+        return ApiResult.HttpError(raw.status, code, message, raw.retryAfter?.trim()?.toLongOrNull()?.takeIf { it >= 0 }, envelope?.fields.orEmpty())
     }
 
     @Serializable
     private data class ErrorEnvelope(val error: ErrorBody? = null)
 
     @Serializable
-    private data class ErrorBody(val code: String? = null, val message: String? = null)
+    private data class ErrorBody(val code: String? = null, val message: String? = null, val fields: List<FieldIssue>? = null)
 
     private class RawResponse(val status: Int, val body: String, val retryAfter: String?)
 

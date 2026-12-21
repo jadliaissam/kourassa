@@ -225,3 +225,22 @@ a new `base_url` on another host opens links in the browser until a new build.
   answers are frozen and the submit sends no revs.
 - Review (`GET …/quizzes/{qid}/review`): per attempt, each answer, the points
   and the professor's comment, and the right answers in "key" mode.
+
+### Student space, part 5: polls (MA4e, app 0.8.0)
+
+- The class page's "Polls" tab (`GET /app/me/classes/{id}/surveys`): the open
+  polls with their closing date, answered, draft or to answer, anonymous.
+- One poll (`GET …/surveys/{sid}`): a new poll opens on its form; otherwise
+  the status, Answer again (or Continue the draft) and the student's sent
+  responses, each editable when the poll allows it.
+- The form runs page by page as the web's SurveyRunner: the show/hide rules
+  of pages and questions (`all`, `any`, equals, in, contains, is_empty,
+  gt…, numbers compared as numbers), every question kind (short and long
+  text, number, e-mail, URL, phone, date, time and date-time with the system
+  pickers, single and multiple choice with "Other" and exclusive options,
+  dropdown, yes/no, rating, slider, Likert grid, ranking, statement), the
+  defaults, and Next asking for the page's required questions. The body
+  holds the shown, non-blank answers, numbers as numbers (`PUT …/draft`,
+  `POST …/responses`, `PUT …/responses/{rid}`); the server checks the rest
+  and its refusals (`error.fields`, now kept on `ApiResult.HttpError`) show
+  under each question, on the first page that has one.
