@@ -76,6 +76,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import online.kourassa.app.AppGraph
 import online.kourassa.app.R
 import online.kourassa.app.api.Account
@@ -139,6 +140,8 @@ fun RoleShell(
     var openClass by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
     // A professor's tool opened from More (search, surveys, projects…).
     var profTool by rememberSaveable { mutableStateOf<online.kourassa.app.ui.prof.ProfTool?>(null) }
+    var adminTool by rememberSaveable { mutableStateOf<online.kourassa.app.ui.admin.AdminTool?>(null) }
+    val shellScope = androidx.compose.runtime.rememberCoroutineScope()
     // The platform admin has no bell (docs/specs/notifications.md).
     val hasBell = !account.isAdmin
     var bell by rememberSaveable { mutableStateOf(false) }
@@ -163,22 +166,44 @@ fun RoleShell(
     ShellLayout(tabs, tab, { tab = it }, badges = mapOf(Dest.StudentChat to chatUnread), topBar = {
         TopBar(title = stringResource(tab.label), bell = if (hasBell) unread else null, onBell = { bell = true })
     }, banner = {
-        if (account.impersonating) Banner("${tr(R.string.impersonation_banner_title)} ${tr(R.string.impersonation_banner_who)} ${account.name(false)}", Tone.Warning)
+        if (account.impersonating) {
+            Banner("${tr(R.string.impersonation_banner_title)} ${tr(R.string.impersonation_banner_who)} ${account.name(false)}", Tone.Warning)
+            online.kourassa.app.ui.kit.GhostButton(stringResource(R.string.impersonation_stop), onClick = {
+                shellScope.launch {
+                    graph.adminApi.stopImpersonation()
+                    graph.session.refresh()
+                }
+            })
+        }
         if (offline) Banner(stringResource(R.string.mobile_app_offline), Tone.Neutral)
     }) { d ->
         when (d) {
             Dest.Me, Dest.More -> {
                 val t = profTool
-                if (account.isProfessor && t != null) {
+                val at = adminTool
+                if (account.isAdmin && at != null) {
+                    online.kourassa.app.ui.admin.AdminToolScreen(graph, at, onBack = { adminTool = null })
+                } else if (account.isProfessor && t != null) {
                     online.kourassa.app.ui.prof.ProfToolScreen(graph, t, onBack = { profTool = null }, onClass = { id, title ->
                         profTool = null
                         openClass = id to title
                         tab = Dest.ProfClasses
                     })
                 } else {
-                    MeScreen(graph, account, settings, tools = if (account.isProfessor) ({ online.kourassa.app.ui.prof.ProfToolLinks { profTool = it } }) else null)
+                    MeScreen(
+                        graph, account, settings,
+                        tools = when {
+                            account.isProfessor -> ({ online.kourassa.app.ui.prof.ProfToolLinks { profTool = it } })
+                            account.isAdmin -> ({ online.kourassa.app.ui.admin.AdminToolLinks { adminTool = it } })
+                            else -> null
+                        },
+                    )
                 }
             }
+            Dest.AdminHome -> if (content != null) content(d) else online.kourassa.app.ui.admin.AdminHomeScreen(graph, onAudit = { tab = Dest.AdminAudit })
+            Dest.AdminOrgs -> if (content != null) content(d) else online.kourassa.app.ui.admin.AdminOrgs(graph, onImpersonated = { tab = tabs.first() })
+            Dest.AdminProfessors -> if (content != null) content(d) else online.kourassa.app.ui.admin.AdminProfessors(graph, onImpersonated = { tab = tabs.first() })
+            Dest.AdminAudit -> if (content != null) content(d) else online.kourassa.app.ui.admin.AdminAuditScreen(graph)
             else -> if (content != null) content(d) else SpaceScreen(graph, d, openClass, onOpenClass = { openClass = it })
         }
     }

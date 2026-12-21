@@ -503,3 +503,34 @@ a new `base_url` on another host opens links in the browser until a new build.
   connected assistants (`/app/mcp/grants`) with their access, and
   disconnect.
 - Rubrics open their web page.
+
+### Admin console (MA9, app 0.19.0)
+
+- Home (`/app/admin/home`, refreshed by `admin.*` events): activity
+  figures, system health (revision, realtime connections, database, files,
+  last backup), pending invites, storage by institution and professor, the
+  last audit rows.
+- Institutions (`/app/admin/orgs`, by status; new with a slug made from the
+  name): settings (name, slug, time zone, language, upload size and types,
+  grade e-mails), public surveys on or off, archive and restore; professor
+  invites (send, resend, revoke); years and semesters (create, edit,
+  delete); students' sign-in addresses (search, change the primary address,
+  add or remove an address, send a password link, read-only view); student
+  merge (keep and absorb, preview with what moves and the conflicts, then
+  the admin's password); AI usage of the month and the institution key's
+  monthly budget.
+- Professors (`/app/admin/professors`, search and status): profile,
+  institutions and pending invites, read-only view, sign-in addresses,
+  password link, deactivate or reactivate, connected AI assistants with
+  revoke.
+- Read-only view: the admin's password (`/app/auth/reauth`, skipped for an
+  account without one), the institution and a reason, then
+  `/app/admin/impersonations`; the session becomes the viewed account's.
+  The banner's "Back to my account" calls `/app/auth/impersonation/stop`
+  and reloads the account.
+- Audit (`/app/admin/audit`): newest first, by action prefix, a page at a
+  time.
+- More holds the AI connector console (usage over the last 7 Casablanca
+  days, alerts with mark as read, global settings with the confirmation to
+  turn it off, providers with their hosts) and the feedback inbox (open or
+  all, screenshot, handled or reopen).
