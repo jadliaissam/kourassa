@@ -479,3 +479,27 @@ a new `base_url` on another host opens links in the browser until a new build.
   rate, each question's counts, numbers, ranking and latest texts; the
   respondents of a class poll; export as Excel, CSV or JSON with the
   server's default columns (`…/export/preview` then `POST …/export`).
+
+### Professor supervision and account tools (MA8c, app 0.18.0)
+
+- Projects (`/app/projects`): by state (active, completed, archived, all),
+  search by title or student; new project (title, kind, description,
+  company, external supervisor, dates, up to 6 students found by
+  `/app/projects/students`). A project: details with edit, complete,
+  archive or reactivate, delete, link and unlink students; Plan
+  (milestones with a wall-clock due date, status, edit, delete); Meetings
+  (schedule with date, place and agenda; close with minutes; delete);
+  Reports (versions, files, feedback: approved, revision or comment).
+  The project discussion stays on the web.
+- PhD (`/app/phd`): new record (student from `/app/phd/students`, title,
+  abstract, laboratory, specialty, enrolment year); a record: details with
+  edit, defended, suspended or active again, delete, co-supervisors found by
+  `/app/phd/professors`; stages (due day, status), annual reports with the
+  director's note, publications (add, delete) and comments. A co-supervisor
+  reads only.
+- Feedback (`POST /app/feedback`): a message with the app version as page
+  and revision.
+- AI connector: the connector address (the site and `/mcp`) to copy, the
+  connected assistants (`/app/mcp/grants`) with their access, and
+  disconnect.
+- Rubrics open their web page.

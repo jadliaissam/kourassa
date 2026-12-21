@@ -98,6 +98,8 @@ class AppGraph(val context: Context) {
 
     val contentApi: online.kourassa.app.api.ContentApi by lazy { online.kourassa.app.api.ContentApi(http) }
     val profSurveyApi: online.kourassa.app.api.ProfSurveyApi by lazy { online.kourassa.app.api.ProfSurveyApi(http) }
+    val profMentorApi: online.kourassa.app.api.ProfMentorApi by lazy { online.kourassa.app.api.ProfMentorApi(http) }
+    val profMiscApi: online.kourassa.app.api.ProfMiscApi by lazy { online.kourassa.app.api.ProfMiscApi(http) }
 
     val notifications: NotificationsRepository by lazy { NotificationsRepository(notificationsApi, scope) }
 
