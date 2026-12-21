@@ -279,7 +279,10 @@ private fun ProjectScreenProf(graph: AppGraph, id: String, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         BackHeader(p?.title ?: stringResource(R.string.projects_title), p?.let { "${stringResource(projectKindLabel(it.kind))} · ${stringResource(projectStateLabel(it.state))}" }, onBack)
         TabsRow(
-            listOf(0 to stringResource(R.string.projects_tab_details), 1 to stringResource(R.string.projects_tab_plan), 2 to stringResource(R.string.projects_tab_meetings), 3 to stringResource(R.string.projects_tab_reports)),
+            listOf(
+                0 to stringResource(R.string.projects_tab_details), 1 to stringResource(R.string.projects_tab_plan), 2 to stringResource(R.string.projects_tab_meetings),
+                3 to stringResource(R.string.projects_tab_reports), 4 to stringResource(R.string.projects_tab_discussion),
+            ),
             tab,
         ) { tab = it }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
@@ -289,7 +292,8 @@ private fun ProjectScreenProf(graph: AppGraph, id: String, onBack: () -> Unit) {
                     0 -> ProjectDetails(graph, x, ro, onChanged = { refresh++ }, onDeleted = onBack)
                     1 -> MilestonesPane(graph, x, ro)
                     2 -> MeetingsPane(graph, x, ro)
-                    else -> ReportsPane(graph, x, ro)
+                    3 -> ReportsPane(graph, x, ro)
+                    else -> online.kourassa.app.ui.chat.ProjectChatPanel(graph, x, professor = true)
                 }
             }
         }
