@@ -252,7 +252,7 @@ private fun OrgGeneral(graph: AppGraph, o: AdminOrg, onChanged: () -> Unit) {
             KTextField(uploadTypes, { uploadTypes = it.take(500) }, stringResource(R.string.org_field_uploadTypes), hint = stringResource(R.string.org_field_uploadTypesHint))
             SectionTitle(stringResource(R.string.org_section_notifications))
             SwitchRow(stringResource(R.string.org_field_gradeEmail), gradeEmail, true) { gradeEmail = it }
-            PrimaryButton(stringResource(R.string.org_save), enabled = name.isNotBlank() && slug.isNotBlank() && (uploadMb.isEmpty() || mb in 1..1024), onClick = {
+            PrimaryButton(stringResource(R.string.org_save), enabled = name.isNotBlank() && slug.isNotBlank() && (uploadMb.isEmpty() || mb in 1L..1024L), onClick = {
                 val types = uploadTypes.split(',', ' ', ';').map { it.trim().trimStart('.').lowercase() }.filter { it.isNotEmpty() }.ifEmpty { null }
                 run(saved) { graph.adminApi.updateOrg(o.id, OrgSettingsInput(name.trim(), slug.trim(), zone.trim(), locale, mb?.let { it * 1024 * 1024 }, types, gradeEmail)) }
             })
