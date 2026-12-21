@@ -43,6 +43,15 @@
             </intent-filter>
         </activity>
 
+        <!-- FCM (docs/specs/mobile.md): data messages only; nothing arrives without Firebase in the build. -->
+        <service
+            android:name=".push.PushService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
         <!-- App Startup (D10): only the cheap initializers stay. -->
         <provider
             android:name="androidx.startup.InitializationProvider"

@@ -38,7 +38,14 @@ import online.kourassa.app.ui.theme.KTheme
  * signed-in account. [link] is a web link the app was opened with.
  */
 @Composable
-fun AppRoot(graph: AppGraph, link: DeepLink?, onAccountLocale: (String) -> Unit, settings: @Composable () -> Unit) {
+fun AppRoot(
+    graph: AppGraph,
+    link: DeepLink?,
+    onAccountLocale: (String) -> Unit,
+    settings: @Composable () -> Unit,
+    openBell: Boolean = false,
+    onBellOpened: () -> Unit = {},
+) {
     val state by graph.session.state.collectAsStateWithLifecycle()
     var android by remember { mutableStateOf<AndroidSettings?>(null) }
     var verifyNotice by remember { mutableStateOf<String?>(null) }
@@ -62,6 +69,7 @@ fun AppRoot(graph: AppGraph, link: DeepLink?, onAccountLocale: (String) -> Unit,
         is Session.SignedIn -> {
             LaunchedEffect(s.account.id) {
                 onAccountLocale(s.account.locale)
+                if (!s.offline) graph.onSignedIn()
                 // Signed in from the app: the web stops showing its download card to this account.
                 if (!s.offline && !s.account.appInstalled && !s.account.impersonating) {
                     graph.authApi.setAppInstalled().valueOrNull()?.let { graph.session.signedIn(it) }
@@ -70,7 +78,7 @@ fun AppRoot(graph: AppGraph, link: DeepLink?, onAccountLocale: (String) -> Unit,
             if (s.account.isStudent && !s.account.emailVerified) {
                 VerifyEmailScreen(graph, s.account)
             } else {
-                RoleShell(graph, s.account, s.offline, settings)
+                RoleShell(graph, s.account, s.offline, settings, openBell = openBell, onBellOpened = onBellOpened)
             }
         }
     }

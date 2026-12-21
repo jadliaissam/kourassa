@@ -1,6 +1,27 @@
 package online.kourassa.app.ui.shell
 
 import androidx.activity.compose.BackHandler
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import online.kourassa.app.i18n.trp
+import online.kourassa.app.ui.notifications.NotificationsScreen
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
@@ -97,12 +118,38 @@ fun tabsFor(account: Account): List<Dest> = when {
  * off), each tab's saved state kept. Back returns to the first tab, then leaves.
  */
 @Composable
-fun RoleShell(graph: AppGraph, account: Account, offline: Boolean, settings: @Composable () -> Unit, content: @Composable (Dest) -> Unit = { SoonScreen(graph, it) }) {
+fun RoleShell(
+    graph: AppGraph,
+    account: Account,
+    offline: Boolean,
+    settings: @Composable () -> Unit,
+    openBell: Boolean = false,
+    onBellOpened: () -> Unit = {},
+    content: @Composable (Dest) -> Unit = { SoonScreen(graph, it) },
+) {
     val tabs = tabsFor(account)
     var tab by rememberSaveable(account.kind) { mutableStateOf(tabs.first()) }
     if (tab !in tabs) tab = tabs.first()
+    // The platform admin has no bell (docs/specs/notifications.md).
+    val hasBell = !account.isAdmin
+    var bell by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(openBell) {
+        if (openBell) {
+            if (hasBell) bell = true
+            onBellOpened()
+        }
+    }
+    AskNotificationPermission(enabled = hasBell && !account.impersonating)
+    if (bell && hasBell) {
+        BackHandler { bell = false }
+        NotificationsScreen(graph, account, onBack = { bell = false })
+        return
+    }
     BackHandler(enabled = tab != tabs.first()) { tab = tabs.first() }
-    ShellLayout(tabs, tab, { tab = it }, banner = {
+    val unread by graph.notifications.unread.collectAsStateWithLifecycle()
+    ShellLayout(tabs, tab, { tab = it }, topBar = {
+        TopBar(title = stringResource(tab.label), bell = if (hasBell) unread else null, onBell = { bell = true })
+    }, banner = {
         if (account.impersonating) Banner("${tr(R.string.impersonation_banner_title)} ${tr(R.string.impersonation_banner_who)} ${account.name(false)}", Tone.Warning)
         if (offline) Banner(stringResource(R.string.mobile_app_offline), Tone.Neutral)
     }) { d ->
@@ -115,7 +162,14 @@ fun RoleShell(graph: AppGraph, account: Account, offline: Boolean, settings: @Co
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ShellLayout(tabs: List<Dest>, tab: Dest, onTab: (Dest) -> Unit, banner: @Composable () -> Unit = {}, content: @Composable (Dest) -> Unit) {
+fun ShellLayout(
+    tabs: List<Dest>,
+    tab: Dest,
+    onTab: (Dest) -> Unit,
+    topBar: @Composable () -> Unit = {},
+    banner: @Composable () -> Unit = {},
+    content: @Composable (Dest) -> Unit,
+) {
     val colors = KTheme.colors
     val reduced = rememberReducedMotion()
     val holder = rememberSaveableStateHolder()
@@ -124,6 +178,7 @@ fun ShellLayout(tabs: List<Dest>, tab: Dest, onTab: (Dest) -> Unit, banner: @Com
         val rail = maxWidth >= 600.dp
         val body: @Composable (Modifier) -> Unit = { m ->
             Column(m) {
+                topBar()
                 Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) { banner() }
                 AnimatedContent(
                     targetState = tab,
@@ -220,5 +275,47 @@ private fun Rail(tabs: List<Dest>, tab: Dest, onTab: (Dest) -> Unit) {
             }
         }
         VerticalDivider(color = colors.border, thickness = 1.dp)
+    }
+}
+
+/** The space's top bar: the tab's title and the bell with its unread badge ([bell] null: no bell). */
+@Composable
+private fun TopBar(title: String, bell: Int?, onBell: () -> Unit) {
+    val c = KTheme.colors
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, style = MaterialTheme.typography.titleLarge, color = c.fg, modifier = Modifier.weight(1f).semantics { heading() })
+        if (bell != null) {
+            val label = when {
+                bell <= 0 -> stringResource(R.string.notifications_bell)
+                bell >= 100 -> stringResource(R.string.notifications_bellUnreadMany)
+                else -> trp(R.plurals.notifications_bellUnread, bell)
+            }
+            IconButton(onClick = onBell, modifier = Modifier.testTag("bell").semantics { contentDescription = label }) {
+                BadgedBox(badge = {
+                    if (bell > 0) Badge(containerColor = c.primary, contentColor = c.fgOnBrand) { Text(if (bell >= 100) "99+" else bell.toString()) }
+                }) {
+                    Icon(painterResource(R.drawable.ic_notifications), contentDescription = null, tint = c.fgMuted)
+                }
+            }
+        }
+    }
+}
+
+/** Asks once for the notification permission (Android 13+), after sign-in. */
+@Composable
+private fun AskNotificationPermission(enabled: Boolean) {
+    if (!enabled || Build.VERSION.SDK_INT < 33) return
+    val context = LocalContext.current
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(Unit) {
+        val prefs = context.getSharedPreferences("push", Context.MODE_PRIVATE)
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        if (!granted && !prefs.getBoolean("asked", false)) {
+            prefs.edit().putBoolean("asked", true).apply()
+            launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 }

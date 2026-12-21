@@ -4,7 +4,15 @@ import android.content.Context
 import android.os.Build
 import java.io.File
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import online.kourassa.app.api.AuthApi
+import online.kourassa.app.api.NotificationsApi
+import online.kourassa.app.notifications.NotificationsRepository
+import online.kourassa.app.push.PushRegistrar
+import online.kourassa.app.realtime.Realtime
 import online.kourassa.app.api.Http
 import online.kourassa.app.auth.KeystoreTokenCipher
 import online.kourassa.app.auth.SessionCookies
@@ -41,5 +49,35 @@ class AppGraph(val context: Context) {
 
     val authApi: AuthApi by lazy { AuthApi(http) }
 
-    val session: SessionRepository by lazy { SessionRepository(context, authApi, cookies) }
+    val session: SessionRepository by lazy { SessionRepository(context, authApi, cookies, beforeLogout = { push.unregister() }) }
+
+    /** Work that outlives a screen (push registration, the socket). */
+    val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** True while an activity of the app is visible (App counts them). */
+    @Volatile
+    var foreground: Boolean = false
+        set(value) {
+            field = value
+            realtime.setForeground(value)
+        }
+
+    val notificationsApi: NotificationsApi by lazy { NotificationsApi(http) }
+
+    val notifications: NotificationsRepository by lazy { NotificationsRepository(notificationsApi, scope) }
+
+    val push: PushRegistrar by lazy { PushRegistrar(context, authApi, version) }
+
+    val realtime: Realtime by lazy {
+        Realtime(serverUrl, http.client, scope, session.state, onSessionEnded = { session.signOutLocally() }).also { rt ->
+            rt.start()
+            scope.launch { rt.events.collect { notifications.onEvent(it) } }
+        }
+    }
+
+    /** After a sign-in or a restored session: the bell's count and this phone's push token. */
+    fun onSignedIn() {
+        notifications.refresh()
+        scope.launch { push.register() }
+    }
 }

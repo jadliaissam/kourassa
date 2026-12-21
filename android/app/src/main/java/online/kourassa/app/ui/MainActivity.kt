@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import online.kourassa.app.appGraph
 import online.kourassa.app.i18n.AppLocale
+import online.kourassa.app.push.PushService
 import online.kourassa.app.ui.auth.DeepLink
 import online.kourassa.app.ui.me.LookSettings
 import online.kourassa.app.ui.theme.KourassaTheme
@@ -27,6 +28,9 @@ import online.kourassa.app.ui.theme.presetOf
 
 class MainActivity : ComponentActivity() {
     private var link by mutableStateOf<DeepLink?>(null)
+
+    /** Opened from a push notification: show the bell's list. */
+    private var openBell by mutableStateOf(false)
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(AppLocale.wrap(newBase))
@@ -41,7 +45,10 @@ class MainActivity : ComponentActivity() {
         }
         val graph = appGraph
         graph.remote.start()
-        if (savedInstanceState == null) link = linkOf(intent)
+        if (savedInstanceState == null) {
+            link = linkOf(intent)
+            openBell = fromPush(intent)
+        }
         val locale = AppLocale.effective(AppLocale.stored(this))
         setContent {
             // Settings arrive from DataStore off the main thread; until then only
@@ -75,6 +82,8 @@ class MainActivity : ComponentActivity() {
                             recreate()
                         }
                     },
+                    openBell = openBell,
+                    onBellOpened = { openBell = false },
                     settings = {
                         LookSettings(
                             mode = current,
@@ -94,7 +103,10 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         linkOf(intent)?.let { link = it }
+        if (fromPush(intent)) openBell = true
     }
+
+    private fun fromPush(intent: Intent?): Boolean = intent?.getStringExtra(PushService.EXTRA_OPEN) == PushService.OPEN_NOTIFICATIONS
 
     private fun linkOf(intent: Intent?): DeepLink? =
         if (intent?.action == Intent.ACTION_VIEW) DeepLink.parse(intent.data, appGraph.serverUrl.toHttpUrl().host) else null

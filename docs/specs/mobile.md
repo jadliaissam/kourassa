@@ -138,3 +138,25 @@ dark) is ignored and the built-in value stays. The last good values are kept
 on the device. A build without `google-services.json` uses the built-in
 values. App Links only cover the build's own host (`kourassa.serverUrl`), so
 a new `base_url` on another host opens links in the browser until a new build.
+
+### Real time and push (MA3, app 0.3.0)
+
+- **Socket:** one WebSocket to `/app/ws?v=1` (the web's protocol,
+  [realtime.md](realtime.md)) while the app is visible and signed in; closed in
+  the background. Reconnects from 1 s to 30 s with jitter; after a drop it
+  resumes from the last seq per topic and refetches what a `resync` names;
+  4401 signs out. Code: `realtime/Realtime.kt`, rules in `RealtimeState.kt`.
+- **Bell:** the top bar of the student and professor spaces shows the
+  unread count (`GET /app/notifications/unread-count`, refreshed on
+  `notification.created`, `notification.read`, a resync or a reconnect). The
+  list (`GET /app/notifications`, 20 a page) uses the web's sentences
+  (`notifications/NotificationText.kt` mirrors `notification-kinds.ts`);
+  opening an item marks it read; "Tout marquer comme lu". An impersonation
+  reads only. The platform admin has no bell.
+- **Push:** after each sign-in the phone's FCM token is registered
+  (`PUT /app/me/push-device`) and removed before sign-out. A push is a data
+  message `{type: "notification", kind}`: in the background the app reads
+  the newest unread notification over its session and shows it in the tray
+  (channel "Notifications"); tapping it opens the list. The permission is
+  asked once on Android 13+. Needs `google-services.json` in the build and
+  `FCM_CREDENTIALS_JSON` on the server.
