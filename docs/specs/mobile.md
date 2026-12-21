@@ -356,3 +356,24 @@ a new `base_url` on another host opens links in the browser until a new build.
 - Settings: title, join (open, auto-accept), projector names, default
   minutes, late after, QR step (`PUT /app/classes/{id}` with every setting),
   a new join code, archive and unarchive (confirmed).
+
+### Professor assignments and grader (MA7a, app 0.13.0)
+
+- The class page gets an Assignments tab (`GET …/assignments`): state,
+  due date, points, copies and copies to grade; "New assignment" (title,
+  points, visible from and due dates in the institution's wall clock
+  `YYYY-MM-DDTHH:MM`, instructions).
+- An assignment: its numbers (handed in, graded, missing, average), open a
+  draft, close (confirmed), publish its grades (`POST …/gradebook/publish`,
+  the `ungraded_work` refusal asks to confirm), edit, delete a draft, show
+  the rubric to students, the instructions, and each student with their
+  copy's date, extension and reminder; Remind and Extend (`PUT …/extensions/
+  {member}` with a wall-clock date, or remove it).
+- The grader (`GET …/grading`, `PUT …/grades/{member}`): one student at a
+  time (previous, next, "to grade only"), the copy's text and files (opened
+  in the phone's apps), lateness, the rubric's levels with optional points
+  and notes or plain points, the total, the comment; Save, and Save and next.
+  The rules (`grade/Grader.kt`) are the web's `grader.ts`: decimal comma and
+  Arabic digits, two decimals, every criterion scored before a rubric grade
+  is sent, the total capped at the assignment's points, nothing sent when
+  unchanged. A gradebook override or excuse is shown and blocks grading here.

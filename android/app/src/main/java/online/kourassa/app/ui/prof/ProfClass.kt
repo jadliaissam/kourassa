@@ -74,7 +74,7 @@ import online.kourassa.app.ui.theme.KTheme
 import online.kourassa.app.ui.theme.Tone
 
 /** The professor's class tabs on the phone; assessment and content come in the next milestones. */
-enum class ProfTab { Overview, Students, Attendance, Announcements, Discussion, Risk, Settings, More }
+enum class ProfTab { Overview, Students, Attendance, Assignments, Announcements, Discussion, Risk, Settings, More }
 
 private val COLUMN = Modifier.widthIn(max = 720.dp).fillMaxWidth()
 
@@ -98,6 +98,7 @@ fun ProfClassScreen(graph: AppGraph, classId: String, title: String, onBack: () 
             ProfTab.Overview to stringResource(R.string.class_tab_overview),
             ProfTab.Students to (stringResource(R.string.class_tab_students) + if (pending > 0) " ($pending)" else ""),
             ProfTab.Attendance to stringResource(R.string.class_tab_attendance),
+            ProfTab.Assignments to stringResource(R.string.class_tab_assignments),
             ProfTab.Announcements to stringResource(R.string.class_tab_announcements),
             ProfTab.Discussion to stringResource(R.string.class_tab_discussion),
             ProfTab.Risk to stringResource(R.string.risk_title),
@@ -124,6 +125,7 @@ fun ProfClassScreen(graph: AppGraph, classId: String, title: String, onBack: () 
                     ProfTab.Overview -> LoadedContent(overview) { o -> OverviewTab(o, onTab = { tab = it }) }
                     ProfTab.Students -> StudentsTab(graph, k, groups.value.orEmpty(), live, readOnly)
                     ProfTab.Attendance -> ProfAttendanceTab(graph, k, groups.value.orEmpty(), live, readOnly)
+                    ProfTab.Assignments -> ProfAssignmentsTab(graph, k, live, readOnly)
                     ProfTab.Announcements -> ProfAnnouncementsTab(graph, k, groups.value.orEmpty(), live, readOnly)
                     ProfTab.Discussion -> ProfDiscussionTab(graph, k, live)
                     ProfTab.Risk -> ProfRiskTab(graph, k, live)
