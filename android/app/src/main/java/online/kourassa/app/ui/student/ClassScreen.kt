@@ -66,7 +66,7 @@ import online.kourassa.app.ui.theme.KTheme
 import online.kourassa.app.ui.theme.Tone
 
 /** The class page's tabs on the phone (the rest open on the site until their milestone). */
-enum class ClassTab { Announcements, Attendance, Materials, Assignments, Labs, Quizzes, Surveys, Points, Grades, Syllabus, More }
+enum class ClassTab { Announcements, Attendance, Materials, Assignments, Labs, Quizzes, Presentations, Surveys, Points, Grades, Syllabus, More }
 
 /**
  * A student's class (web /home/classes/{id}): announcements, materials (with
@@ -107,6 +107,7 @@ fun ClassScreen(graph: AppGraph, classId: String, title: String, onBack: () -> U
             ClassTab.Assignments to stringResource(R.string.assignments_studentTitle),
             ClassTab.Labs to stringResource(R.string.class_tab_labs),
             ClassTab.Quizzes to stringResource(R.string.take_title),
+            ClassTab.Presentations to stringResource(R.string.class_tab_presentations),
             ClassTab.Surveys to stringResource(R.string.class_tab_surveys),
             ClassTab.Points to stringResource(R.string.engagement_column),
             ClassTab.Grades to stringResource(R.string.studentClass_section_grades),
@@ -136,6 +137,7 @@ fun ClassScreen(graph: AppGraph, classId: String, title: String, onBack: () -> U
                 ClassTab.Assignments -> AssignmentsTab(graph, classId, k?.timezone, live, readOnly = k?.readOnly == true || graph.session.account?.impersonating == true)
                 ClassTab.Labs -> LabsTab(graph, classId, k?.timezone, live, readOnly = k?.readOnly == true || graph.session.account?.impersonating == true)
                 ClassTab.Quizzes -> QuizzesTab(graph, classId, k?.timezone, live, readOnly = k?.readOnly == true || graph.session.account?.impersonating == true)
+                ClassTab.Presentations -> PresentationsTab(graph, classId, k?.timezone, live, readOnly = k?.readOnly == true || graph.session.account?.impersonating == true)
                 ClassTab.Surveys -> SurveysTab(graph, classId, k?.timezone, live, readOnly = k?.readOnly == true || graph.session.account?.impersonating == true)
                 ClassTab.Points -> PointsTab(graph, classId, k?.timezone, live, readOnly = k?.readOnly == true || graph.session.account?.impersonating == true)
                 ClassTab.Grades -> GradesTab(graph, classId, live)
@@ -260,6 +262,7 @@ private fun ItemRow(i: StudentItem, onItem: (StudentItem) -> Unit) {
 private fun ItemScreen(graph: AppGraph, classId: String, itemId: String, onBack: () -> Unit) {
     val c = KTheme.colors
     val context = LocalContext.current
+    val openFile = online.kourassa.app.ui.common.rememberFileOpener(graph)
     val scope = rememberCoroutineScope()
     val loaded = rememberLoaded(classId, itemId) { graph.studentApi.item(classId, itemId) }
     var done by rememberSaveable(itemId) { mutableStateOf<Boolean?>(null) }
@@ -276,7 +279,11 @@ private fun ItemScreen(graph: AppGraph, classId: String, itemId: String, onBack:
                 if (target != null && (target.startsWith("https://") || target.startsWith("http://"))) {
                     SecondaryButton(
                         item.file?.name?.ifEmpty { null } ?: item.title,
-                        onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, target.toUri())) } },
+                        onClick = {
+                            val f = item.file
+                            if (f != null && f.url.isNotEmpty()) openFile(f.url, f.name.ifEmpty { item.title }, f.mime)
+                            else runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, target.toUri())) }
+                        },
                         icon = if (item.file != null) R.drawable.ic_download else R.drawable.ic_link,
                     )
                 }

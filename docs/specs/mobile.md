@@ -264,3 +264,30 @@ a new `base_url` on another host opens links in the browser until a new build.
   for the professor, withdraw).
 - Live refresh also listens to `engagement.*`, `justification.*`,
   `survey.*` and every `attendance.*` event.
+
+### Student space, part 7: presentations, projects, PhD (MA4g, app 0.10.0)
+
+- Exposés tab (`GET …/presentations`): the presentations assigned to the
+  student, with the date, room and status. One presentation: the group (the
+  student marked), the status and its motif, a status change (motif of
+  1 to 500 characters for cancelled and excused; `PUT …/status`), the
+  student's own marks once the professor publishes them, and the files
+  (open, add with purpose `presentation_resource` while uploads are open,
+  remove one's own).
+- Files open with the session: `FileOpener` downloads a file through the
+  app's own HTTP client (cookie included; a download route redirects to a
+  signed URL), keeps it in the cache (`open/`, 50 MB at most) and hands it
+  to another app through a FileProvider with a read grant. Material files,
+  assignment, lab and presentation files, project and PhD report files.
+- Classes tab: after the classes, "Mes projets" and "Mon doctorat" when the
+  student has any. A project (`/app/me/projects/{id}`): overview (what is
+  due: a revision asked, a first report, late milestones; the milestones'
+  progress; the next meeting), plan (milestones with their status, which
+  the student may change), meetings (agenda and minutes), reports (versions
+  with their files and the supervisor's feedback; a new version: a note and
+  1 to 5 files, purpose `project_report`) and details. The project's
+  discussion comes with the chat (MA5).
+- A PhD record (`/app/me/phd/{id}`): the thesis, its stages, the yearly
+  reports (submit, edit until reviewed; PDF or DOCX, purpose `phd_report`),
+  publications and conferences (add, edit, delete one's own), comments and
+  the history.

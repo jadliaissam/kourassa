@@ -137,7 +137,7 @@ private fun LabScreen(graph: AppGraph, classId: String, labId: String, zone: Str
 @Composable
 private fun LabBody(graph: AppGraph, classId: String, lab: MyLab, zone: String?, readOnly: Boolean, onChanged: () -> Unit) {
     val c = KTheme.colors
-    val context = LocalContext.current
+    val openFile = online.kourassa.app.ui.common.rememberFileOpener(graph)
     val extended = lab.extensionUntil != null && lab.state == "closed"
     val closed = lab.state == "closed" && !extended
     val canAnswer = !readOnly && !closed && lab.present != false
@@ -151,7 +151,7 @@ private fun LabBody(graph: AppGraph, classId: String, lab: MyLab, zone: String?,
         if (lab.bodyMd.isNotBlank()) KCard(Modifier.fillMaxWidth()) { Markdown(lab.bodyMd) }
         if (lab.files.isNotEmpty()) {
             SectionTitle(stringResource(R.string.labs_files))
-            lab.files.forEach { f -> FileRow(graph, f, onOpen = { openUrl(context, graph, f.url) }) }
+            lab.files.forEach { f -> FileRow(graph, f, onOpen = { openFile(f.url, f.name, f.mime) }) }
         }
         if (lab.exercises.isEmpty() && lab.kind == "live") Text(stringResource(R.string.labs_liveWaiting), color = c.fgMuted)
         for (e in lab.exercises.sortedBy { it.position }) {
@@ -160,11 +160,6 @@ private fun LabBody(graph: AppGraph, classId: String, lab: MyLab, zone: String?,
     }
 }
 
-private fun openUrl(context: android.content.Context, graph: AppGraph, url: String) {
-    if (url.isEmpty()) return
-    val u = if (url.startsWith("/")) graph.serverUrl + url else url
-    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, u.toUri())) }
-}
 
 @Composable
 private fun FileRow(graph: AppGraph, f: StudentFile, onOpen: () -> Unit, onRemove: (() -> Unit)? = null) {
@@ -180,7 +175,7 @@ private fun FileRow(graph: AppGraph, f: StudentFile, onOpen: () -> Unit, onRemov
 @Composable
 private fun ExerciseCard(graph: AppGraph, classId: String, labId: String, e: LabExercise, zone: String?, canAnswer: Boolean, onConflict: () -> Unit) {
     val c = KTheme.colors
-    val context = LocalContext.current
+    val openFile = online.kourassa.app.ui.common.rememberFileOpener(graph)
     val scope = rememberCoroutineScope()
     var text by rememberSaveable(e.id) { mutableStateOf(e.answer?.textMd.orEmpty()) }
     val files = remember(e.id) { mutableStateListOf<StudentFile>().apply { addAll(e.answer?.files.orEmpty()) } }
@@ -213,7 +208,7 @@ private fun ExerciseCard(graph: AppGraph, classId: String, labId: String, e: Lab
             modifier = Modifier.semantics { heading() },
         )
         if (e.bodyMd.isNotBlank()) Markdown(e.bodyMd, Modifier.padding(top = 6.dp))
-        e.file?.let { f -> FileRow(graph, f, onOpen = { openUrl(context, graph, f.url) }) }
+        e.file?.let { f -> FileRow(graph, f, onOpen = { openFile(f.url, f.name, f.mime) }) }
         e.answer?.feedback?.takeIf { !it.cleared && it.status.isNotEmpty() }?.let { fb ->
             Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -240,7 +235,7 @@ private fun ExerciseCard(graph: AppGraph, classId: String, labId: String, e: Lab
                 Text(stringResource(R.string.labs_answer), style = MaterialTheme.typography.labelMedium, color = c.fgMuted)
                 if (text.isBlank() && files.isEmpty()) Text(stringResource(R.string.labs_answerNone), color = c.fgMuted) else if (text.isNotBlank()) Markdown(text)
             }
-            for (f in files.toList()) FileRow(graph, f, onOpen = { openUrl(context, graph, f.url) }, onRemove = if (canAnswer) ({ files.remove(f); saved = false }) else null)
+            for (f in files.toList()) FileRow(graph, f, onOpen = { openFile(f.url, f.name, f.mime) }, onRemove = if (canAnswer) ({ files.remove(f); saved = false }) else null)
             if (canAnswer) {
                 if (files.size < LAB_FILES) SecondaryButton(stringResource(R.string.labs_answerFileAdd), onClick = { picker.launch(arrayOf("*/*")) }, enabled = !busy, icon = R.drawable.ic_link)
                 PrimaryButton(stringResource(R.string.labs_answerSave), loading = busy, enabled = !busy && (text.isNotBlank() || files.isNotEmpty()), modifier = Modifier.fillMaxWidth(), onClick = {

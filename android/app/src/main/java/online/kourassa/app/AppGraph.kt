@@ -70,6 +70,12 @@ class AppGraph(val context: Context) {
 
     val filesApi: FilesApi by lazy { FilesApi(http, context.contentResolver) }
 
+    val projectsApi: online.kourassa.app.api.ProjectsApi by lazy { online.kourassa.app.api.ProjectsApi(http) }
+
+    val phdApi: online.kourassa.app.api.PhdApi by lazy { online.kourassa.app.api.PhdApi(http) }
+
+    val presentationsApi: online.kourassa.app.api.PresentationsApi by lazy { online.kourassa.app.api.PresentationsApi(http) }
+
     val labsApi: online.kourassa.app.api.LabsApi by lazy { online.kourassa.app.api.LabsApi(http) }
 
     val engagementApi: online.kourassa.app.api.EngagementApi by lazy { online.kourassa.app.api.EngagementApi(http) }

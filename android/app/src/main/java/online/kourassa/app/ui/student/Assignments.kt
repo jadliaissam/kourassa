@@ -114,6 +114,7 @@ fun AssignmentsTab(graph: AppGraph, classId: String, zone: String?, live: Int, r
 private fun AssignmentScreen(graph: AppGraph, classId: String, a: MyAssignment, zone: String?, readOnly: Boolean, onBack: () -> Unit, onSaved: () -> Unit) {
     val c = KTheme.colors
     val context = LocalContext.current
+    val openFile = online.kourassa.app.ui.common.rememberFileOpener(graph)
     val scope = rememberCoroutineScope()
     var text by rememberSaveable(a.id) { mutableStateOf(a.submission?.textMd.orEmpty()) }
     val files = remember(a.id) { mutableStateListOf<StudentFile>().apply { addAll(a.submission?.files.orEmpty()) } }
@@ -175,10 +176,7 @@ private fun AssignmentScreen(graph: AppGraph, classId: String, a: MyAssignment, 
                         modifier = Modifier.weight(1f),
                     )
                     if (f.url.isNotEmpty()) {
-                        GhostButton(stringResource(R.string.mobile_open_web), onClick = {
-                            val u = if (f.url.startsWith("/")) graph.serverUrl + f.url else f.url
-                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, u.toUri())) }
-                        })
+                        GhostButton(stringResource(R.string.mobile_open_web), onClick = { openFile(f.url, f.name, f.mime) })
                     }
                     if (canEdit) GhostButton(stringResource(R.string.assignments_removeFile), onClick = { files.remove(f) })
                 }
