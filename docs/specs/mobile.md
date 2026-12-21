@@ -454,3 +454,28 @@ a new `base_url` on another host opens links in the browser until a new build.
   3 to 100 characters, asked 300 ms after typing) groups students, work,
   materials and classes; a hit opens its class, a material its course. The
   other tools open their web page until they are built.
+
+### Professor surveys (MA8b, app 0.17.0)
+
+- A class gets a Polls tab (`/app/classes/{id}/surveys`); More gets Surveys,
+  the professor's public research surveys (`/app/global-surveys`). Same
+  screens for both; a global survey is always anonymous and public.
+- New: title, then blank or a built-in template (`/app/surveys/templates`).
+- A survey shows its state with Open (Reopen when closed), Close, Duplicate
+  and Delete, and the tabs Form, Settings, Access (when public links are
+  allowed or in use) and Results.
+- Form: pages (title, text, move, remove) and questions of the 17 types:
+  label, help, required, placeholder, student ID, options, grid rows,
+  rating scale, number and slider bounds; move, duplicate, remove. Logic
+  rules written on the web are kept as they are and marked. A survey with
+  responses changes its texts only. Saved as a whole (`PUT …/form`); a
+  draft must be saved before it opens.
+- Settings: title, description, thanks, opening and closing (org wall
+  clock, the system pickers), anonymous, edit after sending, drafts,
+  responses per student, reminder, target groups.
+- Access: sign-in, public link or both; the link's cap and proof of work;
+  the link with its QR code, share, pause and regenerate.
+- Results (`…/results`, by source when there is a public link): counts and
+  rate, each question's counts, numbers, ranking and latest texts; the
+  respondents of a class poll; export as Excel, CSV or JSON with the
+  server's default columns (`…/export/preview` then `POST …/export`).

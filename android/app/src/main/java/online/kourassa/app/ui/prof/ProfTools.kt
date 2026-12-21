@@ -54,6 +54,10 @@ fun ProfToolScreen(graph: AppGraph, tool: ProfTool, onBack: () -> Unit, onClass:
     BackHandler(onBack = onBack)
     when (tool) {
         ProfTool.Search -> ProfSearch(graph, onBack, onClass, onCourse = { course = it })
+        ProfTool.Surveys -> Column(Modifier.fillMaxSize()) {
+            BackHeader(stringResource(R.string.gsurveys_title), null, onBack)
+            ProfSurveysTab(graph, null, graph.session.account?.impersonating == true)
+        }
         else -> Column(Modifier.fillMaxSize()) {
             BackHeader(stringResource(tool.label), null, onBack)
             WebTab(graph, tool.webPath)
