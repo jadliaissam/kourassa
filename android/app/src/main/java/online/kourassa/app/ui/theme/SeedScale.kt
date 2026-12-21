@@ -37,7 +37,7 @@ object SeedScale {
     fun seedOf(hex: String): Seed? {
         val m = Regex("^#?([0-9a-fA-F]{6})$").find(hex.trim()) ?: return null
         val v = m.groupValues[1].toLong(16)
-        val rgb = doubleArrayOf(((v shr 16) and 0xFF) / 255.0, ((v shr 8) and 0xFF) / 255.0, (v and 0xFF) / 255.0).map(::linear)
+        val rgb = doubleArrayOf(((v shr 16) and 0xFF) / 255.0, ((v shr 8) and 0xFF) / 255.0, (v and 0xFF) / 255.0).map { linear(it) }
         val (_, a, b) = linearSrgbToOklab(rgb[0], rgb[1], rgb[2])
         val chroma = hypot(a, b)
         if (chroma < MIN_CHROMA) return null

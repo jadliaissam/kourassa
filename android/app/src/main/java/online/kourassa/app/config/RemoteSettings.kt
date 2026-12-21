@@ -41,12 +41,12 @@ class RemoteSettings(private val context: Context) {
     /** Fetches and activates the latest values, then listens for live updates. Safe to call once at start. */
     fun start() {
         if (!BuildConfig.FIREBASE) return
-        runCatching { FirebaseRemote.start(context, this::apply) }
+        runCatching { FirebaseRemote.start(context) { u, p, s -> applyValues(u, p, s) } }
             .onFailure { Log.w(TAG, "Remote Config unavailable", it) }
     }
 
     /** Applies fetched values (strings may be empty: unset in the console). */
-    internal fun apply(baseUrl: String, primary: String, secondary: String) {
+    internal fun applyValues(baseUrl: String, primary: String, secondary: String) {
         prefs.edit()
             .putOrRemove(KEY_BASE_URL, validUrl(baseUrl))
             .putOrRemove(KEY_PRIMARY, primary.takeIf { SeedScale.seedOf(it) != null })
