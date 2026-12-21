@@ -158,5 +158,5 @@ fun KourassaTheme(
     }
 }
 
-/** The preset with [id], or the default (seeds.json) when unknown or empty. */
-fun presetOf(id: String?): ThemePreset = ThemePresets.firstOrNull { it.id == id } ?: DefaultPreset
+/** The preset with [id], or [default] (Remote Config's colours, else seeds.json) when unknown or empty. */
+fun presetOf(id: String?, default: ThemePreset = DefaultPreset): ThemePreset = ThemePresets.firstOrNull { it.id == id } ?: default

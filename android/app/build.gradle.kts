@@ -66,6 +66,7 @@ android {
         versionName = appVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "SERVER_URL", "\"$defaultServerUrl\"")
+        manifestPlaceholders["serverHost"] = java.net.URI(defaultServerUrl).host
         buildConfigField("String", "GOOGLE_SERVER_CLIENT_ID", "\"$googleServerClientId\"")
         buildConfigField("boolean", "FIREBASE", "$hasFirebaseConfig")
     }
@@ -158,6 +159,7 @@ dependencies {
     implementation(libs.datastore.preferences)
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)
+    implementation(libs.firebase.config)
     implementation(libs.play.services.code.scanner)
     implementation(libs.play.services.base)
     implementation(libs.androidx.credentials)

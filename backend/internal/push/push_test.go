@@ -144,6 +144,26 @@ func TestAndroidSettings(t *testing.T) {
 	}
 }
 
+func TestAssetLinks(t *testing.T) {
+	if code := authztest.Request(newFixture(t).h, "GET", "/.well-known/assetlinks.json", "", nil).Code; code != http.StatusNotFound {
+		t.Errorf("unset: %d, want 404", code)
+	}
+	fp := strings.TrimSuffix(strings.Repeat("AB:", 32), ":")
+	rec := authztest.Request(newFixture(t, func(c *config.Config) { c.AndroidCertSHA256 = []string{fp} }).h, "GET", "/.well-known/assetlinks.json", "", nil)
+	var b []struct {
+		Relation []string `json:"relation"`
+		Target   struct {
+			Namespace string   `json:"namespace"`
+			Package   string   `json:"package_name"`
+			Certs     []string `json:"sha256_cert_fingerprints"`
+		} `json:"target"`
+	}
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &b) != nil || len(b) != 1 ||
+		b[0].Target.Package != "online.kourassa.app" || b[0].Target.Namespace != "android_app" || len(b[0].Target.Certs) != 1 || b[0].Target.Certs[0] != fp {
+		t.Errorf("%d %s", rec.Code, rec.Body)
+	}
+}
+
 func TestTellQueuesAndJobPushes(t *testing.T) {
 	f := newFixture(t)
 	student, prof := f.w.StudentA.ID, f.w.A.Professor.ID

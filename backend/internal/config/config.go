@@ -221,6 +221,11 @@ type Config struct {
 	// The Android app (docs/specs/mobile.md).
 	AndroidMinVersion  string // ANDROID_MIN_VERSION: semver below which the app asks to update, default 0.0.0
 	AndroidDownloadURL string // ANDROID_DOWNLOAD_URL: where the APK is downloaded
+	// AndroidCertSHA256 (ANDROID_CERT_SHA256): the SHA-256 fingerprints
+	// (AA:BB:…) of the app's signing certificate, comma-separated, published in
+	// /.well-known/assetlinks.json so the join, reset and verification links
+	// open in the app. Empty: no assetlinks.json (404).
+	AndroidCertSHA256 []string
 
 	// File storage (docs/specs/files.md): an S3-compatible bucket, Cloudflare
 	// R2 in production and MinIO in development. The files service is off
@@ -442,6 +447,12 @@ func (l *loader) config() (Config, error) {
 	c.PushKinds = l.list("PUSH_KINDS", c.PushKinds)
 	c.AndroidMinVersion = l.semver("ANDROID_MIN_VERSION", c.AndroidMinVersion)
 	c.AndroidDownloadURL = l.str("ANDROID_DOWNLOAD_URL", c.AndroidDownloadURL)
+	c.AndroidCertSHA256 = l.list("ANDROID_CERT_SHA256", nil)
+	for _, f := range c.AndroidCertSHA256 {
+		if !certFingerprint.MatchString(f) {
+			l.fail("ANDROID_CERT_SHA256", errors.New("want SHA-256 fingerprints like AA:BB:…:FF (32 bytes)"))
+		}
+	}
 	c.S3Endpoint = strings.TrimRight(l.secretOrPlaceholder("S3_ENDPOINT"), "/")
 	c.S3Bucket = l.secretOrPlaceholder("S3_BUCKET")
 	c.S3AccessKeyID = l.secretOrPlaceholder("S3_ACCESS_KEY_ID")
@@ -672,6 +683,8 @@ func (l *loader) semver(key, def string) string {
 	}
 	return v
 }
+
+var certFingerprint = regexp.MustCompile(`^[0-9A-F]{2}(:[0-9A-F]{2}){31}$`)
 
 var semverRe = regexp.MustCompile(`^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$`)
 

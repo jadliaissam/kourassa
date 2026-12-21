@@ -57,6 +57,7 @@ import online.kourassa.app.ui.theme.KTheme
 import online.kourassa.app.ui.theme.Radii
 import online.kourassa.app.ui.theme.ThemeMode
 import online.kourassa.app.ui.theme.ThemePreset
+import online.kourassa.app.ui.theme.DefaultPreset
 import online.kourassa.app.ui.theme.ThemePresets
 import online.kourassa.app.ui.theme.Tone
 
@@ -71,6 +72,7 @@ fun KitGallery(
     onMode: (ThemeMode) -> Unit,
     onPreset: (String) -> Unit,
     onLocale: (String) -> Unit,
+    defaultPreset: ThemePreset = DefaultPreset,
 ) {
     val c = KTheme.colors
     val snackbar = remember { SnackbarHostState() }
@@ -104,7 +106,7 @@ fun KitGallery(
                 )
                 Spacer(Modifier.height(8.dp))
                 SectionTitle(stringResource(R.string.mobile_settings_colors))
-                PresetPicker(presetId, onPreset)
+                PresetPicker(presetId, defaultPreset, onPreset)
             }
             KCard(Modifier.fillMaxWidth()) {
                 SectionTitle(stringResource(R.string.mobile_kit_buttons))
@@ -144,17 +146,19 @@ fun KitGallery(
 }
 
 @Composable
-private fun PresetPicker(selected: String, onPreset: (String) -> Unit) {
+internal fun PresetPicker(selected: String, default: ThemePreset, onPreset: (String) -> Unit) {
     val c = KTheme.colors
     val names = mapOf(
+        "" to stringResource(R.string.mobile_preset_default),
         "indigo" to stringResource(R.string.mobile_preset_indigo),
         "ocean" to stringResource(R.string.mobile_preset_ocean),
         "emerald" to stringResource(R.string.mobile_preset_emerald),
         "rose" to stringResource(R.string.mobile_preset_rose),
     )
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (p in ThemePresets) {
-            val on = p.id == selected || (selected.isEmpty() && p === ThemePresets.first())
+        // "": the default colours (Remote Config, else seeds.json); then the presets.
+        for (p in listOf(default.copy(id = "")) + ThemePresets) {
+            val on = p.id == selected || (p.id.isEmpty() && ThemePresets.none { it.id == selected })
             Row(
                 Modifier.fillMaxWidth().clip(Radii.Control)
                     .border(if (on) 2.dp else 1.dp, if (on) c.focusRing else c.border, Radii.Control)

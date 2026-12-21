@@ -28,6 +28,19 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- App Links: the class join link/QR code and the reset and verification
+                 emails open here (verified by the server's assetlinks.json). -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="${serverHost}" />
+                <data android:path="/join" />
+                <data android:path="/signup" />
+                <data android:path="/reset" />
+                <data android:path="/verify-email" />
+            </intent-filter>
         </activity>
 
         <!-- App Startup (D10): only the cheap initializers stay. -->

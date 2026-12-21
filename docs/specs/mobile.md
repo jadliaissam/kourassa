@@ -62,6 +62,15 @@ push; the job then completes without sending), `FCM_ENDPOINT`,
 `https://github.com/jadliaissam/kourassa/releases/latest/download/kourassa.apk`):
 the APK of the latest GitHub release.
 
+### App Links (v2.28.0)
+
+`GET /.well-known/assetlinks.json` lists the app (`online.kourassa.app`) and
+the SHA-256 fingerprints of its signing certificate from
+`ANDROID_CERT_SHA256` (comma-separated `AA:BB:…`); 404 when unset. With it,
+Android opens these web links in the app: `/join?code=` and `/signup?code=`
+(class link and QR code), `/reset#token` and `/verify-email#token` (emails).
+Professor invitations (`/invite`) stay on the web.
+
 ### Tests
 
 `internal/auth/google_native_test.go` (sign-in and link, nonce spent once,
@@ -70,3 +79,45 @@ without an Android client), `internal/push/push_test.go` (device routes,
 moving and trimming, impersonation, the public settings, `Tell` queues only
 for devices and the job drops invalid tokens, `PUSH_KINDS`),
 `internal/push/fcm_test.go` (request shape, token errors).
+
+## The app (MA1, MA2)
+
+Code in `android/`; version in `android/version.properties`, shown discreetly
+in a corner of the sign-in and account screens.
+
+### Sign-in and spaces (MA2, app 0.2.0)
+
+- Signed out: email and password, Google (Credential Manager, when the
+  server and the build have a client id), forgot and reset password, and a
+  student's signup from a class code (typed, or from the join link).
+- New students confirm their address with the 6-digit code (or the emailed
+  link) before anything else.
+- Signed in: the session cookie is kept encrypted (Android Keystore) and the
+  account cached, so the app opens offline. One shell per space with a
+  bottom bar on phones and a rail from 600 dp: students (Today, Classes,
+  Calendar, Discussion, Me), professors (Home, Classes, Courses, Calendar,
+  More), platform admins (Home, Institutions, Professors, Journal, More).
+  Sections not built yet say so and open their web page.
+- Account: name, institution switcher, theme, language (also saved to the
+  account), colours, sign out.
+- When the server's `ANDROID_MIN_VERSION` is above the app's, the app asks
+  to update (download link from the server).
+
+### Remote Config (Firebase)
+
+Three parameters, changed in the Firebase console without a release:
+
+| Key | Value | Applies |
+| --- | --- | --- |
+| `base_url` | `https://host` (no path) | next cold start (the session belongs to one host) |
+| `primary_color` | `#RRGGBB` | live |
+| `secondary_color` | `#RRGGBB` | live |
+
+The colours make the default theme ("Couleurs de Kourassa" in Settings): each
+is turned into a 50–950 scale with the same curve as the built-in presets
+(`SeedScale`, same math as `android/scripts/gen-theme.mjs`). A value that is
+invalid, too grey, or whose text would not be readable (WCAG AA, light and
+dark) is ignored and the built-in value stays. The last good values are kept
+on the device. A build without `google-services.json` uses the built-in
+values. App Links only cover the build's own host (`kourassa.serverUrl`), so
+a new `base_url` on another host opens links in the browser until a new build.

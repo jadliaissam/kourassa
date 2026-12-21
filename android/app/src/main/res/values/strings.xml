@@ -16,6 +16,7 @@
     <string name="mobile_settings_language">Langue</string>
     <string name="mobile_settings_language_fr">Français</string>
     <string name="mobile_settings_language_ar">العربية</string>
+    <string name="mobile_preset_default">Couleurs de Kourassa</string>
     <string name="mobile_preset_indigo">Indigo et turquoise</string>
     <string name="mobile_preset_ocean">Océan et ambre</string>
     <string name="mobile_preset_emerald">Émeraude et violet</string>
@@ -36,4 +37,17 @@
     <string name="mobile_kit_empty_body">Les éléments apparaîtront ici.</string>
     <string name="mobile_kit_toast">Enregistré.</string>
     <string name="mobile_kit_show_toast">Afficher une notification</string>
+    <string name="mobile_show_password">Afficher le mot de passe</string>
+    <string name="mobile_hide_password">Masquer le mot de passe</string>
+    <string name="mobile_update_title">Mise à jour nécessaire</string>
+    <string name="mobile_update_body">Cette version de l’application n’est plus prise en charge. Installez la dernière version pour continuer.</string>
+    <string name="mobile_update_button">Télécharger la mise à jour</string>
+    <string name="mobile_soon_title">Bientôt dans l’application</string>
+    <string name="mobile_soon_body">Cette section arrive dans une prochaine version. En attendant, elle est disponible sur le site.</string>
+    <string name="mobile_open_web">Ouvrir sur le site</string>
+    <string name="mobile_more">Plus</string>
+    <string name="mobile_today">Aujourd’hui</string>
+    <string name="mobile_switch_org">Changer d’établissement</string>
+    <string name="mobile_join_next">Continuer</string>
+    <string name="mobile_invite_web">Les invitations s’ouvrent sur le site.</string>
 </resources>

@@ -1,0 +1,224 @@
+package online.kourassa.app.ui.shell
+
+import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import online.kourassa.app.AppGraph
+import online.kourassa.app.R
+import online.kourassa.app.api.Account
+import online.kourassa.app.i18n.tr
+import online.kourassa.app.ui.kit.Banner
+import online.kourassa.app.ui.kit.LogoTile
+import online.kourassa.app.ui.me.MeScreen
+import online.kourassa.app.ui.theme.KTheme
+import online.kourassa.app.ui.theme.Motion
+import online.kourassa.app.ui.theme.Tone
+import online.kourassa.app.ui.theme.rememberReducedMotion
+import online.kourassa.app.ui.theme.toneColors
+
+const val TAG_BOTTOM_BAR = "nav-bottom-bar"
+const val TAG_RAIL = "nav-rail"
+
+/** A space's destination: its label, icon and the web page it mirrors (for "Open on the site"). */
+enum class Dest(@StringRes val label: Int, @DrawableRes val icon: Int, val webPath: String) {
+    StudentToday(R.string.mobile_today, R.drawable.ic_home, "/home"),
+    StudentClasses(R.string.nav_classes, R.drawable.ic_school, "/home"),
+    StudentCalendar(R.string.nav_calendar, R.drawable.ic_calendar, "/home/calendar"),
+    StudentChat(R.string.chat_title, R.drawable.ic_chat, "/home"),
+    ProfHome(R.string.nav_home, R.drawable.ic_home, "/workspace"),
+    ProfClasses(R.string.nav_classes, R.drawable.ic_school, "/workspace/classes"),
+    ProfCourses(R.string.nav_courses, R.drawable.ic_book, "/workspace/courses"),
+    ProfCalendar(R.string.nav_calendar, R.drawable.ic_calendar, "/workspace/calendar"),
+    AdminHome(R.string.nav_adminHome, R.drawable.ic_home, "/admin"),
+    AdminOrgs(R.string.nav_orgs, R.drawable.ic_domain, "/admin/orgs"),
+    AdminProfessors(R.string.nav_professors, R.drawable.ic_groups, "/admin/professors"),
+    AdminAudit(R.string.nav_audit, R.drawable.ic_list, "/admin/audit"),
+    Me(R.string.nav_me, R.drawable.ic_person, "/account"),
+    More(R.string.mobile_more, R.drawable.ic_menu, "/account"),
+}
+
+/** The tabs of each space (docs/specs/mobile.md D4): students, professors, platform admins. */
+fun tabsFor(account: Account): List<Dest> = when {
+    account.isAdmin -> listOf(Dest.AdminHome, Dest.AdminOrgs, Dest.AdminProfessors, Dest.AdminAudit, Dest.More)
+    account.isProfessor -> listOf(Dest.ProfHome, Dest.ProfClasses, Dest.ProfCourses, Dest.ProfCalendar, Dest.More)
+    else -> listOf(Dest.StudentToday, Dest.StudentClasses, Dest.StudentCalendar, Dest.StudentChat, Dest.Me)
+}
+
+/**
+ * The signed-in shell: bottom navigation on phones, a rail from 600 dp
+ * (tablets, landscape), shared-axis X between tabs (none when animations are
+ * off), each tab's saved state kept. Back returns to the first tab, then leaves.
+ */
+@Composable
+fun RoleShell(graph: AppGraph, account: Account, offline: Boolean, settings: @Composable () -> Unit, content: @Composable (Dest) -> Unit = { SoonScreen(graph, it) }) {
+    val tabs = tabsFor(account)
+    var tab by rememberSaveable(account.kind) { mutableStateOf(tabs.first()) }
+    if (tab !in tabs) tab = tabs.first()
+    BackHandler(enabled = tab != tabs.first()) { tab = tabs.first() }
+    ShellLayout(tabs, tab, { tab = it }, banner = {
+        if (account.impersonating) Banner("${tr(R.string.impersonation_banner_title)} ${tr(R.string.impersonation_banner_who)} ${account.name(false)}", Tone.Warning)
+        if (offline) Banner(stringResource(R.string.mobile_app_offline), Tone.Neutral)
+    }) { d ->
+        when (d) {
+            Dest.Me, Dest.More -> MeScreen(graph, account, settings)
+            else -> content(d)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ShellLayout(tabs: List<Dest>, tab: Dest, onTab: (Dest) -> Unit, banner: @Composable () -> Unit = {}, content: @Composable (Dest) -> Unit) {
+    val colors = KTheme.colors
+    val reduced = rememberReducedMotion()
+    val holder = rememberSaveableStateHolder()
+    val offset = with(LocalDensity.current) { 30.dp.roundToPx() }
+    BoxWithConstraints(Modifier.fillMaxSize().background(colors.canvas)) {
+        val rail = maxWidth >= 600.dp
+        val body: @Composable (Modifier) -> Unit = { m ->
+            Column(m) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) { banner() }
+                AnimatedContent(
+                    targetState = tab,
+                    modifier = Modifier.weight(1f),
+                    transitionSpec = { sharedAxisX(tabs.indexOf(targetState) > tabs.indexOf(initialState), reduced, offset) },
+                    label = "tab",
+                ) { t -> holder.SaveableStateProvider(t.name) { content(t) } }
+            }
+        }
+        if (rail) {
+            Row(Modifier.fillMaxSize()) {
+                Rail(tabs, tab, onTab)
+                body(
+                    Modifier.weight(1f).fillMaxHeight()
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.End))
+                        .imePadding(),
+                )
+            }
+        } else {
+            val ime = WindowInsets.isImeVisible
+            Column(Modifier.fillMaxSize()) {
+                body(
+                    Modifier.weight(1f)
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                        .imePadding(),
+                )
+                if (!ime) BottomBar(tabs, tab, onTab)
+            }
+        }
+    }
+}
+
+private fun sharedAxisX(forward: Boolean, reduced: Boolean, offsetPx: Int): ContentTransform {
+    if (reduced) return EnterTransition.None togetherWith ExitTransition.None
+    val sign = if (forward) 1 else -1
+    return (slideInHorizontally(Motion.spec(false, Motion.SLOW_MS)) { sign * offsetPx } + fadeIn(Motion.spec(false, Motion.BASE_MS))) togetherWith
+        (slideOutHorizontally(Motion.spec(false, Motion.SLOW_MS)) { -sign * offsetPx } + fadeOut(Motion.spec(false, Motion.FAST_MS)))
+}
+
+@Composable
+private fun BottomBar(tabs: List<Dest>, tab: Dest, onTab: (Dest) -> Unit) {
+    val colors = KTheme.colors
+    val dark = KTheme.isDark
+    val brand = toneColors(Tone.Brand, colors, KTheme.brand, KTheme.accent, dark)
+    val selected = colors.primaryFg
+    Column {
+        HorizontalDivider(color = colors.border, thickness = 1.dp)
+        NavigationBar(Modifier.testTag(TAG_BOTTOM_BAR), containerColor = colors.surface, tonalElevation = 0.dp) {
+            for (t in tabs) {
+                NavigationBarItem(
+                    selected = t == tab,
+                    onClick = { onTab(t) },
+                    icon = { Icon(painterResource(t.icon), contentDescription = null) },
+                    label = { Text(stringResource(t.label), maxLines = 1) },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = selected,
+                        selectedTextColor = selected,
+                        indicatorColor = brand.container,
+                        unselectedIconColor = colors.fgMuted,
+                        unselectedTextColor = colors.fgMuted,
+                    ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Rail(tabs: List<Dest>, tab: Dest, onTab: (Dest) -> Unit) {
+    val colors = KTheme.colors
+    val dark = KTheme.isDark
+    val brand = toneColors(Tone.Brand, colors, KTheme.brand, KTheme.accent, dark)
+    val selected = colors.primaryFg
+    Row {
+        NavigationRail(
+            modifier = Modifier.testTag(TAG_RAIL),
+            containerColor = colors.surface,
+            header = { LogoTile(Modifier.padding(vertical = 12.dp)) },
+        ) {
+            for (t in tabs) {
+                NavigationRailItem(
+                    selected = t == tab,
+                    onClick = { onTab(t) },
+                    icon = { Icon(painterResource(t.icon), contentDescription = null) },
+                    label = { Text(stringResource(t.label), maxLines = 1) },
+                    colors = NavigationRailItemDefaults.colors(
+                        selectedIconColor = selected,
+                        selectedTextColor = selected,
+                        indicatorColor = brand.container,
+                        unselectedIconColor = colors.fgMuted,
+                        unselectedTextColor = colors.fgMuted,
+                    ),
+                )
+            }
+        }
+        VerticalDivider(color = colors.border, thickness = 1.dp)
+    }
+}
