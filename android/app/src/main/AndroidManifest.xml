@@ -40,6 +40,7 @@
                 <data android:path="/signup" />
                 <data android:path="/reset" />
                 <data android:path="/verify-email" />
+                <data android:pathPattern="/c/.*" />
             </intent-filter>
         </activity>
 

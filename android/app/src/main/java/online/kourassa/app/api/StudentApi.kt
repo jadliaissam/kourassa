@@ -139,6 +139,49 @@ data class CalendarItem(
 @Serializable
 private data class CalendarAnswer(val items: List<CalendarItem> = emptyList())
 
+@Serializable
+data class CheckInRecord(val status: String, @SerialName("checked_in_at") val checkedInAt: String? = null, val source: String = "")
+
+@Serializable
+data class MySession(
+    val id: String,
+    @SerialName("group_name") val groupName: String = "",
+    @SerialName("group_kind") val groupKind: String = "",
+    @SerialName("opened_at") val openedAt: String? = null,
+    @SerialName("ends_at") val endsAt: String = "",
+    @SerialName("late_after_minutes") val lateAfterMinutes: Int = 0,
+    @SerialName("check_in") val checkIn: CheckInRecord? = null,
+)
+
+@Serializable
+data class MyAbsence(val count: Int = 0, val limit: Int = 0)
+
+@Serializable
+data class MyAttendance(val sessions: List<MySession> = emptyList(), val absence: MyAbsence? = null)
+
+@Serializable
+data class CheckIn(
+    @SerialName("session_id") val sessionId: String,
+    @SerialName("class_id") val classId: String = "",
+    @SerialName("class_title") val classTitle: String = "",
+    @SerialName("group_name") val groupName: String = "",
+    val status: String,
+    @SerialName("checked_in_at") val checkedInAt: String? = null,
+    val source: String = "",
+)
+
+@Serializable
+private data class CheckInResponse(@SerialName("check_in") val checkIn: CheckIn)
+
+/** One credential: the QR's token or the typed code (docs/specs/attendance.md). */
+@Serializable
+data class CheckInBody(
+    @SerialName("session_id") val sessionId: String,
+    val token: String? = null,
+    val code: String? = null,
+    val device: String? = null,
+)
+
 class StudentApi(private val http: Http) {
     private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
@@ -161,6 +204,11 @@ class StudentApi(private val http: Http) {
 
     suspend fun setDone(classId: String, itemId: String, done: Boolean): ApiResult<Unit> =
         http.send("PUT", "app/me/classes/${enc(classId)}/items/${enc(itemId)}/done", DoneBody(done), DoneBody.serializer(), null)
+
+    suspend fun attendance(id: String): ApiResult<MyAttendance> = http.get("app/me/classes/${enc(id)}/attendance", MyAttendance.serializer())
+
+    suspend fun checkIn(body: CheckInBody): ApiResult<CheckIn> =
+        http.send("POST", "app/attendance/check-in", body, CheckInBody.serializer(), CheckInResponse.serializer()).map { it.checkIn }
 
     suspend fun grades(id: String): ApiResult<MyGrades> = http.get("app/me/classes/${enc(id)}/grades", MyGrades.serializer())
 

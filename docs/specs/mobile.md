@@ -176,3 +176,15 @@ a new `base_url` on another host opens links in the browser until a new build.
   the last value on screen while they reload.
 - Markdown: CommonMark with GFM tables, strikethrough and task lists, drawn
   natively; raw HTML is dropped; only http(s) and mailto links open.
+
+### Student space, part 2: attendance (MA4b, app 0.5.0)
+
+- The class page's "Présence" tab: the absence count against the class's
+  limit, and each open session of the student's groups with their record or
+  the check-in.
+- Check-in (`POST /app/attendance/check-in`, one credential): scan the
+  projector's QR code with Google's code scanner (no camera permission), or
+  type the 6-character code. The QR code opened as a link
+  (`/c/<session>#t=<token>`, an App Link) checks in at once once signed in.
+  A random id per phone goes with it (`device`, the professor's "same
+  device" flag). Errors use the web's words; 429 shows the wait.

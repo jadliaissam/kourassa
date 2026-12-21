@@ -66,7 +66,7 @@ import online.kourassa.app.ui.theme.KTheme
 import online.kourassa.app.ui.theme.Tone
 
 /** The class page's tabs on the phone (the rest open on the site until their milestone). */
-enum class ClassTab { Announcements, Materials, Grades, Syllabus, More }
+enum class ClassTab { Announcements, Attendance, Materials, Grades, Syllabus, More }
 
 /**
  * A student's class (web /home/classes/{id}): announcements, materials (with
@@ -101,6 +101,7 @@ fun ClassScreen(graph: AppGraph, classId: String, title: String, onBack: () -> U
         }
         val tabs = listOf(
             ClassTab.Announcements to stringResource(R.string.announcements_title),
+            ClassTab.Attendance to stringResource(R.string.studentClass_section_attendance),
             ClassTab.Materials to stringResource(R.string.studentClass_section_materials),
             ClassTab.Grades to stringResource(R.string.studentClass_section_grades),
             ClassTab.Syllabus to stringResource(R.string.syllabus_label),
@@ -124,6 +125,7 @@ fun ClassScreen(graph: AppGraph, classId: String, title: String, onBack: () -> U
             val k = klass.value
             when (tab) {
                 ClassTab.Announcements -> AnnouncementsTab(graph, classId, k?.timezone, live)
+                ClassTab.Attendance -> AttendanceTab(graph, classId, k?.timezone, live)
                 ClassTab.Materials -> MaterialsTab(graph, classId, live, onItem = { item = it.id })
                 ClassTab.Grades -> GradesTab(graph, classId, live)
                 ClassTab.Syllabus -> SyllabusTab(graph, classId)
@@ -150,6 +152,38 @@ private fun AnnouncementsTab(graph: AppGraph, classId: String, zone: String?, li
                         val meta = listOfNotNull(at, a.group?.name, if (a.editedAt != null) stringResource(R.string.announcements_edited) else null).joinToString(" · ")
                         Text(meta, style = MaterialTheme.typography.labelSmall, color = KTheme.colors.fgMuted, modifier = Modifier.padding(bottom = 8.dp))
                         Markdown(a.bodyMd)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttendanceTab(graph: AppGraph, classId: String, zone: String?, live: Int) {
+    val att = rememberLoaded(classId, refresh = live) { graph.studentApi.attendance(classId) }
+    LoadedContent(att) { a ->
+        Column(COLUMN.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            a.absence?.let { abs ->
+                KCard(Modifier.fillMaxWidth()) {
+                    SectionTitle(stringResource(R.string.studentClass_section_attendance))
+                    Text("${abs.count} / ${abs.limit}", style = MaterialTheme.typography.headlineSmall, color = if (abs.count >= abs.limit) KTheme.colors.dangerFg else KTheme.colors.fg)
+                }
+            }
+            if (a.sessions.isEmpty()) {
+                EmptyState(stringResource(R.string.checkIn_noSession), icon = R.drawable.ic_calendar)
+            }
+            for (s in a.sessions) {
+                KCard(Modifier.fillMaxWidth()) {
+                    Text(s.groupName.ifEmpty { stringResource(R.string.attendance_wholeClass) }, style = MaterialTheme.typography.titleMedium, color = KTheme.colors.fg)
+                    Dates.parse(s.endsAt)?.let { Text(tr(R.string.checkIn_openUntil, "time" to Dates.time(it, zone)), style = MaterialTheme.typography.bodySmall, color = KTheme.colors.fgMuted) }
+                    val rec = s.checkIn
+                    if (rec != null) {
+                        val at = Dates.parse(rec.checkedInAt)?.let { Dates.time(it, zone) }
+                        val label = stringResource(statusLabel(rec.status))
+                        StatusChip(if (at != null) tr(R.string.checkIn_recordAt, "status" to label, "time" to at) else label, if (rec.status == "present") Tone.Success else Tone.Warning)
+                    } else {
+                        CheckInPanel(graph, s.id, onDone = { att.reload() })
                     }
                 }
             }
