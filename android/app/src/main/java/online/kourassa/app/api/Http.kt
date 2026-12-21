@@ -19,7 +19,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 
 /**
- * The JSON client for the Kourassa API (`/app/*`, `/public/*`), the same
+ * The JSON client for the Kourassa API (`/app/…`, `/public/…`), the same
  * routes as the web. The session is the web's cookie, kept by [cookies].
  * Unsafe methods always send `Content-Type: application/json` (the API
  * answers 415 otherwise) and are never retried by OkHttp. Requests carry no
