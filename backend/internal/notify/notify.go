@@ -405,6 +405,15 @@ func Topics(recipients []uuid.UUID) []string {
 // the transaction also emits other events on the same topics, emit them all
 // in sorted topic order, or call Tell right after an EmitEach over the same
 // recipients (the topics are then already held, in the same order).
+//
+// It also queues one push.notify job for the recipients that have the
+// Android app (internal/push); none when no recipient has a device.
 func Tell(ctx context.Context, q *dbq.Queries, recipients []uuid.UUID, kind string) error {
-	return realtime.EmitEach(ctx, q, Topics(recipients), Created, map[string]string{"kind": kind})
+	if err := realtime.EmitEach(ctx, q, Topics(recipients), Created, map[string]string{"kind": kind}); err != nil {
+		return err
+	}
+	if len(recipients) == 0 {
+		return nil
+	}
+	return q.EnqueuePush(ctx, dbq.EnqueuePushParams{Kind: kind, Accounts: recipients})
 }

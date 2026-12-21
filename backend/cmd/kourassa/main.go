@@ -62,6 +62,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/materials"
 	"github.com/jadliaissam/kourassa/backend/internal/mcp"
 	"github.com/jadliaissam/kourassa/backend/internal/notify"
+	"github.com/jadliaissam/kourassa/backend/internal/push"
 	"github.com/jadliaissam/kourassa/backend/internal/oauth"
 	"github.com/jadliaissam/kourassa/backend/internal/obs"
 	"github.com/jadliaissam/kourassa/backend/internal/orgs"
@@ -329,6 +330,15 @@ func run(ctx context.Context) error {
 	grd := grading.New(pool).WithBaseURL(cfg.PublicBaseURL)
 	cls := classes.New(pool).WithBaseURL(cfg.PublicBaseURL).WithFiles(fs)
 	ntf := notify.New(pool)
+	fcm, err := push.NewFCM(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	var sender push.Sender
+	if fcm != nil {
+		sender = fcm
+	}
+	pushSvc := push.New(cfg, pool, sender)
 	// The notifications' emails link back to the site (M7-T01d1).
 	notify.SetBaseURL(cfg.PublicBaseURL)
 	labSvc := labs.New(pool).WithFiles(fs)
@@ -339,7 +349,7 @@ func run(ctx context.Context) error {
 	oauthSvc := oauth.New(cfg, pool)
 	srv := surveys.New(pool, surveys.Config{TrustProxyHeaders: cfg.TrustProxyHeaders, CookieSecure: cfg.CookieSecure, ReadPerIPMin: cfg.SurveyReadPerIPMin, ReadPerLinkMin: cfg.SurveyReadPerLinkMin, SubmitPerIPMin: cfg.SurveySubmitPerIPMin, SubmitPerLinkMin: cfg.SurveySubmitPerLinkMin, SubmitGlobalPerLinkMin: cfg.SurveySubmitGlobalPerLinkMin, MissPerIPMin: cfg.SurveyMissPerIPMin})
 	mcpSvc := mcp.New(cfg, pool, authn, oauthSvc)
-	bg, err := newBackground(pool, lockPool, m, authn, hub, att, dr, mat, crs, quizSvc, quizAttempts, grd, cls, fs, labSvc, ntf, ann, aiSvc, eng, srv, oauthSvc, mcpSvc, fs.Store(), listen)
+	bg, err := newBackground(pool, lockPool, m, authn, hub, att, dr, mat, crs, quizSvc, quizAttempts, grd, cls, fs, labSvc, ntf, ann, aiSvc, eng, srv, oauthSvc, mcpSvc, pushSvc, fs.Store(), listen)
 	if err != nil {
 		return err
 	}
@@ -356,7 +366,7 @@ func run(ctx context.Context) error {
 	// The routes are registered before the workers start: an MCP task's
 	// run reaches the web app's handlers through the registry.
 	chatSvc := chat.New(pool, chat.Config{SendRate: cfg.ChatSendRate}).WithFiles(fs)
-	handler := server.New(cfg, pool, server.Services{Auth: authn, Orgs: orgs.New(pool, fs), Files: fs, Academic: academic.New(pool), Invites: invites.New(pool, invites.Config{BaseURL: cfg.PublicBaseURL, TrustProxyHeaders: cfg.TrustProxyHeaders, LookupPerMin: cfg.InviteLookupRatePerMin, Auth: authn, Media: fs}), Professors: professors.New(pool), Realtime: hub, AdminHome: adminhome.New(pool, cfg.Revision, hub.Connections), StudentMerge: studentmerge.New(pool), Engagement: eng, Risk: risk.New(pool), Search: search.New(pool), Overview: overview.New(pool), Courses: crs, Classes: cls, Roster: roster.New(pool, fs).WithBaseURL(cfg.PublicBaseURL), Attendance: att, Participation: participation.New(pool), Feedback: feedback.New(pool, fs, feedback.Config{BaseURL: cfg.PublicBaseURL, PerHour: cfg.FeedbackRatePerHour}), Profiles: profiles.New(pool, fs), Materials: mat, Grading: grd, Quizzes: quizSvc, Labs: labSvc, Assignments: assignments.New(pool).WithFiles(fs), Presentations: presentations.New(pool).WithFiles(fs), WrittenExams: writtenexams.New(pool).WithFiles(fs), Surveys: srv, Rubrics: rubrics.New(pool), AI: aiSvc, Notify: ntf, Announcements: ann, Chat: chatSvc, Students: students.New(pool, chatSvc), Projects: projects.New(pool).WithFiles(fs).WithChat(chatSvc), PhD: phd.New(pool).WithFiles(fs), OAuth: oauthSvc, MCP: mcpSvc, Calendar: calendar.New(pool).WithFeed(calendar.FeedConfig{BaseURL: cfg.PublicBaseURL, PerHour: cfg.CalendarFeedRatePerHour, PerIPHour: cfg.CalendarFeedIPRatePerHour, TrustProxyHeaders: cfg.TrustProxyHeaders}), Attempts: quizAttempts, Contact: contact.New(pool, contact.Config{PerHour: cfg.ContactRatePerHour, MaxPerDay: cfg.ContactMaxPerDay, TrustProxyHeaders: cfg.TrustProxyHeaders}), Reports: reports.New(reports.Config{PerMin: cfg.ReportRatePerMin, TrustProxyHeaders: cfg.TrustProxyHeaders}), ClientLog: clientlog.New(clientlog.Config{Enabled: cfg.ClientLogs, PerMin: cfg.ClientLogRatePerMin, TrustProxyHeaders: cfg.TrustProxyHeaders})})
+	handler := server.New(cfg, pool, server.Services{Auth: authn, Orgs: orgs.New(pool, fs), Files: fs, Academic: academic.New(pool), Invites: invites.New(pool, invites.Config{BaseURL: cfg.PublicBaseURL, TrustProxyHeaders: cfg.TrustProxyHeaders, LookupPerMin: cfg.InviteLookupRatePerMin, Auth: authn, Media: fs}), Professors: professors.New(pool), Realtime: hub, AdminHome: adminhome.New(pool, cfg.Revision, hub.Connections), StudentMerge: studentmerge.New(pool), Engagement: eng, Risk: risk.New(pool), Search: search.New(pool), Overview: overview.New(pool), Courses: crs, Classes: cls, Roster: roster.New(pool, fs).WithBaseURL(cfg.PublicBaseURL), Attendance: att, Participation: participation.New(pool), Feedback: feedback.New(pool, fs, feedback.Config{BaseURL: cfg.PublicBaseURL, PerHour: cfg.FeedbackRatePerHour}), Profiles: profiles.New(pool, fs), Materials: mat, Grading: grd, Quizzes: quizSvc, Labs: labSvc, Assignments: assignments.New(pool).WithFiles(fs), Presentations: presentations.New(pool).WithFiles(fs), WrittenExams: writtenexams.New(pool).WithFiles(fs), Surveys: srv, Rubrics: rubrics.New(pool), AI: aiSvc, Notify: ntf, Push: pushSvc, Announcements: ann, Chat: chatSvc, Students: students.New(pool, chatSvc), Projects: projects.New(pool).WithFiles(fs).WithChat(chatSvc), PhD: phd.New(pool).WithFiles(fs), OAuth: oauthSvc, MCP: mcpSvc, Calendar: calendar.New(pool).WithFeed(calendar.FeedConfig{BaseURL: cfg.PublicBaseURL, PerHour: cfg.CalendarFeedRatePerHour, PerIPHour: cfg.CalendarFeedIPRatePerHour, TrustProxyHeaders: cfg.TrustProxyHeaders}), Attempts: quizAttempts, Contact: contact.New(pool, contact.Config{PerHour: cfg.ContactRatePerHour, MaxPerDay: cfg.ContactMaxPerDay, TrustProxyHeaders: cfg.TrustProxyHeaders}), Reports: reports.New(reports.Config{PerMin: cfg.ReportRatePerMin, TrustProxyHeaders: cfg.TrustProxyHeaders}), ClientLog: clientlog.New(clientlog.Config{Enabled: cfg.ClientLogs, PerMin: cfg.ClientLogRatePerMin, TrustProxyHeaders: cfg.TrustProxyHeaders})})
 	access, err := obs.ParseAccessLog(cfg.LogAccess)
 	if err != nil {
 		return fmt.Errorf("config: LOG_ACCESS: %w", err)

@@ -514,7 +514,8 @@ func TestFanOut300(t *testing.T) {
 		if err := notify.Tell(ctx, q, to, "announcement.posted"); err != nil {
 			return err
 		}
-		if n := counter.Count() - before; n > 2 {
+		// Two for the events, one for the push job (none queued: no device).
+		if n := counter.Count() - before; n > 3 {
 			t.Errorf("the events took %d statements", n)
 		}
 		var topics string

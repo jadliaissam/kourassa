@@ -118,7 +118,7 @@ func TestMigrateToleratesNewerDatabase(t *testing.T) {
 // The MCP connector's (MCP-T01, migration 00176): the OAuth tables are read
 // by a token, code, request or client id before any scope. (Its providers,
 // matches and settings have RLS: everyone reads, the platform admin writes.)
-var platformTables = []string{"orgs", "sessions", "jobs", "password_resets", "ws_dedupe", "topic_seq", "events", "email_verifications", "contact_daily", "account_emails", "account_email_proposals",
+var platformTables = []string{"orgs", "sessions", "jobs", "password_resets", "ws_dedupe", "topic_seq", "events", "email_verifications", "contact_daily", "account_emails", "account_email_proposals", "push_devices",
 	"oauth_clients", "oauth_auth_requests", "oauth_codes", "oauth_tokens", "mcp_sessions"}
 
 func TestSchemaTenancyRules(t *testing.T) {

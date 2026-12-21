@@ -315,7 +315,7 @@ func TestGoogleOff(t *testing.T) {
 	}
 	rec := httptest.NewRecorder()
 	err := svc.HandleProviders(rec, httptest.NewRequest("GET", "/public/auth/providers", nil))
-	if err != nil || strings.TrimSpace(rec.Body.String()) != `{"google":false}` {
+	if err != nil || strings.TrimSpace(rec.Body.String()) != `{"google":false,"google_native":false}` {
 		t.Errorf("providers: %v %s", err, rec.Body)
 	}
 }

@@ -154,6 +154,8 @@ type Service struct {
 	google             *googleProvider
 	googleStartLimiter *Limiter
 	googleInvites      GoogleInvites
+	// nativeNonces remembers the native sign-in nonces already used.
+	nativeNonces *usedNonces
 	// emails throttles per email address (sign-in failures, email requests).
 	emails emailThrottle
 }
@@ -185,6 +187,7 @@ func New(cfg config.Config, pool *pgxpool.Pool) *Service {
 		reauthFails:   NewLimiter(MaxReauthFailures-1, ReauthFailureWindow),
 
 		googleStartLimiter: NewLimiter(orDefault(cfg.GoogleStartRatePerMin, 60), time.Minute),
+		nativeNonces:       &usedNonces{seen: map[string]time.Time{}},
 		emails: newEmailThrottle(ThrottleConfig{LoginFailures: cfg.LoginEmailFailures, LoginAllIPsFailures: cfg.LoginEmailAllIPsFailures,
 			Window: cfg.LoginEmailWindow, RequestsPerHour: cfg.EmailRequestPerHour, RequestsPerIPHour: cfg.EmailRequestPerIPHour,
 			DelayMaxMS: cfg.LoginFailureDelayMaxMS}),

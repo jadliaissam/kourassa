@@ -340,7 +340,7 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 		"absence_alerts.account_id": cascade, "calendar_feeds.account_id": cascade, "chat_reads.account_id": cascade,
 		"chat_reports.reporter_id": cascade, "chat_reactions.account_id": cascade, "email_verifications.account_id": cascade, "identity_reviews.account_id": cascade,
 		"institutional_email_codes.account_id": cascade, "notification_prefs.account_id": cascade, "notifications.account_id": cascade,
-		"password_resets.account_id": cascade, "sessions.account_id": cascade, "student_profiles.account_id": cascade,
+		"password_resets.account_id": cascade, "sessions.account_id": cascade, "push_devices.account_id": cascade, "student_profiles.account_id": cascade,
 		"ws_dedupe.account_id":             cascade,
 		"account_emails.account_id":        cascade,    // her login emails go with her
 		"account_emails.created_by":        notStudent, // the admin who added a login email

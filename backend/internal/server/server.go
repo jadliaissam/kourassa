@@ -43,6 +43,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/professors"
 	"github.com/jadliaissam/kourassa/backend/internal/profiles"
 	"github.com/jadliaissam/kourassa/backend/internal/projects"
+	"github.com/jadliaissam/kourassa/backend/internal/push"
 	"github.com/jadliaissam/kourassa/backend/internal/quizzes"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 	"github.com/jadliaissam/kourassa/backend/internal/reports"
@@ -106,6 +107,8 @@ type Services struct {
 	Rubrics *rubrics.Service
 	// Notify serves the notification center (M7-T01a).
 	Notify *notify.Service
+	// Push serves the Android app's device routes (docs/specs/mobile.md).
+	Push *push.Service
 	// Announcements serves a class's announcements (M7-T02a).
 	Announcements *announcements.Service
 	// AI serves the AI keys (M9-T01a).
@@ -192,6 +195,11 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 			reg.Handle("POST /app/me/google/reauth", authz.Self, authn.HandleGoogleReauth)
 			reg.Handle("DELETE /app/me/google", authz.Self, authn.HandleGoogleUnlink)
 		}
+		// Native Google sign-in from the Android app (docs/specs/mobile.md).
+		if authn.NativeGoogleEnabled() {
+			reg.Handle("POST /public/auth/google/nonce", authz.Public, authn.HandleNativeNonce)
+			reg.Handle("POST /app/auth/google/native", authz.Public, authn.HandleNativeGoogle)
+		}
 		// Student accounts (M1-T04a).
 		reg.Handle("POST /public/classes/lookup", authz.Public, authn.HandleJoinLookup)
 		reg.Handle("POST /public/students/signup", authz.Public, authn.HandleSignup)
@@ -271,6 +279,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.Notify != nil {
 		svc.Notify.Routes(reg)
+	}
+	if svc.Push != nil {
+		svc.Push.Routes(reg)
 	}
 	if svc.Announcements != nil {
 		svc.Announcements.Routes(reg)

@@ -202,6 +202,25 @@ type Config struct {
 	// provider: an http(s) origin on a loopback host, accepted only with
 	// COOKIE_SECURE=false. Empty: Google.
 	GoogleIssuerURL string
+	// GoogleAndroidClientIDs (GOOGLE_ANDROID_CLIENT_IDS): the OAuth client ids
+	// of the Android app (comma-separated). A native sign-in's ID token names
+	// one of them as its authorized party (azp) and GOOGLE_CLIENT_ID as its
+	// audience. Empty: native Google sign-in is off.
+	GoogleAndroidClientIDs []string
+
+	// Push notifications to the mobile app (docs/specs/mobile.md): FCM HTTP
+	// v1 with a Firebase service account. Off when both are empty.
+	FCMCredentialsJSON string        // FCM_CREDENTIALS_JSON: the service-account JSON itself
+	FCMCredentialsFile string        // FCM_CREDENTIALS_FILE: or a path to it
+	FCMEndpoint        string        // FCM_ENDPOINT: default https://fcm.googleapis.com
+	PushTimeout        time.Duration // PUSH_TIMEOUT: per FCM request, default 10s
+	// PushKinds (PUSH_KINDS): the notification kinds pushed to phones,
+	// comma-separated; "all" (default) or "none".
+	PushKinds []string
+
+	// The Android app (docs/specs/mobile.md).
+	AndroidMinVersion  string // ANDROID_MIN_VERSION: semver below which the app asks to update, default 0.0.0
+	AndroidDownloadURL string // ANDROID_DOWNLOAD_URL: where the APK is downloaded
 
 	// File storage (docs/specs/files.md): an S3-compatible bucket, Cloudflare
 	// R2 in production and MinIO in development. The files service is off
@@ -280,6 +299,8 @@ func Default() Config {
 		Mailer: MailerLog, SMTPPort: 587,
 		PublicBaseURL: "http://localhost:5173",
 		S3Region:      "auto", UploadMaxBytes: 25 << 20, UploadTypes: DefaultUploadTypes, VideoProviders: []string{"youtube", "vimeo", "drive"},
+		FCMEndpoint: "https://fcm.googleapis.com", PushTimeout: 10 * time.Second, PushKinds: []string{"all"},
+		AndroidMinVersion: "0.0.0", AndroidDownloadURL: "https://github.com/jadliaissam/kourassa/releases/latest/download/kourassa.apk",
 	}
 }
 
@@ -413,6 +434,14 @@ func (l *loader) config() (Config, error) {
 		c.GoogleClientID, c.GoogleClientSecret = "", ""
 	}
 	c.GoogleIssuerURL = l.fakeIssuerURL("GOOGLE_ISSUER_URL", !c.CookieSecure)
+	c.GoogleAndroidClientIDs = l.list("GOOGLE_ANDROID_CLIENT_IDS", nil)
+	c.FCMCredentialsJSON = l.secretOrPlaceholder("FCM_CREDENTIALS_JSON")
+	c.FCMCredentialsFile = l.str("FCM_CREDENTIALS_FILE", c.FCMCredentialsFile)
+	c.FCMEndpoint = strings.TrimRight(l.str("FCM_ENDPOINT", c.FCMEndpoint), "/")
+	c.PushTimeout = l.duration("PUSH_TIMEOUT", c.PushTimeout)
+	c.PushKinds = l.list("PUSH_KINDS", c.PushKinds)
+	c.AndroidMinVersion = l.semver("ANDROID_MIN_VERSION", c.AndroidMinVersion)
+	c.AndroidDownloadURL = l.str("ANDROID_DOWNLOAD_URL", c.AndroidDownloadURL)
 	c.S3Endpoint = strings.TrimRight(l.secretOrPlaceholder("S3_ENDPOINT"), "/")
 	c.S3Bucket = l.secretOrPlaceholder("S3_BUCKET")
 	c.S3AccessKeyID = l.secretOrPlaceholder("S3_ACCESS_KEY_ID")
@@ -615,6 +644,36 @@ func (l *loader) videoProviders(key string, def []string) []string {
 	}
 	return out
 }
+
+// list reads a comma-separated list; blanks are dropped, duplicates kept once.
+func (l *loader) list(key string, def []string) []string {
+	v, ok := l.lookup(key)
+	if !ok {
+		return def
+	}
+	out := []string{}
+	for p := range strings.SplitSeq(v, ",") {
+		if p = strings.TrimSpace(p); p != "" && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// semver reads MAJOR.MINOR.PATCH (digits only).
+func (l *loader) semver(key, def string) string {
+	v, ok := l.lookup(key)
+	if !ok {
+		return def
+	}
+	if !semverRe.MatchString(v) {
+		l.fail(key, fmt.Errorf("%q is not MAJOR.MINOR.PATCH", v))
+		return def
+	}
+	return v
+}
+
+var semverRe = regexp.MustCompile(`^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$`)
 
 func (l *loader) extensions(key string, def []string) []string {
 	v, ok := l.lookup(key)

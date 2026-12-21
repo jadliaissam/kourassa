@@ -1640,6 +1640,16 @@ type ProjectStudent struct {
 	CreatedAt time.Time
 }
 
+type PushDevice struct {
+	Token      string
+	AccountID  uuid.UUID
+	Platform   string
+	AppVersion string
+	Locale     string
+	CreatedAt  time.Time
+	LastSeenAt time.Time
+}
+
 type Question struct {
 	ID            uuid.UUID
 	CourseID      uuid.UUID

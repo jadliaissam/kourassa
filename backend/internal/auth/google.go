@@ -278,7 +278,7 @@ func (s *Service) clientOf(r *http.Request) (Client, string) {
 // HandleProviders answers GET /public/auth/providers.
 func (s *Service) HandleProviders(w http.ResponseWriter, _ *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
-	return httpx.JSON(w, http.StatusOK, map[string]bool{"google": s.GoogleEnabled()})
+	return httpx.JSON(w, http.StatusOK, map[string]bool{"google": s.GoogleEnabled(), "google_native": s.NativeGoogleEnabled()})
 }
 
 // HandleGoogleStart answers POST /app/auth/google/start: the provider URL to
