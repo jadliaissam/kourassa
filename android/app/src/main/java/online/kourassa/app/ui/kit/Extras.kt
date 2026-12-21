@@ -97,7 +97,7 @@ fun EmptyState(
 fun ErrorState(message: String, onRetry: () -> Unit, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Banner(message, Tone.Danger)
-        SecondaryButton(stringResource(R.string.app_retry), onRetry, icon = R.drawable.ic_sync)
+        SecondaryButton(stringResource(R.string.mobile_app_retry), onRetry, icon = R.drawable.ic_sync)
     }
 }
 
@@ -210,7 +210,7 @@ fun ListRow(
  */
 @Composable
 fun VersionCorner(version: String, modifier: Modifier = Modifier) {
-    val label = stringResource(R.string.app_version, version)
+    val label = stringResource(R.string.mobile_app_version, version)
     Text(
         "v$version",
         style = MaterialTheme.typography.labelSmall,

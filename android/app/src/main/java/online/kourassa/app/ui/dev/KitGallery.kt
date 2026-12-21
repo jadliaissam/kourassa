@@ -75,7 +75,7 @@ fun KitGallery(
     val c = KTheme.colors
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val toast = stringResource(R.string.kit_toast)
+    val toast = stringResource(R.string.mobile_kit_toast)
     Box(Modifier.fillMaxSize().background(c.canvas)) {
         Column(
             Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState())
@@ -87,36 +87,36 @@ fun KitGallery(
                 Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium, color = c.fg)
             }
             KCard(Modifier.fillMaxWidth().widthIn(max = 640.dp)) {
-                SectionTitle(stringResource(R.string.settings_theme))
+                SectionTitle(stringResource(R.string.mobile_settings_theme))
                 Segmented(
                     listOf(
-                        ThemeMode.System to stringResource(R.string.settings_theme_system),
-                        ThemeMode.Light to stringResource(R.string.settings_theme_light),
-                        ThemeMode.Dark to stringResource(R.string.settings_theme_dark),
+                        ThemeMode.System to stringResource(R.string.mobile_settings_theme_system),
+                        ThemeMode.Light to stringResource(R.string.mobile_settings_theme_light),
+                        ThemeMode.Dark to stringResource(R.string.mobile_settings_theme_dark),
                     ),
                     mode, onMode, Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(8.dp))
-                SectionTitle(stringResource(R.string.settings_language))
+                SectionTitle(stringResource(R.string.mobile_settings_language))
                 Segmented(
-                    listOf("fr" to stringResource(R.string.settings_language_fr), "ar" to stringResource(R.string.settings_language_ar)),
+                    listOf("fr" to stringResource(R.string.mobile_settings_language_fr), "ar" to stringResource(R.string.mobile_settings_language_ar)),
                     locale, onLocale, Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(8.dp))
-                SectionTitle(stringResource(R.string.settings_colors))
+                SectionTitle(stringResource(R.string.mobile_settings_colors))
                 PresetPicker(presetId, onPreset)
             }
             KCard(Modifier.fillMaxWidth()) {
-                SectionTitle(stringResource(R.string.kit_buttons))
+                SectionTitle(stringResource(R.string.mobile_kit_buttons))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PrimaryButton(stringResource(R.string.kit_primary), { scope.launch { snackbar.showSnackbar(toast) } })
-                    SecondaryButton(stringResource(R.string.kit_secondary), {})
-                    GhostButton(stringResource(R.string.kit_ghost), {})
-                    DangerButton(stringResource(R.string.kit_danger), {})
-                    PrimaryButton(stringResource(R.string.kit_primary), {}, loading = true)
-                    SecondaryButton(stringResource(R.string.kit_secondary), {}, enabled = false)
+                    PrimaryButton(stringResource(R.string.mobile_kit_primary), { scope.launch { snackbar.showSnackbar(toast) } })
+                    SecondaryButton(stringResource(R.string.mobile_kit_secondary), {})
+                    GhostButton(stringResource(R.string.mobile_kit_ghost), {})
+                    DangerButton(stringResource(R.string.mobile_kit_danger), {})
+                    PrimaryButton(stringResource(R.string.mobile_kit_primary), {}, loading = true)
+                    SecondaryButton(stringResource(R.string.mobile_kit_secondary), {}, enabled = false)
                 }
-                SectionTitle(stringResource(R.string.kit_badges))
+                SectionTitle(stringResource(R.string.mobile_kit_badges))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (t in Tone.entries) StatusChip(t.name, t)
                     Avatar("Aïcha Benali")
@@ -124,18 +124,18 @@ fun KitGallery(
                 }
             }
             KCard(Modifier.fillMaxWidth()) {
-                SectionTitle(stringResource(R.string.kit_inputs))
+                SectionTitle(stringResource(R.string.mobile_kit_inputs))
                 var email by remember { mutableStateOf("") }
-                KTextField(email, { email = it }, stringResource(R.string.kit_email), Modifier.fillMaxWidth(), hint = stringResource(R.string.kit_email_hint))
+                KTextField(email, { email = it }, stringResource(R.string.mobile_kit_email), Modifier.fillMaxWidth(), hint = stringResource(R.string.mobile_kit_email_hint))
                 Spacer(Modifier.height(4.dp))
-                Banner(stringResource(R.string.app_offline), Tone.Warning, onDismiss = {})
+                Banner(stringResource(R.string.mobile_app_offline), Tone.Warning, onDismiss = {})
             }
             KCard(Modifier.fillMaxWidth()) {
-                SectionTitle(stringResource(R.string.kit_states))
+                SectionTitle(stringResource(R.string.mobile_kit_states))
                 Skeleton(Modifier.fillMaxWidth(0.8f))
                 Spacer(Modifier.height(8.dp))
                 Skeleton(Modifier.fillMaxWidth(0.5f))
-                EmptyState(stringResource(R.string.kit_empty_title), body = stringResource(R.string.kit_empty_body))
+                EmptyState(stringResource(R.string.mobile_kit_empty_title), body = stringResource(R.string.mobile_kit_empty_body))
             }
             VersionCorner(version, Modifier.align(Alignment.End))
         }
@@ -147,10 +147,10 @@ fun KitGallery(
 private fun PresetPicker(selected: String, onPreset: (String) -> Unit) {
     val c = KTheme.colors
     val names = mapOf(
-        "indigo" to stringResource(R.string.preset_indigo),
-        "ocean" to stringResource(R.string.preset_ocean),
-        "emerald" to stringResource(R.string.preset_emerald),
-        "rose" to stringResource(R.string.preset_rose),
+        "indigo" to stringResource(R.string.mobile_preset_indigo),
+        "ocean" to stringResource(R.string.mobile_preset_ocean),
+        "emerald" to stringResource(R.string.mobile_preset_emerald),
+        "rose" to stringResource(R.string.mobile_preset_rose),
     )
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for (p in ThemePresets) {

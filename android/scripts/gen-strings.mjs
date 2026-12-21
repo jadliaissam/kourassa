@@ -20,6 +20,7 @@ export const FR_PATH = resolve(here, '../../web/src/i18n/fr.json')
 export const AR_PATH = resolve(here, '../../web/src/i18n/ar.json')
 export const OUT_FR = resolve(here, '../app/src/main/res/values/strings_web.xml')
 export const OUT_AR = resolve(here, '../app/src/main/res/values-ar/strings_web.xml')
+export const APP_STRINGS = resolve(here, '../app/src/main/res/values/strings.xml')
 
 const PLURALS = ['zero', 'one', 'two', 'few', 'many', 'other']
 
@@ -81,6 +82,16 @@ export function generate(fr = JSON.parse(readFileSync(FR_PATH, 'utf8')), ar = JS
     if (!(k in fr)) delete arFixed[k]
     else if (kindOf(arFixed[k]) !== kindOf(fr[k])) arFixed[k] = fr[k]
   }
+  // The app's own strings (strings.xml, prefixed mobile_) must not reuse a web name.
+  let own = ''
+  try {
+    own = readFileSync(APP_STRINGS, 'utf8')
+  } catch {
+    // no app strings yet
+  }
+  const ownNames = new Set([...own.matchAll(/<(?:string|plurals) name="([^"]+)"/g)].map((m) => m[1]))
+  const clash = Object.keys(fr).map(resName).filter((n) => ownNames.has(n))
+  if (clash.length) throw new Error(`strings.xml reuses web names: ${clash.join(', ')} (prefix app strings with mobile_)`)
   return { [OUT_FR]: render(fr, fr, 'fr'), [OUT_AR]: render(arFixed, fr, 'ar') }
 }
 

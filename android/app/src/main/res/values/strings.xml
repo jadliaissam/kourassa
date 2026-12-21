@@ -1,40 +1,39 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Strings of the app only (the web's are in strings_web.xml, generated). -->
 <resources>
-    <string name="app_name" translatable="false">Kourassa</string>
-    <string name="app_version">Version %1$s</string>
-    <string name="app_dismiss">Fermer</string>
-    <string name="app_retry">Réessayer</string>
-    <string name="app_loading">Chargement…</string>
-    <string name="app_offline">Hors ligne : vous voyez les dernières données reçues.</string>
+    <string name="mobile_app_version">Version %1$s</string>
+    <string name="mobile_app_dismiss">Fermer</string>
+    <string name="mobile_app_retry">Réessayer</string>
+    <string name="mobile_app_loading">Chargement…</string>
+    <string name="mobile_app_offline">Hors ligne : vous voyez les dernières données reçues.</string>
 
-    <string name="settings_title">Réglages</string>
-    <string name="settings_theme">Thème</string>
-    <string name="settings_theme_system">Système</string>
-    <string name="settings_theme_light">Clair</string>
-    <string name="settings_theme_dark">Sombre</string>
-    <string name="settings_colors">Couleurs</string>
-    <string name="settings_language">Langue</string>
-    <string name="settings_language_fr">Français</string>
-    <string name="settings_language_ar">العربية</string>
-    <string name="preset_indigo">Indigo et turquoise</string>
-    <string name="preset_ocean">Océan et ambre</string>
-    <string name="preset_emerald">Émeraude et violet</string>
-    <string name="preset_rose">Rose et bleu</string>
+    <string name="mobile_settings_title">Réglages</string>
+    <string name="mobile_settings_theme">Thème</string>
+    <string name="mobile_settings_theme_system">Système</string>
+    <string name="mobile_settings_theme_light">Clair</string>
+    <string name="mobile_settings_theme_dark">Sombre</string>
+    <string name="mobile_settings_colors">Couleurs</string>
+    <string name="mobile_settings_language">Langue</string>
+    <string name="mobile_settings_language_fr">Français</string>
+    <string name="mobile_settings_language_ar">العربية</string>
+    <string name="mobile_preset_indigo">Indigo et turquoise</string>
+    <string name="mobile_preset_ocean">Océan et ambre</string>
+    <string name="mobile_preset_emerald">Émeraude et violet</string>
+    <string name="mobile_preset_rose">Rose et bleu</string>
 
-    <string name="kit_title">Composants</string>
-    <string name="kit_buttons">Boutons</string>
-    <string name="kit_primary">Principal</string>
-    <string name="kit_secondary">Secondaire</string>
-    <string name="kit_ghost">Discret</string>
-    <string name="kit_danger">Supprimer</string>
-    <string name="kit_badges">Badges</string>
-    <string name="kit_inputs">Champs</string>
-    <string name="kit_email">Adresse e-mail</string>
-    <string name="kit_email_hint">Celle de votre compte Kourassa.</string>
-    <string name="kit_states">États</string>
-    <string name="kit_empty_title">Rien pour le moment</string>
-    <string name="kit_empty_body">Les éléments apparaîtront ici.</string>
-    <string name="kit_toast">Enregistré.</string>
-    <string name="kit_show_toast">Afficher une notification</string>
+    <string name="mobile_kit_title">Composants</string>
+    <string name="mobile_kit_buttons">Boutons</string>
+    <string name="mobile_kit_primary">Principal</string>
+    <string name="mobile_kit_secondary">Secondaire</string>
+    <string name="mobile_kit_ghost">Discret</string>
+    <string name="mobile_kit_danger">Supprimer</string>
+    <string name="mobile_kit_badges">Badges</string>
+    <string name="mobile_kit_inputs">Champs</string>
+    <string name="mobile_kit_email">Adresse e-mail</string>
+    <string name="mobile_kit_email_hint">Celle de votre compte Kourassa.</string>
+    <string name="mobile_kit_states">États</string>
+    <string name="mobile_kit_empty_title">Rien pour le moment</string>
+    <string name="mobile_kit_empty_body">Les éléments apparaîtront ici.</string>
+    <string name="mobile_kit_toast">Enregistré.</string>
+    <string name="mobile_kit_show_toast">Afficher une notification</string>
 </resources>

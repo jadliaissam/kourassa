@@ -230,7 +230,7 @@ fun Banner(text: String, tone: Tone, modifier: Modifier = Modifier, onDismiss: (
         Icon(painterResource(R.drawable.ic_alert), contentDescription = null, tint = t.content, modifier = Modifier.size(18.dp))
         Text(text, style = MaterialTheme.typography.bodyMedium, color = t.content, modifier = Modifier.weight(1f).padding(vertical = 10.dp))
         if (onDismiss != null) {
-            val label = stringResource(R.string.app_dismiss)
+            val label = stringResource(R.string.mobile_app_dismiss)
             IconButton(onClick = onDismiss, modifier = Modifier.semantics { contentDescription = label }) {
                 Icon(painterResource(R.drawable.ic_close), contentDescription = null, tint = t.content, modifier = Modifier.size(18.dp))
             }
