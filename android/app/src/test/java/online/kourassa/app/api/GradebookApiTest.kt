@@ -25,6 +25,6 @@ class GradebookApiTest {
         assertEquals(15.0, merged.students[0].finalRounded!!, 0.0)
         assertEquals(15.0, merged.columns[0].mean!!, 0.0)
         assertNull(GradebookApi.merge(g, answer.copy(columnIds = listOf("c1"))))
-        assertEquals("""{"value":null,"excused":true,"reason":"malade"}""", ApiJson.encodeToString(OverrideInput.serializer(), OverrideInput(null, true, "malade")))
+        assertEquals("""{"excused":true,"reason":"malade"}""", ApiJson.encodeToString(OverrideInput.serializer(), OverrideInput(null, true, "malade")))
     }
 }

@@ -405,3 +405,24 @@ a new `base_url` on another host opens links in the browser until a new build.
   cell types a grade in a manual column (`PUT …/grades/{member}`) or sets an
   override (a value on 20 or an excuse, with a reason) or removes it; the
   answer is merged into the book as on the web.
+
+### Professor labs, written exams and presentations (MA7c, app 0.15.0)
+
+- Labs tab (`GET …/labs`): live or to hand in, state, exercises, progress;
+  "New lab" (title, kind; a live lab picks one of the planned or open
+  sessions). A lab: open, close (confirmed), release each exercise, help
+  requests ("I'm coming", "Done"), a message to the room (live labs), and the
+  grid of students × exercises (· nothing, ● handed in, ✓ OK, ↺ redo). The
+  screen watches the lab's channel (`lab.grid_watch`, `lab.grid_leave` on
+  leaving) and reads again on its pushes. A tap opens the latest revision
+  (text, files) and sets OK or redo with a comment on that revision, or
+  removes the mark.
+- Written exams tab: each exam with date, points, scanned copies and marks
+  state; "New exam" (title, points, optional date). An exam lists every
+  student with the pages of their copy; "Photo" takes one with the camera
+  (shrunk to 2,400 px, JPEG, as the web), "File" picks an image or PDF; both
+  upload with purpose `written_exam_copy`. Pages open in the phone's apps and
+  can be removed. Marks are typed in the gradebook.
+- Presentations tab: each presentation with status, time, room, assignees;
+  its status (with a motif for cancelled or excused), and marks by criterion
+  for each assignee with the total; save the marks, publish or hide them.

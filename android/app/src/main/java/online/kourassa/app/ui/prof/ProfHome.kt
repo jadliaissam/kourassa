@@ -46,7 +46,7 @@ import online.kourassa.app.ui.theme.KTheme
 import online.kourassa.app.ui.theme.Tone
 
 /** What changes a professor's class lists: joins, sessions, grading. */
-val PROF_EVENTS = arrayOf("join.*", "attendance.*", "member.*", "class.*", "submission.*", "attempt.*", "announcement.*", "chat.message", "participation.*", "risk.*")
+val PROF_EVENTS = arrayOf("join.*", "attendance.*", "member.*", "class.*", "submission.*", "attempt.*", "announcement.*", "participation.*", "risk.*", "quiz.*", "presentation.*", "grades.*")
 
 private val COLUMN = Modifier.widthIn(max = 720.dp).fillMaxWidth()
 

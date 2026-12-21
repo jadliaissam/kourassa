@@ -94,6 +94,8 @@ class AppGraph(val context: Context) {
 
     val gradebookApi: online.kourassa.app.api.GradebookApi by lazy { online.kourassa.app.api.GradebookApi(http) }
 
+    val profWorkApi: online.kourassa.app.api.ProfWorkApi by lazy { online.kourassa.app.api.ProfWorkApi(http) }
+
     val notifications: NotificationsRepository by lazy { NotificationsRepository(notificationsApi, scope) }
 
     val push: PushRegistrar by lazy { PushRegistrar(context, authApi, version) }
