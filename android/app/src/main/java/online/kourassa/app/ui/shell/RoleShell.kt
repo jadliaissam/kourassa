@@ -137,6 +137,8 @@ fun RoleShell(
     if (tab !in tabs) tab = tabs.first()
     // A student's open class (id to title), shown in place of Today or Classes.
     var openClass by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
+    // A professor's tool opened from More (search, surveys, projects…).
+    var profTool by rememberSaveable { mutableStateOf<online.kourassa.app.ui.prof.ProfTool?>(null) }
     // The platform admin has no bell (docs/specs/notifications.md).
     val hasBell = !account.isAdmin
     var bell by rememberSaveable { mutableStateOf(false) }
@@ -165,7 +167,18 @@ fun RoleShell(
         if (offline) Banner(stringResource(R.string.mobile_app_offline), Tone.Neutral)
     }) { d ->
         when (d) {
-            Dest.Me, Dest.More -> MeScreen(graph, account, settings)
+            Dest.Me, Dest.More -> {
+                val t = profTool
+                if (account.isProfessor && t != null) {
+                    online.kourassa.app.ui.prof.ProfToolScreen(graph, t, onBack = { profTool = null }, onClass = { id, title ->
+                        profTool = null
+                        openClass = id to title
+                        tab = Dest.ProfClasses
+                    })
+                } else {
+                    MeScreen(graph, account, settings, tools = if (account.isProfessor) ({ online.kourassa.app.ui.prof.ProfToolLinks { profTool = it } }) else null)
+                }
+            }
             else -> if (content != null) content(d) else SpaceScreen(graph, d, openClass, onOpenClass = { openClass = it })
         }
     }
@@ -354,6 +367,8 @@ private fun SpaceScreen(graph: AppGraph, d: Dest, openClass: Pair<String, String
                 online.kourassa.app.ui.prof.ProfClasses(graph, onClass = { onOpenClass(it.id to it.title) })
             }
         }
+        Dest.ProfCourses -> online.kourassa.app.ui.prof.ProfCourses(graph)
+        Dest.ProfCalendar -> StudentCalendar(graph, professor = true)
         Dest.StudentCalendar -> StudentCalendar(graph)
         Dest.StudentChat -> online.kourassa.app.ui.chat.ChatHome(graph)
         else -> SoonScreen(graph, d)

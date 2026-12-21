@@ -426,3 +426,31 @@ a new `base_url` on another host opens links in the browser until a new build.
 - Presentations tab: each presentation with status, time, room, assignees;
   its status (with a motif for cancelled or excused), and marks by criterion
   for each assignee with the total; save the marks, publish or hide them.
+
+### Professor courses (MA8a, app 0.16.0)
+
+- Courses (`GET /app/courses`, `?shared=1`): mine and shared with me (with
+  the owner and the access); "New course" (title, description, teaching
+  language). A course has the tabs Content, Syllabus, Question bank and
+  (owner) Sharing; the owner edits its information.
+- Content: sections and their chapters (add, rename, move up or down,
+  delete); a section opens its items: add a page, a link, a video or a file
+  (picked on the phone, uploaded as a course file: `POST …/files`, the bytes
+  to the bucket, `…/confirm`), move up, delete. A page is written in
+  Markdown with Write and Preview; a link or video changes its address; a
+  file opens. Read-only for read and copy access.
+- Syllabus: the same Markdown editor (`PUT …/syllabus`).
+- Question bank: the questions (kind, points, tags); "Generate questions"
+  (topic, how many of each kind, level, provider; `POST …/ai/generate`),
+  the recent generations (read again every 4 s while one runs) and the
+  drafts to add to the bank or discard.
+- Sharing: find a colleague by email (`…/collaborators/lookup`), give read,
+  copy or edit access, remove an access.
+- The class page gets a Materials tab: each section hidden, visible or
+  scheduled (a wall-clock date) for this class.
+- The professor's calendar uses `GET /app/calendar` with the student
+  calendar's screen.
+- More holds the professor's tools. Search (`GET /app/orgs/{org}/search`,
+  3 to 100 characters, asked 300 ms after typing) groups students, work,
+  materials and classes; a hit opens its class, a material its course. The
+  other tools open their web page until they are built.

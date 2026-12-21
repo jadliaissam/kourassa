@@ -51,7 +51,7 @@ import online.kourassa.app.ui.theme.Tone
  * ([settings]: theme, language, colours) and sign out.
  */
 @Composable
-fun MeScreen(graph: AppGraph, account: Account, settings: @Composable () -> Unit) {
+fun MeScreen(graph: AppGraph, account: Account, settings: @Composable () -> Unit, tools: (@Composable () -> Unit)? = null) {
     val c = KTheme.colors
     val scope = rememberCoroutineScope()
     val arabic = account.locale == "ar"
@@ -77,6 +77,7 @@ fun MeScreen(graph: AppGraph, account: Account, settings: @Composable () -> Unit
                     }
                 }
             }
+            tools?.invoke()
             if (orgs.size > 1) {
                 KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 12.dp)) {
                     SectionTitle(stringResource(R.string.mobile_switch_org), Modifier.padding(horizontal = 20.dp))

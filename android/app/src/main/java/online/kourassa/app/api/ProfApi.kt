@@ -380,6 +380,32 @@ private data class OpenDmBody(@SerialName("member_id") val memberId: String)
 @Serializable
 private data class ProfChannelAnswer(val channel: ChatChannel)
 
+@Serializable
+data class SearchHit(
+    val id: String,
+    val name: String? = null,
+    val title: String? = null,
+    val email: String? = null,
+    @SerialName("class_id") val classId: String? = null,
+    @SerialName("class_title") val classTitle: String? = null,
+    @SerialName("course_title") val courseTitle: String? = null,
+    @SerialName("course_id") val courseId: String? = null,
+    @SerialName("section_title") val sectionTitle: String? = null,
+    @SerialName("class_archived") val classArchived: Boolean = false,
+    val archived: Boolean = false,
+    val kind: String? = null,
+)
+
+@Serializable
+data class SearchResult(
+    val students: List<SearchHit> = emptyList(),
+    val assignments: List<SearchHit> = emptyList(),
+    val quizzes: List<SearchHit> = emptyList(),
+    val labs: List<SearchHit> = emptyList(),
+    val materials: List<SearchHit> = emptyList(),
+    val classes: List<SearchHit> = emptyList(),
+)
+
 /** A socket request's answer: the data, or the refusal's code (`offline` when not connected). */
 sealed interface SocketAnswer<out T> {
     data class Ok<T>(val value: T) : SocketAnswer<T>
@@ -390,6 +416,11 @@ class ProfApi(private val http: Http, private val realtime: Realtime) {
     private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
     private fun base(id: String) = "app/classes/${enc(id)}"
     private fun sessions(id: String) = "${base(id)}/attendance/sessions"
+
+    suspend fun search(orgId: String, q: String): ApiResult<SearchResult> {
+        val url = http.url("app/orgs/${enc(orgId)}/search").newBuilder().addQueryParameter("q", q).build()
+        return http.call("GET", url, null, SearchResult.serializer())
+    }
 
     suspend fun summary(): ApiResult<ClassesSummary> = http.get("app/classes/summary", ClassesSummary.serializer())
 
