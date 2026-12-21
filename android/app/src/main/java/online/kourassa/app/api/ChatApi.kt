@@ -1,0 +1,178 @@
+package online.kourassa.app.api
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import okhttp3.HttpUrl
+
+// The class chat, its DMs and a project's discussion (docs/specs/chat.md).
+
+@Serializable
+data class ChatSender(val id: String = "", val name: String = "", val role: String = "student")
+
+@Serializable
+data class ChatFile(val id: String, val name: String = "", val mime: String = "", val size: Long = 0)
+
+@Serializable
+data class ChatDeleted(val at: String? = null, val by: String = "")
+
+@Serializable
+data class ChatReaction(val emoji: String, val count: Int = 0, val mine: Boolean = false)
+
+@Serializable
+data class ChatReplyTo(val id: String, val author: String? = null, val excerpt: String = "", val deleted: Boolean = false)
+
+@Serializable
+data class ChatAnswer(@SerialName("question_id") val questionId: String, val at: String? = null)
+
+@Serializable
+data class ChatMessage(
+    val id: String,
+    @SerialName("channel_id") val channelId: String = "",
+    val sender: ChatSender? = null,
+    val mine: Boolean = false,
+    val body: String = "",
+    val file: ChatFile? = null,
+    @SerialName("created_at") val createdAt: String? = null,
+    val deleted: ChatDeleted? = null,
+    val reactions: List<ChatReaction> = emptyList(),
+    @SerialName("reply_to") val replyTo: ChatReplyTo? = null,
+    val pinned: Boolean = false,
+    val answer: ChatAnswer? = null,
+    @SerialName("answer_id") val answerId: String? = null,
+)
+
+@Serializable
+data class ChatChannel(
+    val id: String,
+    val kind: String = "class",
+    val enabled: Boolean = true,
+    @SerialName("can_send") val canSend: Boolean = false,
+    @SerialName("member_id") val memberId: String? = null,
+    val unread: Int = 0,
+    @SerialName("read_only") val readOnly: String = "",
+)
+
+@Serializable
+data class ChatUpload(@SerialName("max_bytes") val maxBytes: Long = 0, val types: List<String> = emptyList())
+
+@Serializable
+data class ClassChat(
+    @SerialName("class_enabled") val classEnabled: Boolean = false,
+    @SerialName("dm_enabled") val dmEnabled: Boolean = false,
+    @SerialName("read_only") val readOnly: String = "",
+    val muted: Boolean = false,
+    val channels: List<ChatChannel> = emptyList(),
+    val upload: ChatUpload? = null,
+    @SerialName("reaction_emojis") val reactionEmojis: List<String> = emptyList(),
+)
+
+@Serializable
+private data class ClassChatAnswer(val chat: ClassChat)
+
+@Serializable
+private data class ChannelAnswer(val channel: ChatChannel)
+
+@Serializable
+private data class DmBody(@SerialName("member_id") val memberId: String? = null)
+
+@Serializable
+data class MessagePage(val messages: List<ChatMessage> = emptyList(), val more: Boolean = false, val channel: ChatChannel? = null)
+
+@Serializable
+data class SendBody(
+    @SerialName("client_id") val clientId: String,
+    val body: String,
+    @SerialName("file_id") val fileId: String? = null,
+    @SerialName("reply_to") val replyTo: String? = null,
+)
+
+@Serializable
+private data class MessageAnswer(val message: ChatMessage)
+
+@Serializable
+private data class ReactionBody(val emoji: String, val on: Boolean? = null)
+
+@Serializable
+data class ReactionAnswer(@SerialName("message_id") val messageId: String, val emoji: String, val active: Boolean = false, val reactions: List<ChatReaction> = emptyList())
+
+@Serializable
+private data class ReadBody(@SerialName("last_read_id") val lastReadId: String)
+
+@Serializable
+private data class ReportBody(val kind: String? = null, val details: String? = null)
+
+@Serializable
+data class UnreadClass(@SerialName("class_id") val classId: String, val unread: Int = 0)
+
+@Serializable
+data class UnreadTotals(val classes: List<UnreadClass> = emptyList(), val total: Int = 0)
+
+@Serializable
+data class Presence(@SerialName("professor_online") val professorOnline: Boolean = false, @SerialName("online_count") val onlineCount: Int = 0)
+
+/** Where a conversation's messages live: a class or DM channel, or a project's discussion. */
+sealed interface ChatPlace {
+    val channelId: String
+
+    data class Channel(override val channelId: String) : ChatPlace
+
+    data class Project(val projectId: String, override val channelId: String) : ChatPlace
+}
+
+class ChatApi(private val http: Http) {
+    private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+
+    suspend fun classChat(classId: String): ApiResult<ClassChat> = http.get("app/classes/${enc(classId)}/chat", ClassChatAnswer.serializer()).map { it.chat }
+
+    suspend fun openDm(classId: String): ApiResult<ChatChannel> =
+        http.send("POST", "app/classes/${enc(classId)}/chat/dms", DmBody(), DmBody.serializer(), ChannelAnswer.serializer()).map { it.channel }
+
+    private fun pageUrl(place: ChatPlace, before: String?, after: String?): HttpUrl {
+        val path = when (place) {
+            is ChatPlace.Channel -> "app/chat/channels/${enc(place.channelId)}/messages"
+            is ChatPlace.Project -> "app/me/projects/${enc(place.projectId)}/chat"
+        }
+        return http.url(path).newBuilder().apply {
+            before?.let { addQueryParameter("before", it) }
+            after?.let { addQueryParameter("after", it) }
+        }.build()
+    }
+
+    /** Newest first with [before] (or none), oldest first with [after]. */
+    suspend fun messages(place: ChatPlace, before: String? = null, after: String? = null): ApiResult<MessagePage> =
+        http.call("GET", pageUrl(place, before, after), null, MessagePage.serializer())
+
+    /** A project's discussion: its channel and newest page. */
+    suspend fun projectChat(projectId: String): ApiResult<MessagePage> = messages(ChatPlace.Project(projectId, ""))
+
+    suspend fun send(place: ChatPlace, body: SendBody): ApiResult<ChatMessage> {
+        val path = when (place) {
+            is ChatPlace.Channel -> "app/chat/channels/${enc(place.channelId)}/messages"
+            is ChatPlace.Project -> "app/me/projects/${enc(place.projectId)}/chat/messages"
+        }
+        return http.send("POST", path, body, SendBody.serializer(), MessageAnswer.serializer()).map { it.message }
+    }
+
+    suspend fun delete(messageId: String): ApiResult<Unit> = http.sendEmpty("DELETE", "app/chat/messages/${enc(messageId)}", null)
+
+    suspend fun react(messageId: String, emoji: String): ApiResult<ReactionAnswer> =
+        http.send("PUT", "app/chat/messages/${enc(messageId)}/reaction", ReactionBody(emoji), ReactionBody.serializer(), ReactionAnswer.serializer())
+
+    suspend fun pins(channelId: String): ApiResult<List<ChatMessage>> = http.get("app/chat/channels/${enc(channelId)}/pins", MessagePage.serializer()).map { it.messages }
+
+    suspend fun markRead(channelId: String, lastReadId: String): ApiResult<Unit> =
+        http.send("PUT", "app/chat/channels/${enc(channelId)}/read", ReadBody(lastReadId), ReadBody.serializer(), null)
+
+    suspend fun report(messageId: String, kind: String?, details: String?): ApiResult<Unit> =
+        http.send("POST", "app/chat/messages/${enc(messageId)}/report", ReportBody(kind, details?.ifBlank { null }), ReportBody.serializer(), null)
+
+    suspend fun unread(): ApiResult<UnreadTotals> = http.get("app/chat/unread", UnreadTotals.serializer())
+
+    suspend fun presence(classId: String): ApiResult<Presence> = http.get("app/classes/${enc(classId)}/chat/presence", Presence.serializer())
+
+    companion object {
+        const val MAX_BODY = 2000
+        val REPORT_KINDS = listOf("disrespectful", "spam", "cheating", "personal_data", "other")
+        val DEFAULT_EMOJIS = listOf("👍", "❤️", "😂", "🎉", "😮", "😢", "🙏", "👏")
+    }
+}

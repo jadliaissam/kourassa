@@ -291,3 +291,29 @@ a new `base_url` on another host opens links in the browser until a new build.
   reports (submit, edit until reviewed; PDF or DOCX, purpose `phd_report`),
   publications and conferences (add, edit, delete one's own), comments and
   the history.
+
+### Chat (MA5, app 0.11.0)
+
+- Chat tab (students): each active class with its discussion and the
+  private message to the professor (made on first use, `POST …/chat/dms`),
+  then the projects' discussions, each with its unread count; the tab's
+  badge is `GET /app/chat/unread`'s total, read again on every `chat.*`
+  event. The class page has a "Discussion" tab (class channel and private
+  message) and a project a "Discussion" tab.
+- A conversation (`chat/Conversation.kt`) keeps the log in id order (UUIDv7
+  ids sort as strings): the newest page, older pages on scrolling up, the
+  catch-up `?after=` on `chat.message`, a reconnect or a resync; the extras'
+  events applied in place (`chat.deleted`, `chat.message_reaction`,
+  `chat.reaction_mine`, `chat.message_pinned`, `chat.message_answered`);
+  `chat.typing` shown 5 s (never one's own), sent at most once per 3 s over
+  the socket; the read mark (`PUT …/read`) 1 s after the newest message of
+  another is in view, forward only.
+- Sending: each message gets a client_id and waits in a queue kept on the
+  phone (prefs `chat_queue`) until the server acks it; a network failure, a
+  5xx or a rate limit leaves it queued and it goes again on reconnect, in
+  order (a resend is safe: the server dedupes on client_id); any other
+  refusal marks it "Non envoyé" with Retry and Discard. Replies (quote),
+  attachments (purpose `chat_attachment` with the channel), long-press
+  actions: react (the class's emoji set), reply, copy, delete one's own,
+  report (kind and details, class channel, not one's own). The pinned
+  messages show as a banner with their list.

@@ -66,7 +66,7 @@ import online.kourassa.app.ui.theme.KTheme
 import online.kourassa.app.ui.theme.Tone
 
 /** The class page's tabs on the phone (the rest open on the site until their milestone). */
-enum class ClassTab { Announcements, Attendance, Materials, Assignments, Labs, Quizzes, Presentations, Surveys, Points, Grades, Syllabus, More }
+enum class ClassTab { Announcements, Discussion, Attendance, Materials, Assignments, Labs, Quizzes, Presentations, Surveys, Points, Grades, Syllabus, More }
 
 /**
  * A student's class (web /home/classes/{id}): announcements, materials (with
@@ -102,6 +102,7 @@ fun ClassScreen(graph: AppGraph, classId: String, title: String, onBack: () -> U
         }
         val tabs = listOf(
             ClassTab.Announcements to stringResource(R.string.announcements_title),
+            ClassTab.Discussion to stringResource(R.string.chat_title),
             ClassTab.Attendance to stringResource(R.string.studentClass_section_attendance),
             ClassTab.Materials to stringResource(R.string.studentClass_section_materials),
             ClassTab.Assignments to stringResource(R.string.assignments_studentTitle),
@@ -132,6 +133,7 @@ fun ClassScreen(graph: AppGraph, classId: String, title: String, onBack: () -> U
             val k = klass.value
             when (tab) {
                 ClassTab.Announcements -> AnnouncementsTab(graph, classId, k?.timezone, live)
+                ClassTab.Discussion -> online.kourassa.app.ui.chat.ClassChatPanel(graph, classId, live)
                 ClassTab.Attendance -> AttendanceTab(graph, classId, k?.timezone, live, readOnly = k?.readOnly == true || graph.session.account?.impersonating == true)
                 ClassTab.Materials -> MaterialsTab(graph, classId, live, onItem = { item = it.id })
                 ClassTab.Assignments -> AssignmentsTab(graph, classId, k?.timezone, live, readOnly = k?.readOnly == true || graph.session.account?.impersonating == true)
