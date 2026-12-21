@@ -10,7 +10,7 @@ import kotlinx.serialization.Serializable
 data class LabProgress(val students: Int = 0, val exercises: Int = 0, val started: Int = 0, val finished: Int = 0)
 
 @Serializable
-data class LabExercise(val id: String, val position: Int = 0, val title: String = "", @SerialName("body_md") val bodyMd: String = "", @SerialName("released_at") val releasedAt: String? = null)
+data class ProfLabExercise(val id: String, val position: Int = 0, val title: String = "", @SerialName("body_md") val bodyMd: String = "", @SerialName("released_at") val releasedAt: String? = null)
 
 @Serializable
 data class ProfLab(
@@ -26,14 +26,14 @@ data class ProfLab(
     val exercises: Int = 0,
     val progress: LabProgress? = null,
     @SerialName("body_md") val bodyMd: String = "",
-    @SerialName("exercises_list") val exercisesList: List<LabExercise> = emptyList(),
+    @SerialName("exercises_list") val exercisesList: List<ProfLabExercise> = emptyList(),
 )
 
 @Serializable
 private data class Labs(val labs: List<ProfLab> = emptyList())
 
 @Serializable
-private data class LabAnswer(val lab: ProfLab)
+private data class ProfLabAnswer(val lab: ProfLab)
 
 @Serializable
 data class LabMark(val status: String, val rev: Int = 0)
@@ -63,10 +63,10 @@ data class LabGrid(val students: List<LabGridStudent> = emptyList(), val submiss
 data class LabRevision(val rev: Int = 0, @SerialName("text_md") val textMd: String = "", val files: List<StudentFile> = emptyList(), @SerialName("created_at") val createdAt: String = "")
 
 @Serializable
-data class LabFeedback(val status: String = "ok", val comment: String = "", val rev: Int = 0, val cleared: Boolean = false)
+data class ProfLabFeedback(val status: String = "ok", val comment: String = "", val rev: Int = 0, val cleared: Boolean = false)
 
 @Serializable
-data class LabSubmission(val id: String, @SerialName("exercise_id") val exerciseId: String = "", val name: String = "", val rev: Int = 0, val revisions: List<LabRevision> = emptyList(), val feedback: LabFeedback? = null)
+data class LabSubmission(val id: String, @SerialName("exercise_id") val exerciseId: String = "", val name: String = "", val rev: Int = 0, val revisions: List<LabRevision> = emptyList(), val feedback: ProfLabFeedback? = null)
 
 @Serializable
 private data class SubmissionAnswer(val submission: LabSubmission)
@@ -170,50 +170,50 @@ data class PresMarkInput(@SerialName("member_id") val memberId: String, @SerialN
 private data class MarksBody(val marks: List<PresMarkInput>)
 
 @Serializable
-private data class StatusBody(val status: String, val motif: String?)
+private data class PresStatusBody(val status: String, val motif: String?)
 
 class ProfWorkApi(private val http: Http) {
     private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
-    private fun labs(c: String) = "app/classes/${enc(c)}/labs"
-    private fun exams(c: String) = "app/classes/${enc(c)}/written-exams"
-    private fun pres(c: String) = "app/classes/${enc(c)}/presentations"
+    private fun labsPath(c: String) = "app/classes/${enc(c)}/labs"
+    private fun examsPath(c: String) = "app/classes/${enc(c)}/written-exams"
+    private fun presPath(c: String) = "app/classes/${enc(c)}/presentations"
 
-    suspend fun labs(classId: String): ApiResult<List<ProfLab>> = http.get(labs(classId), Labs.serializer()).map { it.labs }
-    suspend fun lab(classId: String, id: String): ApiResult<ProfLab> = http.get("${labs(classId)}/${enc(id)}", LabAnswer.serializer()).map { it.lab }
-    suspend fun createLab(classId: String, input: LabCreate): ApiResult<ProfLab> = http.send("POST", labs(classId), input, LabCreate.serializer(), LabAnswer.serializer()).map { it.lab }
+    suspend fun labs(classId: String): ApiResult<List<ProfLab>> = http.get(labsPath(classId), Labs.serializer()).map { it.labs }
+    suspend fun lab(classId: String, id: String): ApiResult<ProfLab> = http.get("${labsPath(classId)}/${enc(id)}", ProfLabAnswer.serializer()).map { it.lab }
+    suspend fun createLab(classId: String, input: LabCreate): ApiResult<ProfLab> = http.send("POST", labsPath(classId), input, LabCreate.serializer(), ProfLabAnswer.serializer()).map { it.lab }
     suspend fun setLabState(classId: String, id: String, to: String): ApiResult<ProfLab> =
-        http.send("POST", "${labs(classId)}/${enc(id)}/$to", EmptyBody(), EmptyBody.serializer(), LabAnswer.serializer()).map { it.lab }
+        http.send("POST", "${labsPath(classId)}/${enc(id)}/$to", EmptyBody(), EmptyBody.serializer(), ProfLabAnswer.serializer()).map { it.lab }
     suspend fun releaseExercise(classId: String, id: String, exerciseId: String): ApiResult<ProfLab> =
-        http.send("POST", "${labs(classId)}/${enc(id)}/exercises/${enc(exerciseId)}/release", EmptyBody(), EmptyBody.serializer(), LabAnswer.serializer()).map { it.lab }
-    suspend fun grid(classId: String, id: String): ApiResult<LabGrid> = http.get("${labs(classId)}/${enc(id)}/submissions", LabGrid.serializer())
+        http.send("POST", "${labsPath(classId)}/${enc(id)}/exercises/${enc(exerciseId)}/release", EmptyBody(), EmptyBody.serializer(), ProfLabAnswer.serializer()).map { it.lab }
+    suspend fun grid(classId: String, id: String): ApiResult<LabGrid> = http.get("${labsPath(classId)}/${enc(id)}/submissions", LabGrid.serializer())
     suspend fun submission(classId: String, id: String, sid: String): ApiResult<LabSubmission> =
-        http.get("${labs(classId)}/${enc(id)}/submissions/${enc(sid)}", SubmissionAnswer.serializer()).map { it.submission }
+        http.get("${labsPath(classId)}/${enc(id)}/submissions/${enc(sid)}", SubmissionAnswer.serializer()).map { it.submission }
     suspend fun setFeedback(classId: String, id: String, sid: String, input: FeedbackInput?): ApiResult<Unit> {
-        val path = "${labs(classId)}/${enc(id)}/submissions/${enc(sid)}/feedback"
+        val path = "${labsPath(classId)}/${enc(id)}/submissions/${enc(sid)}/feedback"
         return if (input == null) http.sendEmpty("DELETE", path, null) else http.send("PUT", path, input, FeedbackInput.serializer(), null)
     }
     suspend fun room(classId: String, id: String): ApiResult<LabRoom> = http.get("app/classes/${enc(classId)}/labs/${enc(id)}/room", LabRoom.serializer())
     suspend fun takeHelp(classId: String, id: String, helpId: String): ApiResult<Unit> =
-        http.send("POST", "${labs(classId)}/${enc(id)}/help/${enc(helpId)}/take", EmptyBody(), EmptyBody.serializer(), null)
+        http.send("POST", "${labsPath(classId)}/${enc(id)}/help/${enc(helpId)}/take", EmptyBody(), EmptyBody.serializer(), null)
     suspend fun closeHelp(classId: String, id: String, helpId: String): ApiResult<Unit> =
-        http.send("POST", "${labs(classId)}/${enc(id)}/help/${enc(helpId)}/close", EmptyBody(), EmptyBody.serializer(), null)
+        http.send("POST", "${labsPath(classId)}/${enc(id)}/help/${enc(helpId)}/close", EmptyBody(), EmptyBody.serializer(), null)
     suspend fun roomMessage(classId: String, id: String, text: String): ApiResult<Unit> =
-        http.send("POST", "${labs(classId)}/${enc(id)}/message", TextBody(text), TextBody.serializer(), null)
+        http.send("POST", "${labsPath(classId)}/${enc(id)}/message", TextBody(text), TextBody.serializer(), null)
 
-    suspend fun exams(classId: String): ApiResult<List<WrittenExam>> = http.get(exams(classId), Exams.serializer()).map { it.exams }
-    suspend fun exam(classId: String, id: String): ApiResult<WrittenExam> = http.get("${exams(classId)}/${enc(id)}", ExamAnswer.serializer()).map { it.exam }
-    suspend fun createExam(classId: String, input: ExamInput): ApiResult<WrittenExam> = http.send("POST", exams(classId), input, ExamInput.serializer(), ExamAnswer.serializer()).map { it.exam }
+    suspend fun exams(classId: String): ApiResult<List<WrittenExam>> = http.get(examsPath(classId), Exams.serializer()).map { it.exams }
+    suspend fun exam(classId: String, id: String): ApiResult<WrittenExam> = http.get("${examsPath(classId)}/${enc(id)}", ExamAnswer.serializer()).map { it.exam }
+    suspend fun createExam(classId: String, input: ExamInput): ApiResult<WrittenExam> = http.send("POST", examsPath(classId), input, ExamInput.serializer(), ExamAnswer.serializer()).map { it.exam }
     suspend fun addCopy(classId: String, id: String, memberId: String, fileId: String): ApiResult<WrittenExam> =
-        http.send("POST", "${exams(classId)}/${enc(id)}/copies", CopyBody(memberId, fileId), CopyBody.serializer(), ExamAnswer.serializer()).map { it.exam }
-    suspend fun removeCopy(classId: String, id: String, copyId: String): ApiResult<Unit> = http.sendEmpty("DELETE", "${exams(classId)}/${enc(id)}/copies/${enc(copyId)}", null)
+        http.send("POST", "${examsPath(classId)}/${enc(id)}/copies", CopyBody(memberId, fileId), CopyBody.serializer(), ExamAnswer.serializer()).map { it.exam }
+    suspend fun removeCopy(classId: String, id: String, copyId: String): ApiResult<Unit> = http.sendEmpty("DELETE", "${examsPath(classId)}/${enc(id)}/copies/${enc(copyId)}", null)
 
-    suspend fun presentations(classId: String): ApiResult<List<ProfPresentation>> = http.get(pres(classId), Presentations.serializer()).map { it.presentations }
+    suspend fun presentations(classId: String): ApiResult<List<ProfPresentation>> = http.get(presPath(classId), Presentations.serializer()).map { it.presentations }
     suspend fun setMarks(classId: String, id: String, marks: List<PresMarkInput>): ApiResult<ProfPresentation> =
-        http.send("PUT", "${pres(classId)}/${enc(id)}/marks", MarksBody(marks), MarksBody.serializer(), PresentationAnswer.serializer()).map { it.presentation }
+        http.send("PUT", "${presPath(classId)}/${enc(id)}/marks", MarksBody(marks), MarksBody.serializer(), PresentationAnswer.serializer()).map { it.presentation }
     suspend fun publishMarks(classId: String, id: String, publish: Boolean): ApiResult<ProfPresentation> =
-        http.sendEmpty(if (publish) "POST" else "DELETE", "${pres(classId)}/${enc(id)}/marks/publish", PresentationAnswer.serializer()).map { it.presentation }
+        http.sendEmpty(if (publish) "POST" else "DELETE", "${presPath(classId)}/${enc(id)}/marks/publish", PresentationAnswer.serializer()).map { it.presentation }
     suspend fun setStatus(classId: String, id: String, status: String, motif: String?): ApiResult<ProfPresentation> =
-        http.send("PUT", "${pres(classId)}/${enc(id)}/status", StatusBody(status, motif), StatusBody.serializer(), PresentationAnswer.serializer()).map { it.presentation }
+        http.send("PUT", "${presPath(classId)}/${enc(id)}/status", PresStatusBody(status, motif), PresStatusBody.serializer(), PresentationAnswer.serializer()).map { it.presentation }
 
     companion object {
         val EXAM_ERRORS = mapOf(
