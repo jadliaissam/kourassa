@@ -32,9 +32,6 @@ export function AndroidAppCard() {
         <p data-testid="landing-android-lead" className="text-fg-muted">
           {t('androidApp.lead')}
         </p>
-        <p data-testid="landing-android-note" className="text-sm text-fg-muted">
-          {t('androidApp.note')}
-        </p>
       </div>
       <a data-testid="landing-android-download" href={href} rel="noopener" className={buttonClasses('primary', 'md')}>
         {t('androidApp.download')}
@@ -62,7 +59,7 @@ export function AndroidAppFooter({ testId }: { testId: string }) {
     >
       <Icon testId={`${testId}-icon`} name="download" size={16} className="shrink-0 text-accent" />
       <span data-testid={`${testId}-text`} className="min-w-0 flex-1">
-        {t('androidApp.footer')}
+        {t('androidApp.title')}
       </span>
       <a data-testid={`${testId}-download`} href={downloadUrl(settings)} rel="noopener" className={buttonClasses('secondary', 'sm')}>
         {t('androidApp.download')}

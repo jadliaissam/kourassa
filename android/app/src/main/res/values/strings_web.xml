@@ -499,10 +499,8 @@
     <string name="alist_toGradeTotal">{count} à noter</string>
     <string name="alist_visibleSince">Visible depuis le {date}</string>
     <string name="androidApp_download">Télécharger l’application</string>
-    <string name="androidApp_footer">Kourassa existe aussi en application Android.</string>
     <string name="androidApp_installed">Je l’ai déjà</string>
-    <string name="androidApp_lead">L’application pour votre téléphone : vos classes, l’appel, les messages et les notifications en temps réel.</string>
-    <string name="androidApp_note">Fichier APK, Android 7 ou plus récent.</string>
+    <string name="androidApp_lead">Vos classes, l’appel, les messages et les notifications, en temps réel sur votre téléphone.</string>
     <string name="androidApp_title">Kourassa sur Android</string>
     <string name="announcements_deleteBodyPublished">Les étudiants ne la verront plus. La suppression est définitive.</string>
     <string name="announcements_deleteBodyScheduled">Elle ne sera jamais publiée. La suppression est définitive.</string>

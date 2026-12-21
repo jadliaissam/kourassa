@@ -571,10 +571,8 @@
     <string name="alist_toGradeTotal">{count} للتنقيط</string>
     <string name="alist_visibleSince">ظاهر منذ {date}</string>
     <string name="androidApp_download">تنزيل التطبيق</string>
-    <string name="androidApp_footer">كراسة متوفرة أيضًا كتطبيق أندرويد.</string>
     <string name="androidApp_installed">لديّ التطبيق</string>
-    <string name="androidApp_lead">التطبيق لهاتفك: أقسامك، تسجيل الحضور، الرسائل والإشعارات في الوقت الفعلي.</string>
-    <string name="androidApp_note">ملف APK، أندرويد 7 أو أحدث.</string>
+    <string name="androidApp_lead">أقسامك، الحضور، الرسائل والإشعارات، في الوقت الفعلي على هاتفك.</string>
     <string name="androidApp_title">كراسة على أندرويد</string>
     <string name="announcements_deleteBodyPublished">لن يراه الطلبة بعد الآن. الحذف نهائي.</string>
     <string name="announcements_deleteBodyScheduled">لن يُنشر أبدًا. الحذف نهائي.</string>

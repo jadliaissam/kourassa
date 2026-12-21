@@ -7450,9 +7450,7 @@
   "matches.merge.confirm": "Fusionner",
   "matches.merge.done": "Comptes fusionnés : {name} garde les notes et présences.",
   "androidApp.title": "Kourassa sur Android",
-  "androidApp.lead": "L’application pour votre téléphone : vos classes, l’appel, les messages et les notifications en temps réel.",
+  "androidApp.lead": "Vos classes, l’appel, les messages et les notifications, en temps réel sur votre téléphone.",
   "androidApp.download": "Télécharger l’application",
-  "androidApp.installed": "Je l’ai déjà",
-  "androidApp.footer": "Kourassa existe aussi en application Android.",
-  "androidApp.note": "Fichier APK, Android 7 ou plus récent."
+  "androidApp.installed": "Je l’ai déjà"
 }

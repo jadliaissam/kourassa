@@ -8243,9 +8243,7 @@
   "matches.merge.confirm": "دمج",
   "matches.merge.done": "دُمج الحسابان: يحتفظ {name} بالنقط والحضور.",
   "androidApp.title": "كراسة على أندرويد",
-  "androidApp.lead": "التطبيق لهاتفك: أقسامك، تسجيل الحضور، الرسائل والإشعارات في الوقت الفعلي.",
+  "androidApp.lead": "أقسامك، الحضور، الرسائل والإشعارات، في الوقت الفعلي على هاتفك.",
   "androidApp.download": "تنزيل التطبيق",
-  "androidApp.installed": "لديّ التطبيق",
-  "androidApp.footer": "كراسة متوفرة أيضًا كتطبيق أندرويد.",
-  "androidApp.note": "ملف APK، أندرويد 7 أو أحدث."
+  "androidApp.installed": "لديّ التطبيق"
 }

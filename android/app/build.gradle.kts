@@ -50,7 +50,7 @@ val hasReleaseSigning = missingSigning.isEmpty()
 
 val defaultServerUrl = providers.gradleProperty("kourassa.serverUrl").orNull ?: "https://kourassa.online"
 // App Links are declared for this host (the manifest's ${serverHost}).
-val serverHost: String = java.net.URI(defaultServerUrl).host
+val serverHost: String = defaultServerUrl.substringAfter("://").substringBefore("/").substringBefore(":")
 // The web OAuth client id that native Google sign-in asks tokens for (not a
 // secret). Empty: the Google button asks the server and hides itself.
 val googleServerClientId = providers.gradleProperty("kourassa.googleServerClientId").orNull
