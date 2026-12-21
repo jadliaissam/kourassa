@@ -99,7 +99,7 @@ data class ReactionAnswer(@SerialName("message_id") val messageId: String, val e
 private data class ReadBody(@SerialName("last_read_id") val lastReadId: String)
 
 @Serializable
-private data class ReportBody(val kind: String? = null, val details: String? = null)
+private data class ChatReportBody(val kind: String? = null, val details: String? = null)
 
 @Serializable
 data class UnreadClass(@SerialName("class_id") val classId: String, val unread: Int = 0)
@@ -164,7 +164,7 @@ class ChatApi(private val http: Http) {
         http.send("PUT", "app/chat/channels/${enc(channelId)}/read", ReadBody(lastReadId), ReadBody.serializer(), null)
 
     suspend fun report(messageId: String, kind: String?, details: String?): ApiResult<Unit> =
-        http.send("POST", "app/chat/messages/${enc(messageId)}/report", ReportBody(kind, details?.ifBlank { null }), ReportBody.serializer(), null)
+        http.send("POST", "app/chat/messages/${enc(messageId)}/report", ChatReportBody(kind, details?.ifBlank { null }), ChatReportBody.serializer(), null)
 
     suspend fun unread(): ApiResult<UnreadTotals> = http.get("app/chat/unread", UnreadTotals.serializer())
 

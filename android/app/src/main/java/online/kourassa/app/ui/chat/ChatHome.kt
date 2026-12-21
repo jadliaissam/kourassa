@@ -95,8 +95,9 @@ fun ChatHome(graph: AppGraph) {
             EmptyState(stringResource(R.string.chat_empty), icon = R.drawable.ic_chat)
             return@LoadedContent
         }
+        val failureText = ErrorText.text(failure, CHAT_ERRORS)
         LazyColumn(Modifier.widthIn(max = 720.dp).fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            ErrorText.text(failure, CHAT_ERRORS)?.let { msg -> item { Banner(msg, Tone.Danger, onDismiss = { failure = null }) } }
+            failureText?.let { msg -> item { Banner(msg, Tone.Danger, onDismiss = { failure = null }) } }
             items(withChat, key = { it.klass.classId }) { row ->
                 val chat = row.chat!!
                 val emojis = chat.reactionEmojis.ifEmpty { ChatApi.DEFAULT_EMOJIS }
