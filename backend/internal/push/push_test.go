@@ -159,7 +159,7 @@ func TestAssetLinks(t *testing.T) {
 		} `json:"target"`
 	}
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &b) != nil || len(b) != 1 ||
-		b[0].Target.Package != "online.kourassa.app" || b[0].Target.Namespace != "android_app" || len(b[0].Target.Certs) != 1 || b[0].Target.Certs[0] != fp {
+		b[0].Target.Package != "com.kourassa" || b[0].Target.Namespace != "android_app" || len(b[0].Target.Certs) != 1 || b[0].Target.Certs[0] != fp {
 		t.Errorf("%d %s", rec.Code, rec.Body)
 	}
 }

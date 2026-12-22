@@ -21,7 +21,7 @@ token from Android's Credential Manager ("Sign in with Google") and posts it.
 
 Registered only when Google is on and `GOOGLE_ANDROID_CLIENT_IDS` is set. The
 Android OAuth client is created in the same Google Cloud project as the web
-client (package `online.kourassa.app` and the release key's SHA-1); the app
+client (package `com.kourassa` and the release key's SHA-1); the app
 requests tokens for the web client id (`serverClientId`).
 
 The app keeps the web's session: OkHttp stores the session cookie (encrypted
@@ -64,7 +64,7 @@ the APK of the latest GitHub release.
 
 ### App Links (v2.28.0)
 
-`GET /.well-known/assetlinks.json` lists the app (`online.kourassa.app`) and
+`GET /.well-known/assetlinks.json` lists the app (`com.kourassa`) and
 the SHA-256 fingerprints of its signing certificate from
 `ANDROID_CERT_SHA256` (comma-separated `AA:BB:…`); 404 when unset. With it,
 Android opens these web links in the app: `/join?code=` and `/signup?code=`
@@ -547,3 +547,6 @@ a new `base_url` on another host opens links in the browser until a new build.
   signing secrets, the checks on real phones (small phone, mid-range,
   tablet, Samsung, Xiaomi) with TalkBack, and the measured start-up and
   scrolling targets. Release note: `docs/releases/android-1.0.md`.
+- 0.20.1: the application id is `com.kourassa`, the package registered in
+  the owner's Firebase project. The code's namespace stays
+  `online.kourassa.app`; the server's app links and push use the new id.
