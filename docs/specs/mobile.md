@@ -552,3 +552,6 @@ a new `base_url` on another host opens links in the browser until a new build.
 - 0.20.2: the Google web client id is committed in `android/gradle.properties`
   (`kourassa.googleServerClientId`), so Google sign-in does not depend on a
   repository variable.
+- 0.20.3: screens keep clear of notches, punch-hole cameras and side
+  cutouts in every orientation (safe drawing insets on the sign-in screens,
+  the bottom bar and the rail), on top of the status and navigation bars.
