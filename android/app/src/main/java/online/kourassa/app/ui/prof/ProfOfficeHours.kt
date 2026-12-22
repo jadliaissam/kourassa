@@ -87,12 +87,14 @@ private suspend fun activeClasses(graph: AppGraph): ApiResult<List<SchoolClass>>
 
 private fun utcDay(s: String) = runCatching { SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).apply { timeZone = TimeZone.getTimeZone("UTC") }.parse(s) }.getOrNull()
 
+private fun weekdayName(d: java.util.Date): String = SimpleDateFormat("EEEE", Locale.getDefault()).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(d)
+
 /** "Chaque mardi, 10:00 – 12:00" or "Mardi 23 décembre, 10:00 – 12:00". */
 @Composable
 private fun officeHourWhen(o: OfficeHour): String {
     val d = utcDay(o.date)
     return if (o.weekly) {
-        val weekday = d?.let { SimpleDateFormat("EEEE", Locale.getDefault()).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(it) }.orEmpty()
+        val weekday = d?.let { weekdayName(it) }.orEmpty()
         val base = tr(R.string.tools_officeHours_weeklyOn, "weekday" to weekday, "start" to o.startTime, "end" to o.endTime)
         val until = o.until?.let { utcDay(it) }
         if (until != null) "$base · ${tr(R.string.tools_officeHours_untilDate, "date" to Dates.shortDay(until, "UTC"))}" else base

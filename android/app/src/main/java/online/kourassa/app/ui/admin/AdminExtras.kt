@@ -81,6 +81,8 @@ import online.kourassa.app.ui.theme.Tone
 // The console's extras (web admin/OrgAi.tsx, OrgAiUsage.tsx, api/files.ts
 // usageQuery, pages/AdminMcpPage.tsx ProfessorMcpPage and McpProfessorCard).
 
+private fun pct1(p: Double): String = String.format(Locale.getDefault(), "%.1f", p)
+
 private fun num(n: Long): String = NumberFormat.getIntegerInstance(Locale.getDefault()).format(n)
 
 /** USD with 2 to 4 decimals (small estimates stay visible), as the web's useUsd. */
@@ -418,7 +420,7 @@ fun AdminProfessorMcpCard(graph: AppGraph, professorId: String, onOpen: () -> Un
             else -> {
                 Text(
                     "${stringResource(R.string.mcp_usage_today)} ${num(u.callsToday)} / ${num(u.limits.effective.callsPerDay)}" +
-                        (u.quotaPercent?.let { " · ${String.format(Locale.getDefault(), "%.1f", it)} %" } ?: ""),
+                        (u.quotaPercent?.let { " · ${pct1(it)} %" } ?: ""),
                     style = MaterialTheme.typography.bodyMedium,
                     color = when (quotaTone(u.quotaPercent)) { Tone.Danger -> c.dangerFg; Tone.Warning -> c.warningFg; else -> c.fg },
                 )
@@ -475,7 +477,7 @@ private fun McpStats(u: ProfessorMcpUsage) {
             StatTile(num(u.totals.calls), tr(R.string.mcp_professor_total, "days" to u.days), Modifier.weight(1f))
         }
         u.quotaPercent?.let { p ->
-            Text("${stringResource(R.string.mcp_usage_quota)} : ${String.format(Locale.getDefault(), "%.1f", p)} %", style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
+            Text("${stringResource(R.string.mcp_usage_quota)} : ${pct1(p)} %", style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
         }
         Text(tr(R.string.mcp_professor_totalNote, "errors" to num(u.totals.errors), "refused" to num(u.totals.refused)), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
     }
