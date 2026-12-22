@@ -172,6 +172,7 @@ fun ProfGradebookTab(graph: AppGraph, klass: SchoolClass, live: Int, readOnly: B
             }
             when (view) {
                 BookView.Columns -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    item(key = "extras") { ProfGradebookExtras(graph, klass, readOnly, onChanged = { loaded.reload() }, live = live) }
                     items(b.columns, key = { it.id }) { col -> ColumnCard(col, readOnly, COLUMN, onOpen = { column = col.id }, onAct = { action -> act(action, col.id) }) }
                 }
                 BookView.Students -> {

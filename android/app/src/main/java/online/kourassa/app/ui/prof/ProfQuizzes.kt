@@ -174,6 +174,8 @@ private fun QuizScreen(graph: AppGraph, klass: SchoolClass, id: String, live: In
     var part by rememberSaveable(id) { mutableStateOf(QuizPart.Results) }
     var attempt by rememberSaveable(id) { mutableStateOf<String?>(null) }
     var queueQuestion by rememberSaveable(id) { mutableStateOf<String?>(null) }
+    var watching by rememberSaveable(id) { mutableStateOf(false) }
+    var layout by rememberSaveable(id) { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<String?>(null) }
     var excusing by remember { mutableStateOf<ResultsStudent?>(null) }
@@ -183,6 +185,16 @@ private fun QuizScreen(graph: AppGraph, klass: SchoolClass, id: String, live: In
     attempt?.let { a ->
         BackHandler { attempt = null; results.reload() }
         AttemptScreen(graph, klass, id, a, readOnly, onBack = { attempt = null; results.reload() })
+        return
+    }
+    if (watching) {
+        BackHandler { watching = false }
+        ProfQuizProgress(graph, klass, id, onBack = { watching = false; results.reload() }, onAttempt = { a -> watching = false; attempt = a })
+        return
+    }
+    if (layout) {
+        BackHandler { layout = false; quiz.reload() }
+        QuizAddQuestions(graph, klass.id, id, klass.courseId, onBack = { layout = false; quiz.reload() }, onAdded = { quiz.reload() })
         return
     }
     queueQuestion?.let { qid ->
@@ -226,6 +238,7 @@ private fun QuizScreen(graph: AppGraph, klass: SchoolClass, id: String, live: In
                                 }
                             }
                         })
+                        if (q.state == "open") SecondaryButton(stringResource(R.string.progress_title), onClick = { watching = true })
                         GhostButton(stringResource(R.string.quizzes_settings), onClick = { settings = true })
                         if (q.state == "draft") GhostButton(stringResource(R.string.quizzes_delete), onClick = { confirm = "delete" })
                     }
@@ -238,6 +251,7 @@ private fun QuizScreen(graph: AppGraph, klass: SchoolClass, id: String, live: In
                     QuizPart.Questions -> {
                         if (q.state == "open") Text(stringResource(R.string.quizzes_lockedOpen), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
                         if (q.items.isEmpty() && q.pools.isEmpty()) Text(stringResource(R.string.quizzes_questionsEmpty), color = c.fgMuted)
+                        if (!readOnly && (q.state == "draft" || q.state == "scheduled")) PrimaryButton(stringResource(R.string.quizzes_fromBank), onClick = { layout = true })
                         q.items.sortedBy { it.position }.forEachIndexed { i, it ->
                             KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

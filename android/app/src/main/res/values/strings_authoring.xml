@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="authoring_sectionAi_title">Générer le contenu de la section</string>
+    <string name="authoring_sectionAi_hint">L’IA rédige un premier jet en Markdown d’après le cours et cette section, avec la clé et la langue de la classe choisie. Rien n’est enregistré ni publié : copiez le texte pour l’utiliser.</string>
+    <string name="authoring_sectionAi_class">Classe</string>
+    <string name="authoring_sectionAi_noClass">Aucune de vos classes n’utilise ce cours : la génération en demande une.</string>
+    <string name="authoring_sectionAi_generate">Générer le contenu</string>
+    <string name="authoring_sectionAi_drafts">Brouillons des 7 derniers jours</string>
+    <string name="authoring_sectionAi_empty">Aucun brouillon pour l’instant.</string>
+    <string name="authoring_sectionAi_copy">Copier le texte</string>
+    <string name="authoring_sectionAi_copied">Texte copié.</string>
+    <string name="authoring_sectionAi_done">Prêt</string>
+    <string name="authoring_sectionAi_canceled">Arrêtée</string>
+</resources>

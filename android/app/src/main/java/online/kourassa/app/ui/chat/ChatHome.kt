@@ -61,7 +61,7 @@ import online.kourassa.app.ui.theme.Tone
 
 val CHAT_EVENTS = arrayOf("chat.*", "membership.changed")
 
-private data class Open(val place: ChatPlace, val title: String, val canSend: Boolean, val classChannel: Boolean, val emojis: List<String>)
+private data class Open(val place: ChatPlace, val title: String, val canSend: Boolean, val classChannel: Boolean, val emojis: List<String>, val classId: String? = null)
 
 private data class ClassRow(val klass: MyClass, val chat: ClassChat?)
 
@@ -105,7 +105,7 @@ fun ChatHome(graph: AppGraph) {
                     Text(row.klass.title, style = MaterialTheme.typography.titleMedium, color = c.fg, modifier = Modifier.semantics { heading() })
                     chat.channels.firstOrNull { it.kind == "class" }?.let { ch ->
                         ConversationRow(stringResource(R.string.discussion_allClass), ch.unread) {
-                            open = Open(ChatPlace.Channel(ch.id), row.klass.title, ch.canSend, true, emojis)
+                            open = Open(ChatPlace.Channel(ch.id), row.klass.title, ch.canSend, true, emojis, row.klass.classId)
                         }
                     }
                     if (chat.dmEnabled) {
@@ -113,10 +113,10 @@ fun ChatHome(graph: AppGraph) {
                         val canOpen = dm != null || (chat.readOnly.isEmpty() && graph.session.account?.impersonating != true)
                         if (canOpen) {
                             ConversationRow(stringResource(R.string.chat_dm_studentTitle), dm?.unread ?: 0) {
-                                if (dm != null) open = Open(ChatPlace.Channel(dm.id), row.klass.title, dm.canSend, false, emojis)
+                                if (dm != null) open = Open(ChatPlace.Channel(dm.id), row.klass.title, dm.canSend, false, emojis, row.klass.classId)
                                 else scope.launch {
                                     when (val r = graph.chatApi.openDm(row.klass.classId)) {
-                                        is ApiResult.Ok -> open = Open(ChatPlace.Channel(r.value.id), row.klass.title, r.value.canSend || chat.readOnly.isEmpty(), false, emojis)
+                                        is ApiResult.Ok -> open = Open(ChatPlace.Channel(r.value.id), row.klass.title, r.value.canSend || chat.readOnly.isEmpty(), false, emojis, row.klass.classId)
                                         else -> failure = r
                                     }
                                 }
@@ -177,7 +177,7 @@ private fun ChatScreen(graph: AppGraph, o: Open, onBack: () -> Unit) {
             online.kourassa.app.ui.kit.BackButton(onBack, stringResource(R.string.chat_reports_back))
             Text(o.title, style = MaterialTheme.typography.titleLarge, color = c.fg, modifier = Modifier.weight(1f).semantics { heading() })
         }
-        ChatConversation(graph, o.place, canSend = o.canSend, classChannel = o.classChannel, canReport = o.classChannel, emojis = o.emojis)
+        ChatConversation(graph, o.place, canSend = o.canSend, classChannel = o.classChannel, canReport = o.classChannel, emojis = o.emojis, classId = o.classId)
     }
 }
 
@@ -204,7 +204,7 @@ fun ClassChatPanel(graph: AppGraph, classId: String, live: Int) {
             ErrorText.text(failure, CHAT_ERRORS)?.let { Banner(it, Tone.Danger, Modifier.padding(12.dp)) }
             val showDm = dm || classChannel == null
             when {
-                showDm && ch.dmEnabled && dmChannel != null -> ChatConversation(graph, ChatPlace.Channel(dmChannel.id), dmChannel.canSend, false, false, emojis)
+                showDm && ch.dmEnabled && dmChannel != null -> ChatConversation(graph, ChatPlace.Channel(dmChannel.id), dmChannel.canSend, false, false, emojis, classId = classId)
                 showDm && ch.dmEnabled -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     if (ch.readOnly.isEmpty() && graph.session.account?.impersonating != true) {
                         online.kourassa.app.ui.kit.PrimaryButton(stringResource(R.string.chat_dm_writeTeacher), onClick = {
@@ -222,6 +222,7 @@ fun ClassChatPanel(graph: AppGraph, classId: String, live: Int) {
                         ch.readOnly.isNotEmpty() -> stringResource(R.string.chat_readOnly_class)
                         else -> null
                     },
+                    classId = classId,
                 )
                 else -> EmptyState(stringResource(R.string.chat_disabled), icon = R.drawable.ic_chat)
             }

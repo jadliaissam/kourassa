@@ -199,6 +199,10 @@ fun ClassCard(c: MyClass, onClick: () -> Unit, modifier: Modifier = Modifier) {
 
 @Composable
 fun CalendarRow(item: CalendarItem, modifier: Modifier = Modifier) {
+    if (item.kind == "office_hour") {
+        online.kourassa.app.ui.prof.OfficeHourCalendarRow(item.start, item.end, item.timezone, item.officeHour?.room.orEmpty(), item.officeHour?.classes.orEmpty().map { it.title }, modifier)
+        return
+    }
     val c = KTheme.colors
     val start = Dates.parse(item.start)
     val kind = when (item.kind) {

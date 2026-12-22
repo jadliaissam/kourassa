@@ -134,6 +134,7 @@ data class CalendarItem(
     val status: String = "",
     val extended: Boolean = false,
     val timezone: String = "Africa/Casablanca",
+    @SerialName("office_hour") val officeHour: OfficeHourInfo? = null,
 )
 
 @Serializable
@@ -289,7 +290,7 @@ class StudentApi(private val http: Http) {
 
     companion object {
         /** The kinds the app draws (office hours and presentations come later, as on the web). */
-        val KINDS = setOf("quiz", "assignment", "lab", "session")
+        val KINDS = setOf("quiz", "assignment", "lab", "session", "office_hour")
 
         fun rfc3339(d: Date): String = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(d)
     }

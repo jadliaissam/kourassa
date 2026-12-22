@@ -130,6 +130,11 @@ fun ProfAttendanceTab(graph: AppGraph, klass: SchoolClass, groups: List<GroupInf
     val scope = rememberCoroutineScope()
     var liveSession by rememberSaveable(klass.id) { mutableStateOf<String?>(null) }
     var projector by rememberSaveable(klass.id) { mutableStateOf<String?>(null) }
+    var dataView by rememberSaveable(klass.id) { mutableStateOf<String?>(null) }
+    when (dataView) {
+        "grid" -> { BackHandler { dataView = null }; ProfAttendanceGrid(graph, klass, groups, onBack = { dataView = null }); return }
+        "stats" -> { BackHandler { dataView = null }; ProfAttendanceStats(graph, klass, groups, onBack = { dataView = null }); return }
+    }
     val current = rememberLoaded(klass.id, refresh = live) { graph.profApi.currentSessions(klass.id) }
     val past = rememberLoaded(klass.id, refresh = live) { graph.profApi.pastSessions(klass.id) }
     var starting by remember { mutableStateOf(false) }
@@ -163,6 +168,12 @@ fun ProfAttendanceTab(graph: AppGraph, klass: SchoolClass, groups: List<GroupInf
         ) {
             if (!readOnly) {
                 item(key = "start") { PrimaryButton(stringResource(R.string.attendance_startNow), onClick = { starting = true }, modifier = COLUMN.fillMaxWidth(), icon = R.drawable.ic_qr) }
+            }
+            item(key = "views") {
+                androidx.compose.foundation.layout.Row(COLUMN, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    online.kourassa.app.ui.kit.SecondaryButton(stringResource(R.string.attendance_view_grid), onClick = { dataView = "grid" }, modifier = Modifier.weight(1f))
+                    online.kourassa.app.ui.kit.SecondaryButton(stringResource(R.string.attendance_view_stats), onClick = { dataView = "stats" }, modifier = Modifier.weight(1f))
+                }
             }
             item(key = "err") { ErrorText.text(failure, ProfApi.SESSION_ERRORS)?.let { Banner(it, Tone.Danger, COLUMN) } }
             if (sessions.isEmpty()) {

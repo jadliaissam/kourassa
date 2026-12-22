@@ -171,6 +171,7 @@ private fun AssignmentScreen(graph: AppGraph, klass: SchoolClass, id: String, li
     val subs = rememberLoaded(id, refresh = live) { graph.assessApi.submissions(klass.id, id) }
     var grading by rememberSaveable(id) { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
+    var attaching by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<String?>(null) }
     var extending by remember { mutableStateOf<SubmissionRow?>(null) }
     var result by remember { mutableStateOf<ApiResult<*>?>(null) }
@@ -223,6 +224,8 @@ private fun AssignmentScreen(graph: AppGraph, klass: SchoolClass, id: String, li
                         if (x.state == "draft") GhostButton(stringResource(R.string.assignments_delete), onClick = { confirm = "delete" })
                     }
                 }
+                if (!readOnly) GhostButton(stringResource(R.string.rubricAttach_title), onClick = { attaching = true })
+                if (attaching) RubricAttachDialog(graph, klass.id, id, onDone = { attaching = false; a.reload() }, readOnly = readOnly)
                 if (x.rubric != null) {
                     SwitchRow(stringResource(R.string.assignments_showRubric), x.showRubric, !readOnly) { on -> run({ graph.assessApi.setShowRubric(klass.id, id, on) }) }
                 }

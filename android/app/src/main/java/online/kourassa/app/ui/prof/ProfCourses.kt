@@ -233,6 +233,10 @@ private fun OutlineTab(graph: AppGraph, course: Course) {
     var naming by remember { mutableStateOf<Triple<String?, String?, String>?>(null) }
     var deleting by remember { mutableStateOf<Section?>(null) }
     var failure by remember { mutableStateOf<ApiResult<*>?>(null) }
+    var importing by remember { mutableStateOf(false) }
+    var copying by remember { mutableStateOf(false) }
+    if (importing) ImportSectionsDialog(graph, course.id, null) { importing = false; sections.reload() }
+    if (copying) CopySectionsDialog(graph, course.id) { copying = false; sections.reload() }
     open?.let { (sid, title) ->
         BackHandler { open = null; sections.reload() }
         SectionItems(graph, course, sid, title, onBack = { open = null; sections.reload() })
@@ -250,6 +254,12 @@ private fun OutlineTab(graph: AppGraph, course: Course) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             item(key = "err") { ErrorText.text(failure, ContentApi.ITEM_ERRORS)?.let { Banner(it, Tone.Danger, COLUMN) } }
             if (course.canEdit) item(key = "add") { SecondaryButton(stringResource(R.string.outline_addSectionGhost), onClick = { naming = Triple(null, null, "") }, modifier = COLUMN) }
+            if (course.canEdit) item(key = "import") {
+                Row(COLUMN, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GhostButton(stringResource(R.string.import_open), onClick = { importing = true })
+                    GhostButton(stringResource(R.string.copy_open), onClick = { copying = true })
+                }
+            }
             if (list.isEmpty()) item(key = "empty") { EmptyState(stringResource(R.string.materials_empty), icon = R.drawable.ic_book) }
             items(list, key = { it.id }) { s ->
                 KCard(COLUMN, contentPadding = PaddingValues(14.dp)) {
@@ -332,6 +342,8 @@ private fun SectionItems(graph: AppGraph, course: Course, sectionId: String, tit
     var deleting by remember { mutableStateOf<CourseItem?>(null) }
     var failure by remember { mutableStateOf<ApiResult<*>?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var importing by remember { mutableStateOf(false) }
+    if (importing) ImportSectionsDialog(graph, course.id, parentId = sectionId) { importing = false; items.reload() }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         val p = graph.filesApi.describe(uri) ?: return@rememberLauncherForActivityResult
@@ -365,6 +377,7 @@ private fun SectionItems(graph: AppGraph, course: Course, sectionId: String, tit
                         SecondaryButton(stringResource(R.string.items_addLink), onClick = { adding = "link" })
                         SecondaryButton(stringResource(R.string.items_addVideo), onClick = { adding = "video" })
                         SecondaryButton(stringResource(R.string.items_addFile), onClick = { picker.launch(arrayOf("*/*")) }, enabled = !busy)
+                        GhostButton(stringResource(R.string.import_openChapters), onClick = { importing = true })
                     }
                 }
                 if (list.isEmpty()) item(key = "empty") { EmptyState(stringResource(R.string.items_empty), icon = R.drawable.ic_book) }
@@ -391,6 +404,7 @@ private fun SectionItems(graph: AppGraph, course: Course, sectionId: String, tit
                         }
                     }
                 }
+                item(key = "ai") { Box(COLUMN) { SectionAiPanel(graph, course.id, sectionId, readOnly = course.access != "owner") } }
             }
         }
     }
@@ -448,8 +462,14 @@ private fun ItemEditor(graph: AppGraph, course: Course, itemId: String, onBack: 
             var result by remember { mutableStateOf<ApiResult<*>?>(null) }
             when (it.kind) {
                 "page" -> Column {
+                    var aiOpen by remember(it.id) { mutableStateOf(false) }
+                    var aiText by remember(it.id) { mutableStateOf<String?>(null) }
                     KTextField(title, { v -> title = v.take(200) }, stringResource(R.string.items_title), COLUMN.padding(horizontal = 16.dp), enabled = course.canEdit)
-                    MarkdownEditor(it.bodyMd.orEmpty(), course.canEdit, stringResource(R.string.items_pageHint), stringResource(R.string.items_saved)) { md -> graph.contentApi.updateItem(course.id, it.id, ItemUpdate(title.trim(), bodyMd = md)) }
+                    if (course.canEdit) GhostButton(stringResource(R.string.section_aiGenerate), onClick = { aiOpen = true }, modifier = Modifier.padding(horizontal = 16.dp))
+                    if (aiOpen) ItemAiGenerate(graph, course.id, it.id, title, onDismiss = { aiOpen = false }, onDone = { md -> aiOpen = false; aiText = md })
+                    androidx.compose.runtime.key(aiText) {
+                        MarkdownEditor(aiText ?: it.bodyMd.orEmpty(), course.canEdit, stringResource(R.string.items_pageHint), stringResource(R.string.items_saved)) { md -> graph.contentApi.updateItem(course.id, it.id, ItemUpdate(title.trim(), bodyMd = md)) }
+                    }
                 }
                 else -> Column(COLUMN.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     when (val r = result) {
@@ -480,12 +500,22 @@ private fun QuestionsTab(graph: AppGraph, course: Course) {
     val gens = rememberLoaded(course.id, refresh = tick) { graph.contentApi.generations(course.id) }
     var generating by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<ApiResult<*>?>(null) }
+    var editing by rememberSaveable(course.id) { mutableStateOf<String?>(null) }
+    var copying by remember { mutableStateOf(false) }
+    editing?.let { qid ->
+        BackHandler { editing = null; bank.reload() }
+        QuestionEditorScreen(graph, course.id, qid.ifEmpty { null }, onBack = { editing = null; bank.reload() }, onSaved = { editing = null; bank.reload() })
+        return
+    }
+    if (copying) CopyQuestionsDialog(graph, course.id, onDone = { copying = false; bank.reload() })
     // A running generation: read it again every few seconds until it ends.
     val running = gens.value.orEmpty().any { it.status == "queued" || it.status == "running" }
     LaunchedEffect(running) { while (running) { delay(4_000); tick++ } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         item(key = "err") { ErrorText.text(failure, ContentApi.GENERATE_ERRORS)?.let { Banner(it, Tone.Danger, COLUMN) } }
-        if (course.canEdit) item(key = "gen") { PrimaryButton(stringResource(R.string.aiGen_generate), onClick = { generating = true }, modifier = COLUMN) }
+        if (course.canEdit) item(key = "new") { PrimaryButton(stringResource(R.string.questions_new), onClick = { editing = "" }, modifier = COLUMN) }
+        if (course.canEdit) item(key = "gen") { SecondaryButton(stringResource(R.string.aiGen_generate), onClick = { generating = true }, modifier = COLUMN) }
+        if (course.access == "owner") item(key = "copy") { GhostButton(stringResource(R.string.qcopy_open), onClick = { copying = true }, modifier = COLUMN) }
         val g = gens.value.orEmpty().take(3)
         if (g.isNotEmpty()) item(key = "gens") {
             KCard(COLUMN) {
@@ -512,7 +542,7 @@ private fun QuestionsTab(graph: AppGraph, course: Course) {
         val qs = bank.value?.questions.orEmpty()
         if (qs.isEmpty()) item(key = "be") { Text(stringResource(R.string.quizzes_bankEmpty), color = c.fgMuted) }
         items(qs, key = { it.id }) { q ->
-            KCard(COLUMN, contentPadding = PaddingValues(14.dp)) {
+            KCard(COLUMN, contentPadding = PaddingValues(14.dp), onClick = if (course.canEdit) ({ editing = q.id }) else null) {
                 Text(q.excerpt, style = MaterialTheme.typography.bodyMedium, color = c.fg, maxLines = 3)
                 Text(listOf(stringResource(kindName(q.kind)), "${Grader.num(q.points)} pts", q.tags.joinToString(", ")).filter(String::isNotEmpty).joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = c.fgMuted)
             }

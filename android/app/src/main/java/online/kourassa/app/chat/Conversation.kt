@@ -154,7 +154,12 @@ class Conversation(
         val id = str(e, "id")
         when (e.type) {
             "chat.message" -> catchUp()
-            "chat.deleted" -> if (id != null) update(id) { it.copy(body = "", file = null, reactions = emptyList(), pinned = false, deleted = it.deleted ?: ChatDeleted(by = "")) }
+            "chat.deleted" -> if (id != null) {
+                val wasPinned = messages.any { it.id == id && it.pinned }
+                update(id) { it.copy(body = "", file = null, reactions = emptyList(), pinned = false, deleted = it.deleted ?: ChatDeleted(by = "")) }
+                clearLinks(id)
+                if (wasPinned) pinsVersion++
+            }
             "chat.message_reaction" -> {
                 val emoji = str(e, "emoji") ?: return
                 val count = (e.data["count"] as? JsonPrimitive)?.intOrNull ?: return
@@ -291,10 +296,72 @@ class Conversation(
         return r
     }
 
+    /** One's own message, or (the class's owner) anyone's: "par l'auteur" or "par l'enseignant" at once. */
     suspend fun delete(m: ChatMessage): ApiResult<*> {
         val r = api.delete(m.id)
-        if (r is ApiResult.Ok) update(m.id) { it.copy(body = "", file = null, reactions = emptyList(), deleted = ChatDeleted(by = "author")) }
+        if (r is ApiResult.Ok) {
+            update(m.id) { it.copy(body = "", file = null, reactions = emptyList(), pinned = false, deleted = ChatDeleted(by = if (it.mine) "author" else "professor")) }
+            clearLinks(m.id)
+            if (m.pinned) pinsVersion++
+        }
         return r
+    }
+
+    /** Pins or unpins (the owner, class channel); the pinned list is read again. */
+    suspend fun pin(m: ChatMessage, on: Boolean): ApiResult<*> {
+        val r = api.pin(m.id, on)
+        if (r is ApiResult.Ok) {
+            update(m.id) { it.copy(pinned = on) }
+            pinsVersion++
+        }
+        return r
+    }
+
+    /** Marks a reply as the answer to its question, or removes the mark (web applyAnswered). */
+    suspend fun answer(m: ChatMessage, on: Boolean): ApiResult<*> {
+        val r = api.answer(m.id, on)
+        val q = m.replyTo?.id ?: m.answer?.questionId
+        if (r is ApiResult.Ok && q != null) {
+            for (i in messages.indices) {
+                val x = messages[i]
+                val next = when {
+                    x.id == m.id -> x.copy(answer = if (on) online.kourassa.app.api.ChatAnswer(q) else null)
+                    on && x.answer?.questionId == q -> x.copy(answer = null)
+                    x.id == q -> if (on) x.copy(answerId = m.id) else if (x.answerId == m.id) x.copy(answerId = null) else x
+                    else -> x
+                }
+                if (next !== x) messages[i] = next
+            }
+        }
+        return r
+    }
+
+    /** A deleted message's links go with it: its question's answer, its replies' answer mark, the quotes of it. */
+    private fun clearLinks(id: String) {
+        for (i in messages.indices) {
+            var x = messages[i]
+            if (x.answerId == id) x = x.copy(answerId = null)
+            if (x.answer?.questionId == id) x = x.copy(answer = null)
+            x.replyTo?.let { r -> if (r.id == id) x = x.copy(replyTo = r.copy(deleted = true, excerpt = "")) }
+            if (x !== messages[i]) messages[i] = x
+        }
+    }
+
+    /**
+     * Brings a message into the log for a jump (a pin, a search hit, a
+     * report): older pages until it is held, the channel has nothing older,
+     * or [maxPages] were read (web loadUntil). "found", "absent" or "gave_up".
+     */
+    suspend fun loadUntil(id: String, maxPages: Int = 20): String {
+        repeat(maxPages + 1) { i ->
+            if (messages.any { it.id == id }) return "found"
+            val oldest = messages.firstOrNull()?.id
+            if (!more || (oldest != null && oldest < id)) return "absent"
+            if (i == maxPages) return "gave_up"
+            loadOlder()
+            if (messages.firstOrNull()?.id == oldest) return "gave_up"
+        }
+        return "gave_up"
     }
 
     companion object {

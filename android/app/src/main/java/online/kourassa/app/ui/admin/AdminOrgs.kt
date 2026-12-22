@@ -198,7 +198,7 @@ private fun OrgScreen(graph: AppGraph, id: String, onBack: () -> Unit, onImperso
                     2 -> OrgYearsPane(graph, x)
                     3 -> OrgStudentsPane(graph, x, onImpersonated)
                     4 -> OrgMergePane(graph, x)
-                    else -> OrgAiPane(graph, x)
+                    else -> AdminOrgAiPane(graph, x.id)
                 }
             }
         }

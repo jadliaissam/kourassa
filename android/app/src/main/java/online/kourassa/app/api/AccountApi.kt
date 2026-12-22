@@ -56,7 +56,7 @@ private data class EmailOnly(val email: String)
 private data class CodeOnly(val code: String)
 
 @Serializable
-private data class PasswordBody(@SerialName("current_password") val current: String? = null, @SerialName("new_password") val next: String)
+private data class AccPasswordBody(@SerialName("current_password") val current: String? = null, @SerialName("new_password") val next: String)
 
 @Serializable
 data class SessionsEnded(@SerialName("sessions_ended") val sessionsEnded: Int = 0)
@@ -193,9 +193,9 @@ class AccountApi(private val http: Http) {
 
     // Password and devices.
     suspend fun changePassword(current: String, next: String): ApiResult<SessionsEnded> =
-        http.send("POST", "app/me/password", PasswordBody(current, next), PasswordBody.serializer(), SessionsEnded.serializer())
+        http.send("POST", "app/me/password", AccPasswordBody(current, next), AccPasswordBody.serializer(), SessionsEnded.serializer())
     suspend fun setFirstPassword(next: String): ApiResult<SessionsEnded> =
-        http.send("POST", "app/me/password", PasswordBody(null, next), PasswordBody.serializer(), SessionsEnded.serializer())
+        http.send("POST", "app/me/password", AccPasswordBody(null, next), AccPasswordBody.serializer(), SessionsEnded.serializer())
     suspend fun devices(): ApiResult<List<Device>> = http.get("app/me/sessions", Devices.serializer()).map { it.sessions }
     suspend fun revokeDevice(id: String): ApiResult<Unit> = http.sendEmpty("DELETE", "app/me/sessions/${enc(id)}", null)
     suspend fun revokeOthers(): ApiResult<Revoked> = http.sendEmpty("POST", "app/me/sessions/revoke-others", Revoked.serializer())
@@ -203,7 +203,7 @@ class AccountApi(private val http: Http) {
     // Login emails and Google.
     suspend fun myEmails(): ApiResult<MyLogins> = http.get("app/me/emails", MyLogins.serializer())
     suspend fun changeEmailPassword(id: String, current: String, next: String): ApiResult<SessionsEnded> =
-        http.send("POST", "app/me/emails/${enc(id)}/password", PasswordBody(current, next), PasswordBody.serializer(), SessionsEnded.serializer())
+        http.send("POST", "app/me/emails/${enc(id)}/password", AccPasswordBody(current, next), AccPasswordBody.serializer(), SessionsEnded.serializer())
     suspend fun acceptEmail(id: String): ApiResult<Unit> = http.sendEmpty("POST", "app/me/emails/${enc(id)}/accept", null)
     suspend fun removeEmail(id: String): ApiResult<Unit> = http.sendEmpty("DELETE", "app/me/emails/${enc(id)}", null)
     suspend fun unlinkGoogle(): ApiResult<Unit> = http.sendEmpty("DELETE", "app/me/google", null)

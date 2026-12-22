@@ -378,7 +378,10 @@ private fun FormBuilder(graph: AppGraph, classId: String?, s: ProfSurvey, readOn
                         }
                         KTextField(page.title, { setPage(pi, page.copy(title = it.take(200))) }, stringResource(R.string.surveys_builder_pageTitle), enabled = canEdit)
                         KTextField(page.description, { setPage(pi, page.copy(description = it.take(5000))) }, stringResource(R.string.surveys_builder_pageDescription), enabled = canEdit, singleLine = false)
-                        if (page.logic != null) StatusChip(stringResource(R.string.surveys_builder_pageLogic), Tone.Brand)
+                        if (structure) {
+                            Text(stringResource(R.string.surveys_builder_pageLogic), style = MaterialTheme.typography.labelLarge)
+                            SurveyLogicEditor(page.logic, SurveyRuleModel.candidatesForPage(form, pi), canEdit, onChange = { setPage(pi, page.copy(logic = it)) })
+                        } else if (page.logic != null) StatusChip(stringResource(R.string.surveys_builder_pageLogic), Tone.Brand)
                         if (page.questions.isEmpty()) Text(stringResource(R.string.surveys_builder_pageEmpty), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
                     }
                     page.questions.forEachIndexed { qi, q ->
@@ -413,7 +416,7 @@ private fun FormBuilder(graph: AppGraph, classId: String?, s: ProfSurvey, readOn
         val q = page?.questions?.getOrNull(qi)
         if (page == null || q == null) { editing = null; return@let }
         QuestionDialog(
-            q, qi, page.questions.size, canEdit, structure, s.global || s.anonymous,
+            q, qi, page.questions.size, canEdit, structure, s.global || s.anonymous, SurveyRuleModel.candidatesForQuestion(form, pi, qi),
             onDismiss = { editing = null },
             onMove = { by -> setPage(pi, page.copy(questions = SurveyFormRules.move(page.questions, qi, by))); editing = pi to (qi + by) },
             onDuplicate = { setPage(pi, page.copy(questions = page.questions.toMutableList().apply { add(qi + 1, q.copy(id = null, key = "")) })); editing = pi to qi + 1 },
@@ -447,6 +450,7 @@ private fun QuestionDialog(
     canEdit: Boolean,
     structure: Boolean,
     noIdentity: Boolean,
+    candidates: List<FormQuestion>,
     onDismiss: () -> Unit,
     onMove: (Int) -> Unit,
     onDuplicate: () -> Unit,
@@ -500,7 +504,10 @@ private fun QuestionDialog(
                     }
                 }
                 if (q.type == "likert") OptionsEditor(stringResource(R.string.surveys_q_rows), q.rows, canEdit, structure, 1) { onChange(q.copy(rows = it)) }
-                if (q.logic != null) StatusChip(stringResource(R.string.surveys_builder_hasLogic), Tone.Brand)
+                if (structure) {
+                    Text(stringResource(R.string.surveys_logic_title), style = MaterialTheme.typography.labelLarge)
+                    SurveyLogicEditor(q.logic, candidates, canEdit, onChange = { onChange(q.copy(logic = it)) })
+                } else if (q.logic != null) StatusChip(stringResource(R.string.surveys_builder_hasLogic), Tone.Brand)
                 if (structure) {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = { onMove(-1) }, enabled = index > 0) { Icon(painterResource(R.drawable.ic_arrow_up), stringResource(R.string.surveys_builder_moveUp)) }

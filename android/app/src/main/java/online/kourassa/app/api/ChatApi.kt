@@ -120,6 +120,105 @@ sealed interface ChatPlace {
     data class Project(val projectId: String, override val channelId: String, val professor: Boolean = false) : ChatPlace
 }
 
+// Search, shared files (web chat-search-api.ts; server: docs/specs/chat.md "Search, jump, shared files").
+
+/** A range of a highlight's text in UTF-16 units (what Kotlin's String indexes), end exclusive. */
+@Serializable
+data class ChatSpan(val start: Int = 0, val end: Int = 0)
+
+@Serializable
+data class ChatHighlight(
+    val text: String = "",
+    @SerialName("cut_start") val cutStart: Boolean = false,
+    @SerialName("cut_end") val cutEnd: Boolean = false,
+    val matches: List<ChatSpan> = emptyList(),
+)
+
+@Serializable
+data class ChatSearchChannel(
+    val id: String,
+    val kind: String = "class",
+    @SerialName("member_id") val memberId: String? = null,
+    @SerialName("member_name") val memberName: String? = null,
+    val matches: Int = 0,
+    val partial: Boolean = false,
+    @SerialName("searched_from") val searchedFrom: String? = null,
+)
+
+@Serializable
+data class ChatMessageHit(
+    val id: String,
+    @SerialName("channel_id") val channelId: String = "",
+    @SerialName("channel_kind") val channelKind: String = "class",
+    val sender: ChatSender? = null,
+    val mine: Boolean = false,
+    @SerialName("created_at") val createdAt: String? = null,
+    val excerpt: ChatHighlight = ChatHighlight(),
+    val file: ChatFile? = null,
+)
+
+@Serializable
+data class ChatFileHit(
+    @SerialName("message_id") val messageId: String,
+    @SerialName("channel_id") val channelId: String = "",
+    @SerialName("channel_kind") val channelKind: String = "class",
+    val sender: ChatSender? = null,
+    @SerialName("created_at") val createdAt: String? = null,
+    val file: ChatFile,
+    val name: ChatHighlight = ChatHighlight(),
+)
+
+@Serializable
+data class ChatPersonHit(
+    val id: String,
+    val name: ChatHighlight = ChatHighlight(),
+    @SerialName("alt_name") val altName: ChatHighlight? = null,
+    val role: String = "student",
+    @SerialName("dm_channel_id") val dmChannelId: String? = null,
+)
+
+@Serializable
+data class ChatSearchTotals(val all: Int = 0, val messages: Int = 0, val people: Int = 0, val files: Int = 0, val capped: Boolean = false)
+
+@Serializable
+data class ChatMessageHits(val hits: List<ChatMessageHit> = emptyList(), val more: Boolean = false, @SerialName("next_cursor") val nextCursor: String = "")
+
+@Serializable
+data class ChatFileHits(val hits: List<ChatFileHit> = emptyList(), val more: Boolean = false, @SerialName("next_cursor") val nextCursor: String = "")
+
+@Serializable
+data class ChatSearchResult(
+    val query: String = "",
+    val scope: String = "all",
+    val totals: ChatSearchTotals? = null,
+    val channels: List<ChatSearchChannel> = emptyList(),
+    val messages: ChatMessageHits? = null,
+    val files: ChatFileHits? = null,
+    val people: List<ChatPersonHit>? = null,
+)
+
+/** The search's filters (web ChatSearchParams); since/until are RFC 3339 instants. */
+data class ChatSearchParams(
+    val q: String,
+    val scope: String = "all",
+    val from: String? = null,
+    val since: String? = null,
+    val until: String? = null,
+    val channel: String? = null,
+    val cursor: String? = null,
+)
+
+@Serializable
+data class ChatSharedFile(
+    @SerialName("message_id") val messageId: String,
+    val file: ChatFile,
+    val sender: ChatSender? = null,
+    @SerialName("created_at") val createdAt: String? = null,
+)
+
+@Serializable
+data class ChatSharedFiles(val files: List<ChatSharedFile> = emptyList(), val more: Boolean = false)
+
 class ChatApi(private val http: Http) {
     private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
@@ -127,6 +226,10 @@ class ChatApi(private val http: Http) {
 
     suspend fun openDm(classId: String): ApiResult<ChatChannel> =
         http.send("POST", "app/classes/${enc(classId)}/chat/dms", DmBody(), DmBody.serializer(), ChannelAnswer.serializer()).map { it.channel }
+
+    /** The owner opens a student's DM (made on first use). */
+    suspend fun openDmWith(classId: String, memberId: String): ApiResult<ChatChannel> =
+        http.send("POST", "app/classes/${enc(classId)}/chat/dms", DmBody(memberId), DmBody.serializer(), ChannelAnswer.serializer()).map { it.channel }
 
     private fun pageUrl(place: ChatPlace, before: String?, after: String?): HttpUrl {
         val path = when (place) {
@@ -162,6 +265,34 @@ class ChatApi(private val http: Http) {
         http.send("PUT", "app/chat/messages/${enc(messageId)}/reaction", ReactionBody(emoji), ReactionBody.serializer(), ReactionAnswer.serializer())
 
     suspend fun pins(channelId: String): ApiResult<List<ChatMessage>> = http.get("app/chat/channels/${enc(channelId)}/pins", MessagePage.serializer()).map { it.messages }
+
+    /** Pins or unpins (the owner, class channel). */
+    suspend fun pin(messageId: String, on: Boolean): ApiResult<Unit> =
+        http.sendEmpty(if (on) "PUT" else "DELETE", "app/chat/messages/${enc(messageId)}/pin", null)
+
+    /** Marks a reply as the answer to its question, or removes the mark (the owner). */
+    suspend fun answer(messageId: String, on: Boolean): ApiResult<Unit> =
+        http.sendEmpty(if (on) "PUT" else "DELETE", "app/chat/messages/${enc(messageId)}/answer", null)
+
+    /** `GET /app/classes/{id}/chat/search`: what the caller can read, among each channel's newest 2000 messages. */
+    suspend fun search(classId: String, p: ChatSearchParams): ApiResult<ChatSearchResult> {
+        val url = http.url("app/classes/${enc(classId)}/chat/search").newBuilder().apply {
+            addQueryParameter("q", p.q)
+            if (p.scope.isNotEmpty()) addQueryParameter("scope", p.scope)
+            p.from?.let { addQueryParameter("from", it) }
+            p.since?.let { addQueryParameter("since", it) }
+            p.until?.let { addQueryParameter("until", it) }
+            p.channel?.let { addQueryParameter("channel", it) }
+            p.cursor?.let { addQueryParameter("cursor", it) }
+        }.build()
+        return http.call("GET", url, null, ChatSearchResult.serializer())
+    }
+
+    /** The files shared in a channel, newest first, keyset on the message id. */
+    suspend fun sharedFiles(channelId: String, before: String? = null): ApiResult<ChatSharedFiles> {
+        val url = http.url("app/chat/channels/${enc(channelId)}/files").newBuilder().apply { before?.let { addQueryParameter("before", it) } }.build()
+        return http.call("GET", url, null, ChatSharedFiles.serializer())
+    }
 
     suspend fun markRead(channelId: String, lastReadId: String): ApiResult<Unit> =
         http.send("PUT", "app/chat/channels/${enc(channelId)}/read", ReadBody(lastReadId), ReadBody.serializer(), null)

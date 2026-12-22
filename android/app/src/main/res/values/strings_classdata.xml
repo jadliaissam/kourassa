@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The professor's class data views (attendance grid, student page, supports, gradebook extras). -->
+<resources>
+    <string name="classdata_gradebook_columns">Colonnes</string>
+    <string name="classdata_gradebook_include">Compter de nouveau dans la moyenne</string>
+</resources>

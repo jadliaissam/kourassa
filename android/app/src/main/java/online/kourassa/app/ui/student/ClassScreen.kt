@@ -72,7 +72,7 @@ import online.kourassa.app.ui.theme.KTheme
 import online.kourassa.app.ui.theme.Tone
 
 /** The class page's tabs on the phone (the rest open on the site until their milestone). */
-enum class ClassTab { Announcements, Discussion, Attendance, Materials, Assignments, Labs, Quizzes, Presentations, Surveys, Points, Grades, Syllabus, More }
+enum class ClassTab { Announcements, Discussion, Attendance, Materials, Assignments, Labs, Quizzes, Presentations, Surveys, Points, Grades, Syllabus }
 
 /**
  * A student's class (web /home/classes/{id}): announcements, materials (with
@@ -120,7 +120,6 @@ fun ClassScreen(graph: AppGraph, classId: String, title: String, onBack: () -> U
             SectionTab(ClassTab.Points, stringResource(R.string.engagement_column), R.drawable.ic_grades),
             SectionTab(ClassTab.Grades, stringResource(R.string.studentClass_section_grades), R.drawable.ic_grades),
             SectionTab(ClassTab.Syllabus, stringResource(R.string.syllabus_label), R.drawable.ic_book),
-            SectionTab(ClassTab.More, stringResource(R.string.mobile_more), R.drawable.ic_menu),
         ).filter { it.value != ClassTab.Points || points.value?.enabled == true }
         SectionTabs(tabs, tab, { tab = it }, sheetTitle = klass.value?.title ?: title, moreLabel = stringResource(R.string.mobile_more))
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
@@ -138,7 +137,6 @@ fun ClassScreen(graph: AppGraph, classId: String, title: String, onBack: () -> U
                 ClassTab.Points -> PointsTab(graph, classId, k?.timezone, live, readOnly = k?.readOnly == true || graph.session.account?.impersonating == true)
                 ClassTab.Grades -> GradesTab(graph, classId, live)
                 ClassTab.Syllabus -> SyllabusTab(graph, classId)
-                ClassTab.More -> MoreTab(graph, classId)
             }
         }
     }
@@ -397,22 +395,3 @@ private fun SyllabusTab(graph: AppGraph, classId: String) {
     }
 }
 
-@Composable
-private fun MoreTab(graph: AppGraph, classId: String) {
-    val context = LocalContext.current
-    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-        EmptyState(
-            stringResource(R.string.mobile_soon_title),
-            body = stringResource(R.string.mobile_soon_body),
-            icon = R.drawable.ic_school,
-            modifier = Modifier.widthIn(max = 420.dp),
-            action = {
-                SecondaryButton(
-                    stringResource(R.string.mobile_open_web),
-                    onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, "${graph.serverUrl}/home/classes/$classId".toUri())) } },
-                    icon = R.drawable.ic_link,
-                )
-            },
-        )
-    }
-}

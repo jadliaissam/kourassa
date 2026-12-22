@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mod_tab">Modération</string>
+    <string name="mod_members_title">Écriture dans la discussion</string>
+    <string name="mod_members_hint">Un étudiant rendu muet lit la discussion de la classe sans pouvoir y écrire.</string>
+    <string name="mod_members_empty">Aucun étudiant actif dans la classe.</string>
+    <string name="mod_mute_body">{name} pourra toujours lire la discussion de la classe, mais plus y écrire, jusqu’à ce que vous rétablissiez l’écriture.</string>
+    <string name="mod_justify_pending">À traiter</string>
+    <string name="mod_justify_approved">Acceptés</string>
+    <string name="mod_justify_rejected">Refusés</string>
+    <string name="mod_justify_empty">Aucun justificatif.</string>
+</resources>

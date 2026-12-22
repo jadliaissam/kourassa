@@ -320,7 +320,13 @@ private fun ProfessorScreen(graph: AppGraph, id: String, onBack: () -> Unit, onI
     var deactivating by remember { mutableStateOf(false) }
     var viewing by remember { mutableStateOf(false) }
     var logins by rememberSaveable { mutableStateOf(false) }
+    var mcp by rememberSaveable { mutableStateOf(false) }
     val d = detail.value
+    if (mcp) {
+        BackHandler { mcp = false }
+        AdminProfessorMcpLimits(graph, id, onBack = { mcp = false; refresh++ })
+        return
+    }
     if (logins && d != null) {
         BackHandler { logins = false }
         AccountLoginsScreen(graph, id, d.professor.displayName, null, onBack = { logins = false }, onImpersonated = onImpersonated)
@@ -356,6 +362,7 @@ private fun ProfessorScreen(graph: AppGraph, id: String, onBack: () -> Unit, onI
                         if (p.status == "active") GhostButton(stringResource(R.string.professor_deactivate), onClick = { deactivating = true })
                         else if (p.status == "disabled") GhostButton(stringResource(R.string.professor_reactivate), onClick = { run(reactivated) { graph.adminApi.setProfessorActive(id, true) } })
                     }
+                    AdminProfessorMcpCard(graph, id, onOpen = { mcp = true })
                     KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 12.dp)) {
                         SectionTitle(stringResource(R.string.professor_orgs), Modifier.padding(horizontal = 20.dp))
                         if (x.orgs.isEmpty()) Text(stringResource(R.string.professor_noOrgs), Modifier.padding(horizontal = 20.dp), color = c.fgMuted)

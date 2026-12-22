@@ -189,6 +189,12 @@ private fun LabScreen(graph: AppGraph, klass: SchoolClass, id: String, live: Int
         graph.realtime.connected.collect { up -> if (up) graph.realtime.request("lab.grid_watch", kotlinx.serialization.json.buildJsonObject { put("lab_id", kotlinx.serialization.json.JsonPrimitive(id)) }) }
     }
     androidx.compose.runtime.DisposableEffect(id) { onDispose { graph.scope.launch { graph.realtime.request("lab.grid_leave", kotlinx.serialization.json.buildJsonObject { }, 5_000) } } }
+    var projecting by rememberSaveable(id) { mutableStateOf(false) }
+    if (projecting) {
+        BackHandler { projecting = false }
+        ProfLabProjector(graph, klass.id, id, onBack = { projecting = false })
+        return
+    }
     var cell by remember { mutableStateOf<LabCell?>(null) }
     var confirmClose by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
@@ -212,6 +218,7 @@ private fun LabScreen(graph: AppGraph, klass: SchoolClass, id: String, live: Int
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (l.state == "draft") PrimaryButton(stringResource(R.string.labs_open), onClick = { act { graph.profWorkApi.setLabState(klass.id, id, "open") } })
                         if (l.state == "open") SecondaryButton(stringResource(R.string.labs_close), onClick = { confirmClose = true })
+                        if (l.kind == "live" && l.state == "open") SecondaryButton(stringResource(R.string.lpage_live_project), onClick = { projecting = true })
                     }
                 }
                 val help = room.value?.help.orEmpty()

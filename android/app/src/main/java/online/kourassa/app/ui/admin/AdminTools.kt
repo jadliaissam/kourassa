@@ -74,6 +74,7 @@ import online.kourassa.app.ui.theme.Tone
 enum class AdminTool(@StringRes val label: Int, @DrawableRes val icon: Int) {
     Mcp(R.string.nav_mcp, R.drawable.ic_link),
     Feedback(R.string.nav_feedback, R.drawable.ic_chat),
+    Storage(R.string.admin_home_storage_title, R.drawable.ic_inbox),
 }
 
 @Composable
@@ -87,11 +88,16 @@ fun AdminToolLinks(onOpen: (AdminTool) -> Unit) {
 @Composable
 fun AdminToolScreen(graph: AppGraph, tool: AdminTool, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
+    if (tool == AdminTool.Storage) {
+        AdminFilesUsageScreen(graph, onBack)
+        return
+    }
     Column(Modifier.fillMaxSize()) {
         BackHeader(stringResource(tool.label), null, onBack)
         when (tool) {
             AdminTool.Mcp -> McpConsole(graph)
             AdminTool.Feedback -> FeedbackInbox(graph)
+            AdminTool.Storage -> {}
         }
     }
 }
