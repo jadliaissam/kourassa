@@ -84,6 +84,7 @@ private enum class ProjectTab(val label: Int) {
     Plan(R.string.projects_tab_plan),
     Meetings(R.string.projects_tab_meetings),
     Reports(R.string.projects_tab_reports),
+    Discussion(R.string.projects_tab_discussion),
     Details(R.string.projects_tab_details),
 }
 
@@ -127,6 +128,10 @@ fun ProjectScreen(graph: AppGraph, projectId: String, onBack: () -> Unit) {
         }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             LoadedContent(project) { p ->
+                if (tab == ProjectTab.Discussion) {
+                    online.kourassa.app.ui.chat.ProjectChatPanel(graph, p)
+                    return@LoadedContent
+                }
                 Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (p.readOnly) Banner(stringResource(R.string.projects_readOnlyBanner), Tone.Neutral)
                     when (tab) {
@@ -135,6 +140,7 @@ fun ProjectScreen(graph: AppGraph, projectId: String, onBack: () -> Unit) {
                         ProjectTab.Meetings -> Meetings(graph, p)
                         ProjectTab.Reports -> Reports(graph, p)
                         ProjectTab.Details -> Details(p)
+                        ProjectTab.Discussion -> Unit
                     }
                 }
             }

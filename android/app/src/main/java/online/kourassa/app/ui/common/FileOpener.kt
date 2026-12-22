@@ -10,7 +10,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 
 /**
  * Opens a Kourassa file in another app: downloaded with the session (a
@@ -21,13 +23,16 @@ import okhttp3.Request
 object FileOpener {
     private const val MAX_BYTES = 50L * 1024 * 1024
 
-    suspend fun open(context: Context, client: OkHttpClient, serverUrl: String, url: String, name: String, mime: String = ""): Boolean {
+    suspend fun open(context: Context, client: OkHttpClient, serverUrl: String, url: String, name: String, mime: String = "", postJson: String? = null): Boolean {
         if (url.isEmpty()) return false
         val absolute = if (url.startsWith("/")) serverUrl.trimEnd('/') + url else url
         if (!absolute.startsWith("https://") && !absolute.startsWith("http://")) return false
         val file = withContext(Dispatchers.IO) {
             try {
-                client.newCall(Request.Builder().url(absolute).build()).execute().use { res ->
+                val req = Request.Builder().url(absolute).apply {
+                    if (postJson != null) post(postJson.toRequestBody("application/json".toMediaType()))
+                }.build()
+                client.newCall(req).execute().use { res ->
                     if (!res.isSuccessful) return@withContext null
                     val body = res.body
                     if (body.contentLength() > MAX_BYTES) return@withContext null
@@ -62,6 +67,19 @@ fun rememberFileOpener(graph: online.kourassa.app.AppGraph): (String, String, St
     return androidx.compose.runtime.remember(graph) {
         { url: String, name: String, mime: String ->
             scope.launch { FileOpener.open(context, graph.http.client, graph.serverUrl, url, name, mime) }
+            Unit
+        }
+    }
+}
+
+/** A function that posts a JSON body (url, body, name) and opens the file answered, in the screen's scope; false when it failed. */
+@androidx.compose.runtime.Composable
+fun rememberPostFileOpener(graph: online.kourassa.app.AppGraph): (String, String, String, (Boolean) -> Unit) -> Unit {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    return androidx.compose.runtime.remember(graph) {
+        { url: String, body: String, name: String, done: (Boolean) -> Unit ->
+            scope.launch { done(FileOpener.open(context, graph.http.client, graph.serverUrl, url, name, postJson = body)) }
             Unit
         }
     }

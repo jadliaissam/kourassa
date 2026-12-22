@@ -617,7 +617,7 @@ private fun OtherField(value: String, enabled: Boolean, onChange: (String) -> Un
 /** Date (YYYY-MM-DD), time (HH:MM) or both (YYYY-MM-DDTHH:MM), picked with the system pickers. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DateTimeField(type: String, value: String, enabled: Boolean, onChange: (String) -> Unit) {
+internal fun DateTimeField(type: String, value: String, enabled: Boolean, onChange: (String) -> Unit) {
     val c = KTheme.colors
     var pickDate by remember { mutableStateOf(false) }
     var pickTime by remember { mutableStateOf(false) }

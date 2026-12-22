@@ -16,6 +16,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.core.content.ContextCompat
@@ -75,6 +76,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import online.kourassa.app.AppGraph
 import online.kourassa.app.R
 import online.kourassa.app.api.Account
@@ -136,6 +138,10 @@ fun RoleShell(
     if (tab !in tabs) tab = tabs.first()
     // A student's open class (id to title), shown in place of Today or Classes.
     var openClass by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
+    // A professor's tool opened from More (search, surveys, projects…).
+    var profTool by rememberSaveable { mutableStateOf<online.kourassa.app.ui.prof.ProfTool?>(null) }
+    var adminTool by rememberSaveable { mutableStateOf<online.kourassa.app.ui.admin.AdminTool?>(null) }
+    val shellScope = androidx.compose.runtime.rememberCoroutineScope()
     // The platform admin has no bell (docs/specs/notifications.md).
     val hasBell = !account.isAdmin
     var bell by rememberSaveable { mutableStateOf(false) }
@@ -153,14 +159,51 @@ fun RoleShell(
     }
     BackHandler(enabled = tab != tabs.first()) { tab = tabs.first() }
     val unread by graph.notifications.unread.collectAsStateWithLifecycle()
-    ShellLayout(tabs, tab, { tab = it }, topBar = {
+    val chatLive = online.kourassa.app.ui.common.rememberLiveRefresh(graph, "chat.*")
+    val chatUnread = online.kourassa.app.ui.common.rememberLoaded(account.activeOrgId, refresh = chatLive) {
+        if (Dest.StudentChat in tabs) graph.chatApi.unread() else online.kourassa.app.api.ApiResult.Ok(online.kourassa.app.api.UnreadTotals())
+    }.value?.total ?: 0
+    ShellLayout(tabs, tab, { tab = it }, badges = mapOf(Dest.StudentChat to chatUnread), topBar = {
         TopBar(title = stringResource(tab.label), bell = if (hasBell) unread else null, onBell = { bell = true })
     }, banner = {
-        if (account.impersonating) Banner("${tr(R.string.impersonation_banner_title)} ${tr(R.string.impersonation_banner_who)} ${account.name(false)}", Tone.Warning)
+        if (account.impersonating) {
+            Banner("${tr(R.string.impersonation_banner_title)} ${tr(R.string.impersonation_banner_who)} ${account.name(false)}", Tone.Warning)
+            online.kourassa.app.ui.kit.GhostButton(stringResource(R.string.impersonation_stop), onClick = {
+                shellScope.launch {
+                    graph.adminApi.stopImpersonation()
+                    graph.session.refresh()
+                }
+            })
+        }
         if (offline) Banner(stringResource(R.string.mobile_app_offline), Tone.Neutral)
     }) { d ->
         when (d) {
-            Dest.Me, Dest.More -> MeScreen(graph, account, settings)
+            Dest.Me, Dest.More -> {
+                val t = profTool
+                val at = adminTool
+                if (account.isAdmin && at != null) {
+                    online.kourassa.app.ui.admin.AdminToolScreen(graph, at, onBack = { adminTool = null })
+                } else if (account.isProfessor && t != null) {
+                    online.kourassa.app.ui.prof.ProfToolScreen(graph, t, onBack = { profTool = null }, onClass = { id, title ->
+                        profTool = null
+                        openClass = id to title
+                        tab = Dest.ProfClasses
+                    })
+                } else {
+                    MeScreen(
+                        graph, account, settings,
+                        tools = when {
+                            account.isProfessor -> ({ online.kourassa.app.ui.prof.ProfToolLinks { profTool = it } })
+                            account.isAdmin -> ({ online.kourassa.app.ui.admin.AdminToolLinks { adminTool = it } })
+                            else -> null
+                        },
+                    )
+                }
+            }
+            Dest.AdminHome -> if (content != null) content(d) else online.kourassa.app.ui.admin.AdminHomeScreen(graph, onAudit = { tab = Dest.AdminAudit })
+            Dest.AdminOrgs -> if (content != null) content(d) else online.kourassa.app.ui.admin.AdminOrgs(graph, onImpersonated = { tab = tabs.first() })
+            Dest.AdminProfessors -> if (content != null) content(d) else online.kourassa.app.ui.admin.AdminProfessors(graph, onImpersonated = { tab = tabs.first() })
+            Dest.AdminAudit -> if (content != null) content(d) else online.kourassa.app.ui.admin.AdminAuditScreen(graph)
             else -> if (content != null) content(d) else SpaceScreen(graph, d, openClass, onOpenClass = { openClass = it })
         }
     }
@@ -172,6 +215,7 @@ fun ShellLayout(
     tabs: List<Dest>,
     tab: Dest,
     onTab: (Dest) -> Unit,
+    badges: Map<Dest, Int> = emptyMap(),
     topBar: @Composable () -> Unit = {},
     banner: @Composable () -> Unit = {},
     content: @Composable (Dest) -> Unit,
@@ -196,7 +240,7 @@ fun ShellLayout(
         }
         if (rail) {
             Row(Modifier.fillMaxSize()) {
-                Rail(tabs, tab, onTab)
+                Rail(tabs, tab, onTab, badges)
                 body(
                     Modifier.weight(1f).fillMaxHeight()
                         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.End))
@@ -211,7 +255,7 @@ fun ShellLayout(
                         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
                         .imePadding(),
                 )
-                if (!ime) BottomBar(tabs, tab, onTab)
+                if (!ime) BottomBar(tabs, tab, onTab, badges)
             }
         }
     }
@@ -225,19 +269,25 @@ private fun sharedAxisX(forward: Boolean, reduced: Boolean, offsetPx: Int): Cont
 }
 
 @Composable
-private fun BottomBar(tabs: List<Dest>, tab: Dest, onTab: (Dest) -> Unit) {
+private fun BottomBar(tabs: List<Dest>, tab: Dest, onTab: (Dest) -> Unit, badges: Map<Dest, Int> = emptyMap()) {
     val colors = KTheme.colors
     val dark = KTheme.isDark
     val brand = toneColors(Tone.Brand, colors, KTheme.brand, KTheme.accent, dark)
     val selected = colors.primaryFg
     Column {
         HorizontalDivider(color = colors.border, thickness = 1.dp)
-        NavigationBar(Modifier.testTag(TAG_BOTTOM_BAR), containerColor = colors.surface, tonalElevation = 0.dp) {
+        NavigationBar(
+            Modifier.testTag(TAG_BOTTOM_BAR),
+            containerColor = colors.surface,
+            tonalElevation = 0.dp,
+            // Gesture bar, 3-button bar and side cutouts (landscape notch).
+            windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
+        ) {
             for (t in tabs) {
                 NavigationBarItem(
                     selected = t == tab,
                     onClick = { onTab(t) },
-                    icon = { Icon(painterResource(t.icon), contentDescription = null) },
+                    icon = { TabIcon(t, badges[t] ?: 0) },
                     label = { Text(stringResource(t.label), maxLines = 1) },
                     colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = selected,
@@ -253,7 +303,7 @@ private fun BottomBar(tabs: List<Dest>, tab: Dest, onTab: (Dest) -> Unit) {
 }
 
 @Composable
-private fun Rail(tabs: List<Dest>, tab: Dest, onTab: (Dest) -> Unit) {
+private fun Rail(tabs: List<Dest>, tab: Dest, onTab: (Dest) -> Unit, badges: Map<Dest, Int> = emptyMap()) {
     val colors = KTheme.colors
     val dark = KTheme.isDark
     val brand = toneColors(Tone.Brand, colors, KTheme.brand, KTheme.accent, dark)
@@ -262,13 +312,15 @@ private fun Rail(tabs: List<Dest>, tab: Dest, onTab: (Dest) -> Unit) {
         NavigationRail(
             modifier = Modifier.testTag(TAG_RAIL),
             containerColor = colors.surface,
+            // Status and navigation bars plus a cutout on the start edge.
+            windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start),
             header = { LogoTile(Modifier.padding(vertical = 12.dp)) },
         ) {
             for (t in tabs) {
                 NavigationRailItem(
                     selected = t == tab,
                     onClick = { onTab(t) },
-                    icon = { Icon(painterResource(t.icon), contentDescription = null) },
+                    icon = { TabIcon(t, badges[t] ?: 0) },
                     label = { Text(stringResource(t.label), maxLines = 1) },
                     colors = NavigationRailItemDefaults.colors(
                         selectedIconColor = selected,
@@ -339,7 +391,33 @@ private fun SpaceScreen(graph: AppGraph, d: Dest, openClass: Pair<String, String
                 StudentClasses(graph, onClass = { onOpenClass(it.classId to it.title) })
             }
         }
+        Dest.ProfHome, Dest.ProfClasses -> {
+            if (openClass != null) {
+                online.kourassa.app.ui.prof.ProfClassScreen(graph, openClass.first, openClass.second, onBack = { onOpenClass(null) })
+            } else if (d == Dest.ProfHome) {
+                online.kourassa.app.ui.prof.ProfHome(graph, onClass = { onOpenClass(it.id to it.title) })
+            } else {
+                online.kourassa.app.ui.prof.ProfClasses(graph, onClass = { onOpenClass(it.id to it.title) })
+            }
+        }
+        Dest.ProfCourses -> online.kourassa.app.ui.prof.ProfCourses(graph)
+        Dest.ProfCalendar -> StudentCalendar(graph, professor = true)
         Dest.StudentCalendar -> StudentCalendar(graph)
+        Dest.StudentChat -> online.kourassa.app.ui.chat.ChatHome(graph)
         else -> SoonScreen(graph, d)
+    }
+}
+
+/** A tab's icon, with the unread count when there is one (its words are the tab's accessible name). */
+@Composable
+private fun TabIcon(t: Dest, count: Int) {
+    val c = KTheme.colors
+    if (count <= 0) {
+        Icon(painterResource(t.icon), contentDescription = null)
+        return
+    }
+    val words = if (count > 99) stringResource(R.string.chat_unreadMany) else pluralStringResource(R.plurals.chat_unread, count, count).replace("{count}", count.toString())
+    BadgedBox(badge = { Badge(containerColor = c.danger, contentColor = c.fgOnDanger) { Text(if (count > 99) "99+" else count.toString()) } }, modifier = Modifier.semantics { contentDescription = words }) {
+        Icon(painterResource(t.icon), contentDescription = null)
     }
 }
