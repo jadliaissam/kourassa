@@ -67,4 +67,17 @@ class ProfApiTest {
         val r = ApiJson.decodeFromString(ClassRisk.serializer(), """{"enabled":true,"rules":{},"server_time":"x","members":[{"member_id":"m","flags":[{"rule":"absences","reasons":["absences_count"],"numbers":{"absent":4,"count":3},"records":[]}],"snoozed":[]}]}""")
         assertEquals(4.0, r.members.single().flags.single().numbers["absent"]!!, 0.0)
     }
+
+    @Test
+    fun search() {
+        val r = ApiJson.decodeFromString(
+            SearchResult.serializer(),
+            """{"q":"ben","students":[{"id":"s","name":"Ben","alt_name":null,"email":"b@x","institutional_id":null,"class_id":"c","class_title":"IAGI","class_archived":true}],"assignments":[],"quizzes":[],"labs":[{"id":"l","title":"TP1","kind":"live","state":"open","class_id":"c","class_title":"IAGI","class_archived":false}],"materials":[{"id":"m","title":"Cours","kind":"file","course_id":"k","course_title":"DP","section_id":"x","section_title":"Ch1"}],"classes":[{"id":"c","title":"IAGI","archived":false,"course_title":null}]}""",
+        )
+        assertTrue(r.students.single().classArchived)
+        assertEquals("Ch1", r.materials.single().sectionTitle)
+        assertEquals(4, online.kourassa.app.ui.prof.SearchRules.count(r))
+        assertFalse(online.kourassa.app.ui.prof.SearchRules.ready(" ab "))
+        assertTrue(online.kourassa.app.ui.prof.SearchRules.ready("abc"))
+    }
 }

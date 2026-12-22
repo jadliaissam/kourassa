@@ -281,8 +281,9 @@ class StudentApi(private val http: Http) {
     suspend fun grades(id: String): ApiResult<MyGrades> = http.get("app/me/classes/${enc(id)}/grades", MyGrades.serializer())
 
     /** The student's dates between [from] and [to] (at most 62 days). */
-    suspend fun calendar(from: Date, to: Date): ApiResult<List<CalendarItem>> {
-        val url = http.url("app/me/calendar").newBuilder().addQueryParameter("from", rfc3339(from)).addQueryParameter("to", rfc3339(to)).build()
+    /** The student's calendar, or the professor's (`/app/calendar`, same items) when [professor]. */
+    suspend fun calendar(from: Date, to: Date, professor: Boolean = false): ApiResult<List<CalendarItem>> {
+        val url = http.url(if (professor) "app/calendar" else "app/me/calendar").newBuilder().addQueryParameter("from", rfc3339(from)).addQueryParameter("to", rfc3339(to)).build()
         return http.call("GET", url, null, CalendarAnswer.serializer()).map { a -> a.items.filter { it.kind in KINDS } }
     }
 

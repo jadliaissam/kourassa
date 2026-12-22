@@ -231,11 +231,11 @@ fun ClassChatPanel(graph: AppGraph, classId: String, live: Int) {
 
 /** A project's discussion (web: the project's "Discussion" tab). */
 @Composable
-fun ProjectChatPanel(graph: AppGraph, project: Project) {
-    val first = rememberLoaded(project.id) { graph.chatApi.projectChat(project.id) }
+fun ProjectChatPanel(graph: AppGraph, project: Project, professor: Boolean = false) {
+    val first = rememberLoaded(project.id) { graph.chatApi.projectChat(project.id, professor) }
     LoadedContent(first) { page ->
         val ch = page.channel
         if (ch == null) EmptyState(stringResource(R.string.chat_disabled), icon = R.drawable.ic_chat)
-        else ChatConversation(graph, ChatPlace.Project(project.id, ch.id), ch.canSend, false, false, ChatApi.DEFAULT_EMOJIS)
+        else ChatConversation(graph, ChatPlace.Project(project.id, ch.id, professor), ch.canSend, false, false, ChatApi.DEFAULT_EMOJIS)
     }
 }

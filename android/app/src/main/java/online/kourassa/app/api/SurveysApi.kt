@@ -21,6 +21,7 @@ data class FormQuestion(
     val placeholder: String = "",
     val required: Boolean = false,
     @SerialName("default_value") val defaultValue: String? = null,
+    @SerialName("institutional_id") val institutionalId: Boolean = false,
     val settings: JsonObject = JsonObject(emptyMap()),
     val options: List<FormOption> = emptyList(),
     val rows: List<FormOption> = emptyList(),

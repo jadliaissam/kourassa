@@ -47,7 +47,12 @@
     <string name="mobile_more">المزيد</string>
     <string name="mobile_today">اليوم</string>
     <string name="mobile_switch_org">تغيير المؤسسة</string>
+    <string name="mobile_tools">الأدوات</string>
     <string name="mobile_join_next">متابعة</string>
     <string name="mobile_invite_web">تُفتح الدعوات على الموقع.</string>
     <string name="mobile_upcoming">القادم</string>
+    <string name="mobile_crash_title">توقف تطبيق Kourassa في المرة الأخيرة. أرسل هذا التقرير لإصلاح المشكلة.</string>
+    <string name="mobile_crash_copy">نسخ</string>
+    <string name="mobile_crash_share">مشاركة</string>
+    <string name="mobile_crash_continue">متابعة</string>
 </resources>
