@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { Capacitor } from '@capacitor/core'
 import { browser } from '../auth/google-api'
 import type { Account } from '../auth/session'
 import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
@@ -7,6 +8,10 @@ import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/t
 import { stubDesktopViewport } from '../test/viewport'
 
 stubDesktopViewport()
+
+// The Android shell's Google plugin (registered by name; see google-api.ts).
+const plugin = vi.hoisted(() => ({ initialize: vi.fn(), login: vi.fn() }))
+vi.mock('@capacitor/core', async (original) => ({ ...(await original<typeof import('@capacitor/core')>()), registerPlugin: () => plugin }))
 
 // Google sign-in screens (G-T03).
 
@@ -29,6 +34,27 @@ test('the sign-in page starts Google with the return path and the join code', as
   expect(bodies).toEqual([{ return_to: '/join?code=ABCD2345', join_code: 'ABCD2345', locale: 'fr' }])
   expectNoDuplicateTestIds(container)
   expectEveryElementHasTestId(container)
+})
+
+test('the Android app signs in with the native plugin and posts the ID token', async () => {
+  vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true)
+  const go = vi.spyOn(browser, 'go').mockImplementation(() => {})
+  const calls: string[] = []
+  plugin.initialize.mockResolvedValue(undefined)
+  plugin.login.mockResolvedValue({ result: { idToken: 'id-token-1' } })
+  fakeApi({
+    routes: {
+      'GET /public/auth/providers': () => json(200, { google: true, google_native: true }),
+      'POST /app/auth/google/native/start': (init) => (calls.push(`start ${JSON.stringify(body(init))}`), json(200, { nonce: 'n-1', client_id: 'web-client' })),
+      'POST /app/auth/google/native': (init) => (calls.push(`native ${JSON.stringify(body(init))}`), json(200, { redirect: '/workspace' })),
+    },
+  })
+  renderApp('/login')
+  fireEvent.click(await screen.findByTestId('login-google'))
+  await waitFor(() => expect(go).toHaveBeenCalledWith('/workspace'))
+  expect(calls).toEqual(['start {"locale":"fr"}', 'native {"id_token":"id-token-1"}'])
+  expect(plugin.initialize).toHaveBeenCalledWith({ google: { webClientId: 'web-client' } })
+  expect(plugin.login).toHaveBeenCalledWith({ provider: 'google', options: { nonce: 'n-1' } })
 })
 
 test('a refused Google sign-in says why', async () => {

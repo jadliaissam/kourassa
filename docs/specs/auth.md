@@ -69,9 +69,18 @@ Code: `internal/auth/google.go`, `internal/invites/google.go`; fake provider `in
 
 | Route (Public) | Behaviour |
 |---|---|
-| `GET /public/auth/providers` | Always registered: `200 {"google": bool}`. |
+| `GET /public/auth/providers` | Always registered: `200 {"google": bool, "google_native": bool}`. |
 | `POST /app/auth/google/start` `{return_to?, invite_token?, join_code?, locale?}` | `200 {"url"}` (the page then navigates there) and the flow cookie. JSON and the Origin check, so another site cannot start a flow. `400 bad_request` for an over-long invite token; `429 rate_limited` (`LOGIN_RATE_PER_MIN` per client IP). A `return_to` that is not a safe same-origin path is dropped. |
 | `GET /app/auth/google/callback` | Always a `303` to a path of the site: success (with the session cookie) or an error code. Never a token, a Google value or a detail. |
+
+**Native sign-in (Android app).** Google refuses its web sign-in inside a WebView, so the Android app (`mobile/`, a Capacitor shell around the site) asks Google's own account chooser (plugin `@capgo/capacitor-social-login`, Credential Manager) for an ID token. On only when `GOOGLE_ANDROID_CLIENT_ID` (the Android OAuth client, optional) is set beside the web client; `google_native` is then true. Off: the two routes are not registered.
+
+| Route (Public) | Behaviour |
+|---|---|
+| `POST /app/auth/google/native/start` | Same body, limit and flow cookie as the web start. `200 {"nonce", "client_id"}`: the nonce the plugin must put in the ID token, and the web client id (the token's audience). |
+| `POST /app/auth/google/native` `{id_token}` | The callback's work for that token, from the flow cookie of the start. Always `200 {"redirect": path}`: the landing path, or the page that shows the refusal (`/login?google_error=<code>`, same codes as the web flow), with the session cookie on a success. A flow made for a link or a re-authentication is refused (`google_failed`); so is a missing or expired cookie, a token over 8 KiB and any verification failure. |
+
+The token is verified as in the web flow (signature, issuer, audience = the web client, expiry, nonce) except that `azp` may also be the Android client; the web callback still refuses it. Link and re-authentication stay web flows, so they do not work inside the app yet.
 
 **Flow.** Authorization code with `state`, `nonce` and PKCE (S256), scopes `openid email profile`, `prompt=select_account`. They are bound to the browser by the cookie `__Host-kourassa_google` (`kourassa_google` with `COOKIE_SECURE=false`; `HttpOnly`, `SameSite=Lax`, 10 minutes), which also carries the return path, the invite token (never in a URL), the join code and locale, and for a link or a re-authentication the purpose and the id of the session that asked. The cookie is cleared by a callback whose `state` matches; a wrong `state` leaves it. The ID token is verified: signature (the provider's keys, RS256), issuer, audience, `azp` when present, expiry, nonce, a non-empty `sub`. The web nginx writes no access log for the callback; its `error_log` can still record the request line on an upstream error (accepted: the code is single-use and PKCE-bound).
 
@@ -127,7 +136,7 @@ Code: `internal/auth/google.go`, `internal/invites/google.go`; fake provider `in
 | `account_disabled` | Invitation: the professor's account is not active. |
 | `account_changed` | Invitation: the address got an account at the same moment; open the link again. |
 
-Tests: `internal/auth/google_test.go`, `internal/auth/google_students_test.go`, `internal/invites/google_test.go`.
+Tests: `internal/auth/google_test.go`, `internal/auth/google_students_test.go`, `internal/auth/google_native_test.go`, `internal/invites/google_test.go`.
 
 ## Org switcher (M0-T13)
 

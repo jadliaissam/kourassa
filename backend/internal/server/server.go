@@ -173,6 +173,10 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 		if authn.GoogleEnabled() {
 			reg.Handle("POST /app/auth/google/start", authz.Public, authn.HandleGoogleStart)
 			reg.Handle("GET "+auth.GoogleCallbackPath, authz.Public, authn.HandleGoogleCallback)
+			if authn.NativeGoogleEnabled() {
+				reg.Handle("POST /app/auth/google/native/start", authz.Public, authn.HandleGoogleNativeStart)
+				reg.Handle("POST /app/auth/google/native", authz.Public, authn.HandleGoogleNative)
+			}
 			reg.Handle("POST /app/me/google/link", authz.Self, authn.HandleGoogleLink)
 			reg.Handle("POST /app/me/google/reauth", authz.Self, authn.HandleGoogleReauth)
 			reg.Handle("DELETE /app/me/google", authz.Self, authn.HandleGoogleUnlink)

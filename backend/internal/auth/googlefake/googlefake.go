@@ -146,14 +146,28 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"error":"invalid_grant"}`))
 		return
 	}
+	idToken, err := s.IDToken(g.user, g.clientID, g.clientID, g.nonce)
+	if err != nil {
+		http.Error(w, "id token", http.StatusInternalServerError)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"access_token": "fake", "token_type": "Bearer", "expires_in": 3600, "id_token": idToken,
+	})
+}
+
+// IDToken signs an ID token for u as the provider would: aud and azp are the
+// client ids (a native app's token has the web client as aud and the Android
+// client as azp). Mutate and ForeignKey apply.
+func (s *Server) IDToken(u User, aud, azp, nonce string) (string, error) {
 	now := time.Now()
 	claims := map[string]any{
-		"iss": s.Issuer, "aud": g.clientID, "azp": g.clientID, "sub": g.user.Subject, "nonce": g.nonce,
-		"email": g.user.Email, "email_verified": g.user.EmailVerified, "name": g.user.Name,
+		"iss": s.Issuer, "aud": aud, "azp": azp, "sub": u.Subject, "nonce": nonce,
+		"email": u.Email, "email_verified": u.EmailVerified, "name": u.Name,
 		"iat": now.Unix(), "exp": now.Add(time.Hour).Unix(),
 	}
-	if g.user.HostedDomain != "" {
-		claims["hd"] = g.user.HostedDomain
+	if u.HostedDomain != "" {
+		claims["hd"] = u.HostedDomain
 	}
 	if s.Mutate != nil {
 		s.Mutate(claims)
@@ -164,22 +178,17 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 	}
 	header, err := json.Marshal(map[string]string{"alg": "RS256", "kid": "fake", "typ": "JWT"})
 	if err != nil {
-		http.Error(w, "header", http.StatusInternalServerError)
-		return
+		return "", err
 	}
 	body, err := json.Marshal(claims)
 	if err != nil {
-		http.Error(w, "claims", http.StatusInternalServerError)
-		return
+		return "", err
 	}
 	signed := b64(header) + "." + b64(body)
 	digest := sha256.Sum256([]byte(signed))
 	sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, digest[:])
 	if err != nil {
-		http.Error(w, "sign", http.StatusInternalServerError)
-		return
+		return "", err
 	}
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"access_token": "fake", "token_type": "Bearer", "expires_in": 3600, "id_token": signed + "." + b64(sig),
-	})
+	return signed + "." + b64(sig), nil
 }
