@@ -9,7 +9,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import online.kourassa.app.api.AuthApi
+import online.kourassa.app.api.FilesApi
 import online.kourassa.app.api.NotificationsApi
+import online.kourassa.app.api.StudentApi
 import online.kourassa.app.notifications.NotificationsRepository
 import online.kourassa.app.push.PushRegistrar
 import online.kourassa.app.realtime.Realtime
@@ -63,6 +65,42 @@ class AppGraph(val context: Context) {
         }
 
     val notificationsApi: NotificationsApi by lazy { NotificationsApi(http) }
+
+    val studentApi: StudentApi by lazy { StudentApi(http) }
+
+    val filesApi: FilesApi by lazy { FilesApi(http, context.contentResolver) }
+
+    val chatApi: online.kourassa.app.api.ChatApi by lazy { online.kourassa.app.api.ChatApi(http) }
+
+    val projectsApi: online.kourassa.app.api.ProjectsApi by lazy { online.kourassa.app.api.ProjectsApi(http) }
+
+    val phdApi: online.kourassa.app.api.PhdApi by lazy { online.kourassa.app.api.PhdApi(http) }
+
+    val presentationsApi: online.kourassa.app.api.PresentationsApi by lazy { online.kourassa.app.api.PresentationsApi(http) }
+
+    val labsApi: online.kourassa.app.api.LabsApi by lazy { online.kourassa.app.api.LabsApi(http) }
+
+    val engagementApi: online.kourassa.app.api.EngagementApi by lazy { online.kourassa.app.api.EngagementApi(http) }
+
+    val surveysApi: online.kourassa.app.api.SurveysApi by lazy { online.kourassa.app.api.SurveysApi(http) }
+
+    val quizApi: online.kourassa.app.api.QuizApi by lazy { online.kourassa.app.api.QuizApi(http, realtime) }
+
+    val profApi: online.kourassa.app.api.ProfApi by lazy { online.kourassa.app.api.ProfApi(http, realtime) }
+
+    val assessApi: online.kourassa.app.api.AssessApi by lazy { online.kourassa.app.api.AssessApi(http) }
+
+    val profQuizApi: online.kourassa.app.api.ProfQuizApi by lazy { online.kourassa.app.api.ProfQuizApi(http) }
+
+    val gradebookApi: online.kourassa.app.api.GradebookApi by lazy { online.kourassa.app.api.GradebookApi(http) }
+
+    val profWorkApi: online.kourassa.app.api.ProfWorkApi by lazy { online.kourassa.app.api.ProfWorkApi(http) }
+
+    val contentApi: online.kourassa.app.api.ContentApi by lazy { online.kourassa.app.api.ContentApi(http) }
+    val profSurveyApi: online.kourassa.app.api.ProfSurveyApi by lazy { online.kourassa.app.api.ProfSurveyApi(http) }
+    val profMentorApi: online.kourassa.app.api.ProfMentorApi by lazy { online.kourassa.app.api.ProfMentorApi(http) }
+    val profMiscApi: online.kourassa.app.api.ProfMiscApi by lazy { online.kourassa.app.api.ProfMiscApi(http) }
+    val adminApi: online.kourassa.app.api.AdminApi by lazy { online.kourassa.app.api.AdminApi(http) }
 
     val notifications: NotificationsRepository by lazy { NotificationsRepository(notificationsApi, scope) }
 

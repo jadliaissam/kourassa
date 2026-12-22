@@ -22,6 +22,10 @@ import online.kourassa.app.api.AndroidSettings
 import online.kourassa.app.auth.Session
 import online.kourassa.app.i18n.tr
 import online.kourassa.app.ui.auth.AuthFlow
+import online.kourassa.app.ui.auth.AuthScaffold
+import online.kourassa.app.ui.kit.GhostButton
+import online.kourassa.app.ui.student.CheckInPanel
+import androidx.compose.ui.res.stringResource
 import online.kourassa.app.ui.auth.DeepLink
 import online.kourassa.app.ui.auth.VerifyEmailScreen
 import online.kourassa.app.ui.auth.authStepOf
@@ -75,8 +79,15 @@ fun AppRoot(
                     graph.authApi.setAppInstalled().valueOrNull()?.let { graph.session.signedIn(it) }
                 }
             }
+            var checkIn by remember(link) { mutableStateOf(link as? DeepLink.CheckIn) }
+            val pendingCheckIn = checkIn
             if (s.account.isStudent && !s.account.emailVerified) {
                 VerifyEmailScreen(graph, s.account)
+            } else if (pendingCheckIn != null && s.account.isStudent && !s.account.impersonating) {
+                AuthScaffold(stringResource(R.string.checkIn_title), graph.version, onBack = { checkIn = null }) {
+                    CheckInPanel(graph, sessionId = null, link = pendingCheckIn)
+                    GhostButton(stringResource(R.string.checkIn_myClasses), onClick = { checkIn = null })
+                }
             } else {
                 RoleShell(graph, s.account, s.offline, settings, openBell = openBell, onBellOpened = onBellOpened)
             }

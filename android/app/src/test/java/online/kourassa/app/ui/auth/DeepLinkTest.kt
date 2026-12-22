@@ -16,6 +16,15 @@ class DeepLinkTest {
     }
 
     @Test
+    fun checkInLinks() {
+        val sid = "0194b3c2-1a2b-7c3d-8e4f-a1b2c3d4e5f6"
+        assertEquals(DeepLink.CheckIn(sid, "AbCdEfGhIjKlMnOp"), DeepLink.parse("/c/$sid", null, "t=AbCdEfGhIjKlMnOp"))
+        assertEquals(DeepLink.CheckIn(sid, "AbCdEfGhIjKlMnOp"), DeepLink.parseCheckIn("https://kourassa.online/c/${sid.uppercase()}#t=AbCdEfGhIjKlMnOp"))
+        assertNull(DeepLink.parse("/c/$sid", null, "t=short"))
+        assertNull(DeepLink.parseCheckIn("https://evil.example/x"))
+    }
+
+    @Test
     fun refusesOthers() {
         assertNull(DeepLink.parse("/join", "ABCD1234", null)) // 1 is not in the alphabet
         assertNull(DeepLink.parse("/join", null, null))

@@ -55,6 +55,34 @@ class Realtime(
 
     private var job: Job? = null
 
+    @Volatile
+    private var socket: WebSocket? = null
+    private val pending = java.util.concurrent.ConcurrentHashMap<String, CompletableDeferred<JsonObject>>()
+
+    /**
+     * Sends a client message (`{id, type, data}`) and waits for its ack
+     * (docs/specs/realtime.md "Client messages"). Null when the socket is not
+     * open or no ack came in [timeoutMs]; else the ack frame (`ok`, `data`,
+     * `error {code, message}`).
+     */
+    suspend fun request(type: String, data: JsonObject, timeoutMs: Long = 10_000): JsonObject? {
+        val ws = socket ?: return null
+        val id = UUID.randomUUID().toString()
+        val wait = CompletableDeferred<JsonObject>()
+        pending[id] = wait
+        try {
+            val frame = kotlinx.serialization.json.buildJsonObject {
+                put("id", kotlinx.serialization.json.JsonPrimitive(id))
+                put("type", kotlinx.serialization.json.JsonPrimitive(type))
+                put("data", data)
+            }
+            if (!ws.send(frame.toString())) return null
+            return kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { wait.await() }
+        } finally {
+            pending.remove(id)
+        }
+    }
+
     /** Called from the activity's onStart/onStop. */
     fun setForeground(on: Boolean) {
         foreground.value = on
@@ -82,10 +110,11 @@ class Realtime(
         var everOpened = false
         while (true) {
             val closed = CompletableDeferred<Int>()
-            val socket = client.newWebSocket(
+            val ws = client.newWebSocket(
                 Request.Builder().url(url).build(),
                 object : WebSocketListener() {
                     override fun onOpen(webSocket: WebSocket, response: Response) {
+                        this@Realtime.socket = webSocket
                         state.opened()
                         _connected.value = true
                         if (everOpened) _events.tryEmit(RealtimeEvent.Reconnected)
@@ -95,6 +124,10 @@ class Realtime(
 
                     override fun onMessage(webSocket: WebSocket, text: String) {
                         val frame = runCatching { ApiJson.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return
+                        val ackId = (frame["id"] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNullSafe()
+                        if (ackId != null && (frame["type"] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNullSafe() == "ack") {
+                            pending[ackId]?.let { it.complete(frame); return }
+                        }
                         val (reply, out) = synchronized(state) { state.onFrame(frame) }
                         reply?.let { webSocket.send(it.toString()) }
                         out.forEach { _events.tryEmit(it) }
@@ -118,7 +151,8 @@ class Realtime(
                 closed.await()
             } finally {
                 _connected.value = false
-                socket.cancel()
+                this@Realtime.socket = null
+                ws.cancel()
             }
             if (code == CLOSE_SESSION_ENDED) {
                 onSessionEnded()
@@ -135,3 +169,5 @@ class Realtime(
         const val CLOSE_SESSION_ENDED = 4401
     }
 }
+
+private fun kotlinx.serialization.json.JsonPrimitive.contentOrNullSafe(): String? = if (isString) content else null

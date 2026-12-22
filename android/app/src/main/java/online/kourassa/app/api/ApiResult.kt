@@ -11,7 +11,14 @@ sealed interface ApiResult<out T> {
      * Non-2xx answer: [code] is the API's `error.code` (`invalid_credentials`,
      * `rate_limited`…), or `http_<status>` when the body is not the JSON error.
      */
-    data class HttpError(val status: Int, val code: String, val message: String, val retryAfterSeconds: Long? = null) : ApiResult<Nothing>
+    data class HttpError(
+        val status: Int,
+        val code: String,
+        val message: String,
+        val retryAfterSeconds: Long? = null,
+        /** `error.fields` (a survey's refused answers: key, grid row, code). */
+        val fields: List<FieldIssue> = emptyList(),
+    ) : ApiResult<Nothing>
 
     /** No HTTP answer (offline, DNS, timeout, TLS). */
     data class NetworkError(val cause: IOException) : ApiResult<Nothing>
@@ -21,6 +28,10 @@ sealed interface ApiResult<out T> {
         const val CODE_NETWORK = "network"
     }
 }
+
+/** One refused field of an error body. */
+@kotlinx.serialization.Serializable
+data class FieldIssue(val key: String = "", val item: String? = null, val code: String = "")
 
 /** The value, or null on any failure. */
 fun <T> ApiResult<T>.valueOrNull(): T? = if (this is ApiResult.Ok) value else null
