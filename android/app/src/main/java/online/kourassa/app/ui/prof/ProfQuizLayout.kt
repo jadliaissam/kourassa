@@ -418,7 +418,7 @@ internal fun BankPicker(
 ) {
     val c = KTheme.colors
     val scope = rememberCoroutineScope()
-    val res = LocalContext.current.resources
+    val res = androidx.compose.ui.platform.LocalResources.current
     var tag by remember(courseId) { mutableStateOf("") }
     val first = rememberLoaded(courseId, tag) { api.bank(courseId, tag) }
     var more by remember(courseId, tag) { mutableStateOf<List<QuestionRow>>(emptyList()) }

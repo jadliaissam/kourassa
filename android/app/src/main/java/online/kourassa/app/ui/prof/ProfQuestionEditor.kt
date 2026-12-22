@@ -574,7 +574,7 @@ private const val COPY_QUESTIONS_MAX = 200
 /** The copy's outcome line, resolved while composing (the copy answers in a coroutine). */
 @Composable
 private fun trpLater(): (Int, Int, Int) -> String {
-    val res = androidx.compose.ui.platform.LocalContext.current.resources
+    val res = androidx.compose.ui.platform.LocalResources.current
     val nothing = stringResource(R.string.qcopy_nothing)
     val skipped = stringResource(R.string.qcopy_skipped)
     return { n, existing, retired ->

@@ -670,7 +670,7 @@ private fun DevicesSection(graph: AppGraph) {
         SecondaryButton(stringResource(R.string.account_devices_revokeOthers), enabled = others > 0, onClick = { confirmAll = true }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
         if (confirmAll) {
             val doneTemplate = R.plurals.account_devices_revokedOthers
-            val ctx = LocalContext.current
+            val res = androidx.compose.ui.platform.LocalResources.current
             ConfirmDialog(
                 title = stringResource(R.string.account_devices_confirmTitle),
                 body = trp(R.plurals.account_devices_confirmBody, others, "count" to others),
@@ -683,7 +683,7 @@ private fun DevicesSection(graph: AppGraph) {
                         if (r is ApiResult.Ok) {
                             failure = null
                             val n = r.value.revoked
-                            note = online.kourassa.app.i18n.Strings.fill(ctx.resources.getQuantityString(doneTemplate, n), "count" to n)
+                            note = online.kourassa.app.i18n.Strings.fill(res.getQuantityString(doneTemplate, n), "count" to n)
                             devices.reload()
                         } else failure = r
                     }

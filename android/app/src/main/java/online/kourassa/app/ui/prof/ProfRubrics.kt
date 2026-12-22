@@ -205,7 +205,7 @@ private fun NewRubricDialog(graph: AppGraph, api: AuthoringApi, onDismiss: () ->
 @Composable
 private fun TemplateStep(api: AuthoringApi, onBusy: (Boolean) -> Unit, onDone: (LibraryRubric) -> Unit) {
     val scope = rememberCoroutineScope()
-    val locale = LocalContext.current.resources.configuration.locales[0].language
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language
     var language by remember { mutableStateOf(if (locale == "ar") "ar" else "fr") }
     val templates = rememberLoaded(language) { api.templates(language) }
     var running by remember { mutableStateOf<String?>(null) }
