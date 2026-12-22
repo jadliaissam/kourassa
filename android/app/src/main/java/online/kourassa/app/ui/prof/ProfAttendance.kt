@@ -1,5 +1,6 @@
 package online.kourassa.app.ui.prof
 
+import androidx.compose.foundation.border
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.horizontalScroll
@@ -607,34 +608,45 @@ private fun ProjectorScreen(graph: AppGraph, sessionId: String, onBack: () -> Un
                 p.status == "cancelled" -> Banner(stringResource(R.string.projector_cancelled), Tone.Danger, COLUMN)
                 p.status == "planned" -> Banner(stringResource(R.string.projector_notStarted), Tone.Neutral, COLUMN)
                 url != null && code != null -> {
-                    Text(stringResource(R.string.projector_scan), style = MaterialTheme.typography.titleMedium, color = c.fg, textAlign = TextAlign.Center)
-                    val bmp = remember(url) { qrBitmap(url) }
-                    if (bmp != null) {
-                        Box(Modifier.widthIn(max = 420.dp).fillMaxWidth().aspectRatio(1f).background(Color.White, RoundedCornerShape(16.dp)).padding(14.dp)) {
-                            Image(bmp.asImageBitmap(), stringResource(R.string.projector_qrLabel), Modifier.fillMaxSize(), filterQuality = FilterQuality.None)
+                    // The redesign's code card: the prompt, the QR, the code large, and the time left as a bar.
+                    KCard(COLUMN, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 20.dp)) {
+                        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(stringResource(R.string.projector_scan), style = MaterialTheme.typography.titleLarge, color = c.fg, textAlign = TextAlign.Center)
+                            val bmp = remember(url) { qrBitmap(url) }
+                            if (bmp != null) {
+                                Box(Modifier.widthIn(max = 420.dp).fillMaxWidth().aspectRatio(1f).background(Color.White, RoundedCornerShape(16.dp)).border(1.dp, c.border, RoundedCornerShape(16.dp)).padding(14.dp)) {
+                                    Image(bmp.asImageBitmap(), stringResource(R.string.projector_qrLabel), Modifier.fillMaxSize(), filterQuality = FilterQuality.None)
+                                }
+                            }
+                            Text(stringResource(R.string.projector_codeLabel), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
+                            Text(code.code, style = MaterialTheme.typography.displayMedium.copy(letterSpacing = 6.sp), color = c.fg, modifier = Modifier.semantics { contentDescription = code.code.toCharArray().joinToString(" ") })
+                            val serverNow = (Dates.parse(p.now)?.time ?: fetchedAt) + (now - fetchedAt)
+                            val until = Dates.parse(code.validUntil)?.time ?: serverNow
+                            val left = ((until - serverNow) / 1000).coerceAtLeast(0)
+                            val span = code.stepSeconds.coerceAtLeast(1).toLong()
+                            Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(c.surfaceHover)) {
+                                Box(Modifier.fillMaxWidth((left.toFloat() / span).coerceIn(0f, 1f)).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(c.primary))
+                            }
+                            Text(tr(R.string.projector_qrIn, "seconds" to left), style = MaterialTheme.typography.titleSmall, color = c.primary)
                         }
                     }
-                    Text(stringResource(R.string.projector_codeLabel), style = MaterialTheme.typography.labelLarge, color = c.fgMuted)
-                    Text(code.code, fontSize = 44.sp, fontWeight = FontWeight.Bold, letterSpacing = 6.sp, color = c.fg, modifier = Modifier.semantics { contentDescription = code.code.toCharArray().joinToString(" ") })
-                    val serverNow = (Dates.parse(p.now)?.time ?: fetchedAt) + (now - fetchedAt)
-                    val left = (((Dates.parse(code.validUntil)?.time ?: serverNow) - serverNow) / 1000).coerceAtLeast(0)
-                    Text(tr(R.string.projector_qrIn, "seconds" to left), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
                 }
             }
-            Row(COLUMN, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                KpiTile(stringResource(R.string.projector_present), p.present.toString(), null, Modifier.weight(1f))
-                KpiTile(stringResource(R.string.projector_late), p.late.toString(), null, Modifier.weight(1f))
+            Row(COLUMN, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                online.kourassa.app.ui.kit.StatTile(p.present.toString(), stringResource(R.string.projector_present), Modifier.weight(1f), Tone.Success)
+                online.kourassa.app.ui.kit.StatTile(p.late.toString(), stringResource(R.string.projector_late), Modifier.weight(1f), Tone.Warning)
             }
-            KCard(COLUMN) {
-                SectionTitle(stringResource(R.string.projector_ticker))
-                if (!p.showNames) Text(stringResource(R.string.projector_namesHidden), color = c.fgMuted, style = MaterialTheme.typography.bodySmall)
-                if (p.ticker.isEmpty()) Text(stringResource(R.string.projector_tickerEmpty), color = c.fgMuted)
-                for (t in p.ticker) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(t.name ?: "•", Modifier.weight(1f), color = c.fg)
+            online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.projector_ticker), COLUMN)
+            if (!p.showNames) Text(stringResource(R.string.projector_namesHidden), color = c.fgMuted, style = MaterialTheme.typography.bodySmall, modifier = COLUMN)
+            if (p.ticker.isEmpty()) Text(stringResource(R.string.projector_tickerEmpty), color = c.fgMuted, modifier = COLUMN)
+            else online.kourassa.app.ui.kit.GroupCard(p.ticker, COLUMN) { t ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    online.kourassa.app.ui.kit.Avatar(t.name ?: "•", size = 36.dp)
+                    Column(Modifier.weight(1f)) {
+                        Text(t.name ?: "•", style = MaterialTheme.typography.titleSmall, color = c.fg)
                         Dates.parse(t.at)?.let { Text(Dates.time(it, null), color = c.fgMuted, style = MaterialTheme.typography.bodySmall) }
-                        StatusChip(stringResource(statusLabel(t.status)), if (t.status == "late") Tone.Warning else Tone.Success)
                     }
+                    StatusChip(stringResource(statusLabel(t.status)), if (t.status == "late") Tone.Warning else Tone.Success)
                 }
             }
         }
