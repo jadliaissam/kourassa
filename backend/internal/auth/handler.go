@@ -91,6 +91,9 @@ type accountView struct {
 	// unlinked only with a password.
 	HasPassword  bool `json:"has_password"`
 	GoogleLinked bool `json:"google_linked"`
+	// AppInstalled: the account has the Android app; the web then hides its
+	// download card (docs/specs/mobile.md "Install prompt").
+	AppInstalled bool `json:"app_installed"`
 	// ActiveOrgTimezone is the IANA zone of the active org (M7-T09), read
 	// whatever the org's state (an archived org is still read): the web
 	// shows the account's dates in it. Null without an active org.
@@ -110,7 +113,7 @@ func (s *Service) writeAccount(w http.ResponseWriter, ctx context.Context, statu
 		FirstName: a.FirstName, LastName: a.LastName, FirstNameAr: a.FirstNameAr, LastNameAr: a.LastNameAr,
 		Locale: a.Locale, Theme: a.Theme, ActiveOrgID: uuidPtr(a.ActiveOrgID), ImpersonatorID: uuidPtr(a.ImpersonatorID),
 		EmailVerified: a.EmailVerified, PrefsSaved: a.PrefsSaved, PinnedSections: a.PinnedSections,
-		HasPassword: a.HasPassword, GoogleLinked: a.GoogleLinked,
+		HasPassword: a.HasPassword, GoogleLinked: a.GoogleLinked, AppInstalled: a.AppInstalled,
 	}
 	if a.ActiveOrgID != uuid.Nil {
 		err := db.InTx(ctx, s.pool, db.Scope{ReadOnly: true}, func(tx pgx.Tx) error {

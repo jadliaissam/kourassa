@@ -1,0 +1,11 @@
+{
+  "$comment": "The app's two theme colours (docs/specs/mobile.md, D7/D8). Change primary or secondary, then run: node android/scripts/gen-theme.mjs. hue is the OKLCH hue in degrees; chroma the strength at the 600 step. presets are the pairs offered in Settings (the first is the default).",
+  "primary": { "hue": 278, "chroma": 0.22 },
+  "secondary": { "hue": 185, "chroma": 0.13 },
+  "presets": [
+    { "id": "indigo", "primary": { "hue": 278, "chroma": 0.22 }, "secondary": { "hue": 185, "chroma": 0.13 } },
+    { "id": "ocean", "primary": { "hue": 245, "chroma": 0.18 }, "secondary": { "hue": 75, "chroma": 0.16 } },
+    { "id": "emerald", "primary": { "hue": 155, "chroma": 0.13 }, "secondary": { "hue": 300, "chroma": 0.18 } },
+    { "id": "rose", "primary": { "hue": 12, "chroma": 0.21 }, "secondary": { "hue": 250, "chroma": 0.15 } }
+  ]
+}

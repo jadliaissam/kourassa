@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Kourassa "K" (web/public/favicon.svg), centred in the adaptive icon's safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="1.2"
+        android:scaleY="1.2"
+        android:translateX="13.8"
+        android:translateY="15.6">
+        <path
+            android:fillColor="@color/token_white"
+            android:pathData="M18,14h8v14.5L38.5,14H48L34.5,29.5 49,50h-9.6L29,35.2l-3,3.3V50h-8z" />
+    </group>
+</vector>

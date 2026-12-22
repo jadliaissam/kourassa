@@ -246,6 +246,7 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		"notifications.account_id": moved, "absence_alerts.account_id": moved, "feedback.account_id": moved, "phd_comments.author_id": moved, "phd_records.student_id": moved, "project_reports.submitted_by": moved, "project_students.account_id": moved,
 		// Gone with the absorbed account.
 		"sessions.account_id": goesWithAccount, "student_profiles.account_id": goesWithAccount,
+		"push_devices.account_id":              goesWithAccount, // the duplicate's phones register again when it signs in to the kept account
 		"institutional_email_codes.account_id": goesWithAccount, "identity_reviews.account_id": goesWithAccount,
 		"email_verifications.account_id": goesWithAccount, "password_resets.account_id": goesWithAccount,
 		"notification_prefs.account_id": goesWithAccount, "calendar_feeds.account_id": goesWithAccount,

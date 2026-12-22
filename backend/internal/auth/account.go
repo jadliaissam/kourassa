@@ -239,6 +239,35 @@ func (s *Service) HandlePinnedSections(w http.ResponseWriter, r *http.Request) e
 	return s.writeAccount(w, r.Context(), http.StatusOK, a)
 }
 
+// HandleAppInstalled answers PUT /app/me/app-installed {installed} (Self):
+// the account says it has the Android app (the web's "I already have it",
+// or the app itself after a sign-in), or no longer has it. The answer is the
+// account as /app/me gives it; the web then hides (or shows again) its
+// download card. Not a language/theme save.
+func (s *Service) HandleAppInstalled(w http.ResponseWriter, r *http.Request) error {
+	a, _ := ActorFrom(r.Context())
+	var in struct {
+		Installed *bool `json:"installed"`
+	}
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		return err
+	}
+	if in.Installed == nil {
+		return httpx.BadRequest("invalid_installed", "installed is required")
+	}
+	ctx := r.Context()
+	err := db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
+		at, err := dbq.New(tx).SetAccountAppInstalled(ctx, dbq.SetAccountAppInstalledParams{ID: a.AccountID, Installed: *in.Installed})
+		a.AppInstalled = at != nil
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return s.writeAccount(w, r.Context(), http.StatusOK, a)
+}
+
 // HandleProfessorNames answers PUT /app/me/name {display_name,
 // display_name_ar?} (Professor; UX12-T07s, the Account page's "Nom
 // affiché"): the professor's own names, by the rules of PUT /app/me/profile

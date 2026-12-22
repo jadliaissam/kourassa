@@ -71,6 +71,7 @@ type Account struct {
 	FirstNameAr         *string
 	LastNameAr          *string
 	PreparedAt          *time.Time
+	AppInstalledAt      *time.Time
 }
 
 type AccountEmail struct {
@@ -1638,6 +1639,16 @@ type ProjectStudent struct {
 	OrgID     uuid.UUID
 	AccountID uuid.UUID
 	CreatedAt time.Time
+}
+
+type PushDevice struct {
+	Token      string
+	AccountID  uuid.UUID
+	Platform   string
+	AppVersion string
+	Locale     string
+	CreatedAt  time.Time
+	LastSeenAt time.Time
 }
 
 type Question struct {

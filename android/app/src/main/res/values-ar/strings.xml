@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mobile_app_version">الإصدار %1$s</string>
+    <string name="mobile_app_dismiss">إغلاق</string>
+    <string name="mobile_app_retry">إعادة المحاولة</string>
+    <string name="mobile_app_loading">جارٍ التحميل…</string>
+    <string name="mobile_app_offline">غير متصل: تعرض آخر البيانات المستلمة.</string>
+
+    <string name="mobile_settings_title">الإعدادات</string>
+    <string name="mobile_settings_theme">المظهر</string>
+    <string name="mobile_settings_theme_system">حسب النظام</string>
+    <string name="mobile_settings_theme_light">فاتح</string>
+    <string name="mobile_settings_theme_dark">داكن</string>
+    <string name="mobile_settings_colors">الألوان</string>
+    <string name="mobile_settings_language">اللغة</string>
+    <string name="mobile_settings_language_fr">Français</string>
+    <string name="mobile_settings_language_ar">العربية</string>
+    <string name="mobile_preset_default">ألوان كوراسة</string>
+    <string name="mobile_preset_indigo">نيلي وفيروزي</string>
+    <string name="mobile_preset_ocean">محيطي وعنبري</string>
+    <string name="mobile_preset_emerald">زمردي وبنفسجي</string>
+    <string name="mobile_preset_rose">وردي وأزرق</string>
+
+    <string name="mobile_kit_title">المكوّنات</string>
+    <string name="mobile_kit_buttons">الأزرار</string>
+    <string name="mobile_kit_primary">رئيسي</string>
+    <string name="mobile_kit_secondary">ثانوي</string>
+    <string name="mobile_kit_ghost">خفيف</string>
+    <string name="mobile_kit_danger">حذف</string>
+    <string name="mobile_kit_badges">الشارات</string>
+    <string name="mobile_kit_inputs">الحقول</string>
+    <string name="mobile_kit_email">البريد الإلكتروني</string>
+    <string name="mobile_kit_email_hint">بريد حسابك على كراسة.</string>
+    <string name="mobile_kit_states">الحالات</string>
+    <string name="mobile_kit_empty_title">لا شيء حاليًا</string>
+    <string name="mobile_kit_empty_body">ستظهر العناصر هنا.</string>
+    <string name="mobile_kit_toast">تم الحفظ.</string>
+    <string name="mobile_kit_show_toast">عرض إشعار</string>
+    <string name="mobile_show_password">إظهار كلمة المرور</string>
+    <string name="mobile_hide_password">إخفاء كلمة المرور</string>
+    <string name="mobile_update_title">تحديث ضروري</string>
+    <string name="mobile_update_body">لم يعد هذا الإصدار من التطبيق مدعومًا. ثبّت أحدث إصدار للمتابعة.</string>
+    <string name="mobile_update_button">تنزيل التحديث</string>
+    <string name="mobile_soon_title">قريبًا في التطبيق</string>
+    <string name="mobile_soon_body">يصل هذا القسم في إصدار قادم. وهو متاح حاليًا على الموقع.</string>
+    <string name="mobile_open_web">فتح على الموقع</string>
+    <string name="mobile_more">المزيد</string>
+    <string name="mobile_today">اليوم</string>
+    <string name="mobile_switch_org">تغيير المؤسسة</string>
+    <string name="mobile_tools">الأدوات</string>
+    <string name="mobile_join_next">متابعة</string>
+    <string name="mobile_invite_web">تُفتح الدعوات على الموقع.</string>
+    <string name="mobile_upcoming">القادم</string>
+    <string name="mobile_crash_title">توقف تطبيق Kourassa في المرة الأخيرة. أرسل هذا التقرير لإصلاح المشكلة.</string>
+    <string name="mobile_crash_copy">نسخ</string>
+    <string name="mobile_crash_share">مشاركة</string>
+    <string name="mobile_crash_continue">متابعة</string>
+</resources>

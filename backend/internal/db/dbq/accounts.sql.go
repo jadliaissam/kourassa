@@ -56,7 +56,7 @@ func (q *Queries) ClaimUnverifiedAccount(ctx context.Context, arg ClaimUnverifie
 const createAccount = `-- name: CreateAccount :one
 INSERT INTO accounts (id, kind, org_id, email, display_name)
 VALUES ($1, $2, $3, $4, $5)
-RETURNING id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar, first_name, last_name, first_name_ar, last_name_ar, prepared_at
+RETURNING id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar, first_name, last_name, first_name_ar, last_name_ar, prepared_at, app_installed_at
 `
 
 type CreateAccountParams struct {
@@ -102,6 +102,7 @@ func (q *Queries) CreateAccount(ctx context.Context, arg CreateAccountParams) (A
 		&i.FirstNameAr,
 		&i.LastNameAr,
 		&i.PreparedAt,
+		&i.AppInstalledAt,
 	)
 	return i, err
 }
@@ -112,7 +113,7 @@ INSERT INTO accounts (id, kind, org_id, email, email_verified_at, password_hash,
 VALUES ($1, $2, $3, $4, $5, $6, $7,
         $8, coalesce($9::text, 'fr'),
         $10, $11, $12, $13)
-RETURNING id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar, first_name, last_name, first_name_ar, last_name_ar, prepared_at
+RETURNING id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar, first_name, last_name, first_name_ar, last_name_ar, prepared_at, app_installed_at
 `
 
 type CreatePasswordAccountParams struct {
@@ -176,6 +177,7 @@ func (q *Queries) CreatePasswordAccount(ctx context.Context, arg CreatePasswordA
 		&i.FirstNameAr,
 		&i.LastNameAr,
 		&i.PreparedAt,
+		&i.AppInstalledAt,
 	)
 	return i, err
 }
@@ -195,7 +197,7 @@ func (q *Queries) DropUnverifiedAccountGoogle(ctx context.Context, id uuid.UUID)
 }
 
 const getAccount = `-- name: GetAccount :one
-SELECT id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar, first_name, last_name, first_name_ar, last_name_ar, prepared_at FROM accounts WHERE id = $1
+SELECT id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar, first_name, last_name, first_name_ar, last_name_ar, prepared_at, app_installed_at FROM accounts WHERE id = $1
 `
 
 // scope-exempt: by primary key; RLS limits it to the scope (global rows, the scoped org, the account itself)
@@ -228,12 +230,13 @@ func (q *Queries) GetAccount(ctx context.Context, id uuid.UUID) (Account, error)
 		&i.FirstNameAr,
 		&i.LastNameAr,
 		&i.PreparedAt,
+		&i.AppInstalledAt,
 	)
 	return i, err
 }
 
 const getGlobalAccountByEmail = `-- name: GetGlobalAccountByEmail :one
-SELECT id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar, first_name, last_name, first_name_ar, last_name_ar, prepared_at FROM accounts WHERE org_id IS NULL AND lower(email) = lower($1)
+SELECT id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar, first_name, last_name, first_name_ar, last_name_ar, prepared_at, app_installed_at FROM accounts WHERE org_id IS NULL AND lower(email) = lower($1)
 `
 
 // Professors and platform admins (org_id NULL). RLS lets these rows through
@@ -267,12 +270,13 @@ func (q *Queries) GetGlobalAccountByEmail(ctx context.Context, email string) (Ac
 		&i.FirstNameAr,
 		&i.LastNameAr,
 		&i.PreparedAt,
+		&i.AppInstalledAt,
 	)
 	return i, err
 }
 
 const getGlobalAccountByGoogleSub = `-- name: GetGlobalAccountByGoogleSub :one
-SELECT id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar, first_name, last_name, first_name_ar, last_name_ar, prepared_at FROM accounts WHERE org_id IS NULL AND google_sub = $1::text
+SELECT id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at, pinned_class_sections, deletion_source, display_name_ar, first_name, last_name, first_name_ar, last_name_ar, prepared_at, app_installed_at FROM accounts WHERE org_id IS NULL AND google_sub = $1::text
 `
 
 func (q *Queries) GetGlobalAccountByGoogleSub(ctx context.Context, googleSub string) (Account, error) {
@@ -304,6 +308,7 @@ func (q *Queries) GetGlobalAccountByGoogleSub(ctx context.Context, googleSub str
 		&i.FirstNameAr,
 		&i.LastNameAr,
 		&i.PreparedAt,
+		&i.AppInstalledAt,
 	)
 	return i, err
 }
@@ -343,6 +348,27 @@ func (q *Queries) LockAccountStatus(ctx context.Context, id uuid.UUID) (string, 
 	var status string
 	err := row.Scan(&status)
 	return status, err
+}
+
+const setAccountAppInstalled = `-- name: SetAccountAppInstalled :one
+UPDATE accounts SET app_installed_at = CASE WHEN $1::bool THEN coalesce(app_installed_at, now()) END
+WHERE id = $2
+RETURNING app_installed_at
+`
+
+type SetAccountAppInstalledParams struct {
+	Installed bool
+	ID        uuid.UUID
+}
+
+// The account has the Android app (docs/specs/mobile.md "Install prompt"):
+// set once (the first date stays), or cleared.
+// scope-exempt: by primary key; RLS (account_update) limits it to the account itself or the platform admin
+func (q *Queries) SetAccountAppInstalled(ctx context.Context, arg SetAccountAppInstalledParams) (*time.Time, error) {
+	row := q.db.QueryRow(ctx, setAccountAppInstalled, arg.Installed, arg.ID)
+	var app_installed_at *time.Time
+	err := row.Scan(&app_installed_at)
+	return app_installed_at, err
 }
 
 const setAccountPassword = `-- name: SetAccountPassword :execrows

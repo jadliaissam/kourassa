@@ -1,9 +1,0 @@
-{
-  "appId": "online.kourassa.app",
-  "appName": "Kourassa",
-  "webDir": "www",
-  "server": {
-    "url": "https://kourassa.online",
-    "androidScheme": "https"
-  }
-}

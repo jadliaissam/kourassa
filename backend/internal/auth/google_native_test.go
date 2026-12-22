@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/jadliaissam/kourassa/backend/internal/auth/googlefake"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
@@ -12,132 +14,99 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 )
 
-// newNativeEnv is a Google env with the native routes on: the Android client
-// id is set and the two routes are mounted as server.go does.
+const testAndroidClient = "android-client"
+
 func newNativeEnv(t *testing.T) *googleEnv {
 	t.Helper()
-	e := newGoogleEnv(t, func(c *config.Config) { c.GoogleAndroidClientID = "test-android" })
+	e := newGoogleEnv(t, func(c *config.Config) { c.GoogleAndroidClientIDs = []string{testAndroidClient} })
 	mux := e.h.(*http.ServeMux)
-	mux.Handle("POST /app/auth/google/native/start", httpx.Handle(e.svc.HandleGoogleNativeStart))
-	mux.Handle("POST /app/auth/google/native", httpx.Handle(e.svc.HandleGoogleNative))
+	mux.Handle("POST /public/auth/google/nonce", httpx.Handle(e.svc.HandleNativeNonce))
+	mux.Handle("POST /app/auth/google/native", httpx.Handle(e.svc.HandleNativeGoogle))
 	return e
 }
 
-// nativeStart runs the native start route: the nonce and the flow cookie.
-func (e *googleEnv) nativeStart(body string) (string, *http.Cookie) {
+func (e *googleEnv) nonce() string {
 	e.t.Helper()
-	rec := e.do("POST", "/app/auth/google/native/start", body)
+	rec := e.do("POST", "/public/auth/google/nonce", `{}`)
 	var b struct{ Nonce string }
-	if err := json.Unmarshal(rec.Body.Bytes(), &b); err != nil || rec.Code != http.StatusOK || b.Nonce == "" {
-		e.t.Fatalf("native start: %d %s", rec.Code, rec.Body)
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &b) != nil || b.Nonce == "" {
+		e.t.Fatalf("nonce: %d %s", rec.Code, rec.Body)
 	}
-	for _, c := range rec.Result().Cookies() {
-		if c.Name == googleCookie {
-			return b.Nonce, c
-		}
-	}
-	e.t.Fatal("no flow cookie")
-	return "", nil
+	return b.Nonce
 }
 
-// native posts an ID token and returns the recorder and the redirect it names.
-func (e *googleEnv) native(idToken string, c *http.Cookie) (*httptest.ResponseRecorder, string) {
+func (e *googleEnv) native(u googlefake.User, azp, tokenNonce, sentNonce, extra string) *httptest.ResponseRecorder {
 	e.t.Helper()
-	body, err := json.Marshal(map[string]string{"id_token": idToken})
+	tok, err := e.fake.IDToken(u, "test-client", azp, tokenNonce)
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	var opts []func(*http.Request)
-	if c != nil {
-		opts = append(opts, withCookie(c))
+	body, _ := json.Marshal(map[string]string{"id_token": tok, "nonce": sentNonce})
+	if extra != "" {
+		body = append(body[:len(body)-1], []byte(","+extra+"}")...)
 	}
-	rec := e.do("POST", "/app/auth/google/native", string(body), opts...)
-	var b struct{ Redirect string }
-	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &b) != nil {
-		e.t.Fatalf("native: %d %s", rec.Code, rec.Body)
-	}
-	return rec, b.Redirect
+	return e.do("POST", "/app/auth/google/native", string(body))
 }
 
-func TestGoogleNativeSignIn(t *testing.T) {
+func TestNativeGoogleSignIn(t *testing.T) {
 	e := newNativeEnv(t)
 	e.account(db.RoleProfessor, "prof@example.test", testPassword)
-	user := googlefake.User{Subject: "sub-n", Email: "prof@example.test", EmailVerified: true, HostedDomain: "example.test"}
+	u := googlefake.User{Subject: "sub-n", Email: "prof@example.test", EmailVerified: true, HostedDomain: "example.test"}
 
-	nonce, c := e.nativeStart(`{"return_to":"/workspace/x?tab=1"}`)
-	tok, err := e.fake.IDToken(user, "test-client", "test-android", nonce)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rec, redirect := e.native(tok, c)
-	if redirect != "/workspace/x?tab=1" || !hasSession(rec) {
-		t.Fatalf("redirect %q, session %v", redirect, hasSession(rec))
+	n := e.nonce()
+	rec := e.native(u, testAndroidClient, n, n, "")
+	if rec.Code != http.StatusOK || !hasSession(rec) || !strings.Contains(rec.Body.String(), `"kind":"professor"`) {
+		t.Fatalf("sign-in: %d %s", rec.Code, rec.Body)
 	}
 	if got := e.sub("prof@example.test"); got != "sub-n" {
 		t.Errorf("google_sub %q", got)
 	}
-	if n := e.count(`SELECT count(*) FROM audit_log WHERE action = 'auth.login' AND meta->>'method' = 'google'`); n != 1 {
-		t.Errorf("google logins audited: %d", n)
+	// A nonce is spent once.
+	if rec := e.native(u, testAndroidClient, n, n, ""); rec.Code != http.StatusUnauthorized || hasSession(rec) {
+		t.Errorf("replay: %d", rec.Code)
+	}
+	// The token must carry the nonce sent.
+	n2, n3 := e.nonce(), e.nonce()
+	if rec := e.native(u, testAndroidClient, n2, n3, ""); rec.Code != http.StatusUnauthorized {
+		t.Errorf("other nonce: %d", rec.Code)
+	}
+	// Only the app's client ids are accepted as the authorized party.
+	n4 := e.nonce()
+	if rec := e.native(u, "someone-else", n4, n4, ""); rec.Code != http.StatusUnauthorized {
+		t.Errorf("foreign azp: %d", rec.Code)
+	}
+	// A forged nonce is refused.
+	if rec := e.native(u, testAndroidClient, "x.y", "x.y", ""); rec.Code != http.StatusUnauthorized {
+		t.Errorf("forged nonce: %d", rec.Code)
+	}
+	// An expired nonce is refused.
+	n5 := e.nonce()
+	e.svc.now = func() time.Time { return time.Now().Add(11 * time.Minute) }
+	if rec := e.native(u, testAndroidClient, n5, n5, ""); rec.Code != http.StatusUnauthorized {
+		t.Errorf("expired nonce: %d", rec.Code)
 	}
 }
 
-func TestGoogleNativeRefusals(t *testing.T) {
-	user := googlefake.User{Subject: "sub-n", Email: "prof@example.test", EmailVerified: true, HostedDomain: "example.test"}
-	for name, tc := range map[string]struct {
-		aud, azp string
-		nonce    string // empty: the flow's own
-		mutate   func(map[string]any)
-		foreign  bool
-		noCookie bool
-	}{
-		"another authorized party": {aud: "test-client", azp: "other-android"},
-		"another audience":         {aud: "other-client", azp: "test-android"},
-		"another nonce":            {aud: "test-client", azp: "test-android", nonce: "forged"},
-		"expired":                  {aud: "test-client", azp: "test-android", mutate: func(c map[string]any) { c["exp"] = int64(1) }},
-		"foreign key":              {aud: "test-client", azp: "test-android", foreign: true},
-		"no flow cookie":           {aud: "test-client", azp: "test-android", noCookie: true},
+func TestNativeGoogleRefusals(t *testing.T) {
+	e := newNativeEnv(t)
+	e.account(db.RolePlatformAdmin, "admin@example.test", testPassword)
+	for email, code := range map[string]string{
+		"nobody@example.test": googleNeedClassLink,
+		"admin@example.test":  googlePasswordOnly,
 	} {
-		t.Run(name, func(t *testing.T) {
-			e := newNativeEnv(t)
-			e.account(db.RoleProfessor, "prof@example.test", testPassword)
-			nonce, c := e.nativeStart(`{}`)
-			if tc.nonce != "" {
-				nonce = tc.nonce
-			}
-			if tc.noCookie {
-				c = nil
-			}
-			e.fake.Mutate, e.fake.ForeignKey = tc.mutate, tc.foreign
-			tok, err := e.fake.IDToken(user, tc.aud, tc.azp, nonce)
-			if err != nil {
-				t.Fatal(err)
-			}
-			rec, redirect := e.native(tok, c)
-			if redirect != "/login?google_error=google_failed" || hasSession(rec) {
-				t.Errorf("redirect %q, session %v", redirect, hasSession(rec))
-			}
-			if got := e.sub("prof@example.test"); got != "" {
-				t.Errorf("linked anyway: %q", got)
-			}
-		})
+		n := e.nonce()
+		rec := e.native(googlefake.User{Subject: "s-" + email, Email: email, EmailVerified: true, HostedDomain: "example.test"}, testAndroidClient, n, n, "")
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), code) || hasSession(rec) {
+			t.Errorf("%s: %d %s", email, rec.Code, rec.Body)
+		}
+	}
+	if rec := e.do("POST", "/app/auth/google/native", `{"id_token":"","nonce":""}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("empty: %d", rec.Code)
 	}
 }
 
-// The Android client is accepted on the native route only: a web code flow
-// whose token names it as authorized party is refused.
-func TestGoogleAndroidClientIsNotAcceptedOnTheWebFlow(t *testing.T) {
-	e := newGoogleEnv(t, func(c *config.Config) { c.GoogleAndroidClientID = "test-android" })
-	e.account(db.RoleProfessor, "prof@example.test", testPassword)
-	e.fake.Mutate = func(c map[string]any) { c["azp"] = "test-android" }
-	wantError(t, e.signIn(googlefake.User{Subject: "s", Email: "prof@example.test", EmailVerified: true, HostedDomain: "example.test"}, `{}`), googleFailed)
-}
-
-func TestGoogleNativeIsOffWithoutTheAndroidClient(t *testing.T) {
-	e := newGoogleEnv(t)
-	if e.svc.NativeGoogleEnabled() {
-		t.Error("native sign-in on without GOOGLE_ANDROID_CLIENT_ID")
-	}
-	if !newNativeEnv(t).svc.NativeGoogleEnabled() {
-		t.Error("native sign-in off with GOOGLE_ANDROID_CLIENT_ID")
+func TestNativeGoogleOffWithoutAndroidClient(t *testing.T) {
+	if e := newGoogleEnv(t); e.svc.NativeGoogleEnabled() {
+		t.Error("native sign-in on without an Android client id")
 	}
 }

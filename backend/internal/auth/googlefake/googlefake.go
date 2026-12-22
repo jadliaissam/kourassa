@@ -146,23 +146,26 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"error":"invalid_grant"}`))
 		return
 	}
-	idToken, err := s.IDToken(g.user, g.clientID, g.clientID, g.nonce)
+	signed, err := s.sign(g.user, g.clientID, g.clientID, g.nonce)
 	if err != nil {
-		http.Error(w, "id token", http.StatusInternalServerError)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"access_token": "fake", "token_type": "Bearer", "expires_in": 3600, "id_token": idToken,
+		"access_token": "fake", "token_type": "Bearer", "expires_in": 3600, "id_token": signed,
 	})
 }
 
-// IDToken signs an ID token for u as the provider would: aud and azp are the
-// client ids (a native app's token has the web client as aud and the Android
-// client as azp). Mutate and ForeignKey apply.
-func (s *Server) IDToken(u User, aud, azp, nonce string) (string, error) {
+// IDToken signs an ID token for u as a native (Android) sign-in returns it:
+// the audience is the server's client id, the authorized party the app's.
+func (s *Server) IDToken(u User, audience, azp, nonce string) (string, error) {
+	return s.sign(u, audience, azp, nonce)
+}
+
+func (s *Server) sign(u User, audience, azp, nonce string) (string, error) {
 	now := time.Now()
 	claims := map[string]any{
-		"iss": s.Issuer, "aud": aud, "azp": azp, "sub": u.Subject, "nonce": nonce,
+		"iss": s.Issuer, "aud": audience, "azp": azp, "sub": u.Subject, "nonce": nonce,
 		"email": u.Email, "email_verified": u.EmailVerified, "name": u.Name,
 		"iat": now.Unix(), "exp": now.Add(time.Hour).Unix(),
 	}
@@ -178,17 +181,17 @@ func (s *Server) IDToken(u User, aud, azp, nonce string) (string, error) {
 	}
 	header, err := json.Marshal(map[string]string{"alg": "RS256", "kid": "fake", "typ": "JWT"})
 	if err != nil {
-		return "", err
+		return "", errors.New("header")
 	}
 	body, err := json.Marshal(claims)
 	if err != nil {
-		return "", err
+		return "", errors.New("claims")
 	}
 	signed := b64(header) + "." + b64(body)
 	digest := sha256.Sum256([]byte(signed))
 	sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, digest[:])
 	if err != nil {
-		return "", err
+		return "", errors.New("sign")
 	}
 	return signed + "." + b64(sig), nil
 }

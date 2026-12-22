@@ -39,6 +39,8 @@ export interface Account {
   /** The active org's logo and banner, presigned (MD-T01s); null: none. */
   active_org_logo_url?: string | null
   active_org_banner_url?: string | null
+  /** The account said it has the Android app: the web hides its download card (docs/specs/mobile.md). */
+  app_installed?: boolean
 }
 
 interface AccountResponse {

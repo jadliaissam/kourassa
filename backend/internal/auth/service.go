@@ -94,6 +94,8 @@ type Actor struct {
 	// HasPassword and GoogleLinked: the ways in the account has.
 	HasPassword  bool
 	GoogleLinked bool
+	// AppInstalled: the account said it has the Android app (docs/specs/mobile.md).
+	AppInstalled bool
 	// Via is how the request reached the API when not through the web app:
 	// ViaMCP for an MCP client's call (docs/specs/mcp.md), with GrantID its
 	// OAuth grant. Audit rows written for such an actor carry both in meta.
@@ -154,6 +156,8 @@ type Service struct {
 	google             *googleProvider
 	googleStartLimiter *Limiter
 	googleInvites      GoogleInvites
+	// nativeNonces remembers the native sign-in nonces already used.
+	nativeNonces *usedNonces
 	// emails throttles per email address (sign-in failures, email requests).
 	emails emailThrottle
 }
@@ -185,6 +189,7 @@ func New(cfg config.Config, pool *pgxpool.Pool) *Service {
 		reauthFails:   NewLimiter(MaxReauthFailures-1, ReauthFailureWindow),
 
 		googleStartLimiter: NewLimiter(orDefault(cfg.GoogleStartRatePerMin, 60), time.Minute),
+		nativeNonces:       &usedNonces{seen: map[string]time.Time{}},
 		emails: newEmailThrottle(ThrottleConfig{LoginFailures: cfg.LoginEmailFailures, LoginAllIPsFailures: cfg.LoginEmailAllIPsFailures,
 			Window: cfg.LoginEmailWindow, RequestsPerHour: cfg.EmailRequestPerHour, RequestsPerIPHour: cfg.EmailRequestPerIPHour,
 			DelayMaxMS: cfg.LoginFailureDelayMaxMS}),
@@ -602,7 +607,7 @@ func actorOf(a dbq.Account, activeOrg uuid.UUID) Actor {
 		AccountID: a.ID, Kind: a.Kind, Email: a.Email,
 		Locale: a.Locale, Theme: a.Theme, ActiveOrgID: activeOrg, EmailVerified: a.EmailVerifiedAt != nil,
 		PrefsSaved: a.PrefsSavedAt != nil, PinnedSections: a.PinnedClassSections,
-		HasPassword: a.PasswordHash != nil, GoogleLinked: a.GoogleSub != nil,
+		HasPassword: a.PasswordHash != nil, GoogleLinked: a.GoogleSub != nil, AppInstalled: a.AppInstalledAt != nil,
 	}
 	setActorNames(&out, storedOf(a))
 	return out
