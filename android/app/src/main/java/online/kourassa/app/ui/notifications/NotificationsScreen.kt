@@ -1,5 +1,6 @@
 package online.kourassa.app.ui.notifications
 
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,9 +17,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,11 +31,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -54,7 +50,6 @@ import online.kourassa.app.ui.kit.ErrorState
 import online.kourassa.app.ui.kit.GhostButton
 import online.kourassa.app.ui.kit.IconTile
 import online.kourassa.app.ui.kit.Skeleton
-import online.kourassa.app.ui.kit.autoMirror
 import online.kourassa.app.ui.theme.KTheme
 import online.kourassa.app.ui.theme.Tone
 
@@ -90,21 +85,11 @@ fun NotificationsScreen(graph: AppGraph, account: Account, onBack: () -> Unit) {
     }
     LaunchedEffect(changes) { load(more = false) }
     Column(Modifier.fillMaxSize().background(c.canvas).testTag("notifications")) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) {
-                Icon(painterResource(R.drawable.ic_arrow_back), stringResource(R.string.account_phone_back), tint = c.fgMuted, modifier = Modifier.autoMirror())
-            }
-            Text(
-                stringResource(R.string.notifications_title),
-                style = MaterialTheme.typography.titleLarge,
-                color = c.fg,
-                modifier = Modifier.weight(1f).semantics { heading() },
-            )
+        online.kourassa.app.ui.kit.ScreenHeader(stringResource(R.string.notifications_title), onBack = onBack) {
             if (!readOnly && unread > 0) {
                 GhostButton(stringResource(R.string.notifications_markAll), onClick = { scope.launch { graph.notifications.readAll(); load(false) } })
             }
         }
-        HorizontalDivider(color = c.border)
         if (readOnly) Text(stringResource(R.string.notifications_readOnly), style = MaterialTheme.typography.bodySmall, color = c.fgMuted, modifier = Modifier.padding(16.dp))
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             when {
@@ -113,10 +98,10 @@ fun NotificationsScreen(graph: AppGraph, account: Account, onBack: () -> Unit) {
                 }
                 items.isEmpty() && failure != null -> ErrorState(ErrorText.text(failure) ?: "", onRetry = { scope.launch { load(false) } }, modifier = Modifier.widthIn(max = 640.dp))
                 items.isEmpty() -> EmptyState(stringResource(R.string.notifications_empty), body = stringResource(R.string.notifications_emptyHint), icon = R.drawable.ic_notifications)
-                else -> LazyColumn(Modifier.widthIn(max = 640.dp).fillMaxSize(), contentPadding = PaddingValues(vertical = 8.dp)) {
-                    items(items, key = { it.id }) { n ->
+                else -> LazyColumn(Modifier.widthIn(max = 640.dp).fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)) {
+                    itemsIndexed(items, key = { _, it -> it.id }) { i, n ->
                         val shown = NotificationText.describe(n, res, account.activeOrgTimezone)
-                        NotificationRow(n, shown, onOpen = {
+                        online.kourassa.app.ui.kit.GroupSegment(i, items.size) { NotificationRow(n, shown, onOpen = {
                             if (n.unread && !readOnly) {
                                 scope.launch {
                                     if (graph.notifications.markRead(n.id) is ApiResult.Ok) {
@@ -125,12 +110,12 @@ fun NotificationsScreen(graph: AppGraph, account: Account, onBack: () -> Unit) {
                                     }
                                 }
                             }
-                        })
+                        }) }
                     }
                     if (next.isNotEmpty()) {
                         item {
                             Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
-                                GhostButton(stringResource(R.string.notifications_more), onClick = { scope.launch { load(true) } }, enabled = !loading)
+                                online.kourassa.app.ui.kit.SecondaryButton(stringResource(R.string.notifications_more), onClick = { scope.launch { load(true) } }, enabled = !loading, modifier = Modifier.fillMaxWidth())
                             }
                         }
                     }
@@ -145,19 +130,18 @@ private fun NotificationRow(n: Notification, shown: NotificationText.Shown, onOp
     val c = KTheme.colors
     val unreadLabel = stringResource(R.string.notifications_unread)
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp)
+        Modifier.fillMaxWidth().heightIn(min = 58.dp)
             .clickable(role = Role.Button, onClick = onOpen)
-            .background(if (n.unread) c.primarySubtle.copy(alpha = 0.35f) else c.canvas)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
             .semantics(mergeDescendants = true) { if (n.unread) contentDescription = "${shown.text}, $unreadLabel" },
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        IconTile(shown.icon, if (n.unread) Tone.Brand else Tone.Neutral, size = 40)
+        IconTile(shown.icon, if (n.unread) Tone.Brand else Tone.Neutral)
         Column(Modifier.weight(1f)) {
-            Text(shown.text, style = MaterialTheme.typography.bodyMedium, color = c.fg)
+            Text(shown.text, style = MaterialTheme.typography.titleSmall, color = c.fg)
             Text(NotificationText.formatDate(n.createdAt, null), style = MaterialTheme.typography.labelSmall, color = c.fgMuted)
         }
-        if (n.unread) Box(Modifier.size(8.dp).background(c.primary, CircleShape))
+        if (n.unread) Box(Modifier.size(9.dp).background(c.primary, CircleShape))
     }
 }

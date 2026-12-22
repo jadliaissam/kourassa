@@ -111,12 +111,12 @@ fun ProfSearch(graph: AppGraph, onBack: () -> Unit, onClass: (String, String) ->
                     )
                 }
                 if (n == 0) item(key = "empty") { EmptyState(tr(R.string.search_empty, "q" to q.trim()), body = stringResource(R.string.search_emptyHint), icon = R.drawable.ic_search) }
-                group("students", R.string.search_group_students, r.students, { it.name.orEmpty() }, { listOfNotNull(it.email, it.classTitle).joinToString(" · ") }) { onClass(it.classId.orEmpty(), it.classTitle.orEmpty()) }
-                group("assignments", R.string.search_group_assignments, r.assignments, { it.title.orEmpty() }, { it.classTitle.orEmpty() }) { onClass(it.classId.orEmpty(), it.classTitle.orEmpty()) }
-                group("quizzes", R.string.search_group_quizzes, r.quizzes, { it.title.orEmpty() }, { it.classTitle.orEmpty() }) { onClass(it.classId.orEmpty(), it.classTitle.orEmpty()) }
-                group("labs", R.string.search_group_labs, r.labs, { it.title.orEmpty() }, { it.classTitle.orEmpty() }) { onClass(it.classId.orEmpty(), it.classTitle.orEmpty()) }
-                group("materials", R.string.search_group_materials, r.materials, { it.title.orEmpty() }, { listOfNotNull(it.courseTitle, it.sectionTitle).joinToString(" · ") }) { onCourse(it.courseId.orEmpty()) }
-                group("classes", R.string.search_group_classes, r.classes, { it.title.orEmpty() }, { it.courseTitle.orEmpty() }) { onClass(it.id, it.title.orEmpty()) }
+                group("students", R.drawable.ic_person, Tone.Brand, R.string.search_group_students, r.students, { it.name.orEmpty() }, { listOfNotNull(it.email, it.classTitle).joinToString(" · ") }) { onClass(it.classId.orEmpty(), it.classTitle.orEmpty()) }
+                group("assignments", R.drawable.ic_book, Tone.Brand, R.string.search_group_assignments, r.assignments, { it.title.orEmpty() }, { it.classTitle.orEmpty() }) { onClass(it.classId.orEmpty(), it.classTitle.orEmpty()) }
+                group("quizzes", R.drawable.ic_list, Tone.Brand, R.string.search_group_quizzes, r.quizzes, { it.title.orEmpty() }, { it.classTitle.orEmpty() }) { onClass(it.classId.orEmpty(), it.classTitle.orEmpty()) }
+                group("labs", R.drawable.ic_settings, Tone.Accent, R.string.search_group_labs, r.labs, { it.title.orEmpty() }, { it.classTitle.orEmpty() }) { onClass(it.classId.orEmpty(), it.classTitle.orEmpty()) }
+                group("materials", R.drawable.ic_book, Tone.Success, R.string.search_group_materials, r.materials, { it.title.orEmpty() }, { listOfNotNull(it.courseTitle, it.sectionTitle).joinToString(" · ") }) { onCourse(it.courseId.orEmpty()) }
+                group("classes", R.drawable.ic_school, Tone.Brand, R.string.search_group_classes, r.classes, { it.title.orEmpty() }, { it.courseTitle.orEmpty() }) { onClass(it.id, it.title.orEmpty()) }
             } else if (loading) {
                 item(key = "loading") { androidx.compose.material3.LinearProgressIndicator(SEARCH_COLUMN) }
             }
@@ -126,6 +126,8 @@ fun ProfSearch(graph: AppGraph, onBack: () -> Unit, onClass: (String, String) ->
 
 private fun androidx.compose.foundation.lazy.LazyListScope.group(
     key: String,
+    @androidx.annotation.DrawableRes icon: Int,
+    tone: Tone,
     title: Int,
     hits: List<SearchHit>,
     name: (SearchHit) -> String,
@@ -134,13 +136,15 @@ private fun androidx.compose.foundation.lazy.LazyListScope.group(
 ) {
     if (hits.isEmpty()) return
     item(key = "g-$key") {
-        KCard(SEARCH_COLUMN, contentPadding = PaddingValues(vertical = 8.dp)) {
-            SectionTitle(stringResource(title), Modifier.padding(horizontal = 16.dp))
-            for (h in hits) {
+        Column(SEARCH_COLUMN, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            online.kourassa.app.ui.kit.SectionHeader(stringResource(title))
+            online.kourassa.app.ui.kit.GroupCard(hits) { h ->
                 val archived = h.classArchived || h.archived
-                ListRow(
+                online.kourassa.app.ui.kit.KRow(
                     name(h),
                     subtitle = listOf(sub(h), if (archived) stringResource(R.string.search_classArchived) else "").filter { it.isNotBlank() }.joinToString(" · ").ifBlank { null },
+                    icon = icon,
+                    tone = if (archived) Tone.Neutral else tone,
                     onClick = { open(h) },
                 )
             }

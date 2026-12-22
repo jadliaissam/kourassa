@@ -29,7 +29,7 @@ fun LookSettings(
 ) {
     val c = KTheme.colors
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(stringResource(R.string.mobile_settings_theme), style = MaterialTheme.typography.labelLarge, color = c.fgMuted)
+        Text(stringResource(R.string.mobile_settings_theme), style = MaterialTheme.typography.labelMedium, color = c.fgMuted)
         Segmented(
             listOf(
                 ThemeMode.System to stringResource(R.string.mobile_settings_theme_system),
@@ -38,12 +38,12 @@ fun LookSettings(
             ),
             mode, onMode, Modifier.fillMaxWidth(),
         )
-        Text(stringResource(R.string.mobile_settings_language), style = MaterialTheme.typography.labelLarge, color = c.fgMuted)
+        Text(stringResource(R.string.mobile_settings_language), style = MaterialTheme.typography.labelMedium, color = c.fgMuted)
         Segmented(
             listOf("fr" to stringResource(R.string.mobile_settings_language_fr), "ar" to stringResource(R.string.mobile_settings_language_ar)),
             locale, onLocale, Modifier.fillMaxWidth(),
         )
-        Text(stringResource(R.string.mobile_settings_colors), style = MaterialTheme.typography.labelLarge, color = c.fgMuted)
+        Text(stringResource(R.string.mobile_settings_colors), style = MaterialTheme.typography.labelMedium, color = c.fgMuted)
         PresetPicker(presetId, defaultPreset, onPreset)
     }
 }

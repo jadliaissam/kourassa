@@ -1,5 +1,7 @@
 package online.kourassa.app.ui.me
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -81,26 +83,26 @@ fun MeScreen(graph: AppGraph, account: Account, settings: @Composable () -> Unit
             }
             tools?.invoke()
             if (orgs.size > 1) {
-                KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 12.dp)) {
-                    SectionTitle(stringResource(R.string.mobile_switch_org), Modifier.padding(horizontal = 20.dp))
-                    for (o in orgs) {
-                        val on = o.id == account.activeOrgId
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .selectable(selected = on, role = Role.RadioButton, onClick = {
-                                    if (!on) scope.launch { failure = graph.session.switchOrg(o.id).takeIf { it !is ApiResult.Ok } }
-                                })
-                                .padding(horizontal = 12.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(selected = on, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = c.primary))
-                            Text(o.name, style = MaterialTheme.typography.bodyLarge, color = c.fg, modifier = Modifier.padding(start = 8.dp))
-                        }
+                online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.mobile_switch_org), Modifier.padding(top = 4.dp))
+                online.kourassa.app.ui.kit.GroupCard(orgs, Modifier.selectableGroup()) { o ->
+                    val on = o.id == account.activeOrgId
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 54.dp)
+                            .selectable(selected = on, role = Role.RadioButton, onClick = {
+                                if (!on) scope.launch { failure = graph.session.switchOrg(o.id).takeIf { it !is ApiResult.Ok } }
+                            })
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        online.kourassa.app.ui.kit.IconTile(R.drawable.ic_school, if (on) Tone.Brand else Tone.Neutral)
+                        Text(o.name, style = MaterialTheme.typography.titleSmall, color = c.fg, modifier = Modifier.weight(1f))
+                        RadioButton(selected = on, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = c.primary))
                     }
                 }
             }
-            KCard(Modifier.fillMaxWidth()) {
-                SectionTitle(stringResource(R.string.mobile_settings_title))
+            online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.mobile_settings_title), Modifier.padding(top = 4.dp))
+            KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
                 settings()
             }
             DangerButton(

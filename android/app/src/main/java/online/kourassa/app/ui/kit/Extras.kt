@@ -517,3 +517,24 @@ fun FabBox(fab: String?, onFab: () -> Unit, modifier: Modifier = Modifier, @Draw
         if (fab != null) KFab(fab, icon, onFab, Modifier.align(Alignment.BottomEnd).padding(16.dp))
     }
 }
+
+/**
+ * One row of a grouped card inside a lazy list (the list can page, so it can't
+ * be one [GroupCard]): the white surface, rounded at the top of the first row
+ * and the bottom of the last, with the inset divider above every other row.
+ */
+@Composable
+fun GroupSegment(index: Int, count: Int, modifier: Modifier = Modifier, dividerStart: Dp = 62.dp, content: @Composable () -> Unit) {
+    val c = KTheme.colors
+    val r = 18.dp
+    val top = if (index == 0) r else 0.dp
+    val bottom = if (index == count - 1) r else 0.dp
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
+    Column(
+        modifier.fillMaxWidth().clip(shape).background(c.surface)
+            .then(if (KTheme.isDark) Modifier.border(1.dp, c.border, shape) else Modifier),
+    ) {
+        if (index > 0) RowDivider(start = dividerStart)
+        content()
+    }
+}
