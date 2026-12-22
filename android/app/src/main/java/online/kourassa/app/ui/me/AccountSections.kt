@@ -892,7 +892,7 @@ internal fun AiKeysCard(graph: AppGraph, org: String?) {
     val ok = stringResource(R.string.ai_test_ok)
     val failedTemplate = stringResource(R.string.ai_test_failed)
     val generic = stringResource(R.string.ai_test_error_generic)
-    val ctx = LocalContext.current
+    val ctx = androidx.compose.ui.platform.LocalResources.current
     KCard(Modifier.fillMaxWidth()) {
         SectionTitle(stringResource(if (org == null) R.string.ai_keys_title else R.string.ai_keys_orgTitle))
         Text(stringResource(if (org == null) R.string.ai_keys_hint else R.string.ai_keys_orgHint), style = MaterialTheme.typography.bodySmall, color = c.fgMuted, modifier = Modifier.padding(bottom = 8.dp))

@@ -143,7 +143,7 @@ private fun OrgAiClassesCard(graph: AppGraph, orgId: String) {
     var loadingMore by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<String?>(null) }
     var tick by remember { mutableIntStateOf(0) }
-    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val ctx = androidx.compose.ui.platform.LocalResources.current
     fun load(after: AiClassCursor?) {
         loadingMore = true
         scope.launch {
