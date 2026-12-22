@@ -246,7 +246,7 @@ fun ProfModerationTab(graph: AppGraph, klass: SchoolClass, readOnly: Boolean) {
         val counts = reports.value?.counts
         LazyColumn(MOD_COLUMN.fillMaxSize().testTag("prof-moderation"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             done?.let { msg -> item(key = "done") { Banner(msg, Tone.Success, onDismiss = { done = null }) } }
-            ErrorText.text(failure, SETTINGS_ERRORS)?.let { msg -> item(key = "failure") { Banner(msg, Tone.Danger, onDismiss = { failure = null }) } }
+            failure?.let { f -> item(key = "failure") { ErrorText.text(f, SETTINGS_ERRORS)?.let { msg -> Banner(msg, Tone.Danger, onDismiss = { failure = null }) } } }
             item(key = "settings") {
                 ChatSettingsCard(ch.classEnabled, ch.dmEnabled, readOnlyNow) { body, okText ->
                     scope.launch {

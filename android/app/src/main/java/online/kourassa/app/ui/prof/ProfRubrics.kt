@@ -478,7 +478,7 @@ private fun RubricEditor(graph: AppGraph, api: AuthoringApi, rubric: LibraryRubr
             notice?.let { Banner(it, Tone.Success, onDismiss = { notice = null }) }
             val cur = current
             if (cur != null && !readOnly) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     // A copy is of the saved rubric: not while the form holds unsaved edits.
                     SecondaryButton(stringResource(R.string.rubric_duplicate), enabled = !dirty && !busy, onClick = {
                         busy = true

@@ -360,25 +360,25 @@ class AuthoringApi(private val http: Http) {
     private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
     private fun course(id: String) = "app/courses/${enc(id)}"
     private fun bankPath(courseId: String) = "${course(courseId)}/questions"
-    private fun question(courseId: String, id: String) = "${bankPath(courseId)}/${enc(id)}"
+    private fun questionPath(courseId: String, id: String) = "${bankPath(courseId)}/${enc(id)}"
 
     // Questions
 
     suspend fun question(courseId: String, questionId: String): ApiResult<BankQuestion> =
-        http.get(question(courseId, questionId), QuestionAnswer.serializer()).map { it.question }
+        http.get(questionPath(courseId, questionId), QuestionAnswer.serializer()).map { it.question }
 
     suspend fun createQuestion(courseId: String, input: QuestionInput): ApiResult<BankQuestion> =
         http.send("POST", bankPath(courseId), input, QuestionInput.serializer(), QuestionAnswer.serializer()).map { it.question }
 
     suspend fun updateQuestion(courseId: String, questionId: String, input: QuestionInput): ApiResult<BankQuestion> =
-        http.send("PUT", question(courseId, questionId), input, QuestionInput.serializer(), QuestionAnswer.serializer()).map { it.question }
+        http.send("PUT", questionPath(courseId, questionId), input, QuestionInput.serializer(), QuestionAnswer.serializer()).map { it.question }
 
     /** Retires a question (out of the bank and the picker, kept by its quizzes) or restores it. */
     suspend fun setRetired(courseId: String, questionId: String, retire: Boolean): ApiResult<BankQuestion> =
-        http.sendEmpty("POST", "${question(courseId, questionId)}/${if (retire) "retire" else "restore"}", QuestionAnswer.serializer()).map { it.question }
+        http.sendEmpty("POST", "${questionPath(courseId, questionId)}/${if (retire) "retire" else "restore"}", QuestionAnswer.serializer()).map { it.question }
 
     suspend fun setQuestionRubric(courseId: String, questionId: String, rubricId: String?): ApiResult<RubricAttachment> {
-        val path = "${question(courseId, questionId)}/rubric"
+        val path = "${questionPath(courseId, questionId)}/rubric"
         return if (rubricId == null) http.sendEmpty("DELETE", path, RubricAttachment.serializer())
         else http.send("PUT", path, RubricIdBody(rubricId), RubricIdBody.serializer(), RubricAttachment.serializer())
     }
