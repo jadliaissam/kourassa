@@ -1,5 +1,6 @@
 package online.kourassa.app.ui.kit
 
+import online.kourassa.app.ui.theme.gradientStops
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -109,7 +110,7 @@ fun Avatar(name: String, modifier: Modifier = Modifier, size: Dp = 40.dp) {
     val brand = KTheme.brand
     Box(
         modifier.size(size).clip(Radii.Pill)
-            .background(Brush.linearGradient(listOf(brand.s400, brand.s700)))
+            .background(Brush.linearGradient(gradientStops(brand.s400, brand.s700)))
             .clearAndSetSemantics { },
         contentAlignment = Alignment.Center,
     ) {
@@ -123,7 +124,7 @@ fun LogoTile(modifier: Modifier = Modifier, size: Dp = 36.dp) {
     val brand = KTheme.brand
     Box(
         modifier.size(size).clip(Radii.LogoTile)
-            .background(Brush.linearGradient(listOf(brand.s400, brand.s600, brand.s800))),
+            .background(Brush.linearGradient(gradientStops(brand.s400, brand.s600, brand.s800))),
         contentAlignment = Alignment.Center,
     ) {
         Icon(painterResource(R.drawable.ic_logo_k), contentDescription = null, tint = KTheme.colors.fgOnBrand, modifier = Modifier.size(size * 0.62f))

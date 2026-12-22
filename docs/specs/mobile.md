@@ -558,3 +558,5 @@ a new `base_url` on another host opens links in the browser until a new build.
 - 0.20.4: a crash's report is kept on the phone and shown at the next start
   (copy, share, continue); release builds keep readable names for it
   (`-dontobfuscate`, shrinking stays on).
+- 0.20.5: gradient stops share one colour space (`gradientStops`): mixing
+  Display P3 tokens with sRGB colours crashed at launch on wide-gamut screens.
