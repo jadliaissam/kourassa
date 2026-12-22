@@ -276,7 +276,13 @@ private fun BottomBar(tabs: List<Dest>, tab: Dest, onTab: (Dest) -> Unit, badges
     val selected = colors.primaryFg
     Column {
         HorizontalDivider(color = colors.border, thickness = 1.dp)
-        NavigationBar(Modifier.testTag(TAG_BOTTOM_BAR), containerColor = colors.surface, tonalElevation = 0.dp) {
+        NavigationBar(
+            Modifier.testTag(TAG_BOTTOM_BAR),
+            containerColor = colors.surface,
+            tonalElevation = 0.dp,
+            // Gesture bar, 3-button bar and side cutouts (landscape notch).
+            windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
+        ) {
             for (t in tabs) {
                 NavigationBarItem(
                     selected = t == tab,
@@ -306,6 +312,8 @@ private fun Rail(tabs: List<Dest>, tab: Dest, onTab: (Dest) -> Unit, badges: Map
         NavigationRail(
             modifier = Modifier.testTag(TAG_RAIL),
             containerColor = colors.surface,
+            // Status and navigation bars plus a cutout on the start edge.
+            windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start),
             header = { LogoTile(Modifier.padding(vertical = 12.dp)) },
         ) {
             for (t in tabs) {

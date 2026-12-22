@@ -490,7 +490,8 @@ a new `base_url` on another host opens links in the browser until a new build.
   (milestones with a wall-clock due date, status, edit, delete); Meetings
   (schedule with date, place and agenda; close with minutes; delete);
   Reports (versions, files, feedback: approved, revision or comment).
-  The project discussion stays on the web.
+  Discussion: the project's chat with the supervisor's routes
+  (`/app/projects/{id}/chat`).
 - PhD (`/app/phd`): new record (student from `/app/phd/students`, title,
   abstract, laboratory, specialty, enrolment year); a record: details with
   edit, defended, suspended or active again, delete, co-supervisors found by
@@ -534,3 +535,28 @@ a new `base_url` on another host opens links in the browser until a new build.
   days, alerts with mark as read, global settings with the confirmation to
   turn it off, providers with their hosts) and the feedback inbox (open or
   all, screenshot, handled or reopen).
+
+### Hardening (MA10, app 0.20.0)
+
+- A professor creates a class in the app: name, one of their courses and a
+  semester of the institution (`GET /app/years`); the other settings start
+  as the server's defaults and change in the class's Settings tab.
+- Right-to-left: the back arrow, the chevron and the send icon mirror in
+  Arabic (`autoMirrored`).
+- 1.0.0 waits for what only the owner can do: the release keystore and the
+  signing secrets, the checks on real phones (small phone, mid-range,
+  tablet, Samsung, Xiaomi) with TalkBack, and the measured start-up and
+  scrolling targets. Release note: `docs/releases/android-1.0.md`.
+- 0.20.1: the Firebase project registers `online.kourassa.app`, so the
+  application id stays as it is.
+- 0.20.2: the Google web client id is committed in `android/gradle.properties`
+  (`kourassa.googleServerClientId`), so Google sign-in does not depend on a
+  repository variable.
+- 0.20.3: screens keep clear of notches, punch-hole cameras and side
+  cutouts in every orientation (safe drawing insets on the sign-in screens,
+  the bottom bar and the rail), on top of the status and navigation bars.
+- 0.20.4: a crash's report is kept on the phone and shown at the next start
+  (copy, share, continue); release builds keep readable names for it
+  (`-dontobfuscate`, shrinking stays on).
+- 0.20.5: gradient stops share one colour space (`gradientStops`): mixing
+  Display P3 tokens with sRGB colours crashed at launch on wide-gamut screens.
