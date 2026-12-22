@@ -342,19 +342,25 @@ private fun Reports(graph: AppGraph, p: Project) {
 
 @Composable
 private fun Details(p: Project) {
-    val c = KTheme.colors
-    KCard(Modifier.fillMaxWidth()) {
-        DetailRow(R.string.projects_field_kind, KIND_LABEL[p.kind]?.let { stringResource(it) })
-        DetailRow(R.string.projects_field_state, STATE_LABEL[p.state]?.let { stringResource(it) })
-        DetailRow(R.string.projects_field_supervisor, p.supervisorName)
-        DetailRow(R.string.projects_field_externalSupervisor, p.externalSupervisor)
-        DetailRow(R.string.projects_field_company, p.companyName)
-        DetailRow(R.string.projects_field_semester, p.semesterLabel)
-        DetailRow(R.string.projects_field_dates, listOfNotNull(p.startsOn, p.endsOn).joinToString(" → "))
-        DetailRow(R.string.projects_students_title, p.students.joinToString(", ") { it.displayName })
-        if (p.descriptionMd.isNotBlank()) {
-            Text(stringResource(R.string.projects_field_description), style = MaterialTheme.typography.labelMedium, color = c.fgMuted, modifier = Modifier.padding(top = 6.dp))
-            Markdown(p.descriptionMd)
+    // The redesign: the description in its own card, then label / value rows.
+    if (p.descriptionMd.isNotBlank()) KCard(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp)) { Markdown(p.descriptionMd) }
+    val rows = listOf(
+        R.string.projects_field_kind to KIND_LABEL[p.kind]?.let { stringResource(it) },
+        R.string.projects_field_state to STATE_LABEL[p.state]?.let { stringResource(it) },
+        R.string.projects_field_supervisor to p.supervisorName,
+        R.string.projects_field_externalSupervisor to p.externalSupervisor,
+        R.string.projects_field_company to p.companyName,
+        R.string.projects_field_semester to p.semesterLabel,
+        R.string.projects_field_dates to listOfNotNull(p.startsOn, p.endsOn).joinToString(" → "),
+    ).filter { !it.second.isNullOrBlank() }.map { stringResource(it.first) to it.second.orEmpty() }
+    if (rows.isNotEmpty()) online.kourassa.app.ui.kit.GroupCard(rows, dividerStart = 14.dp) { (l, v) -> online.kourassa.app.ui.kit.KeyValueRow(l, v) }
+    if (p.students.isNotEmpty()) {
+        online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.projects_students_title), Modifier.padding(top = 6.dp))
+        online.kourassa.app.ui.kit.GroupCard(p.students) { st ->
+            androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                online.kourassa.app.ui.kit.Avatar(st.displayName, size = 36.dp)
+                Text(st.displayName, style = MaterialTheme.typography.titleSmall, color = KTheme.colors.fg)
+            }
         }
     }
 }

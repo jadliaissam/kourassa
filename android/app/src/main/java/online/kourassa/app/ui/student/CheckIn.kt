@@ -113,7 +113,16 @@ fun CheckInPanel(graph: AppGraph, sessionId: String?, link: DeepLink.CheckIn? = 
                 d.status == "late" -> stringResource(R.string.checkIn_doneLate)
                 else -> stringResource(R.string.checkIn_donePresent)
             }
-            Banner(text, if (d.status == "late") Tone.Warning else Tone.Success)
+            // The redesign's confirmation: a big green (or amber) check, the outcome and the time.
+            val tone = if (d.status == "late") Tone.Warning else Tone.Success
+            online.kourassa.app.ui.kit.KCard(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 30.dp)) {
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    online.kourassa.app.ui.kit.IconTile(R.drawable.ic_check, tone, size = 76)
+                    Text(text, style = MaterialTheme.typography.headlineSmall, color = online.kourassa.app.ui.theme.KTheme.colors.fg, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    val at = online.kourassa.app.ui.common.Dates.parse(d.checkedInAt)?.let { online.kourassa.app.ui.common.Dates.time(it, null) }
+                    Text(listOfNotNull(stringResource(statusLabel(d.status)), at).joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = online.kourassa.app.ui.theme.KTheme.colors.fgMuted)
+                }
+            }
             return@Column
         }
         if (busy) Text(stringResource(R.string.checkIn_running), style = MaterialTheme.typography.bodyMedium)
@@ -124,16 +133,17 @@ fun CheckInPanel(graph: AppGraph, sessionId: String?, link: DeepLink.CheckIn? = 
             Banner(if (wait != null) tr(R.string.checkIn_error_tooMany, "seconds" to wait) else ErrorText.text(f, CHECK_IN_ERRORS) ?: "", Tone.Danger)
         }
         if (sessionId == null && link == null) return@Column
-        SecondaryButton(stringResource(R.string.checkIn_scan), onClick = {
+        PrimaryButton(stringResource(R.string.checkIn_scan), onClick = {
             val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
             GmsBarcodeScanning.getClient(context, options).startScan()
                 .addOnSuccessListener { b ->
                     val parsed = DeepLink.parseCheckIn(b.rawValue.orEmpty())
                     if (parsed == null) foreign = true else send(CheckInBody(parsed.sessionId, token = parsed.token))
                 }
-        }, icon = R.drawable.ic_qr)
+        }, modifier = Modifier.fillMaxWidth(), icon = R.drawable.ic_qr)
         val sid = sessionId ?: link?.sessionId
         if (sid != null) {
+            Text(stringResource(R.string.login_or), style = MaterialTheme.typography.bodySmall, color = online.kourassa.app.ui.theme.KTheme.colors.fgMuted, modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             val ok = CODE.matches(normalizeCheckInCode(code))
             KTextField(
                 value = code,
@@ -144,7 +154,7 @@ fun CheckInPanel(graph: AppGraph, sessionId: String?, link: DeepLink.CheckIn? = 
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { if (ok) send(CheckInBody(sid, code = normalizeCheckInCode(code))) }),
             )
-            PrimaryButton(stringResource(R.string.checkIn_submit), onClick = { send(CheckInBody(sid, code = normalizeCheckInCode(code))) }, modifier = Modifier.fillMaxWidth(), enabled = ok, loading = busy)
+            SecondaryButton(stringResource(R.string.checkIn_submit), onClick = { send(CheckInBody(sid, code = normalizeCheckInCode(code))) }, modifier = Modifier.fillMaxWidth(), enabled = ok && !busy)
         }
     }
 }

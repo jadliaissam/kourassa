@@ -232,11 +232,12 @@ private fun finalLine(s: BookStudent, g: Gradebook): String =
 @Composable
 private fun Kpis(b: Gradebook) {
     val s = b.summary
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp), maxItemsInEachRow = 2) {
-        KpiTile(stringResource(R.string.gradebook_kpi_average), s.classAverage?.let { Grader.num(Grader.round2(it)) } ?: "—", null, Modifier.weight(1f))
-        KpiTile(stringResource(R.string.gradebook_kpi_validated), "${s.validated} / ${s.withFinal}", tr(R.string.gradebook_kpi_validatedNote, "passMark" to Grader.num(b.rules.passMark)), Modifier.weight(1f))
-        KpiTile(stringResource(R.string.gradebook_kpi_toGrade), s.toGrade.toString(), stringResource(R.string.gradebook_kpi_toGradeNote), Modifier.weight(1f))
-        KpiTile(stringResource(R.string.gradebook_kpi_drafts), s.drafts.toString(), stringResource(R.string.gradebook_kpi_draftsNote), Modifier.weight(1f))
+    // The redesign: four small figures in one row (average, validated, to grade, drafts).
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        online.kourassa.app.ui.kit.StatTile(s.classAverage?.let { Grader.num(Grader.round2(it)) } ?: "—", stringResource(R.string.gradebook_kpi_average), Modifier.weight(1f), Tone.Brand)
+        online.kourassa.app.ui.kit.StatTile("${s.validated}/${s.withFinal}", stringResource(R.string.gradebook_kpi_validated), Modifier.weight(1f), Tone.Success)
+        online.kourassa.app.ui.kit.StatTile(s.toGrade.toString(), stringResource(R.string.gradebook_kpi_toGrade), Modifier.weight(1f), Tone.Warning)
+        online.kourassa.app.ui.kit.StatTile(s.drafts.toString(), stringResource(R.string.gradebook_kpi_drafts), Modifier.weight(1f))
     }
 }
 
@@ -244,7 +245,7 @@ private fun Kpis(b: Gradebook) {
 @Composable
 private fun ColumnCard(col: BookColumn, readOnly: Boolean, modifier: Modifier, onOpen: () -> Unit, onAct: (String) -> Unit) {
     val c = KTheme.colors
-    KCard(modifier, onClick = onOpen, onClickLabel = col.title) {
+    KCard(modifier, contentPadding = PaddingValues(14.dp), onClick = onOpen, onClickLabel = col.title) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(col.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = c.fg)
             StatusChip(stringResource(if (col.publishedAt != null) R.string.gradebook_phone_published else R.string.gradebook_phone_draft), if (col.publishedAt != null) Tone.Success else Tone.Neutral)
@@ -259,14 +260,22 @@ private fun ColumnCard(col: BookColumn, readOnly: Boolean, modifier: Modifier, o
             },
         )
         val meta = listOfNotNull(kind, "/ ${Grader.num(col.maxPoints)}", col.mean?.let { tr(R.string.gradebook_mean, "mean" to Grader.num(Grader.round2(it))) }, if (col.toGrade > 0) tr(R.string.gradebook_phone_toGrade, "count" to col.toGrade) else null).joinToString(" · ")
-        Text(meta, style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
-        Text(stringResource(if (col.finalAt != null) R.string.gradebook_final_final else R.string.gradebook_final_provisional), style = MaterialTheme.typography.labelSmall, color = if (col.finalAt != null) c.successFg else c.warningFg)
+        val finalText = stringResource(if (col.finalAt != null) R.string.gradebook_final_final else R.string.gradebook_final_provisional)
+        Text(
+            androidx.compose.ui.text.buildAnnotatedString {
+                append("$meta · ")
+                pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = if (col.finalAt != null) c.successFg else c.warningFg))
+                append(finalText)
+                pop()
+            },
+            style = MaterialTheme.typography.bodySmall, color = c.fgMuted, modifier = Modifier.padding(top = 4.dp),
+        )
         if (!readOnly) {
-            FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (col.publishedAt == null) SecondaryButton(stringResource(R.string.gradebook_phone_publishColumn), onClick = { onAct("publish") })
-                else GhostButton(stringResource(R.string.gradebook_publish_withdraw), onClick = { onAct("unpublish") })
-                if (col.finalAt == null) GhostButton(stringResource(R.string.gradebook_final_switch), onClick = { onAct("finalize") })
-                else GhostButton(stringResource(R.string.gradebook_final_remove), onClick = { onAct("unfinalize") })
+            Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (col.publishedAt == null) online.kourassa.app.ui.kit.PrimaryButton(stringResource(R.string.gradebook_phone_publishColumn), onClick = { onAct("publish") }, modifier = Modifier.weight(1f))
+                else SecondaryButton(stringResource(R.string.gradebook_publish_withdraw), onClick = { onAct("unpublish") }, modifier = Modifier.weight(1f))
+                if (col.finalAt == null) SecondaryButton(stringResource(R.string.gradebook_final_switch), onClick = { onAct("finalize") }, modifier = Modifier.weight(1f))
+                else SecondaryButton(stringResource(R.string.gradebook_final_remove), onClick = { onAct("unfinalize") }, modifier = Modifier.weight(1f))
             }
         }
     }

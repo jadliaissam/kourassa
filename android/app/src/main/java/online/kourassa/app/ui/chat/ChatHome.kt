@@ -1,5 +1,6 @@
 package online.kourassa.app.ui.chat
 
+import androidx.compose.foundation.layout.heightIn
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -101,10 +102,12 @@ fun ChatHome(graph: AppGraph) {
             items(withChat, key = { it.klass.classId }) { row ->
                 val chat = row.chat!!
                 val emojis = chat.reactionEmojis.ifEmpty { ChatApi.DEFAULT_EMOJIS }
-                KCard(Modifier.fillMaxWidth()) {
-                    Text(row.klass.title, style = MaterialTheme.typography.titleMedium, color = c.fg, modifier = Modifier.semantics { heading() })
-                    chat.channels.firstOrNull { it.kind == "class" }?.let { ch ->
-                        ConversationRow(stringResource(R.string.discussion_allClass), ch.unread) {
+                Column {
+                online.kourassa.app.ui.kit.SectionHeader(row.klass.title, Modifier.padding(top = 4.dp, bottom = 8.dp))
+                KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 2.dp)) {
+                    val classCh = chat.channels.firstOrNull { it.kind == "class" }
+                    classCh?.let { ch ->
+                        ConversationRow(stringResource(R.string.discussion_allClass), ch.unread, first = true) {
                             open = Open(ChatPlace.Channel(ch.id), row.klass.title, ch.canSend, true, emojis)
                         }
                     }
@@ -112,7 +115,7 @@ fun ChatHome(graph: AppGraph) {
                         val dm = chat.channels.firstOrNull { it.kind == "dm" }
                         val canOpen = dm != null || (chat.readOnly.isEmpty() && graph.session.account?.impersonating != true)
                         if (canOpen) {
-                            ConversationRow(stringResource(R.string.chat_dm_studentTitle), dm?.unread ?: 0) {
+                            ConversationRow(stringResource(R.string.chat_dm_studentTitle), dm?.unread ?: 0, first = classCh == null, icon = R.drawable.ic_person) {
                                 if (dm != null) open = Open(ChatPlace.Channel(dm.id), row.klass.title, dm.canSend, false, emojis)
                                 else scope.launch {
                                     when (val r = graph.chatApi.openDm(row.klass.classId)) {
@@ -124,13 +127,13 @@ fun ChatHome(graph: AppGraph) {
                         }
                     }
                 }
+                }
             }
             if (myProjects.isNotEmpty()) {
-                item(key = "projects") { SectionTitle(stringResource(R.string.projects_studentTitle), Modifier.padding(top = 8.dp)) }
+                item(key = "projects") { online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.projects_studentTitle), Modifier.padding(top = 8.dp)) }
                 items(myProjects, key = { "p" + it.id }) { p ->
-                    KCard(Modifier.fillMaxWidth()) {
-                        Text(p.title, style = MaterialTheme.typography.titleMedium, color = c.fg)
-                        ConversationRow(stringResource(R.string.projects_tab_discussion), p.attention?.unread ?: 0) {
+                    KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 2.dp)) {
+                        ConversationRow(p.title, p.attention?.unread ?: 0, first = true, icon = R.drawable.ic_groups, tone = Tone.Warning, sub = stringResource(R.string.projects_tab_discussion)) {
                             scope.launch {
                                 when (val r = graph.chatApi.projectChat(p.id)) {
                                     is ApiResult.Ok -> r.value.channel?.let { ch -> open = Open(ChatPlace.Project(p.id, ch.id), p.title, ch.canSend, false, ChatApi.DEFAULT_EMOJIS) }
@@ -146,16 +149,29 @@ fun ChatHome(graph: AppGraph) {
 }
 
 @Composable
-private fun ConversationRow(label: String, unread: Int, onOpen: () -> Unit) {
+private fun ConversationRow(
+    label: String,
+    unread: Int,
+    first: Boolean = false,
+    @androidx.annotation.DrawableRes icon: Int = R.drawable.ic_chat,
+    tone: Tone = Tone.Brand,
+    sub: String? = null,
+    onOpen: () -> Unit,
+) {
     val c = KTheme.colors
     val words = if (unread > 0) ", " + trp(R.plurals.chat_unread, unread) else ""
+    if (!first) online.kourassa.app.ui.kit.RowDivider(start = 62.dp)
     Row(
-        Modifier.fillMaxWidth().padding(top = 8.dp).background(c.surfaceSunken, Radii.Control)
-            .clickable(onClickLabel = label + words, onClick = onOpen).padding(horizontal = 12.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth().heightIn(min = 54.dp)
+            .clickable(onClickLabel = label + words, onClick = onOpen).padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
     ) {
-        Icon(painterResource(R.drawable.ic_chat), contentDescription = null, tint = c.fgMuted)
-        Text(label, style = MaterialTheme.typography.bodyLarge, color = c.fg, modifier = Modifier.weight(1f).padding(start = 10.dp))
+        online.kourassa.app.ui.kit.IconTile(icon, tone)
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.titleSmall, color = c.fg)
+            if (sub != null) Text(sub, style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
+        }
         if (unread > 0) UnreadBadge(unread)
     }
 }
@@ -173,10 +189,7 @@ fun UnreadBadge(n: Int) {
 private fun ChatScreen(graph: AppGraph, o: Open, onBack: () -> Unit) {
     val c = KTheme.colors
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
-            online.kourassa.app.ui.kit.BackButton(onBack, stringResource(R.string.chat_reports_back))
-            Text(o.title, style = MaterialTheme.typography.titleLarge, color = c.fg, modifier = Modifier.weight(1f).semantics { heading() })
-        }
+        online.kourassa.app.ui.kit.ScreenHeader(o.title, onBack = onBack, backLabel = stringResource(R.string.chat_reports_back))
         ChatConversation(graph, o.place, canSend = o.canSend, classChannel = o.classChannel, canReport = o.classChannel, emojis = o.emojis)
     }
 }

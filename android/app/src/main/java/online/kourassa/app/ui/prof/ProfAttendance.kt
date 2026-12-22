@@ -1,5 +1,8 @@
 package online.kourassa.app.ui.prof
 
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.horizontalScroll
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -381,7 +385,10 @@ private fun LiveRoster(graph: AppGraph, klass: SchoolClass, sessionId: String, r
     val s = state
     Column(Modifier.fillMaxSize().testTag("prof-live")) {
         BackHeader(stringResource(R.string.live_title), s?.groupName?.ifEmpty { null } ?: klass.title, onBack) {
-            if (s?.status == "open") IconButton(onClick = onProjector) { Icon(painterResource(R.drawable.ic_qr), stringResource(R.string.projector_open), tint = c.primaryFg) }
+            if (s?.status == "open") {
+                StatusChip(stringResource(sessionStatusLabel("open")), Tone.Success)
+                online.kourassa.app.ui.kit.CircleIconButton(R.drawable.ic_qr, stringResource(R.string.projector_open), onProjector)
+            }
         }
         if (s == null) {
             if (refused != null) {
@@ -392,23 +399,34 @@ private fun LiveRoster(graph: AppGraph, klass: SchoolClass, sessionId: String, r
             return@Column
         }
         val counts = RosterLogic.counts(s.members)
-        Row(COLUMN.padding(horizontal = 16.dp, vertical = 4.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CountTile(stringResource(R.string.live_count_present), counts.getValue("present"), c.successFg, Modifier.weight(1f))
-            CountTile(stringResource(R.string.live_count_late), counts.getValue("late"), c.warningFg, Modifier.weight(1f))
-            CountTile(stringResource(R.string.live_count_missing), counts.getValue("missing") + counts.getValue("absent"), c.fgMuted, Modifier.weight(1f))
-            CountTile(stringResource(R.string.live_count_excused), counts.getValue("excused"), c.fg, Modifier.weight(1f))
+        // The redesign: the present count large, the rate, and one bar split present / late / missing.
+        val present = counts.getValue("present")
+        val late = counts.getValue("late")
+        val missing = counts.getValue("missing") + counts.getValue("absent")
+        val total = s.members.size
+        Column(COLUMN.padding(horizontal = 16.dp, vertical = 6.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(present.toString(), style = MaterialTheme.typography.displaySmall, color = c.successFg)
+                Text(" / $total ${stringResource(R.string.live_count_present).lowercase()}", style = MaterialTheme.typography.titleMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = c.fgMuted, modifier = Modifier.padding(bottom = 4.dp).weight(1f))
+                if (total > 0) Text("${(present + late) * 100 / total} %", style = MaterialTheme.typography.labelMedium, color = c.fgMuted, modifier = Modifier.padding(bottom = 6.dp))
+            }
+            if (total > 0) Row(Modifier.fillMaxWidth().padding(top = 6.dp).height(8.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                for ((n, col) in listOf(present to c.success, late to c.warning, missing to c.borderStrong)) {
+                    if (n > 0) Box(Modifier.weight(n.toFloat()).fillMaxHeight().clip(androidx.compose.foundation.shape.RoundedCornerShape(4.dp)).background(col))
+                }
+            }
+            if (counts.getValue("excused") > 0) Text("${stringResource(R.string.live_count_excused)} : ${counts.getValue("excused")}", style = MaterialTheme.typography.labelSmall, color = c.fgMuted, modifier = Modifier.padding(top = 4.dp))
         }
         if (s.readOnly.isNotEmpty() || readOnly) Banner(stringResource(R.string.projector_readOnly), Tone.Neutral, COLUMN.padding(horizontal = 12.dp))
         ErrorText.text(failure, ProfApi.SESSION_ERRORS)?.let { Banner(it, Tone.Danger, COLUMN.padding(horizontal = 12.dp)) }
-        Segmented(
-            listOf(
-                RosterFilter.All to stringResource(R.string.live_filter_all),
-                RosterFilter.Present to stringResource(R.string.live_filter_present),
-                RosterFilter.Late to stringResource(R.string.live_filter_late),
-                RosterFilter.Missing to stringResource(R.string.live_filter_missing),
-            ),
-            filter, { filter = it }, COLUMN.padding(horizontal = 16.dp, vertical = 6.dp),
-        )
+        Row(COLUMN.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for ((f, label, n) in listOf(
+                Triple(RosterFilter.All, stringResource(R.string.live_filter_all), total),
+                Triple(RosterFilter.Present, stringResource(R.string.live_filter_present), present),
+                Triple(RosterFilter.Late, stringResource(R.string.live_filter_late), late),
+                Triple(RosterFilter.Missing, stringResource(R.string.live_filter_missing), missing),
+            )) online.kourassa.app.ui.kit.FilterPill("$label $n", filter == f, onClick = { filter = f })
+        }
         KTextField(query, { query = it }, stringResource(R.string.live_search), COLUMN.padding(horizontal = 16.dp))
         val rows = s.members.filter {
             when (filter) {
