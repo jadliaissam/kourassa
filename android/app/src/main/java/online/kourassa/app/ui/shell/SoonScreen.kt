@@ -3,6 +3,7 @@ package online.kourassa.app.ui.shell
 import android.content.Intent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
@@ -28,9 +29,10 @@ fun SoonScreen(graph: AppGraph, dest: Dest) {
             body = stringResource(R.string.mobile_soon_body),
             modifier = Modifier.widthIn(max = 420.dp),
             action = {
-                SecondaryButton(
+                online.kourassa.app.ui.kit.PrimaryButton(
                     stringResource(R.string.mobile_open_web),
                     onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, (graph.serverUrl + dest.webPath).toUri())) } },
+                    modifier = Modifier.fillMaxWidth(),
                     icon = R.drawable.ic_link,
                 )
             },

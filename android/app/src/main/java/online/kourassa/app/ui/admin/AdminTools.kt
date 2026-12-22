@@ -359,23 +359,36 @@ private fun FeedbackInbox(graph: AppGraph) {
     var failure by remember { mutableStateOf<ApiResult<*>?>(null) }
     LoadedContent(list) { page ->
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            item(key = "filter") { Segmented(listOf(false to stringResource(R.string.feedback_status_open), true to stringResource(R.string.feedback_status_all)), all, { all = it }, ADMIN_COLUMN) }
+            item(key = "filter") {
+                Row(ADMIN_COLUMN, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    online.kourassa.app.ui.kit.FilterPill(stringResource(R.string.feedback_status_open), !all, onClick = { all = false })
+                    online.kourassa.app.ui.kit.FilterPill(stringResource(R.string.feedback_status_all), all, onClick = { all = true })
+                }
+            }
             failure?.let { f -> item(key = "err") { Banner(ErrorText.text(f) ?: "", Tone.Danger, ADMIN_COLUMN) } }
             if (page.items.isEmpty()) item(key = "empty") { EmptyState(stringResource(if (all) R.string.feedback_empty else R.string.feedback_emptyOpen), icon = R.drawable.ic_inbox) }
             items(page.items, key = { it.id }) { f: AdminFeedback ->
-                KCard(ADMIN_COLUMN) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(f.authorName.ifBlank { f.authorEmail }, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = c.fg)
+                // The redesign's feedback card: who and when, the message, the page, then the actions side by side.
+                KCard(ADMIN_COLUMN, contentPadding = PaddingValues(14.dp)) {
+                    val who = f.authorName.ifBlank { f.authorEmail }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        online.kourassa.app.ui.kit.Avatar(who, size = 36.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text(who, style = MaterialTheme.typography.titleSmall, color = c.fg)
+                            Text(listOfNotNull(f.orgName, Dates.parse(f.createdAt)?.let { Dates.dateTime(it, f.orgTimezone) }).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
+                        }
                         if (f.handledAt != null) StatusChip(stringResource(R.string.feedback_handled), Tone.Success)
                     }
-                    Text(listOfNotNull(f.orgName, Dates.parse(f.createdAt)?.let { Dates.dateTime(it, f.orgTimezone) }).joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = c.fgMuted)
-                    Text(f.body, Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.bodyMedium, color = c.fg)
-                    Text("${stringResource(R.string.feedback_page)} ${f.page}", style = MaterialTheme.typography.labelSmall, color = c.fgSubtle)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (f.screenshotUrl.isNotEmpty()) GhostButton(stringResource(R.string.feedback_screenshotOpen), onClick = { open(f.screenshotUrl, "feedback-${f.id}.png", "image/*") })
-                        GhostButton(stringResource(if (f.handledAt == null) R.string.feedback_markHandled else R.string.feedback_reopen), onClick = {
+                    Text(f.body, Modifier.padding(vertical = 10.dp), style = MaterialTheme.typography.bodyMedium, color = c.fg)
+                    Text("${stringResource(R.string.feedback_page)} ${f.page}", style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
+                    Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (f.screenshotUrl.isNotEmpty()) SecondaryButton(stringResource(R.string.feedback_screenshotOpen), onClick = { open(f.screenshotUrl, "feedback-${f.id}.png", "image/*") }, modifier = Modifier.weight(1f))
+                        val toggle = {
                             scope.launch { when (val r = graph.adminApi.setHandled(f.id, f.handledAt == null)) { is ApiResult.Ok -> { failure = null; refresh++ }; else -> failure = r } }
-                        })
+                            Unit
+                        }
+                        if (f.handledAt == null) PrimaryButton(stringResource(R.string.feedback_markHandled), onClick = toggle, modifier = Modifier.weight(1f))
+                        else SecondaryButton(stringResource(R.string.feedback_reopen), onClick = toggle, modifier = Modifier.weight(1f))
                     }
                 }
             }

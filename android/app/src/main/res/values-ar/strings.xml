@@ -65,4 +65,13 @@
     <string name="mobile_see_all">عرض الكل</string>
     <string name="mobile_open_class">فتح الفصل</string>
     <string name="mobile_kpi_sessions">الحصص</string>
+    <string name="mobile_exam_noPages">لا توجد صفحة</string>
+    <plurals name="mobile_exam_pages">
+        <item quantity="zero">لا توجد صفحة</item>
+        <item quantity="one">صفحة واحدة</item>
+        <item quantity="two">صفحتان</item>
+        <item quantity="few">%1$d صفحات</item>
+        <item quantity="many">%1$d صفحة</item>
+        <item quantity="other">%1$d صفحة</item>
+    </plurals>
 </resources>

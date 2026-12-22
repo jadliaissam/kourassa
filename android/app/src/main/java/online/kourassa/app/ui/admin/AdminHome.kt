@@ -40,15 +40,20 @@ internal val ADMIN_COLUMN = Modifier.widthIn(max = 720.dp).fillMaxWidth()
 /** One audit row: the action, who, where and when. */
 @Composable
 internal fun AuditLine(e: AuditRow) {
-    ListRow(
-        e.action,
-        subtitle = listOfNotNull(
-            e.actorName ?: e.actorEmail ?: stringResource(R.string.audit_anonymous),
-            e.orgName,
-            Dates.parse(e.at)?.let { Dates.dateTime(it, e.orgTimezone) },
-        ).joinToString(" · "),
-        trailing = if (e.impersonatorId != null) ({ StatusChip(stringResource(R.string.audit_family_impersonation), Tone.Warning) }) else null,
-    )
+    // The redesign: the actor's initials, the action, then who, where and when.
+    val who = e.actorName ?: e.actorEmail ?: stringResource(R.string.audit_anonymous)
+    androidx.compose.foundation.layout.Row(
+        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        online.kourassa.app.ui.kit.Avatar(who, size = 36.dp)
+        Column(Modifier.weight(1f)) {
+            Text(e.action, style = MaterialTheme.typography.titleSmall, color = KTheme.colors.fg)
+            Text(listOfNotNull(who, e.orgName, Dates.parse(e.at)?.let { Dates.dateTime(it, e.orgTimezone) }).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = KTheme.colors.fgMuted)
+        }
+        if (e.impersonatorId != null) StatusChip(stringResource(R.string.audit_family_impersonation), Tone.Warning)
+    }
 }
 
 /** The console's home (web /admin): activity, system health, pending invites, storage and recent audit. */
