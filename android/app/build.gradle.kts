@@ -49,6 +49,8 @@ if (missingSigning.isNotEmpty() && missingSigning.size < releaseSigning.size) {
 val hasReleaseSigning = missingSigning.isEmpty()
 
 val defaultServerUrl = providers.gradleProperty("kourassa.serverUrl").orNull ?: "https://kourassa.online"
+// App Links are declared for this host (the manifest's ${serverHost}).
+val serverHost: String = defaultServerUrl.substringAfter("://").substringBefore("/").substringBefore(":")
 // The web OAuth client id that native Google sign-in asks tokens for (not a
 // secret). Empty: the Google button asks the server and hides itself.
 val googleServerClientId = providers.gradleProperty("kourassa.googleServerClientId").orNull
@@ -66,6 +68,7 @@ android {
         versionName = appVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "SERVER_URL", "\"$defaultServerUrl\"")
+        manifestPlaceholders["serverHost"] = serverHost
         buildConfigField("String", "GOOGLE_SERVER_CLIENT_ID", "\"$googleServerClientId\"")
         buildConfigField("boolean", "FIREBASE", "$hasFirebaseConfig")
     }
@@ -158,6 +161,7 @@ dependencies {
     implementation(libs.datastore.preferences)
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)
+    implementation(libs.firebase.config)
     implementation(libs.play.services.code.scanner)
     implementation(libs.play.services.base)
     implementation(libs.androidx.credentials)
@@ -167,6 +171,7 @@ dependencies {
     implementation(libs.commonmark.tables)
     implementation(libs.commonmark.strikethrough)
     implementation(libs.commonmark.tasklist)
+    implementation(libs.zxing.core)
     implementation(libs.profileinstaller)
     baselineProfile(project(":baselineprofile"))
 

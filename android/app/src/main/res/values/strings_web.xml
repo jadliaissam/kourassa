@@ -498,6 +498,10 @@
     </plurals>
     <string name="alist_toGradeTotal">{count} à noter</string>
     <string name="alist_visibleSince">Visible depuis le {date}</string>
+    <string name="androidApp_download">Télécharger l’application</string>
+    <string name="androidApp_installed">Je l’ai déjà</string>
+    <string name="androidApp_lead">Vos classes, l’appel, les messages et les notifications, en temps réel sur votre téléphone.</string>
+    <string name="androidApp_title">Kourassa sur Android</string>
     <string name="announcements_deleteBodyPublished">Les étudiants ne la verront plus. La suppression est définitive.</string>
     <string name="announcements_deleteBodyScheduled">Elle ne sera jamais publiée. La suppression est définitive.</string>
     <string name="announcements_deleteLabel">Supprimer l’annonce « {title} »</string>

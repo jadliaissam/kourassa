@@ -7448,5 +7448,9 @@
   "matches.merge.placeholder": "Choisir un compte",
   "matches.merge.text": "Notes et présences passent à cet étudiant(e). Le compte créé est supprimé.",
   "matches.merge.confirm": "Fusionner",
-  "matches.merge.done": "Comptes fusionnés : {name} garde les notes et présences."
+  "matches.merge.done": "Comptes fusionnés : {name} garde les notes et présences.",
+  "androidApp.title": "Kourassa sur Android",
+  "androidApp.lead": "Vos classes, l’appel, les messages et les notifications, en temps réel sur votre téléphone.",
+  "androidApp.download": "Télécharger l’application",
+  "androidApp.installed": "Je l’ai déjà"
 }

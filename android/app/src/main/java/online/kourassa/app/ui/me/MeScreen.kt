@@ -1,0 +1,116 @@
+package online.kourassa.app.ui.me
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.selection.selectable
+import kotlinx.coroutines.launch
+import online.kourassa.app.AppGraph
+import online.kourassa.app.R
+import online.kourassa.app.api.Account
+import online.kourassa.app.api.ApiResult
+import online.kourassa.app.api.MyOrg
+import online.kourassa.app.api.valueOrNull
+import online.kourassa.app.ui.common.ErrorText
+import online.kourassa.app.ui.kit.Avatar
+import online.kourassa.app.ui.kit.Banner
+import online.kourassa.app.ui.kit.DangerButton
+import online.kourassa.app.ui.kit.KCard
+import online.kourassa.app.ui.kit.SectionTitle
+import online.kourassa.app.ui.kit.VersionCorner
+import online.kourassa.app.ui.theme.KTheme
+import online.kourassa.app.ui.theme.Tone
+
+/**
+ * The account page (web /account, phone layout): who is signed in, the
+ * institution switcher (professors in several), the look settings
+ * ([settings]: theme, language, colours) and sign out.
+ */
+@Composable
+fun MeScreen(graph: AppGraph, account: Account, settings: @Composable () -> Unit, tools: (@Composable () -> Unit)? = null) {
+    val c = KTheme.colors
+    val scope = rememberCoroutineScope()
+    val arabic = account.locale == "ar"
+    var orgs by remember { mutableStateOf<List<MyOrg>>(emptyList()) }
+    var failure by remember { mutableStateOf<ApiResult<*>?>(null) }
+    var leaving by remember { mutableStateOf(false) }
+    LaunchedEffect(account.id) {
+        if (account.isProfessor) graph.authApi.myOrgs().valueOrNull()?.let { orgs = it }
+    }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).testTag("me"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Column(Modifier.fillMaxWidth().widthIn(max = 640.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(stringResource(R.string.account_title), style = MaterialTheme.typography.headlineSmall, color = c.fg)
+            ErrorText.text(failure)?.let { Banner(it, Tone.Danger) }
+            KCard(Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Avatar(account.name(arabic), size = 52.dp)
+                    Column(Modifier.weight(1f)) {
+                        Text(account.name(arabic), style = MaterialTheme.typography.titleMedium, color = c.fg)
+                        Text(account.email, style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
+                    }
+                }
+            }
+            tools?.invoke()
+            if (orgs.size > 1) {
+                KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 12.dp)) {
+                    SectionTitle(stringResource(R.string.mobile_switch_org), Modifier.padding(horizontal = 20.dp))
+                    for (o in orgs) {
+                        val on = o.id == account.activeOrgId
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .selectable(selected = on, role = Role.RadioButton, onClick = {
+                                    if (!on) scope.launch { failure = graph.session.switchOrg(o.id).takeIf { it !is ApiResult.Ok } }
+                                })
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = on, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = c.primary))
+                            Text(o.name, style = MaterialTheme.typography.bodyLarge, color = c.fg, modifier = Modifier.padding(start = 8.dp))
+                        }
+                    }
+                }
+            }
+            KCard(Modifier.fillMaxWidth()) {
+                SectionTitle(stringResource(R.string.mobile_settings_title))
+                settings()
+            }
+            DangerButton(
+                stringResource(R.string.session_logout),
+                onClick = {
+                    leaving = true
+                    scope.launch { graph.session.logout() }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                loading = leaving,
+            )
+            VersionCorner(graph.version, Modifier.align(Alignment.End))
+        }
+    }
+}

@@ -52,7 +52,27 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("PUT /app/me/push-device", authz.Self, s.register)
 	reg.Handle("DELETE /app/me/push-device", authz.Self, s.unregister)
 	reg.Handle("GET /public/app/android", authz.Public, s.android)
+	reg.Handle("GET /.well-known/assetlinks.json", authz.Public, s.assetLinks)
 }
+
+// assetLinks answers GET /.well-known/assetlinks.json (Android App Links):
+// the app's package and signing certificates, so links on this host open in
+// the app. 404 when ANDROID_CERT_SHA256 is not set.
+func (s *Service) assetLinks(w http.ResponseWriter, _ *http.Request) error {
+	if len(s.cfg.AndroidCertSHA256) == 0 {
+		return httpx.NotFound("not_found")
+	}
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	return httpx.JSON(w, http.StatusOK, []map[string]any{{
+		"relation": []string{"delegate_permission/common.handle_all_urls"},
+		"target": map[string]any{
+			"namespace": "android_app", "package_name": AndroidPackage, "sha256_cert_fingerprints": s.cfg.AndroidCertSHA256,
+		},
+	}})
+}
+
+// AndroidPackage is the app's application id (android/app/build.gradle.kts).
+const AndroidPackage = "online.kourassa.app"
 
 type deviceIn struct {
 	Token      string `json:"token"`
