@@ -122,6 +122,9 @@ type googleProvider struct {
 	oauth    oauth2.Config
 	verifier *oidc.IDTokenVerifier
 	client   *http.Client
+	// androidID is the Android OAuth client of the app (GOOGLE_ANDROID_CLIENT_ID):
+	// the azp of an ID token the native plugin asks for. Empty: no native sign-in.
+	androidID string
 }
 
 // newGoogle builds the client from fixed endpoints (no discovery request at
@@ -137,7 +140,8 @@ func newGoogle(cfg config.Config, now func() time.Time) *googleProvider {
 	client := &http.Client{Timeout: googleHTTPTimeout}
 	keys := oidc.NewRemoteKeySet(oidc.ClientContext(context.Background(), client), keysURL)
 	return &googleProvider{
-		client: client,
+		client:    client,
+		androidID: cfg.GoogleAndroidClientID,
 		oauth: oauth2.Config{
 			ClientID: cfg.GoogleClientID, ClientSecret: cfg.GoogleClientSecret,
 			Endpoint:    oauth2.Endpoint{AuthURL: authURL, TokenURL: tokenURL, AuthStyle: oauth2.AuthStyleInParams},
@@ -161,6 +165,15 @@ func (g *googleProvider) identity(ctx context.Context, code, verifier, nonce str
 	if !ok || raw == "" {
 		return id, errors.New("no id token")
 	}
+	return g.verify(ctx, raw, nonce, false)
+}
+
+// verify checks an ID token (signature, issuer, audience, expiry, nonce) and
+// reads the identity. native accepts the Android client as authorized party,
+// for a token the app's Google plugin asked for with the web client as audience.
+func (g *googleProvider) verify(ctx context.Context, raw, nonce string, native bool) (GoogleIdentity, error) {
+	var id GoogleIdentity
+	ctx = context.WithValue(ctx, oauth2.HTTPClient, g.client)
 	idt, err := g.verifier.Verify(ctx, raw)
 	if err != nil {
 		return id, errors.New("id token verification")
@@ -179,7 +192,9 @@ func (g *googleProvider) identity(ctx context.Context, code, verifier, nonce str
 	if err := idt.Claims(&claims); err != nil {
 		return id, errors.New("claims")
 	}
-	if claims.AZP != "" && claims.AZP != g.oauth.ClientID {
+	azpOK := claims.AZP == "" || claims.AZP == g.oauth.ClientID ||
+		(native && g.androidID != "" && claims.AZP == g.androidID)
+	if !azpOK {
 		return id, errors.New("authorized party")
 	}
 	if idt.Subject == "" || len(idt.Subject) > 255 || claims.Email == "" || len(claims.Email) > maxEmailLen {
@@ -278,7 +293,7 @@ func (s *Service) clientOf(r *http.Request) (Client, string) {
 // HandleProviders answers GET /public/auth/providers.
 func (s *Service) HandleProviders(w http.ResponseWriter, _ *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
-	return httpx.JSON(w, http.StatusOK, map[string]bool{"google": s.GoogleEnabled()})
+	return httpx.JSON(w, http.StatusOK, map[string]bool{"google": s.GoogleEnabled(), "google_native": s.NativeGoogleEnabled()})
 }
 
 // HandleGoogleStart answers POST /app/auth/google/start: the provider URL to
@@ -289,6 +304,15 @@ func (s *Service) HandleGoogleStart(w http.ResponseWriter, r *http.Request) erro
 	if err := s.limitGoogleStart(w, key); err != nil {
 		return err
 	}
+	f, err := s.googleStartFlow(w, r)
+	if err != nil {
+		return err
+	}
+	return s.startGoogle(w, f)
+}
+
+// googleStartFlow reads the body of a start request into a flow.
+func (s *Service) googleStartFlow(w http.ResponseWriter, r *http.Request) (googleFlow, error) {
 	var in struct {
 		ReturnTo    string `json:"return_to"`
 		InviteToken string `json:"invite_token"`
@@ -296,19 +320,19 @@ func (s *Service) HandleGoogleStart(w http.ResponseWriter, r *http.Request) erro
 		Locale      string `json:"locale"`
 	}
 	if err := httpx.DecodeJSON(w, r, &in); err != nil {
-		return err
+		return googleFlow{}, err
 	}
 	if len(in.InviteToken) > maxInviteTokenLen {
-		return httpx.BadRequest("bad_request", "invalid invite token")
+		return googleFlow{}, httpx.BadRequest("bad_request", "invalid invite token")
 	}
 	code := strings.TrimSpace(in.JoinCode)
 	if len(code) > maxJoinCodeLen {
-		return httpx.BadRequest("bad_request", "invalid join code")
+		return googleFlow{}, httpx.BadRequest("bad_request", "invalid join code")
 	}
-	return s.startGoogle(w, googleFlow{
+	return googleFlow{
 		ReturnTo: safeReturnPath(in.ReturnTo), Invite: in.InviteToken,
 		JoinCode: strings.ToUpper(code), Locale: mailer.NormalizeLocale(in.Locale),
-	})
+	}, nil
 }
 
 func (s *Service) limitGoogleStart(w http.ResponseWriter, key string) error {
@@ -319,23 +343,33 @@ func (s *Service) limitGoogleStart(w http.ResponseWriter, key string) error {
 	return nil
 }
 
-// startGoogle completes f, sets the flow cookie and answers the provider URL.
-func (s *Service) startGoogle(w http.ResponseWriter, f googleFlow, opts ...oauth2.AuthCodeOption) error {
+// sealGoogleFlow completes f (state, nonce, verifier, expiry) and sets the
+// flow cookie.
+func (s *Service) sealGoogleFlow(w http.ResponseWriter, f googleFlow) (googleFlow, error) {
 	state, _, err := newToken()
 	if err != nil {
-		return err
+		return f, err
 	}
 	nonce, _, err := newToken()
 	if err != nil {
-		return err
+		return f, err
 	}
 	f.State, f.Nonce, f.Verifier = state, nonce, oauth2.GenerateVerifier()
 	f.Expires = s.now().Add(googleFlowTTL).Unix()
 	b, err := json.Marshal(f)
 	if err != nil {
-		return err
+		return f, err
 	}
 	s.setGoogleCookie(w, base64.RawURLEncoding.EncodeToString(b), int(googleFlowTTL.Seconds()))
+	return f, nil
+}
+
+// startGoogle completes f, sets the flow cookie and answers the provider URL.
+func (s *Service) startGoogle(w http.ResponseWriter, f googleFlow, opts ...oauth2.AuthCodeOption) error {
+	f, err := s.sealGoogleFlow(w, f)
+	if err != nil {
+		return err
+	}
 	opts = append(opts, oidc.Nonce(f.Nonce), oauth2.S256ChallengeOption(f.Verifier),
 		oauth2.SetAuthURLParam("prompt", "select_account"))
 	u := s.google.oauth.AuthCodeURL(f.State, opts...)
@@ -448,9 +482,13 @@ func ownTarget(f googleFlow) string {
 }
 
 func redirectError(w http.ResponseWriter, f googleFlow, code string) {
+	redirectTo(w, errorPath(f, code))
+}
+
+// errorPath is the page of this site that shows a refusal.
+func errorPath(f googleFlow, code string) string {
 	if f.Purpose != "" {
-		redirectTo(w, withQuery(ownTarget(f), "google_error", code))
-		return
+		return withQuery(ownTarget(f), "google_error", code)
 	}
 	q := url.Values{"google_error": {code}}
 	page := "/login"
@@ -459,7 +497,7 @@ func redirectError(w http.ResponseWriter, f googleFlow, code string) {
 	} else if f.ReturnTo != "" {
 		q.Set("returnTo", f.ReturnTo)
 	}
-	redirectTo(w, page+"?"+q.Encode())
+	return page + "?" + q.Encode()
 }
 
 // HandleGoogleCallback answers GET /app/auth/google/callback, always with a
@@ -496,22 +534,7 @@ func (s *Service) HandleGoogleCallback(w http.ResponseWriter, r *http.Request) e
 		redirectError(w, f, googleFailed)
 		return nil
 	}
-	var (
-		sess   Session
-		target string
-	)
-	switch {
-	case f.Purpose != "":
-		target, err = s.googleOwn(ctx, r, f, id)
-	case f.Invite != "":
-		sess, err = s.googleInvite(ctx, f.Invite, id, c)
-		target = f.ReturnTo
-		if target == "" {
-			target = "/workspace"
-		}
-	default:
-		sess, target, err = s.googleLogin(ctx, r, f, id, c)
-	}
+	sess, target, err := s.finishGoogle(ctx, r, c, f, id)
 	var refusal *httpx.Error
 	switch {
 	case errors.As(err, &refusal):
@@ -527,6 +550,30 @@ func (s *Service) HandleGoogleCallback(w http.ResponseWriter, r *http.Request) e
 	}
 	redirectTo(w, target)
 	return nil
+}
+
+// finishGoogle acts on a verified identity: a link or a re-authentication, an
+// invitation, or a sign-in or sign-up. It returns the new session, if any, and
+// the path to land on; a refusal is an *httpx.Error.
+func (s *Service) finishGoogle(ctx context.Context, r *http.Request, c Client, f googleFlow, id GoogleIdentity) (Session, string, error) {
+	var (
+		sess   Session
+		target string
+		err    error
+	)
+	switch {
+	case f.Purpose != "":
+		target, err = s.googleOwn(ctx, r, f, id)
+	case f.Invite != "":
+		sess, err = s.googleInvite(ctx, f.Invite, id, c)
+		target = f.ReturnTo
+		if target == "" {
+			target = "/workspace"
+		}
+	default:
+		sess, target, err = s.googleLogin(ctx, r, f, id, c)
+	}
+	return sess, target, err
 }
 
 // googleOwn links or re-authenticates the account signed in on the very
@@ -973,4 +1020,78 @@ func LinkGoogle(ctx context.Context, tx pgx.Tx, account uuid.UUID, sub, accountU
 	// On a refusal or an error above, the caller rolls back instead.
 	_, err = tx.Exec(ctx, setAccount, before)
 	return err
+}
+
+// maxIDTokenLen bounds the ID token a native sign-in posts (a Google token is
+// about 1 KiB).
+const maxIDTokenLen = 8 << 10
+
+// NativeGoogleEnabled reports whether the app's native Google sign-in is
+// configured: Google sign-in plus the Android client id.
+func (s *Service) NativeGoogleEnabled() bool { return s.google != nil && s.google.androidID != "" }
+
+// HandleGoogleNativeStart answers POST /app/auth/google/native/start with the
+// same body as the web start: the nonce the app's Google plugin must put in the
+// ID token, and the flow cookie. Registered only when NativeGoogleEnabled.
+func (s *Service) HandleGoogleNativeStart(w http.ResponseWriter, r *http.Request) error {
+	w.Header().Set("Cache-Control", "no-store")
+	_, key := s.clientOf(r)
+	if err := s.limitGoogleStart(w, key); err != nil {
+		return err
+	}
+	f, err := s.googleStartFlow(w, r)
+	if err != nil {
+		return err
+	}
+	f, err = s.sealGoogleFlow(w, f)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]string{"nonce": f.Nonce, "client_id": s.google.oauth.ClientID})
+}
+
+// HandleGoogleNative answers POST /app/auth/google/native {id_token}: the
+// callback's work for an ID token the app obtained natively. Always 200
+// {"redirect": path} (the landing path, or the page that shows the refusal),
+// as the callback always redirects. Registered only when NativeGoogleEnabled.
+func (s *Service) HandleGoogleNative(w http.ResponseWriter, r *http.Request) error {
+	w.Header().Set("Cache-Control", "no-store")
+	ctx := r.Context()
+	c, key := s.clientOf(r)
+	c.Method = methodGoogle
+	var in struct {
+		IDToken string `json:"id_token"`
+	}
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		return err
+	}
+	f, ok := s.googleFlowOf(r)
+	reply := func(path string) error { return httpx.JSON(w, http.StatusOK, map[string]string{"redirect": path}) }
+	if allowed, _ := s.limiter.Allow(key); !allowed {
+		return reply(errorPath(f, googleRateLimited))
+	}
+	// A flow of this route is never a link or a re-authentication: those
+	// start from a session, through the web callback.
+	if !ok || f.Purpose != "" || in.IDToken == "" || len(in.IDToken) > maxIDTokenLen {
+		return reply(errorPath(f, googleFailed))
+	}
+	s.setGoogleCookie(w, "", -1)
+	id, err := s.google.verify(ctx, in.IDToken, f.Nonce, true)
+	if err != nil {
+		slog.WarnContext(ctx, "google native sign-in rejected", "step", err.Error())
+		return reply(errorPath(f, googleFailed))
+	}
+	sess, target, err := s.finishGoogle(ctx, r, c, f, id)
+	var refusal *httpx.Error
+	switch {
+	case errors.As(err, &refusal):
+		return reply(errorPath(f, refusal.Code))
+	case err != nil:
+		slog.ErrorContext(ctx, "google native sign-in", "err", err)
+		return reply(errorPath(f, googleFailed))
+	}
+	if sess.Token != "" {
+		s.setCookie(w, sess.Token, sess.ExpiresAt)
+	}
+	return reply(target)
 }

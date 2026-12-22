@@ -158,6 +158,10 @@ type Config struct {
 	// both are empty here. A CHANGE_ME value counts as unset.
 	GoogleClientID     string // GOOGLE_CLIENT_ID
 	GoogleClientSecret string // GOOGLE_CLIENT_SECRET
+	// GoogleAndroidClientID (GOOGLE_ANDROID_CLIENT_ID, optional) is the Android
+	// OAuth client of the app: it turns on the native sign-in routes. Empty
+	// without Google sign-in.
+	GoogleAndroidClientID string
 	// GoogleIssuerURL (GOOGLE_ISSUER_URL) replaces Google with a local fake
 	// provider: an http(s) origin on a loopback host, accepted only with
 	// COOKIE_SECURE=false. Empty: Google.
@@ -345,6 +349,9 @@ func (l *loader) config() (Config, error) {
 	c.GoogleClientSecret = l.secretOrPlaceholder("GOOGLE_CLIENT_SECRET")
 	if !c.GoogleEnabled() {
 		c.GoogleClientID, c.GoogleClientSecret = "", ""
+	}
+	if c.GoogleEnabled() {
+		c.GoogleAndroidClientID = l.secretOrPlaceholder("GOOGLE_ANDROID_CLIENT_ID")
 	}
 	c.GoogleIssuerURL = l.fakeIssuerURL("GOOGLE_ISSUER_URL", !c.CookieSecure)
 	c.S3Endpoint = strings.TrimRight(l.secretOrPlaceholder("S3_ENDPOINT"), "/")
