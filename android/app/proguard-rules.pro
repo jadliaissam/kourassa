@@ -4,3 +4,7 @@
 # Keep line numbers for readable crash stack traces; hide source file names.
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+# Readable class and method names in crash reports (CrashReport shows them on the
+# phone). Shrinking and optimisation stay on.
+-dontobfuscate

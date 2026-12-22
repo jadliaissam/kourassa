@@ -17,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import online.kourassa.app.CrashReport
 import online.kourassa.app.appGraph
 import online.kourassa.app.i18n.AppLocale
 import online.kourassa.app.push.PushService
@@ -37,8 +38,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // The last crash's report first, before anything that could crash again.
+        CrashReport.pending(this)?.let { CrashReport.show(this, it); return }
+        enableEdgeToEdge()
         // Display P3 tokens on wide-gamut screens (API 29+, as smsgate).
         if (Build.VERSION.SDK_INT >= 29 && resources.configuration.isScreenWideColorGamut) {
             window.colorMode = ActivityInfo.COLOR_MODE_WIDE_COLOR_GAMUT

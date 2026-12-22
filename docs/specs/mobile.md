@@ -555,3 +555,6 @@ a new `base_url` on another host opens links in the browser until a new build.
 - 0.20.3: screens keep clear of notches, punch-hole cameras and side
   cutouts in every orientation (safe drawing insets on the sign-in screens,
   the bottom bar and the rail), on top of the status and navigation bars.
+- 0.20.4: a crash's report is kept on the phone and shown at the next start
+  (copy, share, continue); release builds keep readable names for it
+  (`-dontobfuscate`, shrinking stays on).
