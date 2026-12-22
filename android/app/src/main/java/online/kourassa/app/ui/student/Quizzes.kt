@@ -1,5 +1,7 @@
 package online.kourassa.app.ui.student
 
+import online.kourassa.app.ui.theme.elevation
+import androidx.compose.ui.unit.sp
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -286,11 +288,11 @@ private fun AttemptBody(graph: AppGraph, attempt: Attempt, zone: String?, onClos
                 )
             }
             if (deadline != Long.MAX_VALUE) {
-                val tone = when { over -> c.dangerSubtle; left <= 60_000 -> c.warningSubtle; else -> c.surfaceSunken }
-                val fg = when { over -> c.dangerFg; left <= 60_000 -> c.warningFg; else -> c.fg }
+                val tone = when { over -> c.dangerSubtle; left <= 5 * 60_000 -> c.warningSubtle; else -> c.surfaceSunken }
+                val fg = when { over -> c.dangerFg; left <= 5 * 60_000 -> c.warningFg; else -> c.fg }
                 val label = stringResource(R.string.take_timeLeft)
                 Row(
-                    Modifier.background(tone, Radii.Small).padding(horizontal = 10.dp, vertical = 6.dp).semantics { contentDescription = label + " " + Answers.clock(left) },
+                    Modifier.heightIn(min = 36.dp).background(tone, Radii.Pill).padding(horizontal = 12.dp, vertical = 6.dp).semantics { contentDescription = label + " " + Answers.clock(left) },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -382,17 +384,20 @@ private fun points(p: Double): String = if (p % 1.0 == 0.0) p.toLong().toString(
 @Composable
 private fun QuestionMap(questions: List<AttemptQuestion>, at: Int, answerOf: (AttemptQuestion) -> JsonElement?, onPick: (Int) -> Unit) {
     val c = KTheme.colors
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         questions.forEachIndexed { i, q ->
             val done = Answers.answered(q.kind, answerOf(q))
             val label = tr(if (done) R.string.take_mapDone else R.string.take_mapTodo, "n" to i + 1)
-            val bg = when { i == at -> c.primary; done -> c.primarySubtle; else -> c.surface }
-            val fg = when { i == at -> c.fgOnBrand; done -> c.primaryFg; else -> c.fgMuted }
+            // The redesign: the open question in ink, answered ones tinted, the rest white.
+            val bg = when { i == at -> c.fg; done -> KTheme.brand.s200; else -> c.surface }
+            val fg = when { i == at -> c.canvas; done -> c.primaryFg; else -> c.fgMuted }
+            val shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp)
             Box(
-                Modifier.size(40.dp).background(bg, Radii.Small).border(1.dp, if (i == at) c.primary else c.border, Radii.Small)
+                Modifier.size(width = 30.dp, height = 44.dp).background(bg, shape)
+                    .then(if (KTheme.isDark && i != at) Modifier.border(1.dp, c.border, shape) else Modifier)
                     .clickable(onClickLabel = label, role = Role.Button) { onPick(i) }.semantics { contentDescription = label },
                 contentAlignment = Alignment.Center,
-            ) { Text("${i + 1}", color = fg, style = MaterialTheme.typography.labelLarge) }
+            ) { Text("${i + 1}", color = fg, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp)) }
         }
     }
 }
@@ -439,16 +444,18 @@ private fun QuestionAnswer(q: AttemptQuestion, value: JsonElement?, enabled: Boo
 @Composable
 internal fun ChoiceRow(text: String, on: Boolean, enabled: Boolean, toggle: Modifier, control: @Composable () -> Unit) {
     val c = KTheme.colors
+    // The redesign's answer card: white, raised, a 2 dp primary ring when picked.
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 52.dp)
-            .background(if (on) c.primarySubtle else c.surface, Radii.Control)
-            .border(1.dp, if (on) c.primary else c.borderStrong, Radii.Control)
-            .then(toggle).padding(horizontal = 12.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().heightIn(min = 54.dp)
+            .elevation(online.kourassa.app.ui.theme.Elevation.Card, Radii.Card)
+            .background(if (on) c.primarySubtle else c.surface, Radii.Card)
+            .border(2.dp, if (on) c.primary else if (KTheme.isDark) c.border else c.surface, Radii.Card)
+            .then(toggle).padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         control()
-        Text(text, style = MaterialTheme.typography.bodyLarge, color = if (enabled) c.fg else c.fgMuted, modifier = Modifier.weight(1f))
+        Text(text, style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp), color = if (enabled) c.fg else c.fgMuted, modifier = Modifier.weight(1f))
     }
 }
 
