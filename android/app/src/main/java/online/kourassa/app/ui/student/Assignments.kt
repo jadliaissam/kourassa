@@ -1,5 +1,8 @@
 package online.kourassa.app.ui.student
 
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
 import online.kourassa.app.ui.kit.KRow
 import online.kourassa.app.ui.kit.GroupCard
 import android.content.Intent
@@ -151,16 +154,12 @@ private fun AssignmentScreen(graph: AppGraph, classId: String, a: MyAssignment, 
         }
     }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
-            online.kourassa.app.ui.kit.BackButton(onBack, stringResource(R.string.account_phone_back))
-            Text(a.title, style = MaterialTheme.typography.titleLarge, color = c.fg, modifier = Modifier.weight(1f).semantics { heading() })
-        }
-        Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            ends?.let { Text(tr(R.string.assignments_dueOn, "date" to Dates.dateTime(it, zone)), style = MaterialTheme.typography.bodyMedium, color = c.fgMuted) }
+        online.kourassa.app.ui.kit.ScreenHeader(a.title, subtitle = ends?.let { tr(R.string.assignments_dueOn, "date" to Dates.dateTime(it, zone)) }, onBack = onBack)
+        Column(Modifier.weight(1f).widthIn(max = 720.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             val ext = Dates.parse(a.extensionUntil)
             if (ext != null && a.extensionUntil == a.endsAt) Banner(tr(R.string.assignments_extension_notice, "date" to Dates.dateTime(ext, zone)), Tone.Brand)
             if (closed) Banner(stringResource(R.string.assignments_closed), Tone.Neutral)
-            if (a.bodyMd.isNotBlank()) KCard(Modifier.fillMaxWidth()) { Markdown(a.bodyMd) }
+            if (a.bodyMd.isNotBlank()) KCard(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp)) { Markdown(a.bodyMd) }
             if (saved) Banner(stringResource(R.string.assignments_saved), Tone.Success)
             ErrorText.text(failure, SUBMISSION_ERRORS)?.let { Banner(it, Tone.Danger) }
             KTextField(
@@ -172,23 +171,21 @@ private fun AssignmentScreen(graph: AppGraph, classId: String, a: MyAssignment, 
                 singleLine = false,
                 minLines = 6,
             )
-            for (f in files.toList()) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(painterResource(R.drawable.ic_download), contentDescription = null, tint = c.fgMuted)
-                    Text(
-                        f.name,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = c.primaryFg,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (f.url.isNotEmpty()) {
-                        GhostButton(stringResource(R.string.mobile_open_web), onClick = { openFile(f.url, f.name, f.mime) })
-                    }
-                    if (canEdit) GhostButton(stringResource(R.string.assignments_removeFile), onClick = { files.remove(f) })
-                }
+            if (files.isNotEmpty()) online.kourassa.app.ui.kit.GroupCard(files.toList()) { f ->
+                online.kourassa.app.ui.kit.KRow(
+                    f.name,
+                    subtitle = f.size.takeIf { it > 0 }?.let { android.text.format.Formatter.formatShortFileSize(context, it) },
+                    icon = R.drawable.ic_download,
+                    onClick = if (f.url.isNotEmpty()) ({ openFile(f.url, f.name, f.mime) }) else null,
+                ) { if (canEdit) GhostButton(stringResource(R.string.assignments_removeFile), onClick = { files.remove(f) }) }
             }
-            if (canEdit) {
-                if (files.size < MAX_FILES) SecondaryButton(stringResource(R.string.assignments_addFile), onClick = { picker.launch(arrayOf("*/*")) }, icon = R.drawable.ic_link)
+            if (canEdit && files.size < MAX_FILES) SecondaryButton(stringResource(R.string.assignments_addFile), onClick = { picker.launch(arrayOf("*/*")) }, icon = R.drawable.ic_link, modifier = Modifier.fillMaxWidth())
+            a.submission?.updatedAt?.let { Dates.parse(it) }?.let { Text(tr(R.string.assignments_lastSaved, "date" to Dates.dateTime(it, zone)), style = MaterialTheme.typography.labelSmall, color = c.fgMuted) }
+        }
+        if (canEdit) {
+            // The redesign's footer: the submit button pinned under the form.
+            androidx.compose.material3.HorizontalDivider(color = c.border)
+            Box(Modifier.fillMaxWidth().background(c.surface).padding(horizontal = 16.dp, vertical = 10.dp).navigationBarsPadding()) {
                 PrimaryButton(
                     stringResource(R.string.assignments_submit),
                     onClick = {
@@ -212,7 +209,6 @@ private fun AssignmentScreen(graph: AppGraph, classId: String, a: MyAssignment, 
                     loading = busy,
                 )
             }
-            a.submission?.updatedAt?.let { Dates.parse(it) }?.let { Text(tr(R.string.assignments_lastSaved, "date" to Dates.dateTime(it, zone)), style = MaterialTheme.typography.labelSmall, color = c.fgMuted) }
         }
     }
 }

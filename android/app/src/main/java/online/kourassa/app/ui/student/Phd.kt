@@ -159,19 +159,22 @@ fun PhdScreen(graph: AppGraph, phdId: String, onBack: () -> Unit) {
 @Composable
 private fun PhdOverview(p: PhdRecord) {
     val c = KTheme.colors
-    KCard(Modifier.fillMaxWidth()) {
+    KCard(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp)) {
         Text(p.title, style = MaterialTheme.typography.titleMedium, color = c.fg)
-        StatusChip(stringResource(PHD_STATE[p.state] ?: R.string.phd_state_active), if (p.state == "active") Tone.Success else Tone.Neutral, Modifier.padding(vertical = 6.dp))
-        PhdRow(R.string.phd_field_supervisor, p.supervisorName + if (p.cosupervisors.isNotEmpty()) " · " + p.cosupervisors.joinToString(", ") { it.displayName } else "")
-        PhdRow(R.string.phd_field_laboratory, p.laboratory)
-        PhdRow(R.string.phd_field_specialty, p.specialty)
-        PhdRow(R.string.phd_field_enrollmentYear, p.enrollmentYear.takeIf { it > 0 }?.toString())
-        PhdRow(R.string.phd_field_startedOn, p.startedOn)
-        PhdRow(R.string.phd_field_defendedOn, p.defendedOn)
-        if (p.abstractMd.isNotBlank()) {
-            Text(stringResource(R.string.phd_field_abstract), style = MaterialTheme.typography.labelMedium, color = c.fgMuted, modifier = Modifier.padding(top = 6.dp))
-            Markdown(p.abstractMd)
-        }
+        StatusChip(stringResource(PHD_STATE[p.state] ?: R.string.phd_state_active), if (p.state == "active") Tone.Success else Tone.Neutral, Modifier.padding(top = 8.dp))
+    }
+    val rows = listOf(
+        R.string.phd_field_supervisor to (p.supervisorName + if (p.cosupervisors.isNotEmpty()) " · " + p.cosupervisors.joinToString(", ") { it.displayName } else ""),
+        R.string.phd_field_laboratory to p.laboratory,
+        R.string.phd_field_specialty to p.specialty,
+        R.string.phd_field_enrollmentYear to p.enrollmentYear.takeIf { it > 0 }?.toString(),
+        R.string.phd_field_startedOn to p.startedOn,
+        R.string.phd_field_defendedOn to p.defendedOn,
+    ).filter { !it.second.isNullOrBlank() }.map { stringResource(it.first) to it.second.orEmpty() }
+    if (rows.isNotEmpty()) online.kourassa.app.ui.kit.GroupCard(rows, dividerStart = 14.dp) { (l, v) -> online.kourassa.app.ui.kit.KeyValueRow(l, v) }
+    if (p.abstractMd.isNotBlank()) {
+        online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.phd_field_abstract), Modifier.padding(top = 6.dp))
+        KCard(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp)) { Markdown(p.abstractMd) }
     }
 }
 

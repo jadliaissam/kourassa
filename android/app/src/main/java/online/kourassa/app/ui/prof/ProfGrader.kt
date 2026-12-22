@@ -130,23 +130,26 @@ fun AssignmentGrader(graph: AppGraph, klass: SchoolClass, id: String, readOnly: 
                 }
             }
             Column(COLUMN.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                // The redesign: round previous/next buttons around the student's name and position.
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GhostButton(stringResource(R.string.grader_prev), onClick = { move(-1) })
-                    Text(tr(R.string.grader_position, "n" to (i + 1), "total" to list.size), Modifier.weight(1f), color = c.fgMuted, style = MaterialTheme.typography.labelLarge)
-                    GhostButton(stringResource(R.string.grader_next), onClick = { move(1) })
+                    online.kourassa.app.ui.kit.CircleIconButton(R.drawable.ic_arrow_back, stringResource(R.string.grader_prev), { move(-1) }, mirror = true)
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(row.name, style = MaterialTheme.typography.titleSmall, color = c.fg, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        Text(tr(R.string.grader_position, "n" to (i + 1), "total" to list.size), color = c.fgMuted, style = MaterialTheme.typography.bodySmall)
+                    }
+                    online.kourassa.app.ui.kit.CircleIconButton(R.drawable.ic_chevron_right, stringResource(R.string.grader_next), { move(1) }, mirror = true)
                 }
-                SwitchRow(stringResource(R.string.grader_filter), onlyToGrade, true) { onlyToGrade = it }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(row.name, style = MaterialTheme.typography.titleLarge, color = c.fg, modifier = Modifier.weight(1f))
-                    StatusChip(stringResource(gradeStateLabel(row.state)), gradeStateTone(row.state))
+                KCard(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 4.dp)) {
+                    SwitchRow(stringResource(R.string.grader_filter), onlyToGrade, true) { onlyToGrade = it }
                 }
+                StatusChip(stringResource(gradeStateLabel(row.state)), gradeStateTone(row.state))
                 if (readOnly) Banner(stringResource(R.string.grader_readOnly), Tone.Neutral)
                 row.override?.let { o ->
                     Banner(if (o.excused) stringResource(R.string.grader_excused) else tr(R.string.grader_overridden, "value" to (o.value?.let(Grader::num) ?: "—"), "max" to Grader.num(max)), Tone.Warning)
                 }
                 ErrorText.text(failure, AssessApi.GRADER_ERRORS)?.let { Banner(it, Tone.Danger) }
                 if (saved) Banner(stringResource(R.string.grader_status_saved), Tone.Success)
-                KCard(Modifier.fillMaxWidth()) {
+                KCard(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp)) {
                     val s = row.submission
                     if (s == null) {
                         Text(stringResource(R.string.grader_none), color = c.fgMuted)
@@ -155,8 +158,9 @@ fun AssignmentGrader(graph: AppGraph, klass: SchoolClass, id: String, readOnly: 
                         if (row.lateMinutes > 0) Text(tr(R.string.grader_lateBy, "duration" to lateText(row.lateMinutes)), style = MaterialTheme.typography.labelMedium, color = c.warningFg)
                         if (s.textMd.isNotBlank()) Markdown(s.textMd, Modifier.padding(top = 8.dp))
                         if (s.files.isNotEmpty()) {
-                            SectionTitle(stringResource(R.string.grader_files), Modifier.padding(top = 8.dp))
-                            for (f in s.files) ListRow(f.name, subtitle = f.mime, icon = R.drawable.ic_download, onClick = { open(f.url, f.name, f.mime) })
+                            online.kourassa.app.ui.kit.GroupCard(s.files, Modifier.padding(top = 10.dp)) { f ->
+                                online.kourassa.app.ui.kit.KRow(f.name, subtitle = f.mime, icon = R.drawable.ic_download, onClick = { open(f.url, f.name, f.mime) })
+                            }
                         }
                     }
                 }
@@ -164,8 +168,8 @@ fun AssignmentGrader(graph: AppGraph, klass: SchoolClass, id: String, readOnly: 
                     GradeForm(draft, q.rubric, max, eval, onChange = { draft = it.copy(touched = true); saved = false })
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         val can = !eval.invalid && !Grader.sameAsStored(eval, draft, graded)
-                        PrimaryButton(stringResource(R.string.grader_saveNext), onClick = { save(true) }, enabled = can && !busy, loading = busy)
-                        SecondaryButton(stringResource(R.string.grader_save), onClick = { save(false) }, enabled = can && !busy)
+                        SecondaryButton(stringResource(R.string.grader_save), onClick = { save(false) }, enabled = can && !busy, modifier = Modifier.weight(1f))
+                        PrimaryButton(stringResource(R.string.grader_saveNext), onClick = { save(true) }, enabled = can && !busy, loading = busy, modifier = Modifier.weight(1f))
                     }
                 }
             }
@@ -184,7 +188,7 @@ private fun lateText(minutes: Int): String = when {
 @Composable
 internal fun GradeForm(draft: GradeDraft, rubric: AttachedRubric?, max: Double, eval: online.kourassa.app.grade.Evaluation, onChange: (GradeDraft) -> Unit) {
     val c = KTheme.colors
-    KCard(Modifier.fillMaxWidth()) {
+    KCard(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp)) {
         if (rubric != null) {
             Segmented(listOf(true to stringResource(R.string.grader_mode_rubric), false to stringResource(R.string.grader_mode_points)), draft.rubricMode, { onChange(draft.copy(rubricMode = it)) })
         }
@@ -197,7 +201,7 @@ internal fun GradeForm(draft: GradeDraft, rubric: AttachedRubric?, max: Double, 
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         for (l in cr.levels) {
                             val label = "${l.title} · ${tr(R.string.grader_levelPoints, "points" to Grader.num(l.points))}"
-                            if (draft.levels[cr.id] == l.id) PrimaryButton(label, onClick = {}) else SecondaryButton(label, onClick = { onChange(draft.copy(levels = draft.levels + (cr.id to l.id))) })
+                            online.kourassa.app.ui.kit.FilterPill(label, draft.levels[cr.id] == l.id, onClick = { onChange(draft.copy(levels = draft.levels + (cr.id to l.id))) })
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -223,7 +227,7 @@ internal fun GradeForm(draft: GradeDraft, rubric: AttachedRubric?, max: Double, 
         val total = eval.total
         Text(
             if (total != null) tr(R.string.grader_total, "total" to Grader.num(total), "max" to Grader.num(max)) else tr(R.string.grader_totalNone, "max" to Grader.num(max)),
-            style = MaterialTheme.typography.titleMedium, color = c.fg, modifier = Modifier.padding(top = 10.dp),
+            style = MaterialTheme.typography.headlineSmall, color = c.primary, modifier = Modifier.padding(top = 12.dp),
         )
         KTextField(draft.comment, { onChange(draft.copy(comment = it.take(2000))) }, stringResource(R.string.grader_comment), Modifier.padding(top = 8.dp), singleLine = false, minLines = 3)
     }

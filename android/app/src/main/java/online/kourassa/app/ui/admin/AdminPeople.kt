@@ -339,48 +339,52 @@ private fun ProfessorScreen(graph: AppGraph, id: String, onBack: () -> Unit, onI
         when (val r = call()) { is ApiResult.Ok -> { failure = null; notice = done; refresh++ }; else -> failure = r }
     }
     Column(Modifier.fillMaxSize()) {
-        BackHeader(d?.professor?.displayName ?: stringResource(R.string.professors_title), d?.professor?.email, onBack)
+        BackHeader(d?.professor?.displayName ?: stringResource(R.string.professors_title), d?.professor?.email, onBack) {
+            d?.professor?.let { StatusChip(stringResource(professorStatusLabel(it.status)), if (it.status == "active") Tone.Success else Tone.Neutral) }
+        }
         LoadedContent(detail) { x ->
             val p = x.professor
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Column(ADMIN_COLUMN, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     ErrorText.text(failure, REAUTH_ERRORS)?.let { Banner(it, Tone.Danger) }
                     notice?.let { Banner(it, Tone.Success, onDismiss = { notice = null }) }
-                    KCard(Modifier.fillMaxWidth()) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(p.email, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = c.fg)
-                            StatusChip(stringResource(professorStatusLabel(p.status)), if (p.status == "active") Tone.Success else Tone.Neutral)
-                        }
-                        Text("${stringResource(R.string.professor_created)} ${Dates.parse(p.createdAt)?.let { Dates.day(it, null) } ?: ""}", style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
-                        Text("${stringResource(R.string.professors_col_lastSeen)} : ${Dates.parse(p.lastSeenAt)?.let { Dates.dateTime(it, null) } ?: stringResource(R.string.professors_never)}", style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
-                    }
-                    if (graph.session.account?.impersonating != true) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    online.kourassa.app.ui.kit.GroupCard(
+                        listOf(
+                            stringResource(R.string.professor_created) to (Dates.parse(p.createdAt)?.let { Dates.day(it, null) } ?: ""),
+                            stringResource(R.string.professors_col_lastSeen) to (Dates.parse(p.lastSeenAt)?.let { Dates.dateTime(it, null) } ?: stringResource(R.string.professors_never)),
+                        ),
+                        dividerStart = 14.dp,
+                    ) { (label, v) -> online.kourassa.app.ui.kit.KeyValueRow(label, v) }
+                    if (graph.session.account?.impersonating != true) {
                         val activeOrgs = x.orgs.filter { it.status == "active" && !it.orgArchived }
-                        if (p.status == "active" && activeOrgs.isNotEmpty()) PrimaryButton(stringResource(R.string.impersonation_start), onClick = { viewing = true })
-                        SecondaryButton(stringResource(R.string.logins_title), onClick = { logins = true })
-                        GhostButton(stringResource(R.string.professor_sendReset), onClick = { run(resetText) { graph.adminApi.professorReset(id) } })
-                        if (p.status == "active") GhostButton(stringResource(R.string.professor_deactivate), onClick = { deactivating = true })
-                        else if (p.status == "disabled") GhostButton(stringResource(R.string.professor_reactivate), onClick = { run(reactivated) { graph.adminApi.setProfessorActive(id, true) } })
+                        if (p.status == "active" && activeOrgs.isNotEmpty()) PrimaryButton(stringResource(R.string.impersonation_start), onClick = { viewing = true }, modifier = Modifier.fillMaxWidth())
+                        SecondaryButton(stringResource(R.string.logins_title), onClick = { logins = true }, modifier = Modifier.fillMaxWidth())
+                        SecondaryButton(stringResource(R.string.professor_sendReset), onClick = { run(resetText) { graph.adminApi.professorReset(id) } }, modifier = Modifier.fillMaxWidth())
                     }
                     AdminProfessorMcpCard(graph, id, onOpen = { mcp = true })
-                    KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 12.dp)) {
-                        SectionTitle(stringResource(R.string.professor_orgs), Modifier.padding(horizontal = 20.dp))
-                        if (x.orgs.isEmpty()) Text(stringResource(R.string.professor_noOrgs), Modifier.padding(horizontal = 20.dp), color = c.fgMuted)
-                        for (m in x.orgs) ListRow(m.orgName, subtitle = "${stringResource(if (m.status == "active") R.string.professor_member else R.string.professor_memberDisabled)} · ${stringResource(R.string.professor_since)} ${Dates.parse(m.since)?.let { Dates.day(it, null) } ?: ""}")
-                        if (x.invites.isNotEmpty()) {
-                            SectionTitle(stringResource(R.string.professor_invites), Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
-                            for (i in x.invites) ListRow(i.orgName, subtitle = Dates.parse(i.expiresAt)?.let { Dates.day(it, null) })
-                        }
+                    online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.professor_orgs), Modifier.padding(top = 6.dp))
+                    if (x.orgs.isEmpty()) Text(stringResource(R.string.professor_noOrgs), color = c.fgMuted)
+                    else online.kourassa.app.ui.kit.GroupCard(x.orgs) { m ->
+                        online.kourassa.app.ui.kit.KRow(m.orgName, subtitle = "${stringResource(if (m.status == "active") R.string.professor_member else R.string.professor_memberDisabled)} · ${stringResource(R.string.professor_since)} ${Dates.parse(m.since)?.let { Dates.day(it, null) } ?: ""}", icon = R.drawable.ic_domain, tone = if (m.status == "active") Tone.Brand else Tone.Neutral)
                     }
-                    KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 12.dp)) {
-                        SectionTitle(stringResource(R.string.mcp_grants_title), Modifier.padding(horizontal = 20.dp))
-                        val gs = grants.value.orEmpty()
-                        if (gs.isEmpty()) Text(stringResource(R.string.mcp_grants_empty), Modifier.padding(horizontal = 20.dp), color = c.fgMuted)
-                        for (g in gs) ListRow(
+                    if (x.invites.isNotEmpty()) {
+                        online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.professor_invites), Modifier.padding(top = 6.dp))
+                        online.kourassa.app.ui.kit.GroupCard(x.invites) { i -> online.kourassa.app.ui.kit.KRow(i.orgName, subtitle = Dates.parse(i.expiresAt)?.let { Dates.day(it, null) }, icon = R.drawable.ic_inbox, tone = Tone.Warning) }
+                    }
+                    online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.mcp_grants_title), Modifier.padding(top = 6.dp))
+                    val gs = grants.value.orEmpty()
+                    if (gs.isEmpty()) Text(stringResource(R.string.mcp_grants_empty), color = c.fgMuted)
+                    else online.kourassa.app.ui.kit.GroupCard(gs) { g ->
+                        online.kourassa.app.ui.kit.KRow(
                             listOf(g.client.name, g.provider.name).filter { it.isNotBlank() }.distinct().joinToString(" · "),
                             subtitle = g.org.name,
-                            trailing = { GhostButton(stringResource(R.string.mcp_grants_revoke), onClick = { run(null) { graph.adminApi.revokeProfessorGrant(id, g.id) } }) },
-                        )
+                            icon = R.drawable.ic_link,
+                            tone = Tone.Warning,
+                        ) { GhostButton(stringResource(R.string.mcp_grants_revoke), onClick = { run(null) { graph.adminApi.revokeProfessorGrant(id, g.id) } }) }
+                    }
+                    if (graph.session.account?.impersonating != true) {
+                        if (p.status == "active") online.kourassa.app.ui.kit.DangerButton(stringResource(R.string.professor_deactivate), onClick = { deactivating = true }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+                        else if (p.status == "disabled") SecondaryButton(stringResource(R.string.professor_reactivate), onClick = { run(reactivated) { graph.adminApi.setProfessorActive(id, true) } }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
                     }
                 }
             }

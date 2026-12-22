@@ -1,5 +1,8 @@
 package online.kourassa.app.ui.student
 
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -63,34 +66,52 @@ fun JustificationsSection(graph: AppGraph, classId: String, zone: String?, live:
     if (records.isEmpty()) return
     var open by remember { mutableStateOf<String?>(null) }
     var sent by remember { mutableStateOf(false) }
-    SectionTitle(stringResource(R.string.justify_mine), Modifier.padding(top = 8.dp))
+    online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.justify_mine), Modifier.padding(top = 8.dp))
     if (sent) Banner(stringResource(R.string.justify_sent), Tone.Success, onDismiss = { sent = false })
-    for (r in records) {
-        KCard(Modifier.fillMaxWidth()) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text(r.groupName.ifEmpty { stringResource(R.string.attendance_wholeClass) }, style = MaterialTheme.typography.titleSmall, color = KTheme.colors.fg)
-                    Dates.parse(r.openedAt)?.let { Text(Dates.dateTime(it, zone), style = MaterialTheme.typography.bodySmall, color = KTheme.colors.fgMuted) }
-                }
-                StatusChip(stringResource(statusLabel(r.status)), if (r.status == "excused") Tone.Success else Tone.Warning)
-            }
-            r.justification?.let { j ->
+    // The redesign: one grouped card, a row per absence or late, its decision as a pill or a "Justifier" button.
+    online.kourassa.app.ui.kit.GroupCard(records) { r ->
+        val canJustify = !readOnly && r.status in setOf("absent", "late") && r.justification?.status != "pending" && r.justification?.status != "approved"
+        val day = Dates.parse(r.openedAt)?.let { Dates.shortDay(it, zone) }
+        val note = r.justification?.decisionNote?.takeIf { it.isNotBlank() }
+        online.kourassa.app.ui.kit.KRow(
+            listOfNotNull(day, r.groupName.ifEmpty { stringResource(R.string.attendance_wholeClass) }).joinToString(" · "),
+            subtitle = listOfNotNull(stringResource(statusLabel(r.status)), note).joinToString(" · "),
+            icon = if (r.status == "late") R.drawable.ic_timer else R.drawable.ic_calendar,
+            tone = when (r.status) { "late" -> Tone.Warning; "excused" -> Tone.Success; else -> Tone.Danger },
+        ) {
+            val j = r.justification
+            if (j != null && !(canJustify && j.status == "rejected")) {
                 val (label, tone) = when (j.status) {
                     "approved" -> R.string.justify_status_approved to Tone.Success
                     "rejected" -> R.string.justify_status_rejected to Tone.Danger
                     else -> R.string.justify_status_pending to Tone.Neutral
                 }
-                StatusChip(stringResource(label), tone, Modifier.padding(top = 6.dp))
-                j.decisionNote?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = KTheme.colors.fgMuted) }
+                StatusChip(stringResource(label), tone)
+            } else if (canJustify) {
+                SecondaryButton(stringResource(R.string.justify_action), onClick = { open = r.sessionId; sent = false })
+            } else if (r.status == "excused") {
+                StatusChip(stringResource(statusLabel(r.status)), Tone.Success)
             }
-            val canJustify = !readOnly && r.status in setOf("absent", "late") && r.justification?.status != "pending" && r.justification?.status != "approved"
-            if (canJustify) {
-                if (open == r.sessionId) {
-                    JustifyForm(graph, classId, r, onCancel = { open = null }, onSent = { open = null; sent = true; list.reload() })
-                } else {
-                    GhostButton(stringResource(R.string.justify_action), onClick = { open = r.sessionId; sent = false }, modifier = Modifier.padding(top = 4.dp))
-                }
-            }
+        }
+    }
+    records.firstOrNull { it.sessionId == open }?.let { r -> JustifySheet(graph, classId, r, zone, onCancel = { open = null }, onSent = { open = null; sent = true; list.reload() }) }
+}
+
+/** The justification form as the redesign's bottom sheet. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun JustifySheet(graph: AppGraph, classId: String, r: Justifiable, zone: String?, onCancel: () -> Unit, onSent: () -> Unit) {
+    val c = KTheme.colors
+    androidx.compose.material3.ModalBottomSheet(
+        onDismissRequest = onCancel,
+        sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = c.canvas,
+        shape = online.kourassa.app.ui.theme.Radii.Sheet,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 24.dp).navigationBarsPadding().imePadding()) {
+            val day = Dates.parse(r.openedAt)?.let { Dates.shortDay(it, zone) }
+            Text(listOfNotNull(day, r.groupName.ifEmpty { stringResource(R.string.attendance_wholeClass) }, stringResource(statusLabel(r.status))).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
+            JustifyForm(graph, classId, r, onCancel, onSent)
         }
     }
 }
@@ -119,8 +140,8 @@ private fun JustifyForm(graph: AppGraph, classId: String, r: Justifiable, onCanc
             busy = false
         }
     }
-    Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(stringResource(R.string.justify_title), style = MaterialTheme.typography.titleSmall, color = KTheme.colors.fg)
+    Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(stringResource(R.string.justify_title), style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp), color = KTheme.colors.fg)
         ErrorText.text(failure, JUSTIFY_ERRORS)?.let { Banner(it, Tone.Danger) }
         KTextField(
             value = note,
@@ -132,10 +153,11 @@ private fun JustifyForm(graph: AppGraph, classId: String, r: Justifiable, onCanc
             minLines = 3,
             enabled = !busy,
         )
+        SecondaryButton(stringResource(R.string.justify_file), onClick = { picker.launch(FILE_TYPES) }, enabled = !busy, icon = R.drawable.ic_link, modifier = Modifier.fillMaxWidth())
         Text(fileName ?: stringResource(R.string.justify_fileHint), style = MaterialTheme.typography.bodySmall, color = KTheme.colors.fgMuted)
-        SecondaryButton(stringResource(R.string.justify_file), onClick = { picker.launch(FILE_TYPES) }, enabled = !busy, icon = R.drawable.ic_link)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PrimaryButton(stringResource(R.string.justify_submit), loading = busy, enabled = !busy && (note.isNotBlank() || fileId != null), onClick = {
+            SecondaryButton(stringResource(R.string.common_cancel), onClick = onCancel, enabled = !busy, modifier = Modifier.weight(1f))
+            PrimaryButton(modifier = Modifier.weight(1f), text = stringResource(R.string.justify_submit), loading = busy, enabled = !busy && (note.isNotBlank() || fileId != null), onClick = {
                 busy = true
                 scope.launch {
                     val res = graph.studentApi.justify(classId, JustifyBody(r.sessionId, note.trim(), fileId))
@@ -143,7 +165,6 @@ private fun JustifyForm(graph: AppGraph, classId: String, r: Justifiable, onCanc
                     if (res is ApiResult.Ok) onSent() else failure = res
                 }
             })
-            GhostButton(stringResource(R.string.common_cancel), onClick = onCancel, enabled = !busy)
         }
     }
 }

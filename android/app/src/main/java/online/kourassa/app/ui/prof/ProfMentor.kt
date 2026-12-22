@@ -1,5 +1,7 @@
 package online.kourassa.app.ui.prof
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.horizontalScroll
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -173,29 +175,33 @@ fun ProfProjects(graph: AppGraph, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().testTag("prof-projects"), horizontalAlignment = Alignment.CenterHorizontally) {
         BackHeader(stringResource(R.string.projects_title), null, onBack)
         Column(MENTOR_COLUMN.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Segmented(ProfMentorApi.STATES.map { it to stringResource(projectStateLabel(it)) } + ("" to stringResource(R.string.projects_filter_allStates)), state, { state = it })
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((v, label) in ProfMentorApi.STATES.map { it to stringResource(projectStateLabel(it)) } + ("" to stringResource(R.string.projects_filter_allStates))) {
+                    online.kourassa.app.ui.kit.FilterPill(label, state == v, onClick = { state = v })
+                }
+            }
             KTextField(q, { q = it.take(100) }, stringResource(R.string.projects_list_search))
         }
         LoadedContent(list) { projects ->
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                if (!readOnly) item(key = "new") { PrimaryButton(stringResource(R.string.projects_new), onClick = { creating = true }, modifier = MENTOR_COLUMN) }
+          online.kourassa.app.ui.kit.FabBox(if (readOnly) null else stringResource(R.string.projects_new), onFab = { creating = true }) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (projects.isEmpty()) item(key = "empty") {
                     if (query.isNotEmpty()) EmptyState(stringResource(R.string.projects_list_noResult), body = stringResource(R.string.projects_list_noResultHint), icon = R.drawable.ic_groups)
                     else EmptyState(stringResource(R.string.projects_empty), body = stringResource(R.string.projects_emptyHint), icon = R.drawable.ic_groups)
                 }
-                items(projects, key = { it.id }) { p ->
-                    KCard(MENTOR_COLUMN, onClick = { open = p.id }, onClickLabel = p.title) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(p.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = c.fg)
-                            StatusChip(stringResource(projectKindLabel(p.kind)), Tone.Brand)
-                        }
-                        Text(
-                            listOf(p.students.joinToString(", ") { it.displayName }, stringResource(projectStateLabel(p.state))).filter { it.isNotBlank() }.joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall, color = c.fgMuted,
-                        )
+                if (projects.isNotEmpty()) item(key = "list") {
+                    online.kourassa.app.ui.kit.GroupCard(projects, MENTOR_COLUMN) { p ->
+                        online.kourassa.app.ui.kit.KRow(
+                            p.title,
+                            subtitle = listOf(stringResource(projectKindLabel(p.kind)), p.students.joinToString(", ") { it.displayName }).filter { it.isNotBlank() }.joinToString(" · "),
+                            icon = R.drawable.ic_groups,
+                            tone = when (p.kind) { "internship" -> Tone.Warning; "pfe" -> Tone.Brand; else -> Tone.Accent },
+                            onClick = { open = p.id },
+                        ) { StatusChip(stringResource(projectStateLabel(p.state)), if (p.state == "active") Tone.Success else Tone.Neutral) }
                     }
                 }
             }
+          }
         }
     }
     if (creating) ProjectDialog(graph, null, onDismiss = { creating = false }) { creating = false; open = it.id }
@@ -302,17 +308,17 @@ private fun ProjectDetails(graph: AppGraph, p: Project, readOnly: Boolean, onCha
         Column(MENTOR_COLUMN, verticalArrangement = Arrangement.spacedBy(10.dp)) {
             ErrorText.text(failure, ProfMentorApi.PROJECT_ERRORS)?.let { Banner(it, Tone.Danger) }
             if (p.readOnly) Banner(stringResource(if (p.state == "archived") R.string.projects_readOnlyArchived else R.string.projects_readOnlyBanner), Tone.Neutral)
-            KCard(Modifier.fillMaxWidth()) {
-                SectionTitle(stringResource(R.string.projects_overview))
+            KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
                 if (p.descriptionMd.isBlank()) Text(stringResource(R.string.projects_noDescription), color = c.fgMuted) else Markdown(p.descriptionMd)
-                for ((label, v) in listOf(
-                    R.string.projects_field_company to p.companyName,
-                    R.string.projects_field_externalSupervisor to p.externalSupervisor,
-                    R.string.projects_field_startsOn to p.startsOn.orEmpty(),
-                    R.string.projects_field_endsOn to p.endsOn.orEmpty(),
-                    R.string.projects_field_semester to p.semesterLabel.orEmpty(),
-                )) if (v.isNotBlank()) Text("${stringResource(label)} : $v", style = MaterialTheme.typography.bodyMedium, color = c.fg)
             }
+            val facts = listOf(
+                R.string.projects_field_company to p.companyName,
+                R.string.projects_field_externalSupervisor to p.externalSupervisor,
+                R.string.projects_field_startsOn to p.startsOn.orEmpty(),
+                R.string.projects_field_endsOn to p.endsOn.orEmpty(),
+                R.string.projects_field_semester to p.semesterLabel.orEmpty(),
+            ).filter { it.second.isNotBlank() }
+            if (facts.isNotEmpty()) online.kourassa.app.ui.kit.GroupCard(facts, dividerStart = 14.dp) { (label, v) -> online.kourassa.app.ui.kit.KeyValueRow(stringResource(label), v) }
             if (graph.session.account?.impersonating != true) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (!p.readOnly) SecondaryButton(stringResource(R.string.projects_edit), onClick = { editing = true })
                 when (p.state) {
@@ -325,13 +331,18 @@ private fun ProjectDetails(graph: AppGraph, p: Project, readOnly: Boolean, onCha
                 }
                 GhostButton(stringResource(R.string.projects_action_delete), onClick = { deleting = true })
             }
-            KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 12.dp)) {
-                SectionTitle(stringResource(R.string.projects_students_title), Modifier.padding(horizontal = 20.dp))
-                if (p.students.isEmpty()) Text(stringResource(R.string.projects_students_empty), Modifier.padding(horizontal = 20.dp), color = c.fgMuted)
-                for (s in p.students) ListRow(s.displayName, trailing = if (readOnly) null else ({
-                    IconButton(onClick = { unlinking = s.accountId to s.displayName }) { Icon(painterResource(R.drawable.ic_close), tr(R.string.projects_students_removeNamed, "name" to s.displayName)) }
-                }))
-                if (!readOnly && p.students.size < 6) Column(Modifier.padding(horizontal = 20.dp)) {
+            online.kourassa.app.ui.kit.SectionHeader("${stringResource(R.string.projects_students_title)} · ${p.students.size} / 6", Modifier.padding(top = 6.dp))
+            KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 2.dp)) {
+                if (p.students.isEmpty()) Text(stringResource(R.string.projects_students_empty), Modifier.padding(14.dp), color = c.fgMuted)
+                p.students.forEachIndexed { i, s ->
+                    if (i > 0) online.kourassa.app.ui.kit.RowDivider(start = 62.dp)
+                    Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        online.kourassa.app.ui.kit.Avatar(s.displayName, size = 36.dp)
+                        Text(s.displayName, style = MaterialTheme.typography.titleSmall, color = c.fg, modifier = Modifier.weight(1f))
+                        if (!readOnly) online.kourassa.app.ui.kit.CircleIconButton(R.drawable.ic_close, tr(R.string.projects_students_removeNamed, "name" to s.displayName), { unlinking = s.accountId to s.displayName })
+                    }
+                }
+                if (!readOnly && p.students.size < 6) Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                     PersonSearch(stringResource(R.string.projects_students_search), stringResource(R.string.projects_students_searchEmpty), { s ->
                         when (val r = graph.profMentorApi.projectStudents(s)) { is ApiResult.Ok -> ApiResult.Ok(r.value.map { it.id to listOf(it.displayName, it.email).filter(String::isNotBlank).joinToString(" · ") }); else -> ApiResult.Ok(emptyList()) }
                     }) { sid, _ -> run({ graph.profMentorApi.linkStudent(p.id, sid) }) }
@@ -572,19 +583,21 @@ fun ProfPhds(graph: AppGraph, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().testTag("prof-phd"), horizontalAlignment = Alignment.CenterHorizontally) {
         BackHeader(stringResource(R.string.phd_title), null, onBack)
         LoadedContent(list) { phds ->
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                if (graph.session.account?.impersonating != true) item(key = "new") { PrimaryButton(stringResource(R.string.phd_new), onClick = { creating = true }, modifier = MENTOR_COLUMN) }
+          online.kourassa.app.ui.kit.FabBox(if (graph.session.account?.impersonating == true) null else stringResource(R.string.phd_new), onFab = { creating = true }) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (phds.isEmpty()) item(key = "empty") { EmptyState(stringResource(R.string.phd_empty), body = stringResource(R.string.phd_emptyHint), icon = R.drawable.ic_school) }
-                items(phds, key = { it.id }) { p ->
-                    KCard(MENTOR_COLUMN, onClick = { open = p.id }, onClickLabel = p.title) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(p.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = c.fg)
-                            StatusChip(stringResource(phdStateLabel(p.state)), if (p.state == "active") Tone.Success else Tone.Neutral)
-                        }
-                        Text(listOf(p.student.displayName, p.laboratory).filter(String::isNotBlank).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
+                if (phds.isNotEmpty()) item(key = "list") {
+                    online.kourassa.app.ui.kit.GroupCard(phds, MENTOR_COLUMN) { p ->
+                        online.kourassa.app.ui.kit.KRow(
+                            p.title,
+                            subtitle = listOf(p.student.displayName, p.laboratory).filter(String::isNotBlank).joinToString(" · "),
+                            icon = R.drawable.ic_school,
+                            onClick = { open = p.id },
+                        ) { StatusChip(stringResource(phdStateLabel(p.state)), if (p.state == "active") Tone.Success else Tone.Neutral) }
                     }
                 }
             }
+          }
         }
     }
     if (creating) PhdDialog(graph, null, onDismiss = { creating = false }) { creating = false; open = it.id }
@@ -683,17 +696,18 @@ private fun PhdDetails(graph: AppGraph, p: PhdRecord, readOnly: Boolean, onChang
         Column(MENTOR_COLUMN, verticalArrangement = Arrangement.spacedBy(10.dp)) {
             ErrorText.text(failure, ProfMentorApi.PHD_ERRORS)?.let { Banner(it, Tone.Danger) }
             if (p.readOnly) Banner(stringResource(R.string.phd_readOnlyCosupervisor), Tone.Neutral)
-            KCard(Modifier.fillMaxWidth()) {
-                for ((label, v) in listOf(
-                    R.string.phd_field_student to p.student.displayName,
-                    R.string.phd_field_supervisor to p.supervisorName,
-                    R.string.phd_field_laboratory to p.laboratory,
-                    R.string.phd_field_specialty to p.specialty,
-                    R.string.phd_field_enrollmentYear to (p.enrollmentYear.takeIf { it > 0 }?.toString().orEmpty()),
-                    R.string.phd_field_startedOn to p.startedOn.orEmpty(),
-                    R.string.phd_field_defendedOn to p.defendedOn.orEmpty(),
-                )) if (v.isNotBlank()) Text("${stringResource(label)} : $v", style = MaterialTheme.typography.bodyMedium, color = c.fg)
-                SectionTitle(stringResource(R.string.phd_field_abstract), Modifier.padding(top = 8.dp))
+            val facts = listOf(
+                R.string.phd_field_student to p.student.displayName,
+                R.string.phd_field_supervisor to p.supervisorName,
+                R.string.phd_field_laboratory to p.laboratory,
+                R.string.phd_field_specialty to p.specialty,
+                R.string.phd_field_enrollmentYear to (p.enrollmentYear.takeIf { it > 0 }?.toString().orEmpty()),
+                R.string.phd_field_startedOn to p.startedOn.orEmpty(),
+                R.string.phd_field_defendedOn to p.defendedOn.orEmpty(),
+            ).filter { it.second.isNotBlank() }
+            if (facts.isNotEmpty()) online.kourassa.app.ui.kit.GroupCard(facts, dividerStart = 14.dp) { (label, v) -> online.kourassa.app.ui.kit.KeyValueRow(stringResource(label), v) }
+            online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.phd_field_abstract), Modifier.padding(top = 6.dp))
+            KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
                 if (p.abstractMd.isBlank()) Text(stringResource(R.string.phd_noAbstract), color = c.fgMuted) else Markdown(p.abstractMd)
             }
             if (!readOnly) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -704,11 +718,17 @@ private fun PhdDetails(graph: AppGraph, p: PhdRecord, readOnly: Boolean, onChang
                 } else GhostButton(stringResource(R.string.projects_action_activate), onClick = { run({ graph.profMentorApi.patchPhd(p.id, PhdPatch(state = "active")) }) })
                 GhostButton(stringResource(R.string.phd_action_delete), onClick = { deleting = true })
             }
-            KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 12.dp)) {
-                SectionTitle(stringResource(R.string.phd_cosupervisors_title), Modifier.padding(horizontal = 20.dp))
-                if (p.cosupervisors.isEmpty()) Text(stringResource(R.string.phd_cosupervisors_empty), Modifier.padding(horizontal = 20.dp), color = c.fgMuted)
-                for (s in p.cosupervisors) ListRow(s.displayName)
-                if (!readOnly) Column(Modifier.padding(horizontal = 20.dp)) {
+            online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.phd_cosupervisors_title), Modifier.padding(top = 6.dp))
+            KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 2.dp)) {
+                if (p.cosupervisors.isEmpty()) Text(stringResource(R.string.phd_cosupervisors_empty), Modifier.padding(14.dp), color = c.fgMuted)
+                p.cosupervisors.forEachIndexed { i, s ->
+                    if (i > 0) online.kourassa.app.ui.kit.RowDivider(start = 62.dp)
+                    Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        online.kourassa.app.ui.kit.Avatar(s.displayName, size = 36.dp)
+                        Text(s.displayName, style = MaterialTheme.typography.titleSmall, color = c.fg)
+                    }
+                }
+                if (!readOnly) Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                     PersonSearch(stringResource(R.string.phd_cosupervisors_search), stringResource(R.string.phd_cosupervisors_searchEmpty), { q ->
                         when (val r = graph.profMentorApi.phdProfessors(q)) { is ApiResult.Ok -> ApiResult.Ok(r.value.map { it.id to listOf(it.displayName, it.email).filter(String::isNotBlank).joinToString(" · ") }); else -> ApiResult.Ok(emptyList()) }
                     }) { pid, _ -> run({ graph.profMentorApi.addCosupervisor(p.id, pid) }) }

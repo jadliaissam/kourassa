@@ -172,18 +172,22 @@ private fun AttendanceTab(graph: AppGraph, classId: String, zone: String?, live:
     LoadedContent(att) { a ->
         Column(COLUMN.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             a.absence?.let { abs ->
-                KCard(Modifier.fillMaxWidth()) {
-                    SectionTitle(stringResource(R.string.studentClass_section_attendance))
-                    Text("${abs.count} / ${abs.limit}", style = MaterialTheme.typography.headlineSmall, color = if (abs.count >= abs.limit) KTheme.colors.dangerFg else KTheme.colors.fg)
+                KCard(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        online.kourassa.app.ui.kit.ProgressRing((abs.count.toFloat() / abs.limit.coerceAtLeast(1)).coerceIn(0f, 1f), "${abs.count}/${abs.limit}", color = if (abs.count >= abs.limit) KTheme.colors.danger else KTheme.colors.warning, size = 56.dp)
+                        Text(stringResource(R.string.studentClass_section_attendance), style = MaterialTheme.typography.titleSmall, color = KTheme.colors.fg, modifier = Modifier.weight(1f))
+                    }
                 }
             }
             if (a.sessions.isEmpty()) {
                 EmptyState(stringResource(R.string.checkIn_noSession), icon = R.drawable.ic_calendar)
             }
             for (s in a.sessions) {
-                KCard(Modifier.fillMaxWidth()) {
-                    Text(s.groupName.ifEmpty { stringResource(R.string.attendance_wholeClass) }, style = MaterialTheme.typography.titleMedium, color = KTheme.colors.fg)
-                    Dates.parse(s.endsAt)?.let { Text(tr(R.string.checkIn_openUntil, "time" to Dates.time(it, zone)), style = MaterialTheme.typography.bodySmall, color = KTheme.colors.fgMuted) }
+                KCard(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp)) {
+                    Row(Modifier.padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(s.groupName.ifEmpty { stringResource(R.string.attendance_wholeClass) }, style = MaterialTheme.typography.titleSmall, color = KTheme.colors.fg, modifier = Modifier.weight(1f))
+                        Dates.parse(s.endsAt)?.let { StatusChip(tr(R.string.checkIn_openUntil, "time" to Dates.time(it, zone)), Tone.Success) }
+                    }
                     val rec = s.checkIn
                     if (rec != null) {
                         val at = Dates.parse(rec.checkedInAt)?.let { Dates.time(it, zone) }

@@ -361,7 +361,7 @@ internal fun ChatSheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
 private fun Bubble(m: ChatMessage, highlighted: Boolean, onLongPress: () -> Unit, onReact: (String) -> Unit, onOpenFile: (online.kourassa.app.api.ChatFile) -> Unit) {
     val c = KTheme.colors
     val mine = m.mine
-    val shape = RoundedCornerShape(16.dp, 16.dp, if (mine) 4.dp else 16.dp, if (mine) 16.dp else 4.dp)
+    val shape = RoundedCornerShape(18.dp, 18.dp, if (mine) 6.dp else 18.dp, if (mine) 18.dp else 6.dp)
     val actionsLabel = tr(R.string.chat_actions, "name" to (m.sender?.name ?: ""))
     Column(
         Modifier.fillMaxWidth().background(if (highlighted) c.warningSubtle else androidx.compose.ui.graphics.Color.Transparent, Radii.Small),
