@@ -66,4 +66,9 @@
     <string name="mobile_see_all">Voir tout</string>
     <string name="mobile_open_class">Ouvrir la classe</string>
     <string name="mobile_kpi_sessions">Séances</string>
+    <string name="mobile_exam_noPages">Aucune page</string>
+    <plurals name="mobile_exam_pages">
+        <item quantity="one">%1$d page</item>
+        <item quantity="other">%1$d pages</item>
+    </plurals>
 </resources>

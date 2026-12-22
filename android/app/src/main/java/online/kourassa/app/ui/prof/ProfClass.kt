@@ -557,7 +557,7 @@ internal fun WebTab(graph: AppGraph, path: String) {
             icon = R.drawable.ic_school,
             modifier = Modifier.widthIn(max = 420.dp),
             action = {
-                SecondaryButton(stringResource(R.string.mobile_open_web), onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, "${graph.serverUrl}$path".toUri())) } }, icon = R.drawable.ic_link)
+                online.kourassa.app.ui.kit.PrimaryButton(stringResource(R.string.mobile_open_web), onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, "${graph.serverUrl}$path".toUri())) } }, modifier = Modifier.fillMaxWidth(), icon = R.drawable.ic_link)
             },
         )
     }
