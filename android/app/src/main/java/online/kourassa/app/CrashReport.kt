@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
 import android.os.Build
+import android.util.Log
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
@@ -26,6 +27,7 @@ object CrashReport {
         val app = context.applicationContext
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            runCatching { Log.e("Kourassa", "Crash on ${thread.name}", error) }
             runCatching {
                 val text = buildString {
                     append("Kourassa ").append(BuildConfig.VERSION_NAME)
