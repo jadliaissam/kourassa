@@ -1,5 +1,7 @@
 package online.kourassa.app.ui.student
 
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
 import online.kourassa.app.ui.kit.SectionTab
 import online.kourassa.app.ui.kit.SectionTabs
 
@@ -43,6 +45,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import kotlinx.coroutines.launch
 import online.kourassa.app.AppGraph
@@ -152,12 +155,12 @@ private fun AnnouncementsTab(graph: AppGraph, classId: String, zone: String?, li
         } else {
             LazyColumn(COLUMN.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(p.announcements, key = { it.id }) { a ->
-                    KCard(Modifier.fillMaxWidth()) {
-                        Text(a.title, style = MaterialTheme.typography.titleMedium, color = KTheme.colors.fg)
+                    KCard(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp)) {
+                        Text(a.title, style = MaterialTheme.typography.titleMedium, color = KTheme.colors.fg, modifier = Modifier.padding(bottom = 6.dp))
+                        Markdown(a.bodyMd)
                         val at = Dates.parse(a.publishedAt)?.let { Dates.dateTime(it, zone) }.orEmpty()
                         val meta = listOfNotNull(at, a.group?.name, if (a.editedAt != null) stringResource(R.string.announcements_edited) else null).joinToString(" · ")
-                        Text(meta, style = MaterialTheme.typography.labelSmall, color = KTheme.colors.fgMuted, modifier = Modifier.padding(bottom = 8.dp))
-                        Markdown(a.bodyMd)
+                        Text(meta, style = MaterialTheme.typography.bodySmall, color = KTheme.colors.fgMuted, modifier = Modifier.padding(top = 6.dp))
                     }
                 }
             }
@@ -207,45 +210,52 @@ private fun MaterialsTab(graph: AppGraph, classId: String, live: Int, onItem: (S
         } else {
             val all = list.flatMap { flatten(it) }
             LazyColumn(COLUMN.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                item {
-                    Text(tr(R.string.reader_progress, "done" to all.count { it.done }, "total" to all.size), style = MaterialTheme.typography.labelMedium, color = KTheme.colors.fgMuted)
-                }
-                items(list, key = { it.id }) { s -> SectionCard(s, onItem) }
+                item(key = "progress") { ProgressCard(all.count { it.done }, all.size) }
+                items(list, key = { it.id }) { s -> SectionBlock(s, onItem) }
             }
+        }
+    }
+}
+
+/** The redesign's progress card: "3/4 terminés", the percentage and a bar. */
+@Composable
+private fun ProgressCard(done: Int, total: Int) {
+    val c = KTheme.colors
+    val pct = if (total > 0) done * 100 / total else 0
+    KCard(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(tr(R.string.reader_progress, "done" to done, "total" to total), style = MaterialTheme.typography.titleSmall, color = c.fg, modifier = Modifier.weight(1f))
+            Text("$pct %", style = MaterialTheme.typography.titleSmall, color = c.primary)
+        }
+        Box(Modifier.padding(top = 10.dp).fillMaxWidth().heightIn(min = 8.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(4.dp)).background(c.surfaceHover)) {
+            Box(Modifier.fillMaxWidth(pct / 100f).heightIn(min = 8.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(4.dp)).background(c.primary))
         }
     }
 }
 
 private fun flatten(s: StudentSection): List<StudentItem> = s.items + s.chapters.flatMap { flatten(it) }
 
+/** A section: its heading, its items in one card, then its chapters the same way. */
 @Composable
-private fun SectionCard(s: StudentSection, onItem: (StudentItem) -> Unit, depth: Int = 0) {
+private fun SectionBlock(s: StudentSection, onItem: (StudentItem) -> Unit, depth: Int = 0) {
     val c = KTheme.colors
-    KCard(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 12.dp)) {
-        Text(s.title, style = if (depth == 0) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall, color = c.fg, modifier = Modifier.padding(horizontal = 16.dp))
-        for (i in s.items) ItemRow(i, onItem)
-        for (ch in s.chapters) {
-            Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp)) { SectionCard(ch, onItem, depth + 1) }
-        }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (depth == 0) online.kourassa.app.ui.kit.SectionHeader(s.title)
+        else Text(s.title, style = MaterialTheme.typography.titleSmall, color = c.fgMuted, modifier = Modifier.padding(start = 2.dp, top = 4.dp).semantics { heading() })
+        if (s.items.isNotEmpty()) online.kourassa.app.ui.kit.GroupCard(s.items) { i -> ItemRow(i, onItem) }
+        for (ch in s.chapters) SectionBlock(ch, onItem, depth + 1)
     }
 }
 
 @Composable
 private fun ItemRow(i: StudentItem, onItem: (StudentItem) -> Unit) {
-    val c = KTheme.colors
-    val icon = when (i.kind) {
-        "link" -> R.drawable.ic_link
-        "file" -> R.drawable.ic_download
-        "video" -> R.drawable.ic_school
-        else -> R.drawable.ic_book
+    val (icon, tone, kind) = when (i.kind) {
+        "link" -> Triple(R.drawable.ic_link, Tone.Brand, R.string.materials_kind_link)
+        "file" -> Triple(R.drawable.ic_download, Tone.Warning, R.string.materials_kind_file)
+        "video" -> Triple(R.drawable.ic_school, Tone.Accent, R.string.materials_kind_video)
+        else -> Triple(R.drawable.ic_book, Tone.Brand, R.string.materials_kind_page)
     }
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(role = Role.Button) { onItem(i) }.padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Icon(painterResource(icon), contentDescription = null, tint = c.fgMuted)
-        Text(i.title, style = MaterialTheme.typography.bodyLarge, color = c.fg, modifier = Modifier.weight(1f))
+    online.kourassa.app.ui.kit.KRow(i.title, subtitle = stringResource(kind), icon = icon, tone = tone, onClick = { onItem(i) }) {
         if (i.done) StatusChip(stringResource(R.string.reader_done), Tone.Success)
     }
 }
@@ -310,49 +320,61 @@ fun GradesView(g: MyGrades) {
             EmptyState(stringResource(R.string.grades_emptyTitle), body = stringResource(R.string.grades_emptyDescription), icon = R.drawable.ic_grades)
             return@Column
         }
+        // The redesign's summary: a ring with the final grade, its label, the grade and the verdict.
         KCard(Modifier.fillMaxWidth()) {
-            SectionTitle(stringResource(R.string.myGrades_final))
             val f = g.final
-            when {
-                f != null -> {
-                    Text(tr(R.string.myGrades_grade, "grade" to fmt(f), "max" to fmt(scale)), style = MaterialTheme.typography.headlineMedium, color = c.fg)
-                    g.passed?.let { StatusChip(stringResource(if (it) R.string.myGrades_passed else R.string.myGrades_failed), if (it) Tone.Success else Tone.Danger) }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                if (f != null && scale > 0) {
+                    online.kourassa.app.ui.kit.ProgressRing(
+                        (f / scale).toFloat(), fmt(f),
+                        color = if (g.passed == false) c.danger else c.success,
+                        size = 84.dp,
+                    )
                 }
-                !g.finalReady -> Text(stringResource(R.string.myGrades_finalPending), style = MaterialTheme.typography.bodyMedium, color = c.fgMuted)
-                else -> Text(stringResource(R.string.myGrades_finalNone), style = MaterialTheme.typography.bodyMedium, color = c.fgMuted)
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.myGrades_final), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
+                    when {
+                        f != null -> {
+                            Text(tr(R.string.myGrades_grade, "grade" to fmt(f), "max" to fmt(scale)), style = MaterialTheme.typography.headlineSmall, color = c.fg)
+                            g.passed?.let { StatusChip(stringResource(if (it) R.string.myGrades_passed else R.string.myGrades_failed), if (it) Tone.Success else Tone.Danger, Modifier.padding(top = 6.dp)) }
+                        }
+                        !g.finalReady -> Text(stringResource(R.string.myGrades_finalPending), style = MaterialTheme.typography.bodyMedium, color = c.fgMuted)
+                        else -> Text(stringResource(R.string.myGrades_finalNone), style = MaterialTheme.typography.bodyMedium, color = c.fgMuted)
+                    }
+                }
             }
         }
         val byCategory = g.columns.groupBy { it.categoryId }
-        for (cat in g.categories) {
+        val tones = listOf(Tone.Brand, Tone.Accent, Tone.Warning, Tone.Success, Tone.Danger)
+        g.categories.forEachIndexed { ci, cat ->
             val cols = byCategory[cat.id].orEmpty()
-            if (cols.isEmpty()) continue
-            KCard(Modifier.fillMaxWidth()) {
-                Text(cat.name, style = MaterialTheme.typography.titleMedium, color = c.fg)
-                cat.average?.let { Text(tr(R.string.myGrades_average, "grade" to fmt(it), "max" to fmt(scale)), style = MaterialTheme.typography.bodySmall, color = c.fgMuted) }
-                for (col in cols) GradeRow(col.title, col.cell.status, col.cell.value, scale, col.cell.dropped, ::fmt)
+            if (cols.isNotEmpty()) {
+                GradeHeader(cat.name, cat.average?.let { tr(R.string.myGrades_average, "grade" to fmt(it), "max" to fmt(scale)) })
+                online.kourassa.app.ui.kit.GroupCard(cols) { col -> GradeRow(col.title, col.cell.status, col.cell.value, scale, col.cell.dropped, tones[ci % tones.size], ::fmt) }
             }
         }
         val loose = byCategory[null].orEmpty()
         if (loose.isNotEmpty()) {
-            KCard(Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.myGrades_uncategorized), style = MaterialTheme.typography.titleMedium, color = c.fg)
-                for (col in loose) GradeRow(col.title, col.cell.status, col.cell.value, scale, col.cell.dropped, ::fmt)
-            }
+            GradeHeader(stringResource(R.string.myGrades_uncategorized), null)
+            online.kourassa.app.ui.kit.GroupCard(loose) { col -> GradeRow(col.title, col.cell.status, col.cell.value, scale, col.cell.dropped, Tone.Neutral, ::fmt) }
         }
     }
 }
 
 @Composable
-private fun GradeRow(title: String, status: String, value: Double?, scale: Double, dropped: Boolean, fmt: (Double) -> String) {
+private fun GradeHeader(title: String, note: String?) {
     val c = KTheme.colors
-    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, style = MaterialTheme.typography.bodyLarge, color = c.fg, modifier = Modifier.weight(1f))
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(title, style = MaterialTheme.typography.titleLarge.copy(fontSize = 15.sp, lineHeight = 20.sp), color = c.fg, modifier = Modifier.weight(1f).semantics { heading() })
+        if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
+    }
+}
+
+@Composable
+private fun GradeRow(title: String, status: String, value: Double?, scale: Double, dropped: Boolean, tone: Tone, fmt: (Double) -> String) {
+    online.kourassa.app.ui.kit.KRow(title, icon = R.drawable.ic_grades, tone = tone, subtitle = if (dropped && status == "graded") stringResource(R.string.myGrades_dropped) else null) {
         when (status) {
-            "graded" -> Text(
-                tr(R.string.myGrades_grade, "grade" to fmt(value ?: 0.0), "max" to fmt(scale)) + if (dropped) " · " + stringResource(R.string.myGrades_dropped) else "",
-                style = MaterialTheme.typography.titleSmall,
-                color = c.fg,
-            )
+            "graded" -> online.kourassa.app.ui.kit.RowFigure(tr(R.string.myGrades_grade, "grade" to fmt(value ?: 0.0), "max" to fmt(scale)))
             "missing" -> StatusChip(stringResource(R.string.myGrades_status_missing), Tone.Danger)
             "excused" -> StatusChip(stringResource(R.string.myGrades_status_excused), Tone.Neutral)
             else -> StatusChip(stringResource(R.string.myGrades_status_pending), Tone.Warning)

@@ -1,5 +1,7 @@
 package online.kourassa.app.ui.student
 
+import online.kourassa.app.ui.kit.KRow
+import online.kourassa.app.ui.kit.GroupCard
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -111,11 +113,17 @@ fun PresentationsTab(graph: AppGraph, classId: String, zone: String?, live: Int,
             return@LoadedContent
         }
         LazyColumn(Modifier.widthIn(max = 720.dp).fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(items, key = { it.id }) { p ->
-                KCard(Modifier.fillMaxWidth(), onClick = { open = p.id }, onClickLabel = p.title) {
-                    Text(p.title, style = MaterialTheme.typography.titleMedium, color = c.fg)
-                    Dates.parse(p.scheduledAt)?.let { Text(Dates.dateTime(it, p.timezone ?: zone) + (p.room?.let { r -> " · $r" } ?: ""), style = MaterialTheme.typography.bodySmall, color = c.fgMuted) }
-                    StatusChip(stringResource(STATUS_LABEL[p.status] ?: R.string.presentations_status_in_progress), statusTone(p.status), Modifier.padding(top = 6.dp))
+            item(key = "list") {
+                GroupCard(items) { p ->
+                    KRow(
+                        p.title,
+                        subtitle = Dates.parse(p.scheduledAt)?.let { Dates.dateTime(it, p.timezone ?: zone) + (p.room?.let { r -> " · $r" } ?: "") },
+                        icon = R.drawable.ic_person,
+                        tone = Tone.Warning,
+                        onClick = { open = p.id },
+                    ) {
+                        StatusChip(stringResource(STATUS_LABEL[p.status] ?: R.string.presentations_status_in_progress), statusTone(p.status))
+                    }
                 }
             }
         }

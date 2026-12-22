@@ -95,24 +95,27 @@ fun ProfCourses(graph: AppGraph) {
         return
     }
     Column(Modifier.fillMaxSize().testTag("prof-courses"), horizontalAlignment = Alignment.CenterHorizontally) {
-        Segmented(listOf(false to stringResource(R.string.courses_list_mine), true to stringResource(R.string.courses_list_shared)), shared, { shared = it }, COLUMN.padding(horizontal = 16.dp, vertical = 8.dp))
+        androidx.compose.foundation.layout.Row(COLUMN.padding(horizontal = 16.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for ((v, label) in listOf(false to stringResource(R.string.courses_list_mine), true to stringResource(R.string.courses_list_shared))) {
+                online.kourassa.app.ui.kit.FilterPill(label, shared == v, { shared = v })
+            }
+        }
         LoadedContent(list) { page ->
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                if (!shared && graph.session.account?.impersonating != true) item(key = "new") { PrimaryButton(stringResource(R.string.course_new), onClick = { creating = true }, modifier = COLUMN) }
+            online.kourassa.app.ui.kit.FabBox(if (!shared && graph.session.account?.impersonating != true) stringResource(R.string.course_new) else null, { creating = true }) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (page.courses.isEmpty()) item(key = "empty") {
                     if (shared) EmptyState(stringResource(R.string.courses_shared_empty), body = stringResource(R.string.courses_shared_emptyHint), icon = R.drawable.ic_book)
                     else EmptyState(stringResource(R.string.workspace_courses_empty), body = stringResource(R.string.workspace_courses_emptyHint), icon = R.drawable.ic_book)
                 }
-                items(page.courses, key = { it.id }) { co ->
-                    KCard(COLUMN, onClick = { open = co.id }, onClickLabel = co.title) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(co.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = c.fg)
+                if (page.courses.isNotEmpty()) item(key = "list") {
+                    online.kourassa.app.ui.kit.GroupCard(page.courses, COLUMN) { co ->
+                        val sub = listOfNotNull(co.owner?.takeIf { co.access != "owner" }?.displayName, co.description.takeIf { it.isNotBlank() }?.lineSequence()?.first()?.take(80)).joinToString(" · ")
+                        online.kourassa.app.ui.kit.KRow(co.title, subtitle = sub, icon = R.drawable.ic_book, tone = Tone.Brand, onClick = { open = co.id }) {
                             if (co.access != "owner") StatusChip(stringResource(accessLabel(co.access)), Tone.Brand)
                         }
-                        if (co.description.isNotBlank()) Text(co.description, style = MaterialTheme.typography.bodySmall, color = c.fgMuted, maxLines = 2)
-                        co.owner?.takeIf { co.access != "owner" }?.let { Text(it.displayName, style = MaterialTheme.typography.labelSmall, color = c.fgSubtle) }
                     }
                 }
+            }
             }
         }
     }

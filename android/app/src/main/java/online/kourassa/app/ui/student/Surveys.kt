@@ -1,5 +1,7 @@
 package online.kourassa.app.ui.student
 
+import online.kourassa.app.ui.kit.KRow
+import online.kourassa.app.ui.kit.GroupCard
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -172,17 +174,15 @@ fun SurveysTab(graph: AppGraph, classId: String, zone: String?, live: Int, readO
             return@LoadedContent
         }
         LazyColumn(Modifier.widthIn(max = 720.dp).fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(surveys, key = { it.id }) { s ->
-                KCard(Modifier.fillMaxWidth(), onClick = { open = s.id }, onClickLabel = s.title) {
-                    Text(s.title, style = MaterialTheme.typography.titleMedium, color = c.fg)
-                    Text(closing(s, zone), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
-                    Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item(key = "list") {
+                GroupCard(surveys) { s ->
+                    val anon = if (s.anonymous) " · " + stringResource(R.string.surveys_form_anonymousShort) else ""
+                    KRow(s.title, subtitle = closing(s, zone) + anon, icon = R.drawable.ic_list, tone = Tone.Accent, onClick = { open = s.id }) {
                         when {
                             s.submitted > 0 -> StatusChip(stringResource(R.string.surveys_form_answered), Tone.Success)
                             s.hasDraft -> StatusChip(stringResource(R.string.surveys_form_draft), Tone.Warning)
                             else -> StatusChip(stringResource(R.string.surveys_form_toAnswer), Tone.Brand)
                         }
-                        if (s.anonymous) StatusChip(stringResource(R.string.surveys_form_anonymousShort), Tone.Neutral)
                     }
                 }
             }

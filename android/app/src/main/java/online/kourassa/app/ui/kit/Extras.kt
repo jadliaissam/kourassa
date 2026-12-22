@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -379,7 +380,9 @@ fun ProgressRing(fraction: Float, text: String, modifier: Modifier = Modifier, c
             drawArc(track, 0f, 360f, false, tl, Size(d, d), style = Stroke(w))
             drawArc(color, -90f, 360f * fraction.coerceIn(0f, 1f), false, tl, Size(d, d), style = Stroke(w, cap = StrokeCap.Round))
         }
-        Text(text, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = if (size < 44.dp) 10.sp else 11.sp), color = c.fg, maxLines = 1)
+        val style = if (size >= 64.dp) MaterialTheme.typography.headlineSmall.copy(fontSize = 19.sp)
+        else MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = if (size < 44.dp) 10.sp else 11.sp)
+        Text(text, style = style, color = c.fg, maxLines = 1)
     }
 }
 
@@ -458,5 +461,59 @@ fun ToolGrid(title: String, items: List<ToolItem>, modifier: Modifier = Modifier
                 }
             }
         }
+    }
+}
+
+/**
+ * One row of a grouped card (the redesign's `.row`): a tinted icon bubble, the
+ * title in 14 sp semibold, an optional line under it, then [trailing] (a pill,
+ * a figure) at the end. Clickable when [onClick] is given.
+ */
+@Composable
+fun KRow(
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    @DrawableRes icon: Int? = null,
+    tone: Tone = Tone.Brand,
+    onClick: (() -> Unit)? = null,
+    trailing: (@Composable RowScope.() -> Unit)? = null,
+) {
+    val c = KTheme.colors
+    var m = modifier.fillMaxWidth().heightIn(min = 54.dp)
+    if (onClick != null) m = m.clickable(role = Role.Button, onClickLabel = title, onClick = onClick)
+    Row(m.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (icon != null) IconTile(icon, tone)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = c.fg)
+            if (!subtitle.isNullOrEmpty()) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = c.fgMuted, modifier = Modifier.padding(top = 1.dp))
+        }
+        trailing?.invoke(this)
+    }
+}
+
+/** A grouped card: [items] as rows in one card, a hairline between them (inset past the bubbles). */
+@Composable
+fun <T> GroupCard(items: List<T>, modifier: Modifier = Modifier, dividerStart: Dp = 62.dp, row: @Composable (T) -> Unit) {
+    KCard(modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 2.dp)) {
+        items.forEachIndexed { i, it ->
+            if (i > 0) RowDivider(start = dividerStart)
+            row(it)
+        }
+    }
+}
+
+/** The figure at the end of a row ("15 / 20"). */
+@Composable
+fun RowFigure(text: String) {
+    Text(text, style = MaterialTheme.typography.titleSmall, color = KTheme.colors.fg, maxLines = 1)
+}
+
+/** A list with the redesign's floating action at the bottom end ([fab] null: none). */
+@Composable
+fun FabBox(fab: String?, onFab: () -> Unit, modifier: Modifier = Modifier, @DrawableRes icon: Int = R.drawable.ic_add, content: @Composable () -> Unit) {
+    Box(modifier.fillMaxSize()) {
+        content()
+        if (fab != null) KFab(fab, icon, onFab, Modifier.align(Alignment.BottomEnd).padding(16.dp))
     }
 }

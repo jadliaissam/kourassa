@@ -1,5 +1,11 @@
 package online.kourassa.app.ui.prof
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
 import online.kourassa.app.ui.kit.SectionTab
 import online.kourassa.app.ui.kit.SectionTabs
 
@@ -149,21 +155,35 @@ private fun OverviewTab(o: ClassOverview, onTab: (ProfTab) -> Unit) {
     val c = KTheme.colors
     Column(COLUMN.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         val next = o.nextSession
-        KCard(Modifier.fillMaxWidth(), onClick = { onTab(ProfTab.Attendance) }, onClickLabel = stringResource(R.string.class_tab_attendance)) {
+        // The redesign's session card: a calendar bubble, the date and times, then what and where; a full-width call button.
+        KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp), onClick = { onTab(ProfTab.Attendance) }, onClickLabel = stringResource(R.string.class_tab_attendance)) {
             if (next == null) {
-                SectionTitle(stringResource(R.string.overview_hero_noneTitle))
-                Text(stringResource(R.string.overview_hero_noneText), color = c.fgMuted, style = MaterialTheme.typography.bodyMedium)
-            } else {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(if (next.status == "open") R.string.overview_hero_live else R.string.overview_hero_next), style = MaterialTheme.typography.labelLarge, color = if (next.status == "open") c.successFg else c.fgMuted, modifier = Modifier.weight(1f))
-                    if (next.number > 0) StatusChip(tr(R.string.overview_hero_title, "number" to next.number), Tone.Brand)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    online.kourassa.app.ui.kit.IconTile(R.drawable.ic_calendar, Tone.Neutral, size = 44)
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.overview_hero_noneTitle), style = MaterialTheme.typography.titleMedium, color = c.fg)
+                        Text(stringResource(R.string.overview_hero_noneText), color = c.fgMuted, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
+            } else {
                 val start = Dates.parse(next.startsAt)
                 val end = Dates.parse(next.endsAt)
-                Text(listOfNotNull(start?.let { Dates.dateTime(it, null) }, end?.let { Dates.time(it, null) }).joinToString(" → "), style = MaterialTheme.typography.titleMedium, color = c.fg)
-                val meta = listOfNotNull(next.group?.name?.let { tr(R.string.overview_hero_group, "name" to it) }, next.room).joinToString(" · ")
-                if (meta.isNotEmpty()) Text(meta, color = c.fgMuted, style = MaterialTheme.typography.bodySmall)
-                PrimaryButton(stringResource(if (next.status == "open") R.string.overview_hero_resume else R.string.overview_hero_launch), onClick = { onTab(ProfTab.Attendance) }, modifier = Modifier.padding(top = 8.dp), icon = R.drawable.ic_qr)
+                val live = next.status == "open"
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    online.kourassa.app.ui.kit.IconTile(R.drawable.ic_calendar, if (live) Tone.Success else Tone.Brand, size = 44)
+                    Column(Modifier.weight(1f)) {
+                        val times = listOfNotNull(start?.let { Dates.time(it, null) }, end?.let { Dates.time(it, null) }).joinToString(" – ")
+                        Text(listOfNotNull(start?.let { Dates.shortDay(it, null) }, times.ifEmpty { null }).joinToString(" · "), style = MaterialTheme.typography.titleMedium, color = c.fg)
+                        val meta = listOfNotNull(
+                            stringResource(if (live) R.string.overview_hero_live else R.string.overview_hero_next),
+                            next.group?.name?.let { tr(R.string.overview_hero_group, "name" to it) },
+                            next.room,
+                        ).joinToString(" · ")
+                        Text(meta, color = if (live) c.successFg else c.fgMuted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 1.dp))
+                    }
+                    if (next.number > 0) StatusChip(tr(R.string.overview_hero_title, "number" to next.number), Tone.Brand)
+                }
+                PrimaryButton(stringResource(if (live) R.string.overview_hero_resume else R.string.overview_hero_launch), onClick = { onTab(ProfTab.Attendance) }, modifier = Modifier.padding(top = 12.dp).fillMaxWidth(), icon = R.drawable.ic_qr)
             }
         }
         val att = o.kpis.attendance
@@ -187,19 +207,21 @@ private fun OverviewTab(o: ClassOverview, onTab: (ProfTab) -> Unit) {
             Text(stringResource(if (!o.join.enabled) R.string.overview_join_closed else if (o.join.autoApprove) R.string.overview_join_openAuto else R.string.overview_join_open), color = c.fgMuted, style = MaterialTheme.typography.bodySmall)
         }
         if (o.attendance.sessions.isNotEmpty()) {
-            KCard(Modifier.fillMaxWidth()) {
-                SectionTitle(stringResource(R.string.overview_attendance_title))
-                for (s in o.attendance.sessions.takeLast(8)) {
-                    val r = s.rate
-                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("S${s.number}", style = MaterialTheme.typography.labelMedium, color = c.fgMuted, modifier = Modifier.widthIn(min = 36.dp))
-                        androidx.compose.material3.LinearProgressIndicator(
-                            progress = { (r ?: 0.0).toFloat().coerceIn(0f, 1f) },
-                            modifier = Modifier.weight(1f),
-                            color = if ((r ?: 0.0) * 100 < o.attendance.threshold) c.warning else c.primary,
-                            trackColor = c.surfaceSunken,
-                        )
-                        Text(r?.let { "${Math.round(it * 100)} %" } ?: "—", style = MaterialTheme.typography.labelMedium, color = c.fg)
+            // The redesign's attendance card: the last sessions as bars, the latest in primary.
+            KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
+                Text(stringResource(R.string.overview_attendance_title), style = MaterialTheme.typography.labelMedium, color = c.fgMuted)
+                val last = o.attendance.sessions.takeLast(8)
+                Row(Modifier.fillMaxWidth().padding(top = 10.dp).heightIn(min = 72.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    last.forEachIndexed { i, sess ->
+                        val r = (sess.rate ?: 0.0).toFloat().coerceIn(0.04f, 1f)
+                        val low = (sess.rate ?: 0.0) * 100 < o.attendance.threshold
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(
+                                Modifier.fillMaxWidth().height((64 * r).dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(5.dp))
+                                    .background(if (low) c.warning else if (i == last.lastIndex) c.primary else KTheme.brand.s200),
+                            )
+                            Text("S${sess.number}", style = MaterialTheme.typography.labelSmall, color = c.fgMuted, modifier = Modifier.padding(top = 3.dp))
+                        }
                     }
                 }
             }
@@ -313,17 +335,23 @@ private fun StudentsTab(graph: AppGraph, klass: SchoolClass, groups: List<GroupI
             }
             item(key = "filters") {
                 Column(COLUMN, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionTitle(trp(R.plurals.class_studentsCount, list.size))
+                    online.kourassa.app.ui.kit.SectionHeader(trp(R.plurals.class_studentsCount, list.size))
                     KTextField(query, { query = it }, stringResource(R.string.students_search_label), hint = stringResource(R.string.students_search_placeholder))
                     if (groups.isNotEmpty()) {
-                        val options = groups.map { online.kourassa.app.api.Choice(it.id, "${stringResource(kindLabel(it.kind))} · ${it.name}") }
-                        online.kourassa.app.ui.student.Picker(stringResource(R.string.students_groupFilter_label), options, group, stringResource(R.string.students_groupFilter_all), true) { group = it }
+                        // The redesign's group pills: all, then each group with its count.
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            online.kourassa.app.ui.kit.FilterPill("${stringResource(R.string.students_groupFilter_all)} ${list.size}", group.isEmpty(), { group = "" })
+                            for (g in groups) {
+                                val n = list.count { m -> m.groups.any { it.id == g.id } }
+                                online.kourassa.app.ui.kit.FilterPill("${g.name} $n", group == g.id, { group = g.id })
+                            }
+                        }
                     }
                 }
             }
             if (list.isEmpty()) item(key = "empty") { EmptyState(stringResource(R.string.students_empty), body = stringResource(R.string.students_emptyHint), icon = R.drawable.ic_groups) }
-            items(shown, key = { it.id }) { m ->
-                MemberRow(m, byTotal[m.id], byRisk[m.id], COLUMN) { acting = m }
+            if (shown.isNotEmpty()) item(key = "roster") {
+                online.kourassa.app.ui.kit.GroupCard(shown, COLUMN) { m -> MemberRow(m, byTotal[m.id], byRisk[m.id], Modifier) { acting = m } }
             }
         }
     }
@@ -376,17 +404,21 @@ private fun StudentsTab(graph: AppGraph, klass: SchoolClass, groups: List<GroupI
 @Composable
 private fun MemberRow(m: Member, total: ParticipationTotal?, risk: MemberRisk?, modifier: Modifier, onClick: () -> Unit) {
     val c = KTheme.colors
-    KCard(modifier, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp), onClick = onClick, onClickLabel = tr(R.string.students_rowActions, "name" to m.displayName)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(
+        modifier.fillMaxWidth()
+            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = tr(R.string.students_rowActions, "name" to m.displayName), onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Avatar(m.displayName, size = 36.dp)
             Column(Modifier.weight(1f)) {
-                Text(m.displayName, style = MaterialTheme.typography.bodyLarge, color = c.fg)
+                Text(m.displayName, style = MaterialTheme.typography.titleSmall, color = c.fg)
                 val g = m.groups.joinToString(" · ") { it.name }
                 Text(listOf(m.email, g).filter(String::isNotEmpty).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = c.fgMuted, maxLines = 1)
             }
             if (total != null && (total.plus > 0 || total.minus > 0)) {
                 val net = total.plus - total.minus
-                Text((if (net > 0) "+" else "") + net + " " + stringResource(R.string.students_pts), style = MaterialTheme.typography.labelMedium, color = if (net >= 0) c.successFg else c.dangerFg)
+                Text((if (net > 0) "+" else "") + net + " " + stringResource(R.string.students_pts), style = MaterialTheme.typography.titleSmall, color = if (net >= 0) c.successFg else c.dangerFg)
             }
             if (risk != null && risk.flags.isNotEmpty()) StatusChip(risk.flags.size.toString(), Tone.Warning)
             if (m.chatMutedAt != null) StatusChip(stringResource(R.string.students_chip_muted), Tone.Neutral)
