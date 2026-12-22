@@ -304,27 +304,31 @@ private fun OrgInvitesPane(graph: AppGraph, o: AdminOrg) {
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         item(key = "form") {
-            KCard(ADMIN_COLUMN) {
-                SectionTitle(stringResource(R.string.invite_create_title))
+            KCard(ADMIN_COLUMN, contentPadding = PaddingValues(14.dp)) {
+                online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.invite_create_title), Modifier.padding(bottom = 6.dp))
                 ErrorText.text(failure, AdminApi.INVITE_ERRORS)?.let { Banner(it, Tone.Danger) }
                 notice?.let { Banner(it, Tone.Success, onDismiss = { notice = null }) }
                 KTextField(email, { email = it.take(254) }, stringResource(R.string.invite_field_email), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), enabled = !o.archived)
                 Text(stringResource(R.string.invite_field_locale), Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelMedium, color = c.fgMuted)
                 Segmented(listOf("fr" to "Français", "ar" to "العربية"), locale, { locale = it })
-                PrimaryButton(stringResource(R.string.invite_send), enabled = email.contains('@') && !o.archived, modifier = Modifier.padding(top = 8.dp), onClick = {
+                PrimaryButton(stringResource(R.string.invite_send), enabled = email.contains('@') && !o.archived, modifier = Modifier.padding(top = 10.dp).fillMaxWidth(), onClick = {
                     val e = email.trim()
                     run(sent) { graph.adminApi.invite(o.id, e, locale).also { if (it is ApiResult.Ok) email = "" } }
                 })
             }
         }
         item(key = "filter") {
-            Segmented(listOf(false to stringResource(R.string.invites_filter_open), true to stringResource(R.string.invites_filter_all)), all, { all = it }, ADMIN_COLUMN)
+            Row(ADMIN_COLUMN, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                online.kourassa.app.ui.kit.FilterPill(stringResource(R.string.invites_filter_open), !all, onClick = { all = false })
+                online.kourassa.app.ui.kit.FilterPill(stringResource(R.string.invites_filter_all), all, onClick = { all = true })
+            }
         }
         val invites = list.value.orEmpty()
         if (list.value != null && invites.isEmpty()) item(key = "empty") { EmptyState(stringResource(if (all) R.string.invites_empty_all else R.string.invites_empty_open), icon = R.drawable.ic_inbox) }
         items(invites, key = { it.id }) { i ->
-            KCard(ADMIN_COLUMN) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            KCard(ADMIN_COLUMN, contentPadding = PaddingValues(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    online.kourassa.app.ui.kit.IconTile(R.drawable.ic_inbox, if (i.status == "accepted") Tone.Success else if (i.status == "pending") Tone.Brand else Tone.Neutral)
                     Text(i.email, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = c.fg)
                     StatusChip(stringResource(inviteStatusLabel(i.status)), if (i.status == "accepted") Tone.Success else if (i.status == "pending") Tone.Brand else Tone.Neutral)
                 }
@@ -385,9 +389,12 @@ private fun OrgYearsPane(graph: AppGraph, o: AdminOrg) {
             if (years.isEmpty()) item(key = "empty") { EmptyState(stringResource(R.string.years_empty_title), body = stringResource(R.string.years_empty_description), icon = R.drawable.ic_calendar) }
             items(years, key = { it.id }) { y ->
                 KCard(ADMIN_COLUMN, contentPadding = PaddingValues(vertical = 12.dp)) {
-                    Column(Modifier.padding(horizontal = 20.dp)) {
-                        Text(y.label, style = MaterialTheme.typography.titleSmall, color = c.fg)
-                        Text("${y.startsOn} → ${y.endsOn}", style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
+                    Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        online.kourassa.app.ui.kit.IconTile(R.drawable.ic_calendar, Tone.Brand)
+                        Column {
+                            Text(y.label, style = MaterialTheme.typography.titleSmall, color = c.fg)
+                            Text("${y.startsOn} → ${y.endsOn}", style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
+                        }
                     }
                     for (s in y.semesters) ListRow(s.label, subtitle = "${s.startsOn} → ${s.endsOn}", onClick = if (o.archived) null else ({ editingSemester = y to s }))
                     if (!o.archived) FlowRow(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

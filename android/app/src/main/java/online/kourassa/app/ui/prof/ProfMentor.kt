@@ -435,12 +435,15 @@ private fun MilestonesPane(graph: AppGraph, p: Project, readOnly: Boolean) {
 @Composable
 private fun StepCard(title: String, description: String, status: String, due: String?, readOnly: Boolean, onStatus: (String) -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
     val c = KTheme.colors
-    KCard(MENTOR_COLUMN) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = c.fg)
+    KCard(MENTOR_COLUMN, contentPadding = PaddingValues(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            online.kourassa.app.ui.kit.IconTile(R.drawable.ic_check, stepTone(status))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, color = c.fg)
+                due?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.fgMuted) }
+            }
             StatusChip(stringResource(stepStatusLabel(status)), stepTone(status))
         }
-        due?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.fgMuted) }
         if (description.isNotBlank()) Markdown(description)
         if (!readOnly) FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (s in ProfMentorApi.STEP_STATUSES) if (s != status) GhostButton(stringResource(stepStatusLabel(s)), onClick = { onStatus(s) })
@@ -469,13 +472,16 @@ private fun MeetingsPane(graph: AppGraph, p: Project, readOnly: Boolean) {
             if (!readOnly) item(key = "add") { PrimaryButton(stringResource(R.string.projects_meetings_add), onClick = { adding = true }, modifier = MENTOR_COLUMN) }
             if (ms.isEmpty()) item(key = "empty") { EmptyState(stringResource(R.string.projects_meetings_empty), body = stringResource(R.string.projects_meetings_emptyHint), icon = R.drawable.ic_calendar) }
             items(ms, key = { it.id }) { m ->
-                KCard(MENTOR_COLUMN) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(m.title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = c.fg)
+                KCard(MENTOR_COLUMN, contentPadding = PaddingValues(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        online.kourassa.app.ui.kit.IconTile(R.drawable.ic_calendar, if (m.state == "held") Tone.Success else if (m.state == "cancelled") Tone.Danger else Tone.Brand)
+                        Column(Modifier.weight(1f)) {
+                            Text(m.title, style = MaterialTheme.typography.titleSmall, color = c.fg)
+                            val meta = listOfNotNull(Dates.parse(m.scheduledAt)?.let { Dates.dateTime(it, zone) }, m.location.ifBlank { null }).joinToString(" · ")
+                            if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
+                        }
                         StatusChip(stringResource(when (m.state) { "held" -> R.string.projects_meetings_state_held; "cancelled" -> R.string.projects_meetings_state_cancelled; else -> R.string.projects_meetings_state_scheduled }), if (m.state == "held") Tone.Success else Tone.Neutral)
                     }
-                    Dates.parse(m.scheduledAt)?.let { Text(tr(R.string.projects_meetings_scheduledAt, "date" to Dates.dateTime(it, zone)), style = MaterialTheme.typography.bodySmall, color = c.fgMuted) }
-                    if (m.location.isNotBlank()) Text(tr(R.string.projects_meetings_location, "location" to m.location), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
                     if (m.agendaMd.isNotBlank()) Markdown(m.agendaMd)
                     if (m.minutesMd.isNotBlank()) { SectionTitle(stringResource(R.string.projects_meetings_minutesLabel)); Markdown(m.minutesMd) }
                     if (!readOnly) FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
