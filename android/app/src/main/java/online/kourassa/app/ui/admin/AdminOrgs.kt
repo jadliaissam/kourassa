@@ -230,30 +230,39 @@ private fun OrgGeneral(graph: AppGraph, o: AdminOrg, onChanged: () -> Unit) {
             ErrorText.text(failure, ORG_ERRORS)?.let { Banner(it, Tone.Danger) }
             notice?.let { Banner(it, Tone.Success, onDismiss = { notice = null }) }
             if (o.archived) Banner(tr(R.string.org_archivedOn, "date" to (Dates.parse(o.archivedAt)?.let { Dates.day(it, o.timezone) } ?: "")), Tone.Neutral)
-            KTextField(name, { name = it.take(200) }, stringResource(R.string.org_field_name))
-            KTextField(slug, { slug = it.take(63) }, stringResource(R.string.org_field_slug), hint = stringResource(R.string.org_field_slugHint))
-            KTextField(zone, { zone = it.take(64) }, stringResource(R.string.org_field_timezone), hint = stringResource(R.string.org_field_timezoneHint))
-            Text(stringResource(R.string.org_field_locale), style = MaterialTheme.typography.labelMedium, color = c.fgMuted)
-            Segmented(listOf("fr" to "Français", "ar" to "العربية"), locale, { locale = it })
-            SectionTitle(stringResource(R.string.org_section_uploads))
-            KTextField(uploadMb, { uploadMb = it.filter(Char::isDigit).take(4) }, stringResource(R.string.org_field_uploadMax), hint = stringResource(R.string.org_field_uploadMaxHint), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-            KTextField(uploadTypes, { uploadTypes = it.take(500) }, stringResource(R.string.org_field_uploadTypes), hint = stringResource(R.string.org_field_uploadTypesHint))
-            SectionTitle(stringResource(R.string.org_section_notifications))
-            SwitchRow(stringResource(R.string.org_field_gradeEmail), gradeEmail, true) { gradeEmail = it }
-            PrimaryButton(stringResource(R.string.org_save), enabled = name.isNotBlank() && slug.isNotBlank() && (uploadMb.isEmpty() || mb in 1L..1024L), onClick = {
+            // The redesign: the fields grouped in cards, save full width, archive as a danger button at the end.
+            KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    KTextField(name, { name = it.take(200) }, stringResource(R.string.org_field_name))
+                    KTextField(slug, { slug = it.take(63) }, stringResource(R.string.org_field_slug), hint = stringResource(R.string.org_field_slugHint))
+                    KTextField(zone, { zone = it.take(64) }, stringResource(R.string.org_field_timezone), hint = stringResource(R.string.org_field_timezoneHint))
+                    Text(stringResource(R.string.org_field_locale), style = MaterialTheme.typography.labelMedium, color = c.fgMuted)
+                    Segmented(listOf("fr" to "Français", "ar" to "العربية"), locale, { locale = it })
+                }
+            }
+            KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.org_section_uploads))
+                    KTextField(uploadMb, { uploadMb = it.filter(Char::isDigit).take(4) }, stringResource(R.string.org_field_uploadMax), hint = stringResource(R.string.org_field_uploadMaxHint), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                    KTextField(uploadTypes, { uploadTypes = it.take(500) }, stringResource(R.string.org_field_uploadTypes), hint = stringResource(R.string.org_field_uploadTypesHint))
+                }
+            }
+            KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)) {
+                SwitchRow(stringResource(R.string.org_field_gradeEmail), gradeEmail, true) { gradeEmail = it }
+            }
+            PrimaryButton(stringResource(R.string.org_save), modifier = Modifier.fillMaxWidth(), enabled = name.isNotBlank() && slug.isNotBlank() && (uploadMb.isEmpty() || mb in 1L..1024L), onClick = {
                 val types = uploadTypes.split(',', ' ', ';').map { it.trim().trimStart('.').lowercase() }.filter { it.isNotEmpty() }.ifEmpty { null }
                 run(saved) { graph.adminApi.updateOrg(o.id, OrgSettingsInput(name.trim(), slug.trim(), zone.trim(), locale, mb?.let { it * 1024 * 1024 }, types, gradeEmail)) }
             })
-            KCard(Modifier.fillMaxWidth()) {
-                SectionTitle(stringResource(R.string.org_publicSurveys_title))
-                Text(stringResource(R.string.org_publicSurveys_body), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
+            KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
                 val on = stringResource(R.string.org_publicSurveys_enabled)
                 SwitchRow(stringResource(R.string.org_publicSurveys_label), o.publicSurveysEnabled, !o.archived) { v ->
                     if (v) run(on) { graph.adminApi.setPublicSurveys(o.id, true) } else disablingSurveys = true
                 }
+                Text(stringResource(R.string.org_publicSurveys_body), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
             }
-            if (o.archived) SecondaryButton(stringResource(R.string.org_unarchive), onClick = { run(null) { graph.adminApi.setOrgArchived(o.id, false) } })
-            else GhostButton(stringResource(R.string.org_archive), onClick = { archiving = true })
+            if (o.archived) SecondaryButton(stringResource(R.string.org_unarchive), onClick = { run(null) { graph.adminApi.setOrgArchived(o.id, false) } }, modifier = Modifier.fillMaxWidth())
+            else online.kourassa.app.ui.kit.DangerButton(stringResource(R.string.org_archive), onClick = { archiving = true }, modifier = Modifier.fillMaxWidth())
         }
     }
     if (archiving) AdminConfirm(stringResource(R.string.org_archive_title), stringResource(R.string.org_archive_body), stringResource(R.string.org_archive), { archiving = false }) {

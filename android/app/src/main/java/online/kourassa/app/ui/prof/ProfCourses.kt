@@ -1,5 +1,10 @@
 package online.kourassa.app.ui.prof
 
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -252,14 +257,24 @@ private fun OutlineTab(graph: AppGraph, course: Course) {
             if (course.canEdit) item(key = "add") { SecondaryButton(stringResource(R.string.outline_addSectionGhost), onClick = { naming = Triple(null, null, "") }, modifier = COLUMN) }
             if (list.isEmpty()) item(key = "empty") { EmptyState(stringResource(R.string.materials_empty), icon = R.drawable.ic_book) }
             items(list, key = { it.id }) { s ->
-                KCard(COLUMN, contentPadding = PaddingValues(14.dp)) {
-                    OutlineRow(s, course.canEdit, onOpen = { open = s.id to s.title }, onRename = { naming = Triple(s.id, null, s.title) }, onDelete = { deleting = s }, onUp = { move(list, null, s, -1) }, onDown = { move(list, null, s, 1) })
+                // The redesign's outline: a card per part, its chapters on a tinted band under it.
+                KCard(COLUMN, contentPadding = PaddingValues(vertical = 2.dp)) {
+                    OutlineRow(s, course.canEdit, part = true, onOpen = { open = s.id to s.title }, onRename = { naming = Triple(s.id, null, s.title) }, onDelete = { deleting = s }, onUp = { move(list, null, s, -1) }, onDown = { move(list, null, s, 1) })
                     for (ch in s.chapters) {
-                        Box(Modifier.padding(start = 16.dp)) {
-                            OutlineRow(ch, course.canEdit, onOpen = { open = ch.id to ch.title }, onRename = { naming = Triple(ch.id, s.id, ch.title) }, onDelete = { deleting = ch }, onUp = { move(s.chapters, s.id, ch, -1) }, onDown = { move(s.chapters, s.id, ch, 1) })
+                        online.kourassa.app.ui.kit.RowDivider(start = 14.dp)
+                        Box(Modifier.background(c.surfaceSunken.copy(alpha = 0.5f))) {
+                            OutlineRow(ch, course.canEdit, part = false, onOpen = { open = ch.id to ch.title }, onRename = { naming = Triple(ch.id, s.id, ch.title) }, onDelete = { deleting = ch }, onUp = { move(s.chapters, s.id, ch, -1) }, onDown = { move(s.chapters, s.id, ch, 1) })
                         }
                     }
-                    if (course.canEdit) GhostButton(stringResource(R.string.section_addChapter), onClick = { naming = Triple(null, s.id, "") })
+                    if (course.canEdit) {
+                        online.kourassa.app.ui.kit.RowDivider(start = 14.dp)
+                        Text(
+                            stringResource(R.string.section_addChapter),
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+                            color = c.primary,
+                            modifier = Modifier.fillMaxWidth().clickable(role = androidx.compose.ui.semantics.Role.Button) { naming = Triple(null, s.id, "") }.padding(horizontal = 14.dp, vertical = 14.dp),
+                        )
+                    }
                 }
             }
         }
@@ -297,17 +312,28 @@ private fun OutlineTab(graph: AppGraph, course: Course) {
 }
 
 @Composable
-private fun OutlineRow(s: Section, canEdit: Boolean, onOpen: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit, onUp: () -> Unit, onDown: () -> Unit) {
+private fun OutlineRow(s: Section, canEdit: Boolean, part: Boolean, onOpen: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit, onUp: () -> Unit, onDown: () -> Unit) {
     val c = KTheme.colors
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
-            ListRow(s.title, subtitle = online.kourassa.app.i18n.trp(R.plurals.materials_meta_items, s.items), onClick = onOpen)
+    var menu by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 54.dp).clickable(onClickLabel = s.title, onClick = onOpen)
+            .padding(start = if (part) 14.dp else 26.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (!part) Box(Modifier.size(width = 2.dp, height = 28.dp).background(c.successSubtle))
+        Column(Modifier.weight(1f)) {
+            Text(s.title, style = if (part) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = c.fg)
+            Text(online.kourassa.app.i18n.trp(R.plurals.materials_meta_items, s.items), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
         }
-        if (canEdit) {
-            IconButton(onClick = onUp) { Icon(painterResource(R.drawable.ic_arrow_up), stringResource(R.string.surveys_builder_moveUp), tint = c.fgMuted) }
-            IconButton(onClick = onDown) { Icon(painterResource(R.drawable.ic_arrow_down), stringResource(R.string.surveys_builder_moveDown), tint = c.fgMuted) }
-            IconButton(onClick = onRename) { Icon(painterResource(R.drawable.ic_settings), stringResource(R.string.common_edit), tint = c.fgMuted) }
-            IconButton(onClick = onDelete) { Icon(painterResource(R.drawable.ic_close), stringResource(R.string.common_delete), tint = c.fgMuted) }
+        if (canEdit) Box {
+            IconButton(onClick = { menu = true }) { Icon(painterResource(R.drawable.ic_menu), stringResource(R.string.common_edit), tint = c.fgMuted) }
+            androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = c.surface) {
+                androidx.compose.material3.DropdownMenuItem(text = { Text(stringResource(R.string.surveys_builder_moveUp)) }, onClick = { menu = false; onUp() })
+                androidx.compose.material3.DropdownMenuItem(text = { Text(stringResource(R.string.surveys_builder_moveDown)) }, onClick = { menu = false; onDown() })
+                androidx.compose.material3.DropdownMenuItem(text = { Text(stringResource(R.string.common_edit)) }, onClick = { menu = false; onRename() })
+                androidx.compose.material3.DropdownMenuItem(text = { Text(stringResource(R.string.common_delete), color = c.dangerFg) }, onClick = { menu = false; onDelete() })
+            }
         }
     }
 }

@@ -200,7 +200,9 @@ private fun QuizScreen(graph: AppGraph, klass: SchoolClass, id: String, live: In
         }
     }
     Column(Modifier.fillMaxSize().testTag("prof-quiz")) {
-        BackHeader(quiz.value?.title ?: "", quiz.value?.let { trp(R.plurals.quizzes_summary, it.questions, "points" to Grader.num(it.maxPoints)) }, onBack)
+        BackHeader(quiz.value?.title ?: "", quiz.value?.let { trp(R.plurals.quizzes_summary, it.questions, "points" to Grader.num(it.maxPoints)) }, onBack) {
+            if (!readOnly && quiz.value != null) online.kourassa.app.ui.kit.CircleIconButton(R.drawable.ic_settings, stringResource(R.string.quizzes_settings), { settings = true })
+        }
         LoadedContent(quiz) { q ->
             Column(COLUMN.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -211,11 +213,11 @@ private fun QuizScreen(graph: AppGraph, klass: SchoolClass, id: String, live: In
                 ErrorText.text(failure, ProfQuizApi.QUIZ_ERRORS + AssessApi.ASSIGNMENT_ERRORS)?.let { Banner(it, Tone.Danger) }
                 notice?.let { Banner(it, Tone.Success, onDismiss = { notice = null }) }
                 if (!readOnly) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = 2) {
                         when (q.state) {
-                            "draft" -> PrimaryButton(stringResource(R.string.quizzes_publish), onClick = { act({ graph.profQuizApi.transition(klass.id, id, "publish") }) })
-                            "scheduled" -> SecondaryButton(stringResource(R.string.quizzes_unpublish), onClick = { act({ graph.profQuizApi.transition(klass.id, id, "unpublish") }) })
-                            "open" -> SecondaryButton(stringResource(R.string.quizzes_close), onClick = { confirm = "close" })
+                            "draft" -> PrimaryButton(stringResource(R.string.quizzes_publish), onClick = { act({ graph.profQuizApi.transition(klass.id, id, "publish") }) }, modifier = Modifier.weight(1f))
+                            "scheduled" -> SecondaryButton(stringResource(R.string.quizzes_unpublish), onClick = { act({ graph.profQuizApi.transition(klass.id, id, "unpublish") }) }, modifier = Modifier.weight(1f))
+                            "open" -> SecondaryButton(stringResource(R.string.quizzes_close), onClick = { confirm = "close" }, modifier = Modifier.weight(1f))
                         }
                         if (q.state == "open" || q.state == "closed") SecondaryButton(stringResource(R.string.qres_publish), onClick = {
                             scope.launch {
@@ -226,8 +228,7 @@ private fun QuizScreen(graph: AppGraph, klass: SchoolClass, id: String, live: In
                                 }
                             }
                         })
-                        GhostButton(stringResource(R.string.quizzes_settings), onClick = { settings = true })
-                        if (q.state == "draft") GhostButton(stringResource(R.string.quizzes_delete), onClick = { confirm = "delete" })
+                        if (q.state == "draft") online.kourassa.app.ui.kit.DangerButton(stringResource(R.string.quizzes_delete), onClick = { confirm = "delete" }, modifier = Modifier.weight(1f))
                     }
                 }
                 Segmented(
@@ -239,14 +240,14 @@ private fun QuizScreen(graph: AppGraph, klass: SchoolClass, id: String, live: In
                         if (q.state == "open") Text(stringResource(R.string.quizzes_lockedOpen), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
                         if (q.items.isEmpty() && q.pools.isEmpty()) Text(stringResource(R.string.quizzes_questionsEmpty), color = c.fgMuted)
                         q.items.sortedBy { it.position }.forEachIndexed { i, it ->
+                            // The redesign's question card: number and kind, the question, its points; remove at the end.
                             KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text("${i + 1}.", style = MaterialTheme.typography.labelLarge, color = c.fgMuted)
-                                    Text(it.excerpt, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = c.fg, maxLines = 3)
-                                    Text("${Grader.num(it.points)} pts", style = MaterialTheme.typography.labelMedium, color = c.fg)
+                                    Text(tr(R.string.take_question, "n" to (i + 1), "count" to q.items.size) + " · " + stringResource(kindName(it.kind)), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
+                                    if (!readOnly && q.state == "draft") online.kourassa.app.ui.kit.CircleIconButton(R.drawable.ic_close, tr(R.string.quizzes_remove, "n" to (i + 1)), { act({ graph.profQuizApi.removeItem(klass.id, id, it.questionId) }) })
                                 }
-                                Text(stringResource(kindName(it.kind)), style = MaterialTheme.typography.labelSmall, color = c.fgMuted)
-                                if (!readOnly && q.state == "draft") GhostButton(tr(R.string.quizzes_remove, "n" to (i + 1)), onClick = { act({ graph.profQuizApi.removeItem(klass.id, id, it.questionId) }) })
+                                Text(it.excerpt, style = MaterialTheme.typography.titleSmall, color = c.fg, maxLines = 3)
+                                Text("${Grader.num(it.points)} pts", style = MaterialTheme.typography.bodySmall, color = c.fgMuted, modifier = Modifier.padding(top = 2.dp))
                             }
                         }
                         for (p in q.pools) {

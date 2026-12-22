@@ -1,5 +1,8 @@
 package online.kourassa.app.ui.prof
 
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.sp
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
@@ -366,33 +369,38 @@ private fun FormBuilder(graph: AppGraph, classId: String?, s: ProfSurvey, readOn
         }
         form.pages.forEachIndexed { pi, page ->
             item(key = "p$pi") {
-                KCard(SURVEY_COLUMN, contentPadding = PaddingValues(vertical = 12.dp)) {
-                    Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            SectionTitle(tr(R.string.surveys_builder_pageN, "n" to pi + 1), Modifier.weight(1f))
-                            if (structure) {
-                                IconButton(onClick = { form = form.copy(pages = SurveyFormRules.move(form.pages, pi, -1)) }, enabled = pi > 0) { Icon(painterResource(R.drawable.ic_arrow_up), stringResource(R.string.surveys_builder_pageEarlier)) }
-                                IconButton(onClick = { form = form.copy(pages = SurveyFormRules.move(form.pages, pi, 1)) }, enabled = pi < form.pages.lastIndex) { Icon(painterResource(R.drawable.ic_arrow_down), stringResource(R.string.surveys_builder_pageLater)) }
-                                IconButton(onClick = { form = form.copy(pages = form.pages.filterIndexed { i, _ -> i != pi }) }, enabled = form.pages.size > 1) { Icon(painterResource(R.drawable.ic_close), stringResource(R.string.surveys_builder_removePage)) }
+                // The redesign: the page's own card, then its questions as one grouped card of rows.
+                Column(SURVEY_COLUMN, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(tr(R.string.surveys_builder_pageN, "n" to pi + 1), style = MaterialTheme.typography.titleLarge.copy(fontSize = 15.sp), color = c.fg, modifier = Modifier.weight(1f).semantics { heading() })
+                                if (structure) {
+                                    if (pi > 0) online.kourassa.app.ui.kit.CircleIconButton(R.drawable.ic_arrow_up, stringResource(R.string.surveys_builder_pageEarlier), { form = form.copy(pages = SurveyFormRules.move(form.pages, pi, -1)) })
+                                    if (pi < form.pages.lastIndex) online.kourassa.app.ui.kit.CircleIconButton(R.drawable.ic_arrow_down, stringResource(R.string.surveys_builder_pageLater), { form = form.copy(pages = SurveyFormRules.move(form.pages, pi, 1)) })
+                                    if (form.pages.size > 1) online.kourassa.app.ui.kit.CircleIconButton(R.drawable.ic_close, stringResource(R.string.surveys_builder_removePage), { form = form.copy(pages = form.pages.filterIndexed { i, _ -> i != pi }) })
+                                }
                             }
+                            KTextField(page.title, { setPage(pi, page.copy(title = it.take(200))) }, stringResource(R.string.surveys_builder_pageTitle), enabled = canEdit)
+                            KTextField(page.description, { setPage(pi, page.copy(description = it.take(5000))) }, stringResource(R.string.surveys_builder_pageDescription), enabled = canEdit, singleLine = false)
+                            if (page.logic != null) StatusChip(stringResource(R.string.surveys_builder_pageLogic), Tone.Brand)
+                            if (page.questions.isEmpty()) Text(stringResource(R.string.surveys_builder_pageEmpty), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
                         }
-                        KTextField(page.title, { setPage(pi, page.copy(title = it.take(200))) }, stringResource(R.string.surveys_builder_pageTitle), enabled = canEdit)
-                        KTextField(page.description, { setPage(pi, page.copy(description = it.take(5000))) }, stringResource(R.string.surveys_builder_pageDescription), enabled = canEdit, singleLine = false)
-                        if (page.logic != null) StatusChip(stringResource(R.string.surveys_builder_pageLogic), Tone.Brand)
-                        if (page.questions.isEmpty()) Text(stringResource(R.string.surveys_builder_pageEmpty), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
                     }
-                    page.questions.forEachIndexed { qi, q ->
-                        ListRow(
+                    if (page.questions.isNotEmpty()) online.kourassa.app.ui.kit.GroupCard(page.questions.withIndex().toList()) { (qi, q) ->
+                        online.kourassa.app.ui.kit.KRow(
                             q.label.ifBlank { stringResource(R.string.surveys_builder_untitled) },
                             subtitle = listOfNotNull(
                                 stringResource(surveyTypeLabel(q.type)),
                                 if (q.required) stringResource(R.string.surveys_q_requiredShort) else null,
                                 if (q.logic != null) stringResource(R.string.surveys_builder_hasLogic) else null,
                             ).joinToString(" · "),
+                            icon = R.drawable.ic_list,
+                            tone = listOf(Tone.Brand, Tone.Accent, Tone.Warning, Tone.Success)[qi % 4],
                             onClick = { editing = pi to qi },
                         )
                     }
-                    if (structure) GhostButton(stringResource(R.string.surveys_builder_addQuestion), onClick = { adding = pi }, modifier = Modifier.padding(horizontal = 8.dp))
+                    if (structure) SecondaryButton(stringResource(R.string.surveys_builder_addQuestion), onClick = { adding = pi }, modifier = Modifier.fillMaxWidth(), icon = R.drawable.ic_add)
                 }
             }
         }
