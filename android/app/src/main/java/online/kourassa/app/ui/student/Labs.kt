@@ -1,5 +1,7 @@
 package online.kourassa.app.ui.student
 
+import online.kourassa.app.ui.kit.KRow
+import online.kourassa.app.ui.kit.GroupCard
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -102,14 +104,18 @@ fun LabsTab(graph: AppGraph, classId: String, zone: String?, live: Int, readOnly
             return@LoadedContent
         }
         LazyColumn(Modifier.widthIn(max = 720.dp).fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(labs, key = { it.id }) { l ->
-                KCard(Modifier.fillMaxWidth(), onClick = { open = l.id }, onClickLabel = l.title) {
-                    Text(l.title, style = MaterialTheme.typography.titleMedium, color = c.fg)
+            item(key = "list") {
+                GroupCard(labs) { l ->
                     val due = Dates.parse(l.extensionUntil ?: l.closesAt)?.let { tr(R.string.labs_dueOn, "date" to Dates.dateTime(it, zone)) }
-                    Text(listOfNotNull(trp(R.plurals.labs_exercisesCount, l.exercises), due).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
-                    Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (l.kind == "live") StatusChip(stringResource(R.string.labs_kind_live), Tone.Accent)
+                    KRow(
+                        l.title,
+                        subtitle = listOfNotNull(trp(R.plurals.labs_exercisesCount, l.exercises), due).joinToString(" · "),
+                        icon = R.drawable.ic_school,
+                        tone = if (l.kind == "live") Tone.Warning else Tone.Brand,
+                        onClick = { open = l.id },
+                    ) {
                         when {
+                            l.kind == "live" && l.state != "closed" -> StatusChip(stringResource(R.string.labs_kind_live), Tone.Warning)
                             l.extensionUntil != null && l.state == "closed" -> StatusChip(stringResource(R.string.labs_extension_openForYou), Tone.Brand)
                             l.state == "closed" -> StatusChip(stringResource(R.string.labs_state_closed), Tone.Neutral)
                             else -> StatusChip(stringResource(R.string.labs_state_open), Tone.Success)
@@ -126,8 +132,8 @@ private fun LabScreen(graph: AppGraph, classId: String, labId: String, zone: Str
     val c = KTheme.colors
     val loaded = rememberLoaded(classId, labId, refresh = live) { graph.labsApi.get(classId, labId) }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_arrow_back), stringResource(R.string.account_phone_back), tint = c.fgMuted, modifier = Modifier.autoMirror()) }
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+            online.kourassa.app.ui.kit.BackButton(onBack, stringResource(R.string.account_phone_back))
             Text(loaded.value?.title.orEmpty(), style = MaterialTheme.typography.titleLarge, color = c.fg, modifier = Modifier.weight(1f).semantics { heading() })
         }
         LoadedContent(loaded) { lab -> LabBody(graph, classId, lab, zone, readOnly, onChanged = { loaded.reload() }) }

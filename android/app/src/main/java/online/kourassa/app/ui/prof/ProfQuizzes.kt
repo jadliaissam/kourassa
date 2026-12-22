@@ -116,27 +116,22 @@ fun ProfQuizzesTab(graph: AppGraph, klass: SchoolClass, live: Int, readOnly: Boo
         return
     }
     LoadedContent(list) { quizzes ->
-        LazyColumn(Modifier.fillMaxSize().testTag("prof-quizzes"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (!readOnly) item(key = "new") { PrimaryButton(stringResource(R.string.quizzes_newTitle), onClick = { creating = true }, modifier = COLUMN) }
+        online.kourassa.app.ui.kit.FabBox(if (!readOnly) stringResource(R.string.quizzes_newTitle) else null, { creating = true }) {
+        LazyColumn(Modifier.fillMaxSize().testTag("prof-quizzes"), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (quizzes.isEmpty()) item(key = "empty") { EmptyState(stringResource(R.string.quizzes_empty), body = stringResource(R.string.quizzes_emptyHint), icon = R.drawable.ic_list) }
-            items(quizzes, key = { it.id }) { q ->
-                KCard(COLUMN, onClick = { open = q.id }, onClickLabel = q.title) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(q.title, style = MaterialTheme.typography.titleMedium, color = c.fg, modifier = Modifier.weight(1f))
-                        StatusChip(stringResource(quizStateLabel(q.state)), quizStateTone(q.state))
-                    }
+            if (quizzes.isNotEmpty()) item(key = "list") {
+                online.kourassa.app.ui.kit.GroupCard(quizzes, COLUMN) { q ->
                     val window = listOfNotNull(Dates.parse(q.opensAt)?.let { Dates.dateTime(it, zone) }, Dates.parse(q.closesAt)?.let { Dates.dateTime(it, zone) }).joinToString(" → ")
-                    val meta = listOfNotNull(window.ifEmpty { null }, trp(R.plurals.quizzes_summary, q.questions, "points" to Grader.num(q.maxPoints))).joinToString(" · ")
-                    Text(meta, style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
-                    q.stats?.let { s ->
-                        Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            StatusChip("${s.submitted} / ${s.total}", Tone.Neutral)
-                            if (s.toGrade > 0) StatusChip(trp(R.plurals.qgrader_toGrade, s.toGrade), Tone.Brand)
-                            s.average?.let { StatusChip("${Grader.num(Grader.round2(it))} / 20", Tone.Neutral) }
-                        }
+                    val stats = q.stats?.let { s -> listOfNotNull("${s.submitted} / ${s.total}", s.average?.let { "${Grader.num(Grader.round2(it))} / 20" }).joinToString(" · ") }
+                    val meta = listOfNotNull(window.ifEmpty { null }, trp(R.plurals.quizzes_summary, q.questions, "points" to Grader.num(q.maxPoints)), stats).joinToString(" · ")
+                    val toGrade = q.stats?.toGrade ?: 0
+                    online.kourassa.app.ui.kit.KRow(q.title, subtitle = meta, icon = R.drawable.ic_timer, tone = if (toGrade > 0) Tone.Brand else quizStateTone(q.state), onClick = { open = q.id }) {
+                        if (toGrade > 0) StatusChip(trp(R.plurals.qgrader_toGrade, toGrade), Tone.Brand)
+                        else StatusChip(stringResource(quizStateLabel(q.state)), quizStateTone(q.state))
                     }
                 }
             }
+        }
         }
     }
     if (creating) {

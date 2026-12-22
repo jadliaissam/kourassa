@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.selection.selectable
 import kotlinx.coroutines.launch
 import online.kourassa.app.AppGraph
@@ -62,18 +63,19 @@ fun MeScreen(graph: AppGraph, account: Account, settings: @Composable () -> Unit
         if (account.isProfessor) graph.authApi.myOrgs().valueOrNull()?.let { orgs = it }
     }
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).testTag("me"),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp).testTag("me"),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(Modifier.fillMaxWidth().widthIn(max = 640.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(stringResource(R.string.account_title), style = MaterialTheme.typography.headlineSmall, color = c.fg)
             ErrorText.text(failure)?.let { Banner(it, Tone.Danger) }
-            KCard(Modifier.fillMaxWidth()) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Avatar(account.name(arabic), size = 52.dp)
+            // The redesign's profile card: avatar, name in the heading face, then who and where.
+            KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Avatar(account.name(arabic), size = 46.dp)
                     Column(Modifier.weight(1f)) {
-                        Text(account.name(arabic), style = MaterialTheme.typography.titleMedium, color = c.fg)
-                        Text(account.email, style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
+                        Text(account.name(arabic), style = MaterialTheme.typography.titleLarge.copy(fontSize = 16.sp), color = c.fg)
+                        val org = orgs.firstOrNull { it.id == account.activeOrgId }?.name
+                        Text(listOfNotNull(org, account.email).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = c.fgMuted, modifier = Modifier.padding(top = 1.dp))
                     }
                 }
             }

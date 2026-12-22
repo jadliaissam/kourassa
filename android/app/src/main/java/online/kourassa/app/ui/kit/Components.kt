@@ -46,7 +46,10 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.fillMaxWidth
 import online.kourassa.app.R
 import online.kourassa.app.ui.theme.Elevation
 import online.kourassa.app.ui.theme.Motion
@@ -61,12 +64,12 @@ import online.kourassa.app.ui.theme.toneColors
 // Compose counterparts of the web kit (Card, Button, Badge, Input), ported from
 // smsgate and built on the generated tokens only. 48 dp minimum touch targets.
 
-/** web Card: rounded-2xl, 1 px border, surface, --shadow-card (or raised). */
+/** The redesign's card: 18 dp corners, white, a soft two-layer shadow; a hairline border in dark mode only. */
 @Composable
 fun KCard(
     modifier: Modifier = Modifier,
     level: Elevation = Elevation.Card,
-    contentPadding: PaddingValues = PaddingValues(20.dp),
+    contentPadding: PaddingValues = PaddingValues(16.dp),
     onClick: (() -> Unit)? = null,
     onClickLabel: String? = null,
     content: @Composable ColumnScope.() -> Unit,
@@ -77,14 +80,14 @@ fun KCard(
         .clip(Radii.Card)
         .background(colors.surface)
         .elevationHighlight(level, Radii.Card)
-        .border(1.dp, colors.border, Radii.Card)
+    if (KTheme.isDark || level == Elevation.Flat) m = m.border(1.dp, colors.border, Radii.Card)
     if (onClick != null) m = m.clickable(onClickLabel = onClickLabel, role = Role.Button, onClick = onClick)
     Column(m.padding(contentPadding), content = content)
 }
 
-private enum class ButtonKind { Primary, Secondary, Ghost, Danger }
+private enum class ButtonKind { Primary, Secondary, Tonal, Ghost, Danger }
 
-/** web Button variant="primary": brand gradient, white label, control shadow. */
+/** The redesign's primary button: solid primary, white bold label, 14 dp corners. */
 @Composable
 fun PrimaryButton(
     text: String,
@@ -96,7 +99,7 @@ fun PrimaryButton(
     @DrawableRes icon: Int? = null,
 ) = KButton(ButtonKind.Primary, text, onClick, modifier, enabled, loading, loadingLabel, icon)
 
-/** web Button variant="secondary": surface, border, fg label. */
+/** The redesign's white button: surface, hairline border, ink label. */
 @Composable
 fun SecondaryButton(
     text: String,
@@ -106,7 +109,20 @@ fun SecondaryButton(
     @DrawableRes icon: Int? = null,
 ) = KButton(ButtonKind.Secondary, text, onClick, modifier, enabled, loading = false, loadingLabel = null, icon = icon)
 
-/** web Button variant="danger": solid danger fill (destructive confirmations such as Unpair). */
+/**
+ * The redesign's quiet button: a light grey fill, ink label (second actions
+ * beside a primary one, such as "Créer un compte").
+ */
+@Composable
+fun TonalButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    @DrawableRes icon: Int? = null,
+) = KButton(ButtonKind.Tonal, text, onClick, modifier, enabled, loading = false, loadingLabel = null, icon = icon)
+
+/** The redesign's destructive button: a rose tint with a deep rose label. */
 @Composable
 fun DangerButton(
     text: String,
@@ -134,7 +150,6 @@ private fun KButton(
     @DrawableRes icon: Int?,
 ) {
     val colors = KTheme.colors
-    val brand = KTheme.brand
     val reduced = rememberReducedMotion()
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -142,21 +157,19 @@ private fun KButton(
     val active = enabled && !loading
     val content = when (kind) {
         ButtonKind.Primary -> colors.fgOnBrand
-        ButtonKind.Secondary -> colors.fg
+        ButtonKind.Secondary, ButtonKind.Tonal -> colors.fg
         ButtonKind.Ghost -> colors.primaryFg
-        ButtonKind.Danger -> colors.fgOnDanger
+        ButtonKind.Danger -> colors.dangerFg
     }
     var m = modifier
         .heightIn(min = 48.dp)
         .graphicsLayer { scaleX = scale; scaleY = scale }
     m = when (kind) {
-        ButtonKind.Primary -> m.elevation(Elevation.Control, Radii.Control).clip(Radii.Control)
-            .background(Brush.verticalGradient(gradientStops(listOf(brand.s600, brand.s700))))
-        ButtonKind.Secondary -> m.elevation(Elevation.Control, Radii.Control).clip(Radii.Control)
-            .background(colors.surface).border(1.dp, colors.border, Radii.Control)
+        ButtonKind.Primary -> m.clip(Radii.Control).background(colors.primary)
+        ButtonKind.Secondary -> m.clip(Radii.Control).background(colors.surface).border(1.dp, colors.border, Radii.Control)
+        ButtonKind.Tonal -> m.clip(Radii.Control).background(colors.surfaceSunken)
         ButtonKind.Ghost -> m.clip(Radii.Control)
-        ButtonKind.Danger -> m.elevation(Elevation.Control, Radii.Control).clip(Radii.Control)
-            .background(colors.danger)
+        ButtonKind.Danger -> m.clip(Radii.Control).background(colors.dangerSubtle)
     }
     m = m.clickable(interactionSource = interaction, indication = ripple(), enabled = active, role = Role.Button, onClick = onClick)
         .alpha(if (enabled) 1f else 0.55f)
@@ -165,8 +178,8 @@ private fun KButton(
         m = m.semantics { stateDescription = busy }
     }
     Row(
-        m.padding(horizontal = if (kind == ButtonKind.Ghost) 12.dp else 18.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        m.padding(horizontal = if (kind == ButtonKind.Ghost) 12.dp else 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (loading) {
@@ -179,7 +192,7 @@ private fun KButton(
 }
 
 /**
- * web Badge with a dot: rounded-full, tinted by [tone]. [decorative] hides it
+ * The redesign's status pill: 24 dp, tinted by [tone], bold 11 sp. [decorative] hides it
  * from TalkBack when the parent already announces the same text (stateDescription).
  */
 @Composable
@@ -187,24 +200,22 @@ fun StatusChip(text: String, tone: Tone, modifier: Modifier = Modifier, decorati
     val t = toneColors(tone, KTheme.colors, KTheme.brand, KTheme.accent, KTheme.isDark)
     Row(
         (if (decorative) modifier.clearAndSetSemantics { } else modifier)
+            .heightIn(min = 24.dp)
             .clip(Radii.Pill)
             .background(t.container)
-            .border(1.dp, t.ring, Radii.Pill)
-            .padding(horizontal = 10.dp, vertical = 3.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(horizontal = 9.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(6.dp).clip(Radii.Pill).background(t.dot))
-        Text(text, style = MaterialTheme.typography.labelMedium, color = t.content)
+        Text(text, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = t.content)
     }
 }
 
-/** Rounded icon tile tinted by [tone] (the dashboard's empty-state / alert icons). */
+/** The redesign's icon bubble: a rounded tile tinted by [tone]. */
 @Composable
-fun IconTile(@DrawableRes icon: Int, tone: Tone, modifier: Modifier = Modifier, size: Int = 40) {
+fun IconTile(@DrawableRes icon: Int, tone: Tone, modifier: Modifier = Modifier, size: Int = 36) {
     val t = toneColors(tone, KTheme.colors, KTheme.brand, KTheme.accent, KTheme.isDark)
     Box(
-        modifier.size(size.dp).clip(Radii.Control).background(t.container).border(1.dp, t.ring, Radii.Control),
+        modifier.size(size.dp).clip(if (size >= 44) Radii.Control else Radii.Tile).background(t.container),
         contentAlignment = Alignment.Center,
     ) {
         Icon(painterResource(icon), contentDescription = null, tint = t.content, modifier = Modifier.size((size * 0.5f).dp))
@@ -212,7 +223,7 @@ fun IconTile(@DrawableRes icon: Int, tone: Tone, modifier: Modifier = Modifier, 
 }
 
 /**
- * Inline alert (web FormAlert): tinted panel, announced politely by TalkBack.
+ * Inline alert (the redesign's banner): tinted 14 dp panel, announced politely by TalkBack.
  * [onDismiss] adds a 48 dp close button.
  */
 @Composable
@@ -222,14 +233,13 @@ fun Banner(text: String, tone: Tone, modifier: Modifier = Modifier, onDismiss: (
         modifier
             .clip(Radii.Control)
             .background(t.container)
-            .border(1.dp, t.ring, Radii.Control)
             .semantics { liveRegion = LiveRegionMode.Polite }
-            .padding(start = 14.dp, end = if (onDismiss != null) 2.dp else 14.dp, top = 4.dp, bottom = 4.dp),
+            .padding(start = 13.dp, end = if (onDismiss != null) 2.dp else 13.dp, top = 3.dp, bottom = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
     ) {
         Icon(painterResource(R.drawable.ic_alert), contentDescription = null, tint = t.content, modifier = Modifier.size(18.dp))
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = t.content, modifier = Modifier.weight(1f).padding(vertical = 10.dp))
+        Text(text, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium), color = t.content, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
         if (onDismiss != null) {
             val label = stringResource(R.string.mobile_app_dismiss)
             IconButton(onClick = onDismiss, modifier = Modifier.semantics { contentDescription = label }) {
@@ -240,8 +250,9 @@ fun Banner(text: String, tone: Tone, modifier: Modifier = Modifier, onDismiss: (
 }
 
 /**
- * web Input: rounded-xl field with label, hint or error below. Error text is
- * exposed to TalkBack through Material's isError semantics.
+ * The redesign's field: the label above (12 sp semibold, muted), a 48 dp box with
+ * 14 dp corners, hint or error below. The label stays the field's accessible name;
+ * error text is exposed to TalkBack through Material's isError semantics.
  */
 @Composable
 fun KTextField(
@@ -262,14 +273,20 @@ fun KTextField(
     val colors = KTheme.colors
     val dangerText = colors.dangerFg
     val note = error ?: hint
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+    Text(
+        label,
+        style = MaterialTheme.typography.labelMedium,
+        color = if (error != null) dangerText else colors.fgMuted,
+        modifier = Modifier.clearAndSetSemantics { },
+    )
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        modifier = modifier,
+        modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
         enabled = enabled,
         singleLine = singleLine,
         minLines = minLines,
-        label = { Text(label) },
         trailingIcon = trailingIcon,
         supportingText = note?.let { { Text(it) } },
         isError = error != null,
@@ -284,7 +301,7 @@ fun KTextField(
             disabledContainerColor = colors.surfaceSunken,
             errorContainerColor = colors.surface,
             focusedBorderColor = colors.focusRing,
-            unfocusedBorderColor = colors.border,
+            unfocusedBorderColor = colors.borderStrong,
             disabledBorderColor = colors.border,
             errorBorderColor = colors.danger,
             focusedLabelColor = colors.primaryFg,
@@ -300,4 +317,5 @@ fun KTextField(
             cursorColor = colors.primary,
         ),
     )
+    }
 }

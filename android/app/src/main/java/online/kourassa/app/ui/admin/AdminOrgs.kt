@@ -18,10 +18,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ScrollableTabRow
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRowDefaults
-import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -86,17 +82,7 @@ internal val ORG_ERRORS = mapOf(
 
 @Composable
 internal fun AdminTabs(tabs: List<Pair<Int, String>>, tab: Int, onTab: (Int) -> Unit) {
-    val c = KTheme.colors
-    ScrollableTabRow(
-        selectedTabIndex = tabs.indexOfFirst { it.first == tab }.coerceAtLeast(0),
-        containerColor = c.canvas, contentColor = c.primaryFg, edgePadding = 12.dp,
-        indicator = { positions ->
-            val i = tabs.indexOfFirst { it.first == tab }
-            if (i in positions.indices) TabRowDefaults.SecondaryIndicator(Modifier.tabIndicatorOffset(positions[i]), color = c.primary)
-        },
-    ) {
-        for ((t, label) in tabs) Tab(selected = t == tab, onClick = { onTab(t) }, text = { Text(label) }, selectedContentColor = c.primaryFg, unselectedContentColor = c.fgMuted)
-    }
+    online.kourassa.app.ui.kit.UnderlineTabs(tabs, tab, onTab)
 }
 
 @Composable
@@ -135,13 +121,15 @@ fun AdminOrgs(graph: AppGraph, onImpersonated: () -> Unit) {
                 if (page.items.isEmpty()) item(key = "empty") {
                     EmptyState(stringResource(if (status == "archived") R.string.orgs_emptyArchived_title else R.string.orgs_empty_title), body = stringResource(R.string.orgs_empty_description), icon = R.drawable.ic_domain)
                 }
-                items(page.items, key = { it.id }) { o ->
-                    KCard(ADMIN_COLUMN, onClick = { open = o.id }, onClickLabel = o.name) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(o.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = c.fg)
-                            StatusChip(stringResource(if (o.archived) R.string.orgs_badge_archived else R.string.orgs_badge_active), if (o.archived) Tone.Neutral else Tone.Success)
-                        }
-                        Text("${o.slug} · ${o.timezone} · ${o.localeDefault.uppercase()}", style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
+                if (page.items.isNotEmpty()) item(key = "list") {
+                    online.kourassa.app.ui.kit.GroupCard(page.items, ADMIN_COLUMN) { o ->
+                        online.kourassa.app.ui.kit.KRow(
+                            o.name,
+                            subtitle = "${o.slug} · ${o.timezone} · ${o.localeDefault.uppercase()}",
+                            icon = R.drawable.ic_domain,
+                            tone = if (o.archived) Tone.Neutral else Tone.Brand,
+                            onClick = { open = o.id },
+                        ) { StatusChip(stringResource(if (o.archived) R.string.orgs_badge_archived else R.string.orgs_badge_active), if (o.archived) Tone.Neutral else Tone.Success) }
                     }
                 }
             }

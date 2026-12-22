@@ -1,5 +1,8 @@
 package online.kourassa.app.ui.student
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -82,46 +85,48 @@ fun PointsTab(graph: AppGraph, classId: String, zone: String?, live: Int, readOn
     val board = rememberLoaded(classId, refresh = live) { graph.engagementApi.leaderboard(classId) }
     LoadedContent(mine) { e ->
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            KCard(Modifier.fillMaxWidth()) {
-                SectionTitle(stringResource(R.string.engagement_mine_title))
-                Text(trp(R.plurals.engagement_total, e.total ?: 0), style = MaterialTheme.typography.headlineMedium, color = c.fg, fontWeight = FontWeight.SemiBold)
-                Text(stringResource(R.string.engagement_mine_hint), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
-                val lines = e.breakdown.orEmpty().filter { it.count > 0 }
-                if (lines.isEmpty()) {
-                    Text(stringResource(R.string.engagement_mine_empty), style = MaterialTheme.typography.bodyMedium, color = c.fgMuted, modifier = Modifier.padding(top = 8.dp))
-                } else {
-                    Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (l in lines) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(KIND[l.kind]?.let { stringResource(it) } ?: l.kind, style = MaterialTheme.typography.bodyMedium, color = c.fg, modifier = Modifier.weight(1f))
-                                Text(tr(R.string.engagement_line, "count" to l.count, "each" to l.each), style = MaterialTheme.typography.bodySmall, color = c.fgMuted, modifier = Modifier.padding(end = 12.dp))
-                                Text("${l.points}", style = MaterialTheme.typography.titleSmall, color = c.fg)
-                            }
-                        }
+            // The redesign: the total on a primary card, the breakdown in one card, badges as tiles.
+            Column(Modifier.fillMaxWidth().clip(Radii.Hero).background(c.primary).padding(16.dp)) {
+                Text(stringResource(R.string.engagement_mine_title), style = MaterialTheme.typography.labelMedium, color = c.fgOnBrand)
+                Text(trp(R.plurals.engagement_total, e.total ?: 0), style = MaterialTheme.typography.displayMedium.copy(fontSize = 34.sp, lineHeight = 40.sp), color = c.fgOnBrand)
+                Text(stringResource(R.string.engagement_mine_hint), style = MaterialTheme.typography.bodySmall, color = c.fgOnBrand, modifier = Modifier.padding(top = 2.dp))
+            }
+            val lines = e.breakdown.orEmpty().filter { it.count > 0 }
+            if (lines.isEmpty()) {
+                Text(stringResource(R.string.engagement_mine_empty), style = MaterialTheme.typography.bodyMedium, color = c.fgMuted)
+            } else {
+                online.kourassa.app.ui.kit.GroupCard(lines, dividerStart = 14.dp) { l ->
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            (KIND[l.kind]?.let { stringResource(it) } ?: l.kind) + " · " + tr(R.string.engagement_line, "count" to l.count, "each" to l.each),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                            color = c.fgMuted,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text("${l.points}", style = MaterialTheme.typography.titleSmall, color = c.fg)
                     }
                 }
             }
-            KCard(Modifier.fillMaxWidth()) {
-                SectionTitle(stringResource(R.string.badges_title))
-                val earned = e.badges.orEmpty().associateBy { it.badge }
-                Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (b in EngagementApi.BADGES) {
+            online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.badges_title))
+            val earned = e.badges.orEmpty().associateBy { it.badge }
+            for (row in EngagementApi.BADGES.chunked(3)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (b in row) {
                         val got = earned[b]
-                        Row(
-                            Modifier.fillMaxWidth().background(if (got != null) c.accentSubtle else c.surfaceSunken, Radii.Control).padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(BADGE_NAME[b]?.let { stringResource(it) } ?: b, style = MaterialTheme.typography.titleSmall, color = if (got != null) c.accentFg else c.fgMuted)
-                                Text(BADGE_HINT[b]?.let { stringResource(it) }.orEmpty(), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
+                        online.kourassa.app.ui.kit.KCard(Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 12.dp)) {
+                            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                online.kourassa.app.ui.kit.IconTile(R.drawable.ic_grades, if (got != null) Tone.Warning else Tone.Neutral)
+                                Text(BADGE_NAME[b]?.let { stringResource(it) } ?: b, style = MaterialTheme.typography.titleSmall.copy(fontSize = 12.sp), color = if (got != null) c.fg else c.fgMuted, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                Text(
+                                    got?.let { g -> Dates.parse(g.earnedAt)?.let { tr(R.string.badges_earnedOn, "date" to Dates.shortDay(it, zone)) } } ?: (BADGE_HINT[b]?.let { stringResource(it) } ?: stringResource(R.string.badges_locked)),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Normal),
+                                    color = c.fgMuted,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                )
                             }
-                            Text(
-                                got?.let { g -> Dates.parse(g.earnedAt)?.let { tr(R.string.badges_earnedOn, "date" to Dates.dateTime(it, zone)) } } ?: stringResource(R.string.badges_locked),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = c.fgMuted,
-                            )
                         }
                     }
+                    repeat(3 - row.size) { androidx.compose.foundation.layout.Box(Modifier.weight(1f)) }
                 }
             }
             board.value?.takeIf { it.enabled }?.let { b -> BoardCard(graph, classId, b, readOnly, onChanged = { board.reload() }) }

@@ -150,7 +150,7 @@ fun QuizzesTab(graph: AppGraph, classId: String, zone: String?, live: Int, readO
                 }
             }
             if (done.isNotEmpty()) {
-                item { SectionTitle(stringResource(R.string.take_results), Modifier.padding(top = 8.dp)) }
+                item { online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.take_results), Modifier.padding(top = 4.dp)) }
                 items(done, key = { "r" + it.quizId }) { r -> ResultCard(r, onReview = { reviewOf = r.quizId }) }
             }
         }
@@ -185,7 +185,7 @@ private fun QuizCard(q: MyQuiz, zone: String?, enabled: Boolean, loading: Boolea
             PrimaryButton(
                 stringResource(if (resume) R.string.take_resume else R.string.take_start),
                 onClick = onStart,
-                modifier = Modifier.padding(top = 10.dp),
+                modifier = Modifier.padding(top = 10.dp).fillMaxWidth(),
                 enabled = enabled,
                 loading = loading,
             )
@@ -198,9 +198,8 @@ private fun ResultCard(r: QuizResult, onReview: () -> Unit) {
     val c = KTheme.colors
     fun n(x: Double) = if (x % 1.0 == 0.0) x.toLong().toString() else "%.2f".format(x).trimEnd('0').trimEnd('.', ',')
     KCard(Modifier.fillMaxWidth()) {
-        Text(r.title, style = MaterialTheme.typography.titleMedium, color = c.fg)
-        if (r.attempts > 0) Text(trp(R.plurals.take_resultAttempts, r.attempts), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
-        Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(r.title, style = MaterialTheme.typography.titleMedium, color = c.fg, modifier = Modifier.weight(1f))
             when {
                 r.excused -> StatusChip(stringResource(R.string.take_excused), Tone.Neutral)
                 r.override != null -> StatusChip(tr(R.string.take_score, "score" to n(r.override), "scale" to n(r.scale)), Tone.Brand)
@@ -209,10 +208,11 @@ private fun ResultCard(r: QuizResult, onReview: () -> Unit) {
                 else -> StatusChip(stringResource(R.string.take_notReleased), Tone.Neutral)
             }
         }
+        if (r.attempts > 0) Text(trp(R.plurals.take_resultAttempts, r.attempts), style = MaterialTheme.typography.bodySmall, color = c.fgMuted, modifier = Modifier.padding(top = 4.dp))
         if (r.override != null && r.score != null) {
             Text(tr(R.string.take_ownResult, "score" to n(r.score), "scale" to n(r.scale)), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
         }
-        if (r.review) GhostButton(stringResource(R.string.myReview_open), onClick = onReview, modifier = Modifier.padding(top = 4.dp))
+        if (r.review) online.kourassa.app.ui.kit.TonalButton(stringResource(R.string.myReview_open), onClick = onReview, modifier = Modifier.padding(top = 10.dp).fillMaxWidth())
     }
 }
 
@@ -223,8 +223,8 @@ private fun AttemptScreen(graph: AppGraph, attemptId: String, zone: String?, onC
     val loaded = rememberLoaded(attemptId) { graph.quizApi.attempt(attemptId) }
     val c = KTheme.colors
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onClose) { Icon(painterResource(R.drawable.ic_arrow_back), stringResource(R.string.take_back), tint = c.fgMuted, modifier = Modifier.autoMirror()) }
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+            online.kourassa.app.ui.kit.BackButton(onClose, stringResource(R.string.take_back))
             Text(loaded.value?.title ?: stringResource(R.string.take_title), style = MaterialTheme.typography.titleLarge, color = c.fg, modifier = Modifier.weight(1f).semantics { heading() })
         }
         LoadedContent(loaded) { attempt ->
@@ -671,8 +671,8 @@ private fun ReviewScreen(graph: AppGraph, classId: String, quizId: String, zone:
     val c = KTheme.colors
     val loaded = rememberLoaded(classId, quizId) { graph.quizApi.review(classId, quizId) }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_arrow_back), stringResource(R.string.take_back), tint = c.fgMuted, modifier = Modifier.autoMirror()) }
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+            online.kourassa.app.ui.kit.BackButton(onBack, stringResource(R.string.take_back))
             Text(loaded.value?.title ?: stringResource(R.string.myReview_open), style = MaterialTheme.typography.titleLarge, color = c.fg, modifier = Modifier.weight(1f).semantics { heading() })
         }
         if (loaded.value == null && loaded.failure is ApiResult.HttpError) {

@@ -36,13 +36,20 @@ enum class ProfTool(@StringRes val label: Int, @DrawableRes val icon: Int, val w
     Mcp(R.string.nav_mcp, R.drawable.ic_link, "/workspace/mcp"),
 }
 
-/** The card of tool links shown on the More tab. */
+/** The tools on the More tab, as the redesign's tiles (four a row). */
 @Composable
 fun ProfToolLinks(onOpen: (ProfTool) -> Unit) {
-    KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 12.dp)) {
-        SectionTitle(stringResource(R.string.mobile_tools), Modifier.padding(horizontal = 20.dp))
-        for (t in ProfTool.entries) ListRow(stringResource(t.label), icon = t.icon, onClick = { onOpen(t) })
-    }
+    online.kourassa.app.ui.kit.ToolGrid(
+        stringResource(R.string.mobile_tools),
+        ProfTool.entries.map { t ->
+            val tone = when (t) {
+                ProfTool.Search, ProfTool.Mcp -> online.kourassa.app.ui.theme.Tone.Neutral
+                ProfTool.Surveys, ProfTool.Rubrics, ProfTool.Feedback -> online.kourassa.app.ui.theme.Tone.Accent
+                ProfTool.Projects, ProfTool.Phd -> online.kourassa.app.ui.theme.Tone.Warning
+            }
+            online.kourassa.app.ui.kit.ToolItem(stringResource(t.label), t.icon, tone) { onOpen(t) }
+        },
+    )
 }
 
 /** One open tool, full screen, with back to the More tab. */

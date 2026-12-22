@@ -1,5 +1,7 @@
 package online.kourassa.app.ui.student
 
+import online.kourassa.app.ui.kit.KRow
+import online.kourassa.app.ui.kit.GroupCard
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -95,11 +97,15 @@ fun AssignmentsTab(graph: AppGraph, classId: String, zone: String?, live: Int, r
             EmptyState(stringResource(R.string.assignments_empty), icon = R.drawable.ic_list)
         } else {
             LazyColumn(Modifier.widthIn(max = 720.dp).fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(items, key = { it.id }) { a ->
-                    KCard(Modifier.fillMaxWidth(), onClick = { open = a.id }, onClickLabel = a.title) {
-                        Text(a.title, style = MaterialTheme.typography.titleMedium, color = KTheme.colors.fg)
-                        Dates.parse(a.endsAt)?.let { Text(tr(R.string.assignments_dueOn, "date" to Dates.dateTime(it, zone)), style = MaterialTheme.typography.bodySmall, color = KTheme.colors.fgMuted) }
-                        Row(Modifier.padding(top = 6.dp)) {
+                item(key = "list") {
+                    GroupCard(items) { a ->
+                        KRow(
+                            a.title,
+                            subtitle = Dates.parse(a.endsAt)?.let { tr(R.string.assignments_dueOn, "date" to Dates.dateTime(it, zone)) },
+                            icon = R.drawable.ic_list,
+                            tone = if (a.submission != null) Tone.Success else Tone.Brand,
+                            onClick = { open = a.id },
+                        ) {
                             if (a.submission != null) StatusChip(stringResource(R.string.assignments_submitted), Tone.Success)
                             else StatusChip(stringResource(R.string.assignments_noSubmission), Tone.Neutral)
                         }
@@ -145,8 +151,8 @@ private fun AssignmentScreen(graph: AppGraph, classId: String, a: MyAssignment, 
         }
     }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_arrow_back), stringResource(R.string.account_phone_back), tint = c.fgMuted, modifier = Modifier.autoMirror()) }
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+            online.kourassa.app.ui.kit.BackButton(onBack, stringResource(R.string.account_phone_back))
             Text(a.title, style = MaterialTheme.typography.titleLarge, color = c.fg, modifier = Modifier.weight(1f).semantics { heading() })
         }
         Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

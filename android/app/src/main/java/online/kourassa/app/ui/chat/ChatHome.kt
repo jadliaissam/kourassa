@@ -173,8 +173,8 @@ fun UnreadBadge(n: Int) {
 private fun ChatScreen(graph: AppGraph, o: Open, onBack: () -> Unit) {
     val c = KTheme.colors
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_arrow_back), stringResource(R.string.chat_reports_back), tint = c.fgMuted, modifier = Modifier.autoMirror()) }
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+            online.kourassa.app.ui.kit.BackButton(onBack, stringResource(R.string.chat_reports_back))
             Text(o.title, style = MaterialTheme.typography.titleLarge, color = c.fg, modifier = Modifier.weight(1f).semantics { heading() })
         }
         ChatConversation(graph, o.place, canSend = o.canSend, classChannel = o.classChannel, canReport = o.classChannel, emojis = o.emojis)

@@ -560,3 +560,30 @@ a new `base_url` on another host opens links in the browser until a new build.
   (`-dontobfuscate`, shrinking stays on).
 - 0.20.5: gradient stops share one colour space (`gradientStops`): mixing
   Display P3 tokens with sRGB colours crashed at launch on wide-gamut screens.
+
+### New look (app 0.21.0)
+
+The 2026-12 redesign (Design canvas "Kourassa mobile app — new design", 144
+phone artboards for the professor, the student and the platform admin):
+
+- Foundations: canvas `#F6F7FB`, ink `#151A2D`, muted `#566079`, borders
+  `#E3E6F0`/`#D3D8E6`, indigo seed 277/0.23; Plus Jakarta Sans ExtraBold for
+  titles (screen 18, tab 24, sign-in 28), Inter up to Bold for the rest;
+  cards 18 dp with a soft two-layer shadow and no border (border in dark),
+  controls 14, hero cards 22, sheets 26; stroke icons.
+- Kit: solid primary button, white, tonal and rose (destructive) buttons;
+  label-above fields; tinted status pills and icon bubbles without rings;
+  round header buttons (`CircleIconButton`, `BackButton`, `ScreenHeader`);
+  `SectionHeader`, `FeatureTile`/`ToolGrid`, `KFab`, `FilterPill`,
+  `StatTile`, `RowDivider`.
+- Shell: tab titles in 24 sp, round search (professor) and bell buttons with
+  an unread dot, the institution's pill on the professor's home.
+- Class pages: four section tabs and "Plus", which opens a sheet with every
+  section as a tile (`SectionTabs`).
+- Professor home: greeting, the live or next session on a gradient card,
+  four figures, "À traiter" (copies, requests), the classes as tiles;
+  Classes: filter pills with counts, initials badges, a floating "Nouvelle
+  classe". Student Today: open quizzes and labs on primary cards, the next
+  days and the classes in grouped cards; the calendar groups each day in one
+  card. More: the tools as tiles. Sign-in: the form on the canvas, Google
+  and "Créer un compte" under the sign-in button.

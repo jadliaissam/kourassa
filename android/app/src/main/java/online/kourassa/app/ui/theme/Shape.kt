@@ -5,12 +5,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Shapes
 import androidx.compose.ui.unit.dp
 
-/** Dashboard radii: cards rounded-2xl (16), controls rounded-xl (12), small buttons rounded-lg (8). */
+/**
+ * The 2026-12 mobile redesign's radii: cards 18, hero cards 22, controls (buttons,
+ * fields, banners) 14, icon tiles 12, inner segments 11, bottom sheets 26.
+ */
 object Radii {
-    val Card = RoundedCornerShape(16.dp)
-    val Control = RoundedCornerShape(12.dp)
-    val Small = RoundedCornerShape(8.dp)
-    val LogoTile = RoundedCornerShape(10.dp)
+    val Card = RoundedCornerShape(18.dp)
+    val Hero = RoundedCornerShape(22.dp)
+    val Control = RoundedCornerShape(14.dp)
+    val Tile = RoundedCornerShape(12.dp)
+    val Small = RoundedCornerShape(11.dp)
+    val LogoTile = RoundedCornerShape(14.dp)
+    val Sheet = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
     val Pill = CircleShape
 }
 
@@ -19,5 +25,5 @@ val KourassaShapes = Shapes(
     small = Radii.Small,
     medium = Radii.Control,
     large = Radii.Card,
-    extraLarge = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(26.dp),
 )

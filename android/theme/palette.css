@@ -64,23 +64,24 @@
   --color-danger-950: oklch(0.271 0.105 12.1);
 }
 
-/* Light roles (smsgate's, plus the primary and accent roles). */
+/* Light roles: the 2026-12 mobile redesign's neutrals (canvas #F6F7FB, ink #151A2D,
+   muted #566079, borders #E3E6F0/#D3D8E6), plus the primary and accent roles. */
 :root {
-  --color-canvas: var(--color-ink-50);
+  --color-canvas: oklch(0.9765 0.0054 275);
   --color-surface: var(--color-white);
   --color-surface-raised: var(--color-white);
-  --color-surface-sunken: var(--color-ink-100);
-  --color-surface-hover: var(--color-ink-100);
-  --color-border: var(--color-ink-200);
-  --color-border-strong: var(--color-ink-300);
-  --color-fg: var(--color-ink-950);
-  --color-fg-muted: oklch(0.48 0.021 265);
-  --color-fg-subtle: oklch(0.55 0.02 265);
+  --color-surface-sunken: oklch(0.9643 0.0083 271.3);
+  --color-surface-hover: oklch(0.9553 0.0083 271.3);
+  --color-border: oklch(0.9256 0.0139 272.7);
+  --color-border-strong: oklch(0.8826 0.02 270.2);
+  --color-fg: oklch(0.223 0.038 271.8);
+  --color-fg-muted: oklch(0.4902 0.0421 267.8);
+  --color-fg-subtle: oklch(0.5572 0.0404 269.5);
   --color-fg-on-brand: var(--color-white);
   --color-fg-on-accent: var(--color-white);
   --color-fg-on-danger: var(--color-white);
   --color-fg-on-success: var(--color-white);
-  --color-overlay: oklch(0.2 0.02 265 / 0.4);
+  --color-overlay: oklch(0.223 0.038 271.8 / 0.5);
 
   --color-primary: var(--color-brand-600);
   --color-primary-hover: var(--color-brand-700);
@@ -101,12 +102,12 @@
   --color-danger-subtle: var(--color-danger-50);
   --color-danger-fg: var(--color-danger-700);
 
-  --shadow-tint-xs: oklch(0.25 0.03 265 / 0.04);
-  --shadow-tint-sm: oklch(0.25 0.03 265 / 0.06);
-  --shadow-tint-md: oklch(0.25 0.03 265 / 0.1);
-  --shadow-tint-lg: oklch(0.25 0.03 265 / 0.18);
+  --shadow-tint-xs: oklch(0.223 0.038 271.8 / 0.04);
+  --shadow-tint-sm: oklch(0.223 0.038 271.8 / 0.06);
+  --shadow-tint-md: oklch(0.223 0.038 271.8 / 0.16);
+  --shadow-tint-lg: oklch(0.223 0.038 271.8 / 0.22);
   --shadow-highlight: oklch(1 0 0 / 0.7);
-  --shadow-ring: oklch(0.25 0.03 265 / 0.06);
+  --shadow-ring: oklch(0.223 0.038 271.8 / 0.06);
 }
 
 /* Dark roles: only what differs. */

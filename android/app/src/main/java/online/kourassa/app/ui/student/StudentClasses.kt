@@ -3,6 +3,7 @@ package online.kourassa.app.ui.student
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -45,17 +46,17 @@ fun StudentClasses(graph: AppGraph, onClass: (MyClass) -> Unit) {
         } else {
             LazyColumn(
                 Modifier.fillMaxSize().testTag("student-classes"),
-                contentPadding = PaddingValues(16.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                items(list, key = { it.classId }) { c -> ClassCard(c, { onClass(c) }, Modifier.widthIn(max = 720.dp)) }
+                if (list.isNotEmpty()) item(key = "classes") { ClassList(list, onClass, Modifier.widthIn(max = 720.dp).fillMaxWidth()) }
                 if (myProjects.isNotEmpty()) {
-                    item(key = "projects-title") { SectionTitle(stringResource(R.string.projects_studentTitle), Modifier.widthIn(max = 720.dp).padding(top = 8.dp)) }
+                    item(key = "projects-title") { online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.projects_studentTitle), Modifier.widthIn(max = 720.dp).padding(top = 4.dp)) }
                     items(myProjects, key = { "p" + it.id }) { p -> ProjectCard(p, Modifier.widthIn(max = 720.dp)) { project = p.id } }
                 }
                 if (myPhds.isNotEmpty()) {
-                    item(key = "phd-title") { SectionTitle(stringResource(R.string.phd_studentTitle), Modifier.widthIn(max = 720.dp).padding(top = 8.dp)) }
+                    item(key = "phd-title") { online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.phd_studentTitle), Modifier.widthIn(max = 720.dp).padding(top = 4.dp)) }
                     items(myPhds, key = { "d" + it.id }) { d -> PhdCard(d, Modifier.widthIn(max = 720.dp)) { phd = d.id } }
                 }
             }

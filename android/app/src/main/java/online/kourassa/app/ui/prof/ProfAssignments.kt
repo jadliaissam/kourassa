@@ -79,22 +79,24 @@ fun ProfAssignmentsTab(graph: AppGraph, klass: SchoolClass, live: Int, readOnly:
         return
     }
     LoadedContent(list) { l ->
-        LazyColumn(Modifier.fillMaxSize().testTag("prof-assignments"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (!readOnly) item(key = "new") { PrimaryButton(stringResource(R.string.assignments_newTitle), onClick = { creating = true }, modifier = COLUMN) }
+        online.kourassa.app.ui.kit.FabBox(if (!readOnly) stringResource(R.string.assignments_newTitle) else null, { creating = true }) {
+        LazyColumn(Modifier.fillMaxSize().testTag("prof-assignments"), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (l.assignments.isEmpty()) item(key = "empty") { EmptyState(stringResource(R.string.assignments_empty), body = stringResource(R.string.assignments_emptyHint), icon = R.drawable.ic_list) }
-            items(l.assignments, key = { it.id }) { a ->
-                KCard(COLUMN, onClick = { open = a.id }, onClickLabel = a.title) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(a.title, style = MaterialTheme.typography.titleMedium, color = c.fg, modifier = Modifier.weight(1f))
-                        StatusChip(stringResource(if (a.state == "draft") R.string.assignments_state_draft else R.string.assignments_state_open), if (a.state == "draft") Tone.Neutral else Tone.Success)
-                    }
+            if (l.assignments.isNotEmpty()) item(key = "list") {
+                online.kourassa.app.ui.kit.GroupCard(l.assignments, COLUMN) { a ->
                     val due = Dates.parse(a.closesAt)?.let { tr(R.string.assignments_dueOn, "date" to Dates.dateTime(it, zone)) }
                     val meta = listOfNotNull(due, "${Grader.num(a.maxPoints)} pts", trp(R.plurals.assignments_submissionsCount, a.submissions)).joinToString(" · ")
-                    Text(meta, style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
                     val toGrade = a.stats?.toGrade ?: 0
-                    if (toGrade > 0) StatusChip(trp(R.plurals.grader_toGrade, toGrade), Tone.Brand, Modifier.padding(top = 6.dp))
+                    val draft = a.state == "draft"
+                    online.kourassa.app.ui.kit.KRow(a.title, subtitle = meta, icon = R.drawable.ic_list, tone = if (draft) Tone.Neutral else if (toGrade > 0) Tone.Brand else Tone.Success, onClick = { open = a.id }) {
+                        when {
+                            toGrade > 0 -> StatusChip(trp(R.plurals.grader_toGrade, toGrade), Tone.Brand)
+                            else -> StatusChip(stringResource(if (draft) R.string.assignments_state_draft else R.string.assignments_state_open), if (draft) Tone.Neutral else Tone.Success)
+                        }
+                    }
                 }
             }
+        }
         }
     }
     if (creating) {

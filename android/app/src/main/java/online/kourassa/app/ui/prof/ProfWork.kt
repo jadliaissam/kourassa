@@ -116,27 +116,23 @@ fun ProfLabsTab(graph: AppGraph, klass: SchoolClass, live: Int, readOnly: Boolea
         return
     }
     LoadedContent(list) { labs ->
-        LazyColumn(Modifier.fillMaxSize().testTag("prof-labs"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (!readOnly) item(key = "new") { PrimaryButton(stringResource(R.string.labs_newTitle), onClick = { creating = true }, modifier = COLUMN) }
+        online.kourassa.app.ui.kit.FabBox(if (!readOnly) stringResource(R.string.labs_newTitle) else null, { creating = true }) {
+        LazyColumn(Modifier.fillMaxSize().testTag("prof-labs"), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (labs.isEmpty()) item(key = "empty") { EmptyState(stringResource(R.string.labs_empty), body = stringResource(R.string.labs_emptyHint), icon = R.drawable.ic_list) }
-            items(labs, key = { it.id }) { l ->
-                KCard(COLUMN, onClick = { open = l.id }, onClickLabel = l.title) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(l.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = c.fg)
-                        StatusChip(stringResource(labStateLabel(l.state)), labStateTone(l.state))
-                    }
+            if (labs.isNotEmpty()) item(key = "list") {
+                online.kourassa.app.ui.kit.GroupCard(labs, COLUMN) { l ->
                     val meta = listOfNotNull(
                         stringResource(if (l.kind == "live") R.string.labs_kind_live else R.string.labs_kind_normal),
                         trp(R.plurals.labs_exercisesCount, l.exercises),
                         Dates.parse(l.sessionAt ?: l.closesAt)?.let { Dates.dateTime(it, null) },
+                        l.progress?.takeIf { it.students > 0 }?.let { p -> "${p.finished} / ${p.students}" },
                     ).joinToString(" · ")
-                    Text(meta, style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
-                    l.progress?.takeIf { it.students > 0 }?.let { p ->
-                        androidx.compose.material3.LinearProgressIndicator(progress = { p.finished.toFloat() / p.students }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), color = c.primary, trackColor = c.surfaceSunken)
-                        Text("${p.finished} / ${p.students}", style = MaterialTheme.typography.labelSmall, color = c.fgMuted)
+                    online.kourassa.app.ui.kit.KRow(l.title, subtitle = meta, icon = R.drawable.ic_school, tone = labStateTone(l.state), onClick = { open = l.id }) {
+                        StatusChip(stringResource(labStateLabel(l.state)), labStateTone(l.state))
                     }
                 }
             }
+        }
         }
     }
     if (creating) {
@@ -391,19 +387,19 @@ fun ProfExamsTab(graph: AppGraph, klass: SchoolClass, live: Int, readOnly: Boole
         return
     }
     LoadedContent(list) { exams ->
-        LazyColumn(Modifier.fillMaxSize().testTag("prof-exams"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (!readOnly) item(key = "new") { PrimaryButton(stringResource(R.string.writtenExams_new), onClick = { creating = true }, modifier = COLUMN) }
+        online.kourassa.app.ui.kit.FabBox(if (!readOnly) stringResource(R.string.writtenExams_new) else null, { creating = true }) {
+        LazyColumn(Modifier.fillMaxSize().testTag("prof-exams"), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (exams.isEmpty()) item(key = "empty") { EmptyState(stringResource(R.string.writtenExams_empty), body = stringResource(R.string.writtenExams_emptyHint), icon = R.drawable.ic_list) }
-            items(exams, key = { it.id }) { e ->
-                KCard(COLUMN, onClick = { open = e.id }, onClickLabel = e.title) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(e.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = c.fg)
-                        StatusChip(stringResource(if (e.publishedAt != null) R.string.writtenExams_marksState_published else R.string.writtenExams_marksState_draft), if (e.publishedAt != null) Tone.Success else Tone.Neutral)
-                    }
+            if (exams.isNotEmpty()) item(key = "list") {
+                online.kourassa.app.ui.kit.GroupCard(exams, COLUMN) { e ->
+                    val published = e.publishedAt != null
                     val meta = listOf(Dates.parse(e.date)?.let { Dates.day(it, zone) } ?: stringResource(R.string.writtenExams_noDate), "/ ${Grader.num(e.maxPoints)}", trp(R.plurals.writtenExams_copiesCount, e.copiesCount)).joinToString(" · ")
-                    Text(meta, style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
+                    online.kourassa.app.ui.kit.KRow(e.title, subtitle = meta, icon = R.drawable.ic_grades, tone = if (published) Tone.Success else Tone.Brand, onClick = { open = e.id }) {
+                        StatusChip(stringResource(if (published) R.string.writtenExams_marksState_published else R.string.writtenExams_marksState_draft), if (published) Tone.Success else Tone.Neutral)
+                    }
                 }
             }
+        }
         }
     }
     if (creating) {

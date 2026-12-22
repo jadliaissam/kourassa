@@ -1,11 +1,20 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Material icon "school" (Apache 2.0); tinted by Compose Icon. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
     <path
-        android:fillColor="@color/token_white"
-        android:pathData="M12,3L1,9l11,6 9,-4.91V17h2V9L12,3zM18.82,9L12,12.72 5.18,9 12,5.28 18.82,9zM17,15.99l-5,2.73 -5,-2.73v-3.72L5,11.18v6l7,3.82 7,-3.82v-6l-2,1.09V15.99z" />
+        android:fillColor="#00000000"
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M22 10 12 5 2 10l10 5z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M6 12v5c3 2 9 2 12 0v-5" />
 </vector>

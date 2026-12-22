@@ -26,10 +26,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ScrollableTabRow
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRowDefaults
-import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -139,11 +135,9 @@ fun ProfSurveysTab(graph: AppGraph, classId: String?, readOnly: Boolean) {
         return
     }
     LoadedContent(list) { page ->
-        LazyColumn(Modifier.fillMaxSize().testTag("prof-surveys"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        online.kourassa.app.ui.kit.FabBox(if (!readOnly && (!global || page.publicAllowed)) stringResource(if (global) R.string.gsurveys_new else R.string.surveys_new) else null, { creating = true }) {
+        LazyColumn(Modifier.fillMaxSize().testTag("prof-surveys"), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (global && !page.publicAllowed) item(key = "off") { Banner(stringResource(R.string.gsurveys_list_off), Tone.Warning, SURVEY_COLUMN) }
-            if (!readOnly && (!global || page.publicAllowed)) item(key = "new") {
-                PrimaryButton(stringResource(if (global) R.string.gsurveys_new else R.string.surveys_new), onClick = { creating = true }, modifier = SURVEY_COLUMN)
-            }
             if (page.surveys.isEmpty()) item(key = "empty") {
                 EmptyState(
                     stringResource(if (global) R.string.gsurveys_empty else R.string.surveys_empty),
@@ -151,23 +145,20 @@ fun ProfSurveysTab(graph: AppGraph, classId: String?, readOnly: Boolean) {
                     icon = R.drawable.ic_list,
                 )
             }
-            items(page.surveys, key = { it.id }) { s ->
-                KCard(SURVEY_COLUMN, onClick = { open = s.id }, onClickLabel = s.title) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(s.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = c.fg)
+            if (page.surveys.isNotEmpty()) item(key = "list") {
+                online.kourassa.app.ui.kit.GroupCard(page.surveys, SURVEY_COLUMN) { s ->
+                    val meta = listOfNotNull(
+                        tr(R.string.surveys_questionsCount, "count" to s.counts.questions),
+                        tr(R.string.surveys_responsesCount, "count" to s.responses),
+                        if (s.anonymous && !global) stringResource(R.string.surveys_anonymousBadge) else null,
+                        s.closesAt?.let { Dates.parse(it) }?.let { tr(if (global) R.string.gsurveys_closesAt else R.string.surveys_closesAt, "date" to Dates.dateTime(it, s.timezone)) },
+                    ).joinToString(" · ")
+                    online.kourassa.app.ui.kit.KRow(s.title, subtitle = meta, icon = R.drawable.ic_list, tone = surveyStateTone(s.state), onClick = { open = s.id }) {
                         StatusChip(stringResource(surveyStateLabel(s.state)), surveyStateTone(s.state))
                     }
-                    Text(
-                        listOfNotNull(
-                            tr(R.string.surveys_questionsCount, "count" to s.counts.questions),
-                            tr(R.string.surveys_responsesCount, "count" to s.responses),
-                            if (s.anonymous && !global) stringResource(R.string.surveys_anonymousBadge) else null,
-                            s.closesAt?.let { Dates.parse(it) }?.let { tr(if (global) R.string.gsurveys_closesAt else R.string.surveys_closesAt, "date" to Dates.dateTime(it, s.timezone)) },
-                        ).joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall, color = c.fgMuted,
-                    )
                 }
             }
+        }
         }
     }
     if (creating) NewSurveyDialog(graph, classId, onDismiss = { creating = false }) { creating = false; open = it.id; list.reload() }
@@ -273,16 +264,7 @@ private fun SurveyScreen(graph: AppGraph, classId: String?, id: String, readOnly
                 if (global || s.publicAllowed || s.access != "signin") add(SurveyTab.Access to stringResource(if (global) R.string.gsurveys_tabs_access else R.string.surveys_tabs_access))
                 add(SurveyTab.Results to stringResource(R.string.surveys_tabs_results))
             }
-            ScrollableTabRow(
-                selectedTabIndex = tabs.indexOfFirst { it.first == tab }.coerceAtLeast(0),
-                containerColor = c.canvas, contentColor = c.primaryFg, edgePadding = 12.dp,
-                indicator = { positions ->
-                    val i = tabs.indexOfFirst { it.first == tab }
-                    if (i in positions.indices) TabRowDefaults.SecondaryIndicator(Modifier.tabIndicatorOffset(positions[i]), color = c.primary)
-                },
-            ) {
-                for ((t, label) in tabs) Tab(selected = t == tab, onClick = { tab = t }, text = { Text(label) }, selectedContentColor = c.primaryFg, unselectedContentColor = c.fgMuted)
-            }
+            online.kourassa.app.ui.kit.UnderlineTabs(tabs, tab, { tab = it })
         }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             LoadedContent(loaded) { x ->

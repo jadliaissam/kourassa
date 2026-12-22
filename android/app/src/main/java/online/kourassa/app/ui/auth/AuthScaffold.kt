@@ -40,6 +40,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import online.kourassa.app.R
 import online.kourassa.app.ui.kit.KCard
 import online.kourassa.app.ui.kit.LogoTile
@@ -49,8 +50,9 @@ import online.kourassa.app.ui.kit.autoMirror
 import online.kourassa.app.ui.theme.KTheme
 
 /**
- * The web's AuthLayout: the logo, a title and lead, one card, centred and at
- * most 440 dp wide (phones, tablets, landscape), scrolling above the keyboard.
+ * The sign-in layout (the redesign's Connexion): the brand, a title and lead, the
+ * form on the canvas, at most 440 dp wide (phones, tablets, landscape), scrolling
+ * above the keyboard.
  */
 @Composable
 fun AuthScaffold(
@@ -63,32 +65,28 @@ fun AuthScaffold(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = KTheme.colors
+    // The redesign's sign-in screens: no card, the brand tile and name, a 28 sp
+    // title, then the fields and full-width buttons straight on the canvas.
     Box(modifier.fillMaxSize().background(c.canvas)) {
         Column(
-            Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
+            Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Box(Modifier.fillMaxWidth().widthIn(max = 440.dp)) {
+            Column(Modifier.fillMaxWidth().widthIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (onBack != null) {
-                    IconButton(onClick = onBack, modifier = Modifier.align(Alignment.CenterStart)) {
-                        Icon(painterResource(R.drawable.ic_arrow_back), stringResource(R.string.forgot_back), tint = c.fgMuted, modifier = Modifier.autoMirror())
-                    }
+                    online.kourassa.app.ui.kit.BackButton(onBack, stringResource(R.string.forgot_back))
+                } else {
+                    Spacer(Modifier.height(40.dp))
                 }
-            }
-            Spacer(Modifier.height(16.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                LogoTile(size = 40.dp)
-                Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge, color = c.fg)
-            }
-            Spacer(Modifier.height(28.dp))
-            Column(Modifier.fillMaxWidth().widthIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(title, style = MaterialTheme.typography.headlineSmall, color = c.fg, modifier = Modifier.semantics { heading() })
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LogoTile(size = 42.dp)
+                    Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp), color = c.fg)
+                }
+                Column(Modifier.padding(top = 14.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(title, style = MaterialTheme.typography.displaySmall, color = c.fg, modifier = Modifier.semantics { heading() })
                     if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = c.fgMuted)
                 }
-                KCard(Modifier.fillMaxWidth()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
-                }
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
                 footer?.invoke()
             }
             Spacer(Modifier.height(24.dp))

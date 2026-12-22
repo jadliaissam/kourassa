@@ -114,18 +114,10 @@ internal fun sessionStatusLabel(status: String) = when (status) {
     else -> R.string.attendance_status_closed
 }
 
-/** A back arrow, a title and an optional line under it. */
+/** A back button, a title and an optional line under it (the redesign's screen header). */
 @Composable
 internal fun BackHeader(title: String, subtitle: String?, onBack: () -> Unit, actions: @Composable () -> Unit = {}) {
-    val c = KTheme.colors
-    Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_arrow_back), stringResource(R.string.account_phone_back), tint = c.fgMuted, modifier = Modifier.autoMirror()) }
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleLarge, color = c.fg, modifier = Modifier.semantics { heading() })
-            if (!subtitle.isNullOrEmpty()) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
-        }
-        actions()
-    }
+    online.kourassa.app.ui.kit.ScreenHeader(title, subtitle = subtitle, onBack = onBack) { actions() }
 }
 
 /**
@@ -170,7 +162,7 @@ fun ProfAttendanceTab(graph: AppGraph, klass: SchoolClass, groups: List<GroupInf
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             if (!readOnly) {
-                item(key = "start") { PrimaryButton(stringResource(R.string.attendance_startNow), onClick = { starting = true }, modifier = COLUMN, icon = R.drawable.ic_qr) }
+                item(key = "start") { PrimaryButton(stringResource(R.string.attendance_startNow), onClick = { starting = true }, modifier = COLUMN.fillMaxWidth(), icon = R.drawable.ic_qr) }
             }
             item(key = "err") { ErrorText.text(failure, ProfApi.SESSION_ERRORS)?.let { Banner(it, Tone.Danger, COLUMN) } }
             if (sessions.isEmpty()) {
@@ -189,8 +181,20 @@ fun ProfAttendanceTab(graph: AppGraph, klass: SchoolClass, groups: List<GroupInf
             }
             val old = past.value?.sessions.orEmpty()
             if (old.isNotEmpty()) {
-                item(key = "past-title") { SectionTitle(stringResource(R.string.attendance_past), COLUMN.padding(top = 8.dp)) }
-                items(old, key = { "p" + it.id }) { s -> SessionCard(s, true, COLUMN, onLive = { liveSession = s.id }) }
+                item(key = "past-title") { online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.attendance_past), COLUMN.padding(top = 8.dp)) }
+                item(key = "past") {
+                    online.kourassa.app.ui.kit.GroupCard(old, COLUMN) { s ->
+                        val at = Dates.parse(s.openedAt ?: s.plannedFor)
+                        val counts = if (s.status == "closed") tr(R.string.attendance_pastCounts, "present" to s.present, "late" to s.late, "absent" to s.absent, "excused" to s.excused) else s.cancelReason
+                        online.kourassa.app.ui.kit.KRow(
+                            listOfNotNull(at?.let { Dates.shortDay(it, null) }, s.groupName.ifEmpty { null }).joinToString(" · ").ifEmpty { stringResource(R.string.attendance_wholeClass) },
+                            subtitle = counts,
+                            icon = R.drawable.ic_calendar,
+                            tone = sessionTone(s.status),
+                            onClick = if (s.status == "closed") ({ liveSession = s.id }) else null,
+                        ) { StatusChip(stringResource(sessionStatusLabel(s.status)), sessionTone(s.status)) }
+                    }
+                }
             }
         }
     }
@@ -254,15 +258,18 @@ private fun SessionCard(
 ) {
     val c = KTheme.colors
     KCard(modifier, onClick = if (s.status == "open" || s.status == "closed") onLive else null, onClickLabel = stringResource(R.string.live_open)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(s.groupName.ifEmpty { stringResource(R.string.attendance_wholeClass) }, style = MaterialTheme.typography.titleMedium, color = c.fg, modifier = Modifier.weight(1f))
-            StatusChip(stringResource(sessionStatusLabel(s.status)), sessionTone(s.status))
-        }
         val start = Dates.parse(s.openedAt ?: s.plannedFor)
         val end = Dates.parse(s.endsAt)
-        val time = listOfNotNull(start?.let { Dates.dateTime(it, null) }, end?.let { Dates.time(it, null) }).joinToString(" → ")
+        val time = listOfNotNull(start?.let { Dates.shortDay(it, null) + " · " + Dates.time(it, null) }, end?.let { Dates.time(it, null) }).joinToString(" – ")
         val meta = listOfNotNull(time.ifEmpty { null }, s.room?.ifEmpty { null }, if (s.lateAfterMinutes > 0) tr(R.string.attendance_lateAfter, "minutes" to s.lateAfterMinutes) else null).joinToString(" · ")
-        Text(meta, style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            online.kourassa.app.ui.kit.IconTile(R.drawable.ic_calendar, sessionTone(s.status), size = 40)
+            Column(Modifier.weight(1f)) {
+                Text(s.groupName.ifEmpty { stringResource(R.string.attendance_wholeClass) }, style = MaterialTheme.typography.titleMedium, color = c.fg)
+                Text(meta, style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
+            }
+            StatusChip(stringResource(sessionStatusLabel(s.status)), sessionTone(s.status))
+        }
         when (s.status) {
             "open" -> Text(tr(R.string.attendance_live_counts, "present" to s.present, "late" to s.late), style = MaterialTheme.typography.bodyMedium, color = c.successFg, modifier = Modifier.padding(top = 4.dp))
             "closed" -> Text(tr(R.string.attendance_pastCounts, "present" to s.present, "late" to s.late, "absent" to s.absent, "excused" to s.excused), style = MaterialTheme.typography.bodySmall, color = c.fg, modifier = Modifier.padding(top = 4.dp))
