@@ -53,7 +53,7 @@ func (f *fixture) assignment(t *testing.T, class uuid.UUID, title string, at tim
 	t.Helper()
 	org := f.world.A.Org.ID
 	id := db.NewID()
-	f.exec(t, `INSERT INTO assessments (id, org_id, class_id, kind, title, max_points) VALUES ($1, $2, $3, 'manual', $4, 20)`, id, org, class, title)
+	f.exec(t, `INSERT INTO assessments (id, org_id, class_id, kind, title, max_points, grades_final_at) VALUES ($1, $2, $3, 'manual', $4, 20, now())`, id, org, class, title)
 	f.exec(t, `INSERT INTO assignments (assessment_id, org_id, class_id, state) VALUES ($1, $2, $3, 'open')`, id, org, class)
 	for _, m := range members {
 		f.exec(t, `INSERT INTO assignment_submissions (id, org_id, class_id, assessment_id, member_id, rev, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, 1, $6, $6)`,
@@ -65,7 +65,7 @@ func (f *fixture) quiz(t *testing.T, class uuid.UUID, title, state string, taker
 	t.Helper()
 	org := f.world.A.Org.ID
 	id := db.NewID()
-	f.exec(t, `INSERT INTO assessments (id, org_id, class_id, kind, title, state, opens_at, closes_at) VALUES ($1, $2, $3, 'quiz', $4, $5, $6, $7)`,
+	f.exec(t, `INSERT INTO assessments (id, org_id, class_id, kind, title, state, opens_at, closes_at, grades_final_at) VALUES ($1, $2, $3, 'quiz', $4, $5, $6, $7, now())`,
 		id, org, class, title, state, f.ago(100), f.now.Add(time.Hour))
 	for _, m := range takers {
 		f.exec(t, `INSERT INTO attempts (id, org_id, class_id, assessment_id, member_id, attempt_no, started_at, deadline_at, state, submitted_at, score)

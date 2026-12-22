@@ -1,0 +1,9 @@
+{{define "title"}}Envisager une limite personnalisée{{end}}
+{{define "content" -}}
+<p style="margin:0 0 16px;">Les appels MCP de <strong><bdi>{{.Data.professor}}</bdi></strong> ont été refusés <span dir="ltr">{{.Data.days}}</span> jours sur 7 la semaine du <span dir="ltr">{{.Data.week}}</span>.</p>
+<p style="margin:0 0 24px;">Envisagez une limite personnalisée sur sa fiche.</p>
+<p style="margin:0;"><a href="{{.Data.url}}" style="display:inline-block;padding:12px 22px;border-radius:10px;background:#5b4ee6;color:#ffffff;font-weight:bold;text-decoration:none;">Voir la fiche du professeur</a></p>
+{{- end}}
+{{define "footer" -}}
+Vous recevez ce message parce que vous administrez Kourassa. Les alertes se règlent sur la page Connecteur IA (MCP).
+{{- end}}

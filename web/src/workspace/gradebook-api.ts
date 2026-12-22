@@ -27,6 +27,8 @@ export interface BookCell {
   to_grade?: boolean
   /** Counted but one of the category's lowest: left out of its average and the final (drop-lowest). */
   dropped?: boolean
+  /** A presentation column's cell of a student assigned to none of its presentations (PR-T05): pending, counted in nothing, hidden from the student. */
+  outside?: boolean
 }
 
 export interface BookColumn {
@@ -43,8 +45,14 @@ export interface BookColumn {
   closes_at: string | null
   /** When the column's grades were published (M3-T16); null: a draft, students see nothing of it. */
   published_at: string | null
+  /** When the column was added to the gradebook as final (GF-T01); null: provisional, counted in no average. Independent of `published_at`. */
+  final_at: string | null
   /** The lab whose grade this manual column is (M4-T07): its title, category and date are the lab's. */
   lab_id?: string | null
+  /** The column is a written exam (WE-T01): its copies' scans are on the exam's page. */
+  written_exam?: boolean
+  /** The column is fed by presentations (PR-T05): its cells come from their marks, on 20, with no date; only overrides are typed here. */
+  presentation?: boolean
   /** The graded cells of the class, and their mean on 20. */
   graded: number
   mean: number | null
@@ -75,6 +83,9 @@ export interface BookSummary {
   /** The columns not published; `ready` of them can go as they are. */
   drafts: number
   ready: number
+  /** The columns not counted yet (provisional, GF-T01); `provisional_ready` of them are fully graded. */
+  provisional: number
+  provisional_ready: number
   /** The categories where a student has a counted cell, in the categories' order. */
   counted_categories: string[]
 }
@@ -184,6 +195,33 @@ export async function unpublishGrades(qc: QueryClient, classId: string, ids: str
   return { withdrawn: published, notified }
 }
 
+/**
+ * Adds the given columns to the gradebook as final (GF-T01): their grades
+ * count in the averages. Nothing is published and nobody is told: students
+ * see them only once published. Answers how many columns changed.
+ */
+export async function finalizeGrades(qc: QueryClient, classId: string, ids: string[], confirmUngraded = false) {
+  let res: Gradebook & { changed: number }
+  try {
+    res = await api.post<Gradebook & { changed: number }>(`${root(classId)}/finalize`, { assessment_ids: ids, ...(confirmUngraded ? { confirm_ungraded: true } : {}) })
+  } catch (err) {
+    if (isApiError(err) && err.code === 'ungraded_work') await qc.invalidateQueries({ queryKey: gradebookKey(classId) })
+    throw err
+  }
+  const { changed, ...book } = res
+  store(qc, classId, book)
+  readLabs(qc, classId)
+  return changed
+}
+
+/** Takes columns back out of the gradebook (provisional again): their grades stay, counted in no average. Publication is left as it is. */
+export async function unfinalizeGrades(qc: QueryClient, classId: string, ids: string[]) {
+  const { changed, ...book } = await api.post<Gradebook & { changed: number }>(`${root(classId)}/unfinalize`, { assessment_ids: ids })
+  store(qc, classId, book)
+  readLabs(qc, classId)
+  return changed
+}
+
 /** Leaves a column out of the averages and the final, or counts it again (a rattrapage follows its exam: refused). */
 export const setExcluded = async (qc: QueryClient, classId: string, id: string, excluded: boolean) =>
   store(qc, classId, await api.put<Gradebook>(`${column(classId, id)}/excluded`, { excluded }))
@@ -277,6 +315,7 @@ export const GRADEBOOK_ERRORS: Partial<Record<string, MessageKey>> = {
   rattrapage_exists: 'gradebook.error.rattrapageExists',
   has_rattrapage: 'gradebook.error.hasRattrapage',
   lab_column: 'gradebook.error.labColumn',
+  presentation_column: 'gradebook.error.presentationColumn',
   rattrapage_column: 'gradebook.error.rattrapageColumn',
   invalid_excluded: 'gradebook.error.gone',
   too_many: 'gradebook.error.tooMany',

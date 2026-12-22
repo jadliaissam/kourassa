@@ -278,6 +278,10 @@ func (s *Service) setStatus(status string) handler {
 				if err != nil {
 					return err
 				}
+				// The AI clients connected to the account lose access too (MCP).
+				if _, err := auth.RevokeMCPGrants(r.Context(), q, auth.MCPGrantFilter{AccountID: &p.ID}, auth.MCPRevokedAccountDisabled, &a.AccountID); err != nil {
+					return err
+				}
 				meta["sessions_ended"] = ended + int64(imps)
 			}
 			if err := audit.Platform(r.Context(), q, a, action, "account", p.ID, meta); err != nil {

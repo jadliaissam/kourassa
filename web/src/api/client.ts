@@ -2,6 +2,8 @@
 // failure becomes an ApiError, so screens map `code` to a message and never
 // parse responses themselves.
 
+import { reportClient } from '../observability/log'
+
 /** Error code of a request that never got an HTTP answer (offline, DNS, aborted). */
 export const NETWORK_ERROR = 'network'
 
@@ -79,9 +81,19 @@ export async function request<T>(method: Method, path: string, { body, signal, h
     })
   } catch (err) {
     if (signal?.aborted) throw err
-    throw new ApiError(0, NETWORK_ERROR, err instanceof Error ? err.message : 'network error')
+    const message = err instanceof Error ? err.message : 'network error'
+    // Offline is the user's network, not the app: reported only while online.
+    if (typeof navigator === 'undefined' || navigator.onLine) reportClient({ level: 'warn', kind: 'network', message, method, path })
+    throw new ApiError(0, NETWORK_ERROR, message)
   }
-  if (!res.ok) throw await errorFrom(res)
+  if (!res.ok) {
+    const err = await errorFrom(res)
+    // 4xx answers are expected (validation, sign-in); a 5xx is the server's fault.
+    if (res.status >= 500) {
+      reportClient({ level: 'error', kind: 'api', message: err.message, method, path, status: res.status, code: err.code, request_id: res.headers.get('X-Request-Id') ?? undefined })
+    }
+    throw err
+  }
   if (res.status === 204) return undefined as T
   // A body-less answer (202 Accepted, for one) is undefined too.
   const text = await res.text()
@@ -89,6 +101,7 @@ export async function request<T>(method: Method, path: string, { body, signal, h
   try {
     return JSON.parse(text) as T
   } catch {
+    reportClient({ level: 'error', kind: 'api', message: 'response is not JSON', method, path, status: res.status, code: 'bad_response', request_id: res.headers.get('X-Request-Id') ?? undefined })
     throw new ApiError(res.status, 'bad_response', 'response is not JSON')
   }
 }

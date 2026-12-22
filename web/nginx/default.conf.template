@@ -41,6 +41,16 @@ limit_req_zone $binary_remote_addr zone=cal:10m rate=60r/m;
 # A whole class checks in from one campus address at once: a loose zone.
 limit_req_zone $binary_remote_addr zone=checkin:10m rate=20r/s;
 limit_req_zone $binary_remote_addr zone=pages:10m rate=30r/s;
+# The MCP endpoint (docs/specs/mcp.md): an AI client's tool calls. An AI
+# provider calls for all its users from a few shared addresses, so the zone
+# is loose; the API counts each professor's own quotas behind it (Postgres).
+limit_req_zone $binary_remote_addr zone=mcp:10m rate=1200r/m;
+# The MCP exports' one-time links: one download per export, so small.
+limit_req_zone $binary_remote_addr zone=mcp_files:10m rate=60r/m;
+# The OAuth token, registration and revocation endpoints: an AI provider's
+# servers call them for all its users from a few shared addresses, so they
+# get a zone of their own, apart from the sign-in zone.
+limit_req_zone $binary_remote_addr zone=oauth:10m rate=600r/m;
 limit_conn_zone $binary_remote_addr zone=perip:10m;
 
 server {
@@ -187,6 +197,59 @@ server {
         include /etc/nginx/snippets/security.conf;
         include /etc/nginx/snippets/proxy.conf;
         limit_req zone=checkin burst=300 nodelay;
+        client_max_body_size 16k;
+        proxy_pass $api;
+    }
+
+    # MCP connector (docs/specs/mcp.md): the OAuth discovery documents, the
+    # authorization server's endpoints and the MCP endpoint go to the API.
+    # /oauth/consent is an SPA page and stays with the location / below.
+    location /.well-known/oauth- {
+        include /etc/nginx/snippets/security.conf;
+        include /etc/nginx/snippets/proxy.conf;
+        limit_req zone=public_read burst=300 nodelay;
+        proxy_pass $api;
+    }
+    # The authorization endpoint: a redirect, its query carries no secret.
+    location = /oauth/authorize {
+        include /etc/nginx/snippets/security.conf;
+        include /etc/nginx/snippets/proxy.conf;
+        limit_req zone=auth burst=30 nodelay;
+        limit_conn perip 50;
+        client_max_body_size 16k;
+        proxy_pass $api;
+    }
+    # Token, registration and revocation: form or JSON bodies of a few KB,
+    # called by the AI providers' servers (and browser-based clients: the API
+    # answers CORS). Their own zone, generous: few shared addresses.
+    location ~ ^/oauth/(token|register|revoke)$ {
+        include /etc/nginx/snippets/security.conf;
+        include /etc/nginx/snippets/proxy.conf;
+        limit_req zone=oauth burst=200 nodelay;
+        limit_conn perip 100;
+        client_max_body_size 32k;
+        proxy_pass $api;
+    }
+    # The MCP endpoint (Streamable HTTP; proxy.conf turns buffering off so a
+    # streamed answer flows as it is written).
+    location = /mcp {
+        include /etc/nginx/snippets/security.conf;
+        include /etc/nginx/snippets/proxy.conf;
+        limit_req zone=mcp burst=400 nodelay;
+        limit_conn perip 50;
+        # 8 MB: a course file sent in a tool call (MCP-T09, 5 MB base64-encoded).
+        client_max_body_size 8m;
+        proxy_read_timeout 300s;
+        proxy_pass $api;
+    }
+    # The MCP exports' one-time links (MCP-T02): a secret token in the path,
+    # so no access log line keeps it.
+    location /mcp/files/ {
+        include /etc/nginx/snippets/security.conf;
+        include /etc/nginx/snippets/proxy.conf;
+        limit_req zone=mcp_files burst=30 nodelay;
+        limit_conn perip 50;
+        access_log off;
         client_max_body_size 16k;
         proxy_pass $api;
     }

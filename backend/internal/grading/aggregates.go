@@ -76,6 +76,10 @@ type BookSummary struct {
 	// readiness is ready.
 	Drafts int `json:"drafts"`
 	Ready  int `json:"ready"`
+	// Provisional: the columns not added to the gradebook as final (GF-T01);
+	// ProvisionalReady: those of them whose readiness is ready.
+	Provisional      int `json:"provisional"`
+	ProvisionalReady int `json:"provisional_ready"`
 	// CountedCategories: the categories where at least one student has a
 	// counted cell, in the categories' order (never null).
 	CountedCategories []uuid.UUID `json:"counted_categories"`
@@ -86,6 +90,12 @@ func summarize(b Book) BookSummary {
 	out := BookSummary{Students: len(b.Students), CountedCategories: []uuid.UUID{}}
 	for _, c := range b.Columns {
 		out.ToGrade += c.ToGrade
+		if c.Provisional {
+			out.Provisional++
+			if c.Readiness == ReadinessReady {
+				out.ProvisionalReady++
+			}
+		}
 		if c.PublishedAt == nil {
 			out.Drafts++
 			if c.Readiness == ReadinessReady {

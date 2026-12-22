@@ -129,6 +129,12 @@ type BookColumn struct {
 	// PublishedAt: when the column's grades were published (M3-T16); nil: a
 	// draft, students see nothing of it.
 	PublishedAt *time.Time
+	// FinalAt: when the professor added the column's marks to the gradebook
+	// as final (GF-T01), shown; Provisional: they are not (FinalAt nil in
+	// the database), the column counts in nothing. Independent of
+	// PublishedAt.
+	FinalAt     *time.Time
+	Provisional bool
 	// Replaces: the column this one is the rattrapage of (a manual column
 	// only); nil for an ordinary column.
 	Replaces *uuid.UUID
@@ -138,6 +144,13 @@ type BookColumn struct {
 	// Excluded: the professor left the column out of the averages
 	// (UX11-T01s); its cells are shown and count in nothing.
 	Excluded bool
+	// WrittenExam: the manual column is a written exam (WE-T01), whose
+	// copies' scans its page keeps. Nothing else differs.
+	WrittenExam bool
+	// Presentation: presentations feed the manual column (PR-T05): its
+	// cells come from their marks (Facts.Grades, filled by LoadBook), never
+	// typed; a student assigned to none of them is outside it.
+	Presentation bool
 }
 
 // BookStudent is a member of the class; only active ones are listed.
@@ -188,6 +201,9 @@ type Facts struct {
 	// Until: the student's extension of the column's assignment (M5-T02c):
 	// before it ends an empty cell is not missing yet.
 	Until map[CellKey]time.Time
+	// Assigned: the student is assigned to a presentation that feeds the
+	// column (PR-T05); a presentation column's other cells are outside it.
+	Assigned map[CellKey]bool
 }
 
 // Decimals is the precision of the numbers a Book carries: the millionth.
@@ -226,6 +242,10 @@ type Cell struct {
 	// is left out of its average and the final (the category's DropLowest).
 	// Its Value stays what it is.
 	Dropped bool `json:"dropped,omitempty"`
+	// Outside: a presentation column's cell (PR-T05) of a student assigned
+	// to none of its presentations, with no override: pending for ever,
+	// counted in nothing, and not shown to the student.
+	Outside bool `json:"outside,omitempty"`
 }
 
 // BookColumnView is a column as the book lists it.
@@ -246,9 +266,21 @@ type BookColumnView struct {
 	ClosesAt *time.Time `json:"closes_at"`
 	// PublishedAt: when its grades were published; null: a draft.
 	PublishedAt *time.Time `json:"published_at"`
+	// FinalAt: when its marks were added to the gradebook as final (GF-T01);
+	// null: provisional, shown and counted in nothing. A rattrapage's own
+	// switch: its grades replace nothing while it is provisional.
+	FinalAt *time.Time `json:"final_at"`
+	// Provisional: the column's marks are not final (FinalAt null in the
+	// database); not sent, FinalAt says it.
+	Provisional bool `json:"-"`
 	// LabID: the lab whose grade this manual column is (M4-T07); null
 	// otherwise. Its title, category and date are the lab's matter.
 	LabID *uuid.UUID `json:"lab_id"`
+	// WrittenExam: the column is a written exam (WE-T01).
+	WrittenExam bool `json:"written_exam"`
+	// Presentation: presentations feed the column (PR-T05): its cells are
+	// their marks on 20, never typed in the gradebook.
+	Presentation bool `json:"presentation"`
 	// Graded counts the listed students' graded cells; Mean is their mean
 	// on 20 (null without any). Missing, excused and pending cells are out.
 	Graded int      `json:"graded"`
@@ -399,6 +431,9 @@ func Compute(cfg Config, cats []BookCategory, cols []BookColumn, students []Book
 	// without one.
 	catOf, rattOf := make([]int, len(kept)), make([]int, len(kept))
 	isRattOf := make([]bool, len(kept))
+	// uncounted[j]: column j counts in nothing, excluded by the professor
+	// (a rattrapage follows its exam) or provisional (its own FinalAt).
+	uncounted := make([]bool, len(kept))
 	for j := range rattOf {
 		rattOf[j] = -1
 	}
@@ -406,11 +441,12 @@ func Compute(cfg Config, cats []BookCategory, cols []BookColumn, students []Book
 		x, isRatt := anchor(c)
 		catOf[j] = of(x)
 		view := BookColumnView{ID: c.ID, Kind: c.Kind, Title: c.Title, CategoryID: x.CategoryID,
-			MaxPoints: c.MaxPoints, State: columnState(c, now), ClosesAt: c.ClosesAt, PublishedAt: c.PublishedAt, LabID: c.LabID,
-			Excluded: x.Excluded}
-		if x.Excluded {
+			MaxPoints: c.MaxPoints, State: columnState(c, now), ClosesAt: c.ClosesAt, PublishedAt: c.PublishedAt, FinalAt: c.FinalAt, Provisional: c.Provisional, LabID: c.LabID,
+			WrittenExam: c.WrittenExam, Presentation: c.Presentation, Excluded: x.Excluded}
+		if x.Excluded || c.Provisional {
 			// Shown under its category, counted in nothing.
 			catOf[j] = -1
+			uncounted[j] = true
 		}
 		if catOf[j] == len(cats) {
 			catOf[j] = -1
@@ -473,7 +509,7 @@ func Compute(cfg Config, cats []BookCategory, cols []BookColumn, students []Book
 			v := exact[j]
 			// A rattrapage grade: the column counts for what the rule makes
 			// of the two, even where the student has nothing in it.
-			if r := rattOf[j]; r >= 0 && row.Cells[r].Status == Graded && !book.Columns[j].Excluded {
+			if r := rattOf[j]; r >= 0 && row.Cells[r].Status == Graded && !uncounted[j] && !uncounted[r] {
 				var own *float64
 				if has {
 					own = &exact[j]
@@ -588,6 +624,10 @@ func cellOf(c BookColumn, k CellKey, f Facts, now time.Time, nums []float64) (Ce
 			nums[1] = o.Value
 			cell.Points = &nums[1]
 		}
+	}
+	if cell.Status == Pending && c.Presentation && !cell.Overridden && !f.Assigned[k] {
+		cell.Outside = true
+		return cell, 0
 	}
 	if cell.Status == Pending {
 		// Handed in and not graded: it waits for the professor.

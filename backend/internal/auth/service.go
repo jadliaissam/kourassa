@@ -94,7 +94,15 @@ type Actor struct {
 	// HasPassword and GoogleLinked: the ways in the account has.
 	HasPassword  bool
 	GoogleLinked bool
+	// Via is how the request reached the API when not through the web app:
+	// ViaMCP for an MCP client's call (docs/specs/mcp.md), with GrantID its
+	// OAuth grant. Audit rows written for such an actor carry both in meta.
+	Via     string
+	GrantID uuid.UUID
 }
+
+// ViaMCP marks an Actor acting through an MCP client's grant.
+const ViaMCP = "mcp"
 
 // Impersonating reports whether a platform admin is acting as this account.
 func (a Actor) Impersonating() bool { return a.ImpersonatorID != uuid.Nil }
@@ -111,6 +119,9 @@ type Client struct {
 	// Method is how the identity was proven when not by a password
 	// ("google"), for the login's audit row.
 	Method string
+	// LoginEmailID is the login email the session signs in with (nil: the
+	// primary address or Google); removing it ends the session.
+	LoginEmailID *uuid.UUID
 }
 
 // Session is a freshly created session: Token goes into the cookie and is
@@ -248,7 +259,8 @@ func hashToken(token string) []byte {
 
 // Login checks the email and password of a professor or platform admin and,
 // on success, starts a session; an address with no such account is checked
-// against the students' accounts (loginStudent). Every failure returns
+// against the students' accounts (loginStudent), then the login emails
+// (loginByEmail). Every failure returns
 // ErrInvalidCredentials after hashing work, and is audited (IDs only).
 func (s *Service) Login(ctx context.Context, email, password string, c Client) (Session, Actor, error) {
 	email = strings.TrimSpace(email)
@@ -359,6 +371,7 @@ func (s *Service) startSession(ctx context.Context, acct dbq.Account, c Client, 
 		row, err := q.CreateSession(ctx, dbq.CreateSessionParams{
 			ID: db.NewID(), AccountID: acct.ID, TokenHash: hash, ExpiresAt: sess.ExpiresAt,
 			ActiveOrgID: uuidPtr(actor.ActiveOrgID), Ip: c.IP, UserAgent: userAgent(c.UserAgent), Now: now,
+			LoginEmailID: c.LoginEmailID,
 		})
 		if err != nil {
 			return err
@@ -370,6 +383,9 @@ func (s *Service) startSession(ctx context.Context, acct dbq.Account, c Client, 
 		meta := map[string]any{"session": row.ID}
 		if c.Method != "" {
 			meta["method"] = c.Method
+		}
+		if c.LoginEmailID != nil {
+			meta["login_email"] = *c.LoginEmailID
 		}
 		return insertAudit(ctx, q, &acct.ID, "auth.login", &acct.ID, meta)
 	})
@@ -536,6 +552,46 @@ func (s *Service) EndSession(ctx context.Context, token string) error {
 		}
 		return insertAudit(ctx, q, &row.AccountID, "auth.logout", &row.AccountID, map[string]any{"session": row.ID})
 	})
+}
+
+// ActorFor builds the Actor of an MCP call: the professor account, as the
+// cookie path builds it (actorOf), scoped to org (the grant's), marked
+// ViaMCP with the grant. It refuses (ErrNoSession) an account that is not
+// an active professor and active member of org; the caller has already
+// authenticated the grant (oauth.Authenticate). Never an impersonation.
+func (s *Service) ActorFor(ctx context.Context, account, org, grant uuid.UUID) (Actor, error) {
+	var a Actor
+	err := db.InTx(ctx, s.pool, db.Scope{}, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT set_config('app.org_id', $1, true), set_config('app.account_id', $2, true)`,
+			org.String(), account.String()); err != nil {
+			return err
+		}
+		q := dbq.New(tx)
+		acct, err := q.GetAccount(ctx, account)
+		if err != nil {
+			return err
+		}
+		if acct.Status != "active" || acct.Kind != db.RoleProfessor {
+			return ErrNoSession
+		}
+		member, err := q.IsActiveMember(ctx, dbq.IsActiveMemberParams{OrgID: org, ProfessorID: account})
+		if err != nil {
+			return err
+		}
+		if !member {
+			return ErrNoSession
+		}
+		a = actorOf(acct, org)
+		if a.ActiveOrgID != org {
+			return ErrNoSession // never another org than the grant's
+		}
+		a.Via, a.GrantID = ViaMCP, grant
+		return nil
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Actor{}, ErrNoSession
+	}
+	return a, err
 }
 
 func actorOf(a dbq.Account, activeOrg uuid.UUID) Actor {

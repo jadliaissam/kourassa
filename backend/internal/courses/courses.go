@@ -28,6 +28,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
+	"github.com/jadliaissam/kourassa/backend/internal/safefetch"
 )
 
 const (
@@ -54,11 +55,13 @@ type Service struct {
 	// copyLimits bounds one copy of sections (M2-T09).
 	copyLimits CopyLimits
 	now        func() time.Time
+	// fetch downloads a course file from a public address (MCP-T09).
+	fetch *safefetch.Fetcher
 }
 
 // New returns a Service on pool, the request pool.
 func New(pool *pgxpool.Pool) *Service {
-	return &Service{pool: pool, providers: AllProviders, copyLimits: DefaultCopyLimits, now: time.Now}
+	return &Service{pool: pool, providers: AllProviders, copyLimits: DefaultCopyLimits, now: time.Now, fetch: safefetch.New()}
 }
 
 // WithClock sets the clock (tests): a rubric's attached_at (M5-T03b).
@@ -71,6 +74,13 @@ func (s *Service) WithClock(now func() time.Time) *Service {
 // VIDEO_PROVIDERS).
 func (s *Service) WithVideoProviders(p []string) *Service {
 	s.providers = p
+	return s
+}
+
+// WithFetcher replaces the downloader of course files from an address
+// (tests: one that reaches a local server).
+func (s *Service) WithFetcher(f *safefetch.Fetcher) *Service {
+	s.fetch = f
 	return s
 }
 

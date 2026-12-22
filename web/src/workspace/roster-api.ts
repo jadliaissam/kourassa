@@ -194,6 +194,34 @@ export interface Match {
   by: 'id' | 'email'
 }
 
+/** An active entry of the official list that no student claims (PA-T01s). */
+export interface UnclaimedEntry {
+  id: string
+  name: string
+  alt_name?: string | null
+  institutional_id: string | null
+  email: string | null
+  groups: RosterEntry['groups']
+}
+
+/** A member whose account the professor made from the list and nobody has claimed yet. */
+export interface PreparedMember {
+  id: string
+  account_id: string
+  display_name: string
+  alt_name?: string | null
+  email: string
+  institutional_id: string | null
+}
+
+export type PrepareSkipReason = 'not_found' | 'claimed' | 'no_email' | 'invalid_email' | 'has_account' | 'email_taken'
+
+export interface PrepareResult {
+  created: number
+  enrolled: number
+  skipped: { entry_id: string; reason: PrepareSkipReason }[]
+}
+
 export interface IdentityReview {
   id: string
   member_id: string
@@ -215,7 +243,8 @@ export const matchKeys = {
 export const matchesQuery = (classId: string) =>
   queryOptions({
     queryKey: matchKeys.matches(classId),
-    queryFn: ({ signal }) => api.get<{ matches: Match[]; unmatched: MatchMember[]; truncated: boolean }>(`${base(classId)}/matches`, { signal }),
+    queryFn: ({ signal }) =>
+      api.get<{ matches: Match[]; unmatched: MatchMember[]; truncated: boolean; unclaimed_entries?: UnclaimedEntry[]; prepared?: PreparedMember[] }>(`${base(classId)}/matches`, { signal }),
   })
 
 export const reviewsQuery = (classId: string) =>
@@ -224,9 +253,32 @@ export const reviewsQuery = (classId: string) =>
     queryFn: async ({ signal }) => (await api.get<{ reviews: IdentityReview[] }>(`${base(classId)}/identity-reviews`, { signal })).reviews,
   })
 
-/** Confirms a suggestion: the entry is claimed and its groups become the student's. */
-export async function confirmMatch(qc: QueryClient, classId: string, memberId: string, entryId: string) {
-  await api.post(`${base(classId)}/matches/confirm`, { member_id: memberId, entry_id: entryId })
+/**
+ * What became of the entry's email on a confirmation: null when it has none;
+ * "added" when it became a login email of the student's account (no email is
+ * sent: the student sets its password with "forgot password"); else left alone.
+ */
+export type MatchLoginEmail = 'added' | 'already' | 'taken' | 'limit' | 'invalid' | 'inactive' | null
+
+/** Confirms a suggestion: the entry is claimed, its groups become the student's and its email a login email. */
+export async function confirmMatch(qc: QueryClient, classId: string, memberId: string, entryId: string): Promise<MatchLoginEmail> {
+  const res = await api.post<{ matched: { login_email?: MatchLoginEmail } }>(`${base(classId)}/matches/confirm`, { member_id: memberId, entry_id: entryId })
+  await Promise.all([
+    qc.invalidateQueries({ queryKey: matchKeys.matches(classId) }),
+    qc.invalidateQueries({ queryKey: rosterKeys.list(classId) }),
+    qc.invalidateQueries({ queryKey: memberKeys.groups(classId) }),
+    qc.invalidateQueries({ queryKey: memberKeys.members(classId) }),
+  ])
+  return res.matched.login_email ?? null
+}
+
+/** Decides the request as shown (its created_at: 409 review_changed if the student asked again since). */
+export async function decideReview(qc: QueryClient, classId: string, review: IdentityReview, decision: 'approve' | 'reject') {
+  await api.post(`${base(classId)}/identity-reviews/${encodeURIComponent(review.id)}/${decision}`, { created_at: review.created_at })
+  await Promise.all([qc.invalidateQueries({ queryKey: matchKeys.reviews(classId) }), qc.invalidateQueries({ queryKey: matchKeys.matches(classId) })])
+}
+
+async function invalidateMatched(qc: QueryClient, classId: string) {
   await Promise.all([
     qc.invalidateQueries({ queryKey: matchKeys.matches(classId) }),
     qc.invalidateQueries({ queryKey: rosterKeys.list(classId) }),
@@ -235,8 +287,19 @@ export async function confirmMatch(qc: QueryClient, classId: string, memberId: s
   ])
 }
 
-/** Decides the request as shown (its created_at: 409 review_changed if the student asked again since). */
-export async function decideReview(qc: QueryClient, classId: string, review: IdentityReview, decision: 'approve' | 'reject') {
-  await api.post(`${base(classId)}/identity-reviews/${encodeURIComponent(review.id)}/${decision}`, { created_at: review.created_at })
-  await Promise.all([qc.invalidateQueries({ queryKey: matchKeys.reviews(classId) }), qc.invalidateQueries({ queryKey: matchKeys.matches(classId) })])
+/**
+ * Creates student accounts from the list's remaining entries (name and email
+ * required): each enrolled in the class with the entry's groups and ID. No
+ * email is sent: the student sets the password with "forgot password".
+ */
+export async function prepareAccounts(qc: QueryClient, classId: string, entryIds: string[]): Promise<PrepareResult> {
+  const res = await api.post<{ result: PrepareResult }>(`${base(classId)}/roster/accounts`, { entry_ids: entryIds })
+  await invalidateMatched(qc, classId)
+  return res.result
+}
+
+/** Merges a prepared account (and its marks) into a student's own account, both members of the class. */
+export async function mergePrepared(qc: QueryClient, classId: string, preparedMemberId: string, memberId: string) {
+  await api.post(`${base(classId)}/prepared-merges`, { prepared_member_id: preparedMemberId, member_id: memberId })
+  await invalidateMatched(qc, classId)
 }

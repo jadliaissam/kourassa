@@ -20,7 +20,7 @@ import { InfoBanner } from '../ui/InfoBanner'
 import { ProgressBar, type ProgressTone } from '../ui/ProgressBar'
 import { StatCard, StatGrid } from '../ui/StatCard'
 import { useToast } from '../ui/toast-context'
-import { awardPoints, muteStudents, removeStudents } from '../workspace/students-api'
+import { muteStudents, removeStudents } from '../workspace/students-api'
 import { memberDetailsKey, type MemberDetails } from '../workspace/member-details-api'
 import { sendReminder, type ActivityKind, type StudentProfile } from '../workspace/student-profile-api'
 import { sectionId, type ProfileSection } from './profile-sections'
@@ -131,14 +131,19 @@ export function ReminderHint({ profile, cause }: { profile: StudentProfile; caus
   else if (r.last_sent_at) text = t('profile.remind.last', { when: fmt.relative(r.last_sent_at) })
   if (!text) return null
   return (
-    <p data-testid="student-details-remind-hint" className="basis-full text-end text-caption text-fg-muted">
+    <p data-testid="student-details-remind-hint" className="text-center text-caption text-fg-muted md:text-end">
       {text}
     </p>
   )
 }
 
-/** The header card: avatar, name, status chips, identity line, group chips; the actions come from the page. */
-export function ProfileHeader({ d, profile, actions }: { d: MemberDetails; profile: StudentProfile | undefined; actions: ReactNode }) {
+/**
+ * The header card: avatar, name and status chips, identity line, group chips,
+ * and the page's actions (with their hint under them). Desktop: one row, the
+ * actions at the end. Phone: the avatar beside the name, the actions below at
+ * full width, sharing it.
+ */
+export function ProfileHeader({ d, profile, actions, hint }: { d: MemberDetails; profile: StudentProfile | undefined; actions: ReactNode; hint?: ReactNode }) {
   const { t } = useI18n()
   const fmt = useFormat()
   const m = d.member
@@ -146,11 +151,15 @@ export function ProfileHeader({ d, profile, actions }: { d: MemberDetails; profi
   const matched = profile ? profile.member.matched : m.roster_matched
   const muted = profile ? profile.member.muted : Boolean(m.chat_muted_at)
   return (
-    <section data-testid="student-details-header" aria-label={m.name} className="flex flex-wrap items-center gap-4 rounded-2xl border border-border bg-surface p-5 max-md:flex-col max-md:border-0 max-md:bg-transparent max-md:p-0 max-md:text-center">
-      <Avatar testId="student-details-avatar" name={m.name} toneKey={m.member_id} size={72} />
-      <div data-testid="student-details-heading" className="min-w-0 flex-[1_1_20rem] max-md:flex-none">
-        <div data-testid="student-details-title-row" className="flex flex-wrap items-center gap-2.5 max-md:justify-center">
-          <h1 data-testid="student-details-header-title" dir="auto" className="font-display text-title-1 font-semibold">
+    <section
+      data-testid="student-details-header"
+      aria-label={m.name}
+      className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3.5 gap-y-4 rounded-2xl border border-border bg-surface p-4 shadow-sm md:grid-cols-[auto_minmax(0,1fr)_auto] md:gap-x-5 md:p-5"
+    >
+      <Avatar testId="student-details-avatar" name={m.name} toneKey={m.member_id} size={72} className="max-md:size-14 max-md:text-title-3" />
+      <div data-testid="student-details-heading" className="min-w-0">
+        <div data-testid="student-details-title-row" className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+          <h1 data-testid="student-details-header-title" dir="auto" className="min-w-0 font-display text-title-2 font-semibold break-words md:text-title-1">
             {m.name}
           </h1>
           <Badge testId="student-details-status" tone={m.status === 'active' ? 'success' : 'warning'}>
@@ -168,8 +177,8 @@ export function ProfileHeader({ d, profile, actions }: { d: MemberDetails; profi
           )}
         </div>
         <AltName name={m.alt_name ?? profile?.member.alt_name} testId="student-details-alt-name" className="mt-0.5 block" />
-        <div data-testid="student-details-meta" className="mt-1.5 flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-body-sm text-fg-muted max-md:justify-center">
-          <span data-testid="student-details-header-email" dir="ltr">
+        <div data-testid="student-details-meta" className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-body-sm text-fg-muted">
+          <span data-testid="student-details-header-email" dir="ltr" className="min-w-0 break-all">
             {m.email}
           </span>
           {m.institutional_id && (
@@ -178,21 +187,22 @@ export function ProfileHeader({ d, profile, actions }: { d: MemberDetails; profi
             </span>
           )}
           <span data-testid="student-details-header-joined">{`${t('details.field.joined')} ${fmt.date(m.joined_at, 'long')}`}</span>
-          {groups.length > 0 && (
-            <span data-testid="student-details-chips" className="inline-flex flex-wrap gap-1">
-              {groups.map((g) => (
-                <Badge key={g.id} testId={`student-details-chip-${g.id}`} tone={g.kind === 'cours' ? 'accent' : g.kind === 'td' ? 'blue' : 'pink'}>
-                  {g.kind === 'cours' ? g.name : `${t(`students.kind.${g.kind}`)} ${g.name}`}
-                </Badge>
-              ))}
-            </span>
-          )}
         </div>
+        {groups.length > 0 && (
+          <div data-testid="student-details-chips" className="mt-2 flex flex-wrap gap-1">
+            {groups.map((g) => (
+              <Badge key={g.id} testId={`student-details-chip-${g.id}`} tone={g.kind === 'cours' ? 'accent' : g.kind === 'td' ? 'blue' : 'pink'}>
+                {g.kind === 'cours' ? g.name : `${t(`students.kind.${g.kind}`)} ${g.name}`}
+              </Badge>
+            ))}
+          </div>
+        )}
       </div>
-      <div data-testid="student-details-actions" className="flex flex-col items-end gap-1.5 max-md:w-full max-md:items-stretch">
-        <div data-testid="student-details-actions-row" className="flex flex-wrap items-center justify-end gap-2 max-md:justify-center">
+      <div data-testid="student-details-actions" className="col-span-2 flex flex-col gap-1.5 empty:hidden md:col-span-1 md:items-end">
+        <div data-testid="student-details-actions-row" className="flex items-center gap-2 empty:hidden max-md:[&>*]:flex-1">
           {actions}
         </div>
+        {hint}
       </div>
     </section>
   )
@@ -234,24 +244,14 @@ export function AlertBanner({ profile, actions }: { profile: StudentProfile; act
   )
 }
 
-/** Attendance, provisional average, course progress and participation (with its two point buttons). */
-export function ProfileKpis({ classId, memberId, name, profile, net, plus, minus, writable }: { classId: string; memberId: string; name: string; profile: StudentProfile; net: number; plus: number; minus: number; writable: boolean }) {
+/** Attendance, provisional average, course progress and participation (its ±1 buttons are in the quick toolbar). */
+export function ProfileKpis({ profile, net, plus, minus }: { profile: StudentProfile; net: number; plus: number; minus: number }) {
   const { t } = useI18n()
   const fmt = useFormat()
-  const qc = useQueryClient()
-  const toast = useToast()
   const at = profile.attendance
   const g = profile.grades
   const pr = profile.progress
   const avg = gradeParts(fmt, g.final_rounded)
-  const point = useMutation({
-    mutationFn: (value: 1 | -1) => awardPoints(qc, classId, [memberId], value, '', crypto.randomUUID()),
-    onSuccess: (_n, value) => {
-      toast.push({ kind: 'success', message: t(value === 1 ? 'profile.kpi.pointAdded' : 'profile.kpi.pointRemoved', { name }) })
-      void qc.invalidateQueries({ queryKey: memberDetailsKey(classId, memberId) })
-    },
-    onError: (err) => toast.push({ kind: 'error', message: t(errorMessageKey(err, { class_read_only: 'students.error.readOnly' })) }),
-  })
   const categories = g.categories.filter((k) => k.average !== null).map((k) => `${k.name} ${formatNumber(fmt, k.average, 1)}`)
   return (
     <StatGrid testId="student-details-kpis" label={t('profile.kpi.title')}>
@@ -285,12 +285,6 @@ export function ProfileKpis({ classId, memberId, name, profile, net, plus, minus
           <>
             <bdi data-testid="student-details-kpi-participation-split" dir="ltr">{`+${plus} / −${minus}`}</bdi> {t('profile.kpi.participationNote')}
           </>
-        }
-        aside={
-          <span data-testid="student-details-kpi-points" className="inline-flex gap-1.5">
-            <IconButton testId="student-details-point-minus" label={t('profile.kpi.removePoint')} icon="minus" variant="secondary" size="sm" tone="danger" disabled={!writable || point.isPending} onClick={() => point.mutate(-1)} />
-            <IconButton testId="student-details-point-plus" label={t('profile.kpi.addPoint')} icon="plus" variant="secondary" size="sm" tone="success" disabled={!writable || point.isPending} onClick={() => point.mutate(1)} />
-          </span>
         }
       />
     </StatGrid>

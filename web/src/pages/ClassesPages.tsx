@@ -16,7 +16,7 @@ import { Card } from '../ui/Card'
 import { Checkbox } from '../ui/Checkbox'
 import { EmptyState } from '../ui/EmptyState'
 import { FilterChip } from '../ui/FilterChip'
-import { Icon } from '../ui/Icon'
+import { Icon, type IconName } from '../ui/Icon'
 import { InfoBanner } from '../ui/InfoBanner'
 import { Input } from '../ui/Input'
 import { MediaImage } from '../ui/MediaImage'
@@ -25,6 +25,7 @@ import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
 import { StatCard } from '../ui/StatCard'
 import { Tabs } from '../ui/Tabs'
+import { SECTION_ICONS } from '../workspace/class-sections'
 import { useToast } from '../ui/toast-context'
 import {
   CLASS_DEFAULTS,
@@ -74,6 +75,7 @@ import type { TranslateFn } from '../i18n/translate'
 // The Supports tab (UX6-T02) leaves the app shell: it loads when the tab opens.
 const SurveysTab = lazy(() => import('./ClassSurveys').then((m) => ({ default: m.SurveysTab })))
 const PresentationsTab = lazy(() => import('./ClassPresentations').then((m) => ({ default: m.PresentationsTab })))
+const WrittenExamsTab = lazy(() => import('./ClassWrittenExams').then((m) => ({ default: m.WrittenExamsTab })))
 const MaterialsTab = lazy(() => import('./ClassMaterials').then((m) => ({ default: m.MaterialsTab })))
 
 const listRoute = getRouteApi('/workspace/$orgId/')
@@ -87,8 +89,11 @@ declare module '@tanstack/history' {
 }
 
 /** The class page's tabs, in the artboard's order; the settings come last, pushed to the end (UX2-T02). */
-const CLASS_TABS = ['overview', 'announcements', 'discussion', 'students', 'attendance', 'materials', 'quizzes', 'assignments', 'labs', 'presentations', 'surveys', 'grades', 'settings'] as const
+const CLASS_TABS = ['overview', 'announcements', 'discussion', 'students', 'attendance', 'materials', 'quizzes', 'assignments', 'labs', 'presentations', 'exams', 'surveys', 'grades', 'settings'] as const
 type ClassTab = (typeof CLASS_TABS)[number]
+
+/** Each tab's icon: beside its name, or alone when the row is too narrow for the names. The pinnable sections keep the phone nav's icons. */
+const TAB_ICONS: Record<ClassTab, IconName> = { ...SECTION_ICONS, presentations: 'monitor', exams: 'fileText', surveys: 'stats', settings: 'settings' }
 
 type FieldError = ReturnType<typeof classError>
 
@@ -660,6 +665,10 @@ export function ClassPage() {
       <Suspense fallback={<SkeletonText testId="presentations-chunk-loading" lines={4} />}>
         <PresentationsTab key={c.id} classId={c.id} readOnly={c.archived_at !== null} />
       </Suspense>
+    ) : id === 'exams' ? (
+      <Suspense fallback={<SkeletonText testId="written-exams-chunk-loading" lines={4} />}>
+        <WrittenExamsTab key={c.id} classId={c.id} readOnly={c.archived_at !== null} />
+      </Suspense>
     ) : (
       <GradesTab key={c.id} classId={c.id} readOnly={c.archived_at !== null} />
     )
@@ -756,12 +765,14 @@ export function ClassPage() {
             label={t('class.tabs')}
             value={tab}
             onChange={goTab}
+            iconsWhenNarrow
             tabs={CLASS_TABS.map((id) => ({
               id,
               label: t(`class.tab.${id}`),
+              icon: TAB_ICONS[id],
               badge: tabBadge(t, (n) => fmt.number(n), id, counts, presentationCount),
-              // The settings tab is pushed to the end of the row, with its icon (D8).
-              ...(id === 'settings' ? { end: true, icon: 'settings' as const } : {}),
+              // The settings tab is pushed to the end of the row (D8).
+              end: id === 'settings',
               content: contentOf(cls.data, id),
             }))}
           />

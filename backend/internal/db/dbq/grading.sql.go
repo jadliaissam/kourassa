@@ -503,6 +503,48 @@ func (q *Queries) DueGradePublications(ctx context.Context, arg DueGradePublicat
 	return items, nil
 }
 
+const finalizeGrades = `-- name: FinalizeGrades :many
+UPDATE assessments SET grades_final_at = $1
+WHERE id = ANY($2::uuid[]) AND class_id = $3 AND org_id = $4 AND grades_final_at IS NULL
+  AND (kind = 'manual' OR state <> 'draft')
+RETURNING id
+`
+
+type FinalizeGradesParams struct {
+	Now     *time.Time
+	Ids     []uuid.UUID
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+// Final grades (GF-T01), apart from their publication. Marks the given
+// columns of the class's gradebook final (counted in its averages and its
+// final) where they are not yet: the ones it did.
+func (q *Queries) FinalizeGrades(ctx context.Context, arg FinalizeGradesParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, finalizeGrades,
+		arg.Now,
+		arg.Ids,
+		arg.ClassID,
+		arg.OrgID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getGradeCategoryForUpdate = `-- name: GetGradeCategoryForUpdate :one
 SELECT id, name, weight::float8 AS weight, position, drop_lowest FROM grade_categories
 WHERE id = $1 AND class_id = $2 AND org_id = $3 FOR UPDATE
@@ -734,8 +776,10 @@ const gradebookColumns = `-- name: GradebookColumns :many
 
 SELECT a.id, a.kind, a.title, a.category_id, a.max_points::float8 AS max_points, a.state, a.opens_at, a.closes_at,
        a.scoring_policy, a.score_rounding::float8 AS score_rounding, a.created_at, a.replaces_assessment_id, a.grades_published_at,
-       a.excluded_from_average, a.lab_id, l.state AS lab_state, l.kind AS lab_kind, l.closes_at AS lab_closes_at, l.closed_at AS lab_closed_at,
-       s.status AS session_status, s.ends_at AS session_ends_at
+       a.grades_final_at, a.excluded_from_average, a.lab_id, l.state AS lab_state, l.kind AS lab_kind, l.closes_at AS lab_closes_at, l.closed_at AS lab_closed_at,
+       s.status AS session_status, s.ends_at AS session_ends_at,
+       EXISTS (SELECT 1 FROM written_exams w WHERE w.assessment_id = a.id AND w.org_id = a.org_id) AS written_exam,
+       EXISTS (SELECT 1 FROM presentations p WHERE p.assessment_id = a.id AND p.org_id = a.org_id) AS presentation
 FROM assessments a
 LEFT JOIN labs l ON l.id = a.lab_id AND l.org_id = a.org_id
 LEFT JOIN attendance_sessions s ON s.id = l.session_id AND s.org_id = l.org_id
@@ -763,6 +807,7 @@ type GradebookColumnsRow struct {
 	CreatedAt            time.Time
 	ReplacesAssessmentID *uuid.UUID
 	GradesPublishedAt    *time.Time
+	GradesFinalAt        *time.Time
 	ExcludedFromAverage  bool
 	LabID                *uuid.UUID
 	LabState             *string
@@ -771,6 +816,8 @@ type GradebookColumnsRow struct {
 	LabClosedAt          *time.Time
 	SessionStatus        *string
 	SessionEndsAt        *time.Time
+	WrittenExam          bool
+	Presentation         bool
 }
 
 // The gradebook (M3-T13): a class's columns, students and cells, each in one
@@ -780,7 +827,8 @@ type GradebookColumnsRow struct {
 // (the engine orders them by category). 200 quizzes at most per class.
 // A lab's column (M4-T07) takes its date from the lab (LoadBook, labDue):
 // the lab's state, kind, due date and close, and a live lab's session's
-// status and end.
+// status and end. written_exam: the column is a written exam (WE-T01).
+// presentation: presentations feed the column (PR-T05).
 func (q *Queries) GradebookColumns(ctx context.Context, arg GradebookColumnsParams) ([]GradebookColumnsRow, error) {
 	rows, err := q.db.Query(ctx, gradebookColumns, arg.ClassID, arg.OrgID)
 	if err != nil {
@@ -804,6 +852,7 @@ func (q *Queries) GradebookColumns(ctx context.Context, arg GradebookColumnsPara
 			&i.CreatedAt,
 			&i.ReplacesAssessmentID,
 			&i.GradesPublishedAt,
+			&i.GradesFinalAt,
 			&i.ExcludedFromAverage,
 			&i.LabID,
 			&i.LabState,
@@ -812,6 +861,8 @@ func (q *Queries) GradebookColumns(ctx context.Context, arg GradebookColumnsPara
 			&i.LabClosedAt,
 			&i.SessionStatus,
 			&i.SessionEndsAt,
+			&i.WrittenExam,
+			&i.Presentation,
 		); err != nil {
 			return nil, err
 		}
@@ -937,6 +988,70 @@ func (q *Queries) GradebookOverrides(ctx context.Context, arg GradebookOverrides
 			&i.Value,
 			&i.Excused,
 			&i.Reason,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const gradebookPresentationMarks = `-- name: GradebookPresentationMarks :many
+SELECT p.assessment_id::uuid AS assessment_id, p.id AS presentation_id, p.status, pa.member_id,
+       coalesce(c.n, 0)::integer AS categories, coalesce(c.max_total, 0)::float8 AS max_total,
+       count(pm.value)::integer AS marked, coalesce(sum(pm.value), 0)::float8 AS total
+FROM presentations p
+JOIN presentation_assignees pa ON pa.presentation_id = p.id AND pa.org_id = p.org_id
+LEFT JOIN LATERAL (
+  SELECT count(*) AS n, sum(pc.max_points) AS max_total FROM presentation_categories pc
+  WHERE pc.presentation_id = p.id AND pc.org_id = p.org_id) c ON true
+LEFT JOIN presentation_marks pm ON pm.presentation_id = p.id AND pm.member_id = pa.member_id AND pm.org_id = p.org_id
+WHERE p.class_id = $1 AND p.org_id = $2 AND p.assessment_id IS NOT NULL
+GROUP BY p.assessment_id, p.id, p.status, pa.member_id, c.n, c.max_total
+`
+
+type GradebookPresentationMarksParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type GradebookPresentationMarksRow struct {
+	AssessmentID   uuid.UUID
+	PresentationID uuid.UUID
+	Status         string
+	MemberID       uuid.UUID
+	Categories     int32
+	MaxTotal       float64
+	Marked         int32
+	Total          float64
+}
+
+// The presentation columns' sources (PR-T05): one row per presentation
+// that feeds a column and student assigned to it, with the presentation's
+// status, its categories (how many, and the sum of their maximums) and the
+// student's marks (how many, and their sum). 200 presentations of 20
+// students at most per class.
+func (q *Queries) GradebookPresentationMarks(ctx context.Context, arg GradebookPresentationMarksParams) ([]GradebookPresentationMarksRow, error) {
+	rows, err := q.db.Query(ctx, gradebookPresentationMarks, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GradebookPresentationMarksRow
+	for rows.Next() {
+		var i GradebookPresentationMarksRow
+		if err := rows.Scan(
+			&i.AssessmentID,
+			&i.PresentationID,
+			&i.Status,
+			&i.MemberID,
+			&i.Categories,
+			&i.MaxTotal,
+			&i.Marked,
+			&i.Total,
 		); err != nil {
 			return nil, err
 		}
@@ -1213,10 +1328,12 @@ func (q *Queries) LockAssignmentOfColumn(ctx context.Context, arg LockAssignment
 }
 
 const lockGradebookColumn = `-- name: LockGradebookColumn :one
-SELECT id, kind, title, category_id, max_points::float8 AS max_points, state, closes_at, replaces_assessment_id, lab_id, excluded_from_average
-FROM assessments
-WHERE id = $1 AND class_id = $2 AND org_id = $3 AND (kind = 'manual' OR state <> 'draft')
-FOR UPDATE
+SELECT a.id, a.kind, a.title, a.category_id, a.max_points::float8 AS max_points, a.state, a.closes_at, a.replaces_assessment_id, a.lab_id,
+       a.excluded_from_average,
+       EXISTS (SELECT 1 FROM presentations p WHERE p.assessment_id = a.id AND p.org_id = a.org_id) AS presentation
+FROM assessments a
+WHERE a.id = $1 AND a.class_id = $2 AND a.org_id = $3 AND (a.kind = 'manual' OR a.state <> 'draft')
+FOR UPDATE OF a
 `
 
 type LockGradebookColumnParams struct {
@@ -1236,9 +1353,11 @@ type LockGradebookColumnRow struct {
 	ReplacesAssessmentID *uuid.UUID
 	LabID                *uuid.UUID
 	ExcludedFromAverage  bool
+	Presentation         bool
 }
 
 // A column of the gradebook (a manual column, or a published quiz), locked.
+// presentation: presentations feed it (PR-T05).
 func (q *Queries) LockGradebookColumn(ctx context.Context, arg LockGradebookColumnParams) (LockGradebookColumnRow, error) {
 	row := q.db.QueryRow(ctx, lockGradebookColumn, arg.ID, arg.ClassID, arg.OrgID)
 	var i LockGradebookColumnRow
@@ -1253,6 +1372,7 @@ func (q *Queries) LockGradebookColumn(ctx context.Context, arg LockGradebookColu
 		&i.ReplacesAssessmentID,
 		&i.LabID,
 		&i.ExcludedFromAverage,
+		&i.Presentation,
 	)
 	return i, err
 }
@@ -1480,6 +1600,39 @@ func (q *Queries) MyGradesClass(ctx context.Context, arg MyGradesClassParams) (M
 		&i.MemberID,
 	)
 	return i, err
+}
+
+const provisionalColumnIDs = `-- name: ProvisionalColumnIDs :many
+SELECT id FROM assessments
+WHERE class_id = $1 AND org_id = $2 AND grades_final_at IS NULL AND (kind = 'manual' OR state <> 'draft')
+ORDER BY created_at, id
+LIMIT 600
+`
+
+type ProvisionalColumnIDsParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+// The gradebook's columns not final yet.
+func (q *Queries) ProvisionalColumnIDs(ctx context.Context, arg ProvisionalColumnIDsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, provisionalColumnIDs, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const publicationContext = `-- name: PublicationContext :one
@@ -1738,6 +1891,40 @@ type SetGradesAutoAtParams struct {
 func (q *Queries) SetGradesAutoAt(ctx context.Context, arg SetGradesAutoAtParams) error {
 	_, err := q.db.Exec(ctx, setGradesAutoAt, arg.At, arg.ID, arg.OrgID)
 	return err
+}
+
+const unfinalizeGrades = `-- name: UnfinalizeGrades :many
+UPDATE assessments SET grades_final_at = NULL
+WHERE id = ANY($1::uuid[]) AND class_id = $2 AND org_id = $3 AND grades_final_at IS NOT NULL
+RETURNING id
+`
+
+type UnfinalizeGradesParams struct {
+	Ids     []uuid.UUID
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+// Takes the given columns back to provisional (counted in nothing): the
+// ones it did.
+func (q *Queries) UnfinalizeGrades(ctx context.Context, arg UnfinalizeGradesParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, unfinalizeGrades, arg.Ids, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const unpublishGrades = `-- name: UnpublishGrades :many

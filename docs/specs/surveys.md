@@ -324,7 +324,7 @@ one row per grid row.
 - **Anonymity of the results (SV-T02s).** An anonymous response (an
   anonymous survey's class response, every public response) has no member,
   so no result, list or export can name its author; a group filter matches
-  identified responses only. `MinAnonymousResults` = **5**: when a filtered
+  identified responses only. For a class survey, `MinAnonymousResults` = **5** (a global survey has none, see Global surveys): when a filtered
   set holds fewer than 5 anonymous responses, they are left out of the
   summaries, the response list and the single response (counted as
   `withheld`), so a professor who knows who answered (the respondents
@@ -679,8 +679,10 @@ link stops. The org's switch off: the link answers 404, a draft
 stays editable.
 
 **Results and export.** The same engines. `counts.class`, `targeted` and
-`respondents` are 0 and `rate` null; the floor of 5 applies to every
-response (all are anonymous). The `source` filter is accepted; `group`
+`respondents` are 0 and `rate` null. A global survey has no floor
+(`minAnonymous` = 1, owner's request 2026-12-12): every response shows from
+the first one, since no class respondents list ties an answer to a
+student; `min_anonymous` answers 1. The `source` filter is accepted; `group`
 answers 400 `invalid_filter`. The export file is
 `{title}_enquete_{YYYY-MM-DD}_{HHmm}.{ext}` (`httpx.TitledExportDisposition`).
 

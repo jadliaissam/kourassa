@@ -10,16 +10,28 @@
 #   GHCR as kourassa-{api,web}:<sha>.
 # - On a push to main, `tested` looks for a green PR run of this exact commit
 #   and its two images in GHCR. If both are there, the tests are skipped and
-#   the deploy ships those images. Otherwise (a merge commit, a PR from a
-#   fork, a direct push) everything runs as on a PR first.
-# - `deploy` (deploy.yml) never builds: it deploys the existing :<sha>.
-# e2e.yml runs after this workflow succeeds on main.
+#   the deploy ships those images.
+# - A PR merged with a merge commit lands as a new sha. When that merge
+#   commit's tree is identical to the PR head's (the PR was up to date with
+#   main) and the PR head has a green PR run, the code was already tested:
+#   the backend and web tests are skipped, and `ops` builds, smoke-tests and
+#   pushes this sha's images for the deploy. Otherwise (main moved since the
+#   PR, a PR from a fork, a direct push) everything runs as on a PR first.
+# - On a PR, `ops` runs only when what it checks changed (Dockerfiles, nginx,
+#   dependencies, migrations, scripts, workflows). It always runs on a push
+#   to main before the deploy, so a commit that breaks the image or its
+#   startup is caught there at the latest.
+# - Deploys never build: they deploy the existing :<sha>. A push to main
+#   deploys production on the Hetzner server (deploy-hetzner.yml); a push to
+#   test deploys the test environment on CapRover (deploy.yml,
+#   test.kourassa.online).
+# e2e.yml runs by hand only.
 name: ci
 
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, test]
   workflow_dispatch:
 
 permissions:
@@ -30,8 +42,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Push to main only: was this exact commit already tested green as a PR
-  # head, with its images in GHCR? Every other event answers no.
+  # Push to main only: was this code already tested green as a PR head
+  # (`tests_passed`), and are this exact commit's images already in GHCR
+  # (`reuse`)? Every other event answers no to both.
   tested:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -41,6 +54,7 @@ jobs:
       packages: read
     outputs:
       reuse: ${{ steps.check.outputs.reuse }}
+      tests_passed: ${{ steps.check.outputs.tests_passed }}
     steps:
       - name: look for a green PR run of this commit and its images
         id: check
@@ -49,10 +63,15 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           reuse=false
+          tests_passed=false
+          green() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$1&event=pull_request&status=success" --jq '.total_count'
+          }
           if [ "$GITHUB_EVENT_NAME" = push ]; then
-            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&event=pull_request&status=success" --jq '.total_count')
+            runs=$(green "$SHA")
             echo "green PR runs of $SHA: $runs"
             if [ "$runs" -gt 0 ]; then
+              tests_passed=true
               echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
               owner="${GITHUB_REPOSITORY_OWNER,,}"
               reuse=true
@@ -61,20 +80,39 @@ jobs:
                 if docker manifest inspect "$img" >/dev/null 2>&1; then
                   echo "found $img"
                 else
-                  echo "missing $img: testing and building again"
+                  echo "missing $img: building again (tests already passed)"
                   reuse=false
                 fi
               done
+            else
+              # A merge commit whose second parent is the PR head: the same
+              # tree as that head is the same code the PR run tested.
+              commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA")
+              parents=$(jq -r '.parents | length' <<<"$commit")
+              if [ "$parents" = 2 ]; then
+                tree=$(jq -r '.commit.tree.sha' <<<"$commit")
+                head=$(jq -r '.parents[1].sha' <<<"$commit")
+                head_tree=$(gh api "repos/$GITHUB_REPOSITORY/commits/$head" --jq '.commit.tree.sha')
+                head_runs=$(green "$head")
+                echo "merge commit: tree $tree; PR head $head: tree $head_tree, green PR runs: $head_runs"
+                if [ "$tree" = "$head_tree" ] && [ "$head_runs" -gt 0 ]; then
+                  tests_passed=true
+                fi
+              fi
             fi
           fi
           echo "reuse=$reuse" | tee -a "$GITHUB_OUTPUT"
+          echo "tests_passed=$tests_passed" | tee -a "$GITHUB_OUTPUT"
+          if [ "$tests_passed" = true ] && [ "$reuse" != true ]; then
+            echo "Tests skipped: the code of \`$SHA\` passed CI as a PR head; \`ops\` builds and smoke-tests its images for the deploy." >> "$GITHUB_STEP_SUMMARY"
+          fi
           if [ "$reuse" = true ]; then
             echo "Tests skipped: \`$SHA\` passed CI as a PR head; its images are deployed as they are." >> "$GITHUB_STEP_SUMMARY"
           fi
 
   changes:
     needs: tested
-    if: needs.tested.outputs.reuse != 'true'
+    if: needs.tested.outputs.tests_passed != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -83,6 +121,7 @@ jobs:
     outputs:
       backend: ${{ steps.filter.outputs.backend }}
       web: ${{ steps.filter.outputs.web }}
+      ops: ${{ steps.filter.outputs.ops }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -100,6 +139,24 @@ jobs:
               - '.nvmrc'
               - '.github/workflows/web.yml'
               - '.github/workflows/ci.yml'
+            # What only `ops` checks: the images, their startup, and the
+            # linted workflows and scripts.
+            ops:
+              - 'backend/Dockerfile'
+              - 'backend/.dockerignore'
+              - 'backend/captain-definition'
+              - 'backend/go.mod'
+              - 'backend/go.sum'
+              - 'backend/internal/db/migrations/**'
+              - 'web/Dockerfile'
+              - 'web/.dockerignore'
+              - 'web/captain-definition'
+              - 'web/nginx/**'
+              - 'web/package.json'
+              - 'web/package-lock.json'
+              - 'scripts/**'
+              - 'deploy/**'
+              - '.github/workflows/**'
 
   backend:
     needs: changes
@@ -112,16 +169,18 @@ jobs:
     if: needs.changes.outputs.web == 'true' || github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/web.yml
 
-  # Always runs unless `tested` found this commit already tested (cheap
-  # enough, and it covers workflows, scripts and both Dockerfiles whatever
-  # changed): lints workflows and shell scripts, builds both production
+  # Runs on every push to main (unless `tested` found this commit's images
+  # already in GHCR), on manual runs, and on a PR only when `changes` saw a
+  # change in what it checks: lints workflows and shell scripts, builds both production
   # images once and runs them with Postgres 17 the way CapRover does, then
   # scripts/smoke.sh through nginx (scripts/stack-smoke.sh). This proves
   # startup migrations, the API HEALTHCHECK and the proxy. Only images that
   # passed are pushed to GHCR, and those exact images are what deploy ships.
   ops:
-    needs: tested
-    if: needs.tested.outputs.reuse != 'true'
+    needs: [tested, changes]
+    # !cancelled() avoids the implicit success(), which would skip this job
+    # on a push to main where `changes` was skipped (tests already passed).
+    if: ${{ !cancelled() && needs.tested.result == 'success' && needs.tested.outputs.reuse != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.ops == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -141,7 +200,20 @@ jobs:
         run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -color
 
       - name: shellcheck
-        run: shellcheck scripts/*.sh
+        run: shellcheck scripts/*.sh deploy/hetzner/*.sh
+
+      # The production stack parses with monitoring on, and alloy reads its config.
+      - name: check the Hetzner stack files
+        env:
+          POSTGRES_PASSWORD: x
+          KOURASSA_API_DB_PASSWORD: x
+          PUBLIC_BASE_URL: https://example.invalid
+          SITE_ADDRESS: example.invalid
+          API_IMAGE: api
+          WEB_IMAGE: web
+        run: |
+          docker compose -f deploy/hetzner/compose.yml --profile monitoring config --quiet
+          docker run --rm -v "$PWD/deploy/hetzner/alloy:/c:ro" grafana/alloy:v1.22.1 fmt /c/config.alloy > /dev/null
 
       - name: image names
         id: ref
@@ -150,6 +222,8 @@ jobs:
           {
             echo "api=ghcr.io/$owner/kourassa-api:$SHA"
             echo "web=ghcr.io/$owner/kourassa-web:$SHA"
+            # The release number, on the API's logs and metrics.
+            echo "version=$(jq -r .version web/package.json)"
           } >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@v3
@@ -162,7 +236,9 @@ jobs:
           context: backend
           platforms: linux/amd64
           load: true
-          build-args: REVISION=${{ env.SHA }}
+          build-args: |
+            REVISION=${{ env.SHA }}
+            VERSION=${{ steps.ref.outputs.version }}
           tags: ${{ steps.ref.outputs.api }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
@@ -228,7 +304,8 @@ jobs:
 
   # Push to main only, after a green ci-ok (a red CI blocks the deploy).
   # Deploys both images of this commit (pushed by `ops` in this run or in the
-  # commit's PR run) on every merge, whatever paths changed. No build.
+  # commit's PR run) to production on the Hetzner server, on every merge,
+  # whatever paths changed. No build.
   deploy:
     needs: ci-ok
     # !cancelled() avoids the implicit success(), which would skip the deploy
@@ -237,5 +314,49 @@ jobs:
     permissions:
       contents: read
       packages: read
+    uses: ./.github/workflows/deploy-hetzner.yml
+    secrets: inherit
+
+  # Push to test only, after a green ci-ok: the same images, to the test
+  # environment on CapRover (test.kourassa.online). No build.
+  deploy-test:
+    needs: ci-ok
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/test' && needs.ci-ok.result == 'success' }}
+    permissions:
+      contents: read
+      packages: read
     uses: ./.github/workflows/deploy.yml
     secrets: inherit
+
+  # Push to main only, after a successful deploy: tag each release. A release
+  # is the first commit on main's first-parent history where web/package.json
+  # carries a new version; it gets the tag v<version> if that tag is missing.
+  # Missed tags from 2.12.0 on are added on the next run.
+  release-tag:
+    needs: deploy
+    if: ${{ !cancelled() && needs.deploy.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: tag new versions
+        env:
+          MIN_VERSION: 2.12.0
+        run: |
+          git fetch --tags --force origin
+          prev=""
+          for c in $(git log --first-parent --reverse --format=%H HEAD -- web/package.json); do
+            v=$(git show "$c:web/package.json" | jq -r .version)
+            if [ "$v" = "$prev" ]; then continue; fi
+            prev="$v"
+            if ! echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then continue; fi
+            if [ "$(printf '%s\n%s\n' "$MIN_VERSION" "$v" | sort -V | head -1)" != "$MIN_VERSION" ]; then continue; fi
+            if git rev-parse -q --verify "refs/tags/v$v" >/dev/null; then continue; fi
+            echo "tagging v$v at $c"
+            git push origin "$c:refs/tags/v$v"
+          done

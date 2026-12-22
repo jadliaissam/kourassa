@@ -1,0 +1,11 @@
+{{define "content" -}}
+Bonjour,
+
+Cette adresse a été ajoutée à votre compte Kourassa : elle permettra de vous connecter avec son propre mot de passe. Choisissez-le avec ce lien :
+{{.Data.url}}
+
+Ce lien fonctionne une seule fois, pendant {{.Data.hours}} heures.
+{{- end}}
+{{define "footer" -}}
+Si vous n'attendiez pas ce message, ignorez-le et contactez votre établissement.
+{{- end}}

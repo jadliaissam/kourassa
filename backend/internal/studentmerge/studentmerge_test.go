@@ -42,7 +42,9 @@ func newFixture(t *testing.T) fixture {
 	owner, api := testdb.NewAPI(t)
 	authn := auth.New(config.Default(), api)
 	mux := http.NewServeMux()
-	studentmerge.New(api).Routes(authz.NewRegistry(mux, authn))
+	reg := authz.NewRegistry(mux, authn)
+	studentmerge.New(api).Routes(reg)
+	studentmerge.New(api).PreparedRoutes(reg)
 	w := authztest.NewWorld(t, authn, owner)
 	ctx := context.Background()
 	q := dbq.New(owner)
@@ -236,6 +238,8 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		"presentation_assignees.member_id": followsMembership, "presentation_marks.member_id": followsMembership, "presentation_resources.member_id": followsMembership,
 		// SV-T01s: a survey's responses (identified), respondents and drafts.
 		"survey_responses.member_id": followsMembership, "survey_respondents.member_id": followsMembership, "survey_drafts.member_id": followsMembership,
+		// WE-T01: the scans of a written exam copy.
+		"written_exam_copies.member_id": followsMembership,
 		// Moved (decision 3).
 		"class_members.account_id": moved, "files.owner_id": moved, "chat_messages.sender_id": moved,
 		"chat_messages.deleted_by": moved, "chat_reads.account_id": moved, "chat_reactions.account_id": moved, "chat_reports.reporter_id": moved, "chat_reports.author_id": moved,
@@ -247,6 +251,7 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		"notification_prefs.account_id": goesWithAccount, "calendar_feeds.account_id": goesWithAccount,
 		"ws_dedupe.account_id": goesWithAccount, "impersonations.account_id": goesWithAccount,
 		"student_data_requests.student_id": goesWithAccount, // DR-T01s: a request about a duplicate never moves onto the kept account
+		"account_emails.account_id":        goesWithAccount, // a duplicate's login emails go with it (the admin adds them again to the kept account)
 		// Professors' and the admin's.
 		"absence_justifications.decided_by": notStudent, "ai_generations.owner_id": notStudent,
 		"ai_question_drafts.owner_id": notStudent, "ai_requests.owner_id": notStudent, "ai_suggestions.owner_id": notStudent,
@@ -272,7 +277,14 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		"participation_marks.created_by": notStudent, "password_resets.requested_by": notStudent,
 		"professor_ai_keys.owner_id": notStudent, "phd_cosupervisors.professor_id": notStudent, "phd_records.supervisor_id": notStudent, "phd_stages.created_by": notStudent, "phd_yearly_reports.reviewed_by": notStudent, "project_meetings.created_by": notStudent, "project_milestones.created_by": notStudent, "project_report_feedback.author_id": notStudent, "projects.supervisor_id": notStudent, "questions.owner_id": notStudent, "roster_imports.created_by": notStudent, "roster_invites.sent_by": notStudent, "student_reminders.sent_by": notStudent,
 		"rubrics.owner_id": notStudent, "sessions.impersonator_id": notStudent,
+		"account_emails.created_by":          notStudent,                                                 // the admin who added a login email
 		"student_data_requests.requested_by": notStudent, "student_data_requests.decided_by": notStudent, // DR-T01s: the professor, the admin
+		// MCP-T01: the MCP connector's rows are a professor's (grants, tokens,
+		// limits, usage, alerts) or the admin's (providers, settings).
+		"mcp_alerts.account_id": notStudent, "mcp_confirmations.account_id": notStudent, "mcp_files.account_id": notStudent, "mcp_tasks.account_id": notStudent, "mcp_grants.account_id": notStudent, "mcp_grants.revoked_by": notStudent,
+		"mcp_limit_overrides.account_id": notStudent, "mcp_limit_overrides.updated_by": notStudent, "mcp_providers.created_by": notStudent,
+		"mcp_settings.updated_by": notStudent, "mcp_usage.account_id": notStudent, "mcp_usage_daily.account_id": notStudent, "mcp_usage_hourly.account_id": notStudent,
+		"oauth_auth_requests.account_id": notStudent, "oauth_codes.account_id": notStudent, "oauth_tokens.account_id": notStudent,
 		// History.
 		"audit_log.actor_id": history, "audit_log.target_id": history,
 		// uuid[] columns: none holds an account.
@@ -295,19 +307,26 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		"weekly_summary_sends.account_id":    "c", // UX12-T07s: the professor's weekly summary marker
 		"ai_suggestions.owner_id":            "c", // the professor who asked for a grading suggestion
 		"professor_ai_keys.owner_id":         "c", // a professor's own provider keys
-		"sessions.impersonator_id":           "c", // the admin impersonating: a platform admin, never a student
-		"password_resets.requested_by":       "n", // the admin who sent a professor a reset link
-		"chat_reports.handled_by":            "n", // the class's professor who handled a report
-		"chat_pins.pinned_by":                "n", // the class's owner who pinned a message
-		"chat_answers.marked_by":             "n", // the class's owner who marked an answer
-		"org_ai_keys.created_by":             "n", // the admin who set an org's key
-		"org_ai_budgets.updated_by":          "n", // the admin who set an org's AI budget
+		// MCP-T01: a professor's MCP rows go with the professor's account; the
+		// admin who revoked or edited is set null.
+		"mcp_alerts.account_id": "c", "mcp_confirmations.account_id": "c", "mcp_files.account_id": "c", "mcp_tasks.account_id": "c", "mcp_grants.account_id": "c", "mcp_limit_overrides.account_id": "c", "mcp_usage.account_id": "c",
+		"mcp_usage_daily.account_id": "c", "mcp_usage_hourly.account_id": "c", "oauth_auth_requests.account_id": "c", "oauth_codes.account_id": "c", "oauth_tokens.account_id": "c",
+		"mcp_grants.revoked_by": "n", "mcp_limit_overrides.updated_by": "n", "mcp_providers.created_by": "n", "mcp_settings.updated_by": "n",
+		"sessions.impersonator_id":     "c", // the admin impersonating: a platform admin, never a student
+		"password_resets.requested_by": "n", // the admin who sent a professor a reset link
+		"chat_reports.handled_by":      "n", // the class's professor who handled a report
+		"chat_pins.pinned_by":          "n", // the class's owner who pinned a message
+		"chat_answers.marked_by":       "n", // the class's owner who marked an answer
+		"org_ai_keys.created_by":       "n", // the admin who set an org's key
+		"org_ai_budgets.updated_by":    "n", // the admin who set an org's AI budget
+		"account_emails.created_by":    "n", // the admin who added a login email
 	}
 	// Not account references, though named like one: excluded from the scan.
 	excluded := map[string]string{
-		"audit_log.impersonator_id":  "history: the admin of an impersonation, kept as is like actor_id",
-		"impersonations.admin_id":    "the platform admin who impersonated, never a student",
-		"sessions.parent_session_id": "a session id, not an account",
+		"audit_log.impersonator_id":        "history: the admin of an impersonation, kept as is like actor_id",
+		"impersonations.admin_id":          "the platform admin who impersonated, never a student",
+		"sessions.parent_session_id":       "a session id, not an account",
+		"password_resets.account_email_id": "a login email's id, not an account (gone with the login email)",
 	}
 	// Every column with a FK to accounts or class_members (the org and class
 	// parts of a composite key aside), the known account columns without

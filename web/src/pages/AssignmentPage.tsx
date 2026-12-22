@@ -4,6 +4,7 @@
 // (M5-T03b) and whether students see its detail with their grade
 // ("Montrer la grille", M5-T05); then the class's students with their submission, each opening
 // its revisions and files.
+import { FinalSwitch } from '../workspace/FinalSwitch'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
 import { lazy, Suspense, useMemo, useState, type FormEvent, type ReactNode } from 'react'
@@ -182,6 +183,7 @@ function AssignmentView({ orgId, classId, a, readOnly }: { orgId: string; classI
               <div data-testid="assignment-main" className={cn('grid gap-4', showAside && 'lg:grid-cols-[minmax(0,1fr)_21rem] lg:items-start')}>
                 <div data-testid="assignment-main-col" className="flex min-w-0 flex-col gap-4">
                   <Kpis a={a} phone={phone} />
+                  <FinalSwitch testId="assignment-final" classId={classId} columnId={a.id} readOnly={readOnly} className="rounded-xl border border-border px-3.5" />
                   <Submissions orgId={orgId} classId={classId} a={a} readOnly={readOnly} phone={phone} />
                 </div>
                 {showAside && (

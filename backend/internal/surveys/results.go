@@ -44,6 +44,18 @@ const (
 	dayLayout   = "2006-01-02"
 )
 
+// minAnonymous is the survey's floor: MinAnonymousResults for a class
+// survey, whose respondents list names the students who answered; 1 for a
+// global survey (sondage), where the owner chose to read every answer as
+// it comes (owner's request 2026-12-12) and no class list ties an answer
+// to a student.
+func minAnonymous(sv dbq.Survey) int64 {
+	if sv.ClassID == nil {
+		return 1
+	}
+	return MinAnonymousResults
+}
+
 // Filters are the results' filters, as given.
 type Filters struct {
 	Source string     `json:"source"` // "", class or public
@@ -235,13 +247,14 @@ func (f *filter) counts(ctx context.Context, q *dbq.Queries, sv dbq.Survey) (Res
 	if err != nil {
 		return ResultCounts{}, err
 	}
-	f.anon = x.Anonymous >= MinAnonymousResults
+	floor := minAnonymous(sv)
+	f.anon = x.Anonymous >= floor
 	if f.anon && (f.Source != "" || f.Group != nil || f.from != nil || f.to != nil) {
 		all, err := q.CountAnonymousResponses(ctx, dbq.CountAnonymousResponsesParams{SurveyID: sv.ID, OrgID: sv.OrgID})
 		if err != nil {
 			return ResultCounts{}, err
 		}
-		if left := all - x.Anonymous; left > 0 && left < MinAnonymousResults {
+		if left := all - x.Anonymous; left > 0 && left < floor {
 			f.anon = false
 		}
 	}
@@ -301,7 +314,7 @@ func (s *Service) results(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 		return err
 	}
 	out := Results{SurveyID: sv.ID, Anonymous: sv.Anonymous, Access: sv.Access, State: state(sv, s.now()), Timezone: o.Timezone,
-		Filters: f.Filters, MinAnonymous: MinAnonymousResults, Counts: counts, Questions: []QuestionResult{}}
+		Filters: f.Filters, MinAnonymous: int(minAnonymous(sv)), Counts: counts, Questions: []QuestionResult{}}
 	qs, err := summarise(ctx, q, sv, cf, f)
 	if err != nil {
 		return err
@@ -506,7 +519,7 @@ func responseView(id uuid.UUID, source string, member *uuid.UUID, name string, s
 // responses answers GET …/{sid}/responses?source&group&from&to&limit&offset:
 // {responses, counts, limit, offset}, newest first, with their answers by
 // key; the student's name for an identified response only. The anonymous
-// responses of a set with fewer than MinAnonymousResults are left out.
+// responses of a set below the survey's floor (minAnonymous) are left out.
 func (s *Service) responses(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries, ow owner) error {
 	c, x, err := holderSurvey(r, a, q, ow)
 	if err != nil {
@@ -554,13 +567,13 @@ func (s *Service) responses(w http.ResponseWriter, r *http.Request, a auth.Actor
 			out = append(out, responseView(x.ID, x.Source, x.MemberID, x.DisplayName, x.SubmittedAt, x.UpdatedAt, by[x.ID]))
 		}
 	}
-	return httpx.JSON(w, http.StatusOK, map[string]any{"responses": out, "counts": counts, "min_anonymous": MinAnonymousResults,
+	return httpx.JSON(w, http.StatusOK, map[string]any{"responses": out, "counts": counts, "min_anonymous": minAnonymous(sv),
 		"limit": limit, "offset": offset})
 }
 
 // response answers GET …/{sid}/responses/{rid}: {response}. 404 for a
 // response not the survey's, and for an anonymous one while the survey has
-// fewer than MinAnonymousResults anonymous responses.
+// fewer anonymous responses than its floor (minAnonymous).
 func (s *Service) response(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries, ow owner) error {
 	c, x, err := holderSurvey(r, a, q, ow)
 	if err != nil {
@@ -581,7 +594,7 @@ func (s *Service) response(w http.ResponseWriter, r *http.Request, a auth.Actor,
 		if err != nil {
 			return err
 		}
-		if n < MinAnonymousResults {
+		if n < minAnonymous(sv) {
 			return httpx.NotFound("not_found")
 		}
 	}

@@ -5,7 +5,7 @@
 
 -- name: ListPresentations :many
 SELECT p.id, p.class_id, p.title, p.description, p.scheduled_at, p.duration_minutes, p.room, p.status, p.status_motif,
-       p.status_changed_at, p.uploads_reopened, p.marks_published_at, p.created_at, p.updated_at
+       p.status_changed_at, p.uploads_reopened, p.marks_published_at, p.created_at, p.updated_at, p.assessment_id
 FROM presentations p
 WHERE p.class_id = @class_id AND p.org_id = @org_id AND (sqlc.narg(id)::uuid IS NULL OR p.id = sqlc.narg(id)::uuid)
 ORDER BY p.scheduled_at NULLS LAST, p.created_at, p.id
@@ -43,7 +43,7 @@ WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.account_id = @account_
 FOR UPDATE OF p;
 
 -- name: LockPresentation :one
-SELECT id, title, status, status_motif, uploads_reopened, marks_published_at
+SELECT id, title, status, status_motif, uploads_reopened, marks_published_at, assessment_id
 FROM presentations
 WHERE id = @id AND class_id = @class_id AND org_id = @org_id
 FOR UPDATE;
@@ -190,3 +190,34 @@ WHERE id = @id AND presentation_id = @presentation_id AND class_id = @class_id A
 
 -- name: DeletePresentationResource :execrows
 DELETE FROM presentation_resources WHERE id = @id AND presentation_id = @presentation_id AND org_id = @org_id;
+
+-- The gradebook link (PR-T05). The class's presentation columns (those
+-- that presentations feed), each with how many presentations feed it.
+-- name: PresentationGradeColumns :many
+SELECT a.id, a.title, a.category_id, a.grades_final_at, a.grades_published_at,
+       (SELECT count(*) FROM presentations p WHERE p.assessment_id = a.id AND p.org_id = a.org_id)::integer AS presentations
+FROM assessments a
+WHERE a.class_id = @class_id AND a.org_id = @org_id AND a.kind = 'manual'
+  AND EXISTS (SELECT 1 FROM presentations p WHERE p.assessment_id = a.id AND p.org_id = a.org_id)
+ORDER BY a.created_at, a.id
+LIMIT 200;
+
+-- A new presentation column: a manual column over 20, no date (a student
+-- who presents nothing in it is never missing), provisional.
+-- name: CreatePresentationColumn :exec
+INSERT INTO assessments (id, org_id, class_id, kind, title, category_id, max_points)
+VALUES (@id, @org_id, @class_id, 'manual', @title, sqlc.narg(category_id), 20);
+
+-- name: SetPresentationColumn :exec
+UPDATE presentations SET assessment_id = sqlc.narg(assessment_id), updated_at = now()
+WHERE id = @id AND class_id = @class_id AND org_id = @org_id;
+
+-- How many presentations feed the column.
+-- name: CountColumnPresentations :one
+SELECT count(*)::integer FROM presentations WHERE assessment_id = @assessment_id AND org_id = @org_id;
+
+-- Whether the column holds an override or a typed grade, of any member (a
+-- removed one's too): removing the column would lose it.
+-- name: PresentationColumnHeld :one
+SELECT (EXISTS (SELECT 1 FROM grades g WHERE g.assessment_id = @id AND g.org_id = @org_id)
+    OR EXISTS (SELECT 1 FROM grade_overrides o WHERE o.assessment_id = @id AND o.org_id = @org_id))::boolean AS held;

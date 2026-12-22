@@ -9,8 +9,10 @@ RUN go mod download
 COPY . .
 # Last, so a new sha only invalidates the final build step.
 ARG REVISION=dev
+# Release number (web/package.json), on the logs and metrics. Empty: none.
+ARG VERSION=
 RUN go build \
-      -ldflags "-s -w -X github.com/jadliaissam/kourassa/backend/internal/config.BuildRevision=${REVISION}" \
+      -ldflags "-s -w -X github.com/jadliaissam/kourassa/backend/internal/config.BuildRevision=${REVISION} -X github.com/jadliaissam/kourassa/backend/internal/config.BuildVersion=${VERSION}" \
       -o /out/kourassa ./cmd/kourassa
 
 FROM gcr.io/distroless/static-debian12:nonroot

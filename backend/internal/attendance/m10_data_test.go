@@ -322,6 +322,9 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 		// texts cleared in survey_answers, 00173) and respondent counts stay
 		// with the "former" member; her drafts are deleted.
 		"survey_responses.member_id": kept, "survey_respondents.member_id": kept, "survey_drafts.member_id": deleted,
+		// WE-T01: the scans of her written exam copies go with their files
+		// (her marks are grades, kept as the others).
+		"written_exam_copies.member_id":    deleted,
 		"absence_justifications.member_id": deleted,
 		// Badges (M11-T02a) and the professor's risk snoozes with their notes
 		// (M11-T03a): deleted from the "former" member (M11-T04a, 00119).
@@ -339,7 +342,9 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 		"institutional_email_codes.account_id": cascade, "notification_prefs.account_id": cascade, "notifications.account_id": cascade,
 		"password_resets.account_id": cascade, "sessions.account_id": cascade, "student_profiles.account_id": cascade,
 		"ws_dedupe.account_id":             cascade,
-		"student_data_requests.student_id": cascade, // DR-T01s: the staff requests about her go with her (reason and note)
+		"account_emails.account_id":        cascade,    // her login emails go with her
+		"account_emails.created_by":        notStudent, // the admin who added a login email
+		"student_data_requests.student_id": cascade,    // DR-T01s: the staff requests about her go with her (reason and note)
 		// Professors' and the admin's (feedback: professors only, M1-T24).
 		"feedback.account_id":               notStudent,
 		"absence_justifications.decided_by": notStudent, "ai_generations.owner_id": notStudent,
@@ -367,6 +372,12 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 		"professor_ai_keys.owner_id": notStudent, "phd_cosupervisors.professor_id": notStudent, "phd_records.supervisor_id": notStudent, "phd_stages.created_by": notStudent, "phd_yearly_reports.reviewed_by": notStudent, "project_meetings.created_by": notStudent, "project_milestones.created_by": notStudent, "project_report_feedback.author_id": notStudent, "projects.supervisor_id": notStudent, "questions.owner_id": notStudent, "roster_imports.created_by": notStudent, "roster_invites.sent_by": notStudent, "student_reminders.sent_by": notStudent,
 		"rubrics.owner_id": notStudent, "sessions.impersonator_id": notStudent,
 		"student_data_requests.requested_by": notStudent, "student_data_requests.decided_by": notStudent, // DR-T01s: the professor, the admin
+		// MCP-T01: the MCP connector's rows are a professor's (grants, tokens,
+		// limits, usage, alerts) or the admin's (providers, settings).
+		"mcp_alerts.account_id": notStudent, "mcp_confirmations.account_id": notStudent, "mcp_files.account_id": notStudent, "mcp_tasks.account_id": notStudent, "mcp_grants.account_id": notStudent, "mcp_grants.revoked_by": notStudent,
+		"mcp_limit_overrides.account_id": notStudent, "mcp_limit_overrides.updated_by": notStudent, "mcp_providers.created_by": notStudent,
+		"mcp_settings.updated_by": notStudent, "mcp_usage.account_id": notStudent, "mcp_usage_daily.account_id": notStudent, "mcp_usage_hourly.account_id": notStudent,
+		"oauth_auth_requests.account_id": notStudent, "oauth_codes.account_id": notStudent, "oauth_tokens.account_id": notStudent,
 		"audit_log.actor_id": history, "audit_log.target_id": history,
 		"ai_generations.item_ids": notAccount, "ai_generations.example_ids": notAccount, "grade_publications.assessment_ids": notAccount, "roster_entries.group_ids": notAccount, "surveys.group_ids": notAccount,
 	}
@@ -376,9 +387,14 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 		"ai_requests.owner_id": "c", "ai_generations.owner_id": "c", "ai_question_drafts.owner_id": "c",
 		"professor_ai_settings.owner_id": "c", "class_ai_prompts.owner_id": "c", "course_section_ai_prompts.owner_id": "c", "ai_section_drafts.owner_id": "c", "ai_page_generations.owner_id": "c", "office_hours.owner_id": "c", "weekly_summary_sends.account_id": "c",
 		"ai_suggestions.owner_id": "c", "professor_ai_keys.owner_id": "c", "sessions.impersonator_id": "c",
-		"password_resets.requested_by": "n", "chat_reports.handled_by": "n", "chat_pins.pinned_by": "n", "chat_answers.marked_by": "n", "org_ai_keys.created_by": "n", "org_ai_budgets.updated_by": "n",
+		// MCP-T01: a professor's MCP rows go with the professor's account; the
+		// admin who revoked or edited is set null.
+		"mcp_alerts.account_id": "c", "mcp_confirmations.account_id": "c", "mcp_files.account_id": "c", "mcp_tasks.account_id": "c", "mcp_grants.account_id": "c", "mcp_limit_overrides.account_id": "c", "mcp_usage.account_id": "c",
+		"mcp_usage_daily.account_id": "c", "mcp_usage_hourly.account_id": "c", "oauth_auth_requests.account_id": "c", "oauth_codes.account_id": "c", "oauth_tokens.account_id": "c",
+		"mcp_grants.revoked_by": "n", "mcp_limit_overrides.updated_by": "n", "mcp_providers.created_by": "n", "mcp_settings.updated_by": "n",
+		"password_resets.requested_by": "n", "account_emails.created_by": "n", "chat_reports.handled_by": "n", "chat_pins.pinned_by": "n", "chat_answers.marked_by": "n", "org_ai_keys.created_by": "n", "org_ai_budgets.updated_by": "n",
 	}
-	excluded := map[string]bool{"audit_log.impersonator_id": true, "impersonations.admin_id": true, "sessions.parent_session_id": true}
+	excluded := map[string]bool{"audit_log.impersonator_id": true, "impersonations.admin_id": true, "sessions.parent_session_id": true, "password_resets.account_email_id": true}
 	rows, err := pool.Query(ctx, `
 		SELECT c.conrelid::regclass::text || '.' || a.attname, c.confrelid::regclass::text, c.confdeltype::text
 		FROM pg_constraint c

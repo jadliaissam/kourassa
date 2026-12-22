@@ -207,6 +207,7 @@ const SIGNUP_ERRORS: Record<string, MessageKey> = {
   invalid_email: 'student.error.email',
   weak_password: 'student.error.password',
   email_taken: 'student.error.emailTaken',
+  account_prepared: 'student.error.accountPrepared',
 }
 
 /** /signup?code=: a student account in the institution of the class the code opens. */

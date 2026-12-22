@@ -37,6 +37,8 @@ interface AppShellProps {
   labels: { nav: string; skip: string }
   /** The header's start, after the logo: the org button (professors). */
   headerStart?: ReactNode
+  /** Beside the wordmark: the release number badge. */
+  version?: ReactNode
   /** The header's search slot (flex 1, 420px at most, from 768px). Nothing is drawn when it is absent. */
   search?: ReactNode
   /** The header's end: language, theme, bell, the account's avatar. On every size. */
@@ -162,7 +164,7 @@ function PhoneNav({ testId, nav, activeId, label, onNavigate }: NavProps) {
  * the admin use it with their own entries. A shell without entries (the org
  * picker) has neither rail nor bottom nav.
  */
-export function AppShell({ testId, brand, brandMark, nav, activeId, onNavigate, labels, headerStart, search, headerActions, children }: AppShellProps) {
+export function AppShell({ testId, brand, brandMark, nav, activeId, onNavigate, labels, headerStart, version, search, headerActions, children }: AppShellProps) {
   const mainId = `${useId()}-main`
   const phone = useIsPhone()
   const home = nav[0]
@@ -200,6 +202,7 @@ export function AppShell({ testId, brand, brandMark, nav, activeId, onNavigate, 
             {brand}
           </span>
         </a>
+        {version}
         {headerStart && (
           <div data-testid={`${testId}-topbar-start`} className="flex min-w-0 items-center empty:hidden">
             {headerStart}

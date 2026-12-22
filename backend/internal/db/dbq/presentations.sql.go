@@ -65,6 +65,23 @@ func (q *Queries) ClearPresentationMark(ctx context.Context, arg ClearPresentati
 	return result.RowsAffected(), nil
 }
 
+const countColumnPresentations = `-- name: CountColumnPresentations :one
+SELECT count(*)::integer FROM presentations WHERE assessment_id = $1 AND org_id = $2
+`
+
+type CountColumnPresentationsParams struct {
+	AssessmentID *uuid.UUID
+	OrgID        uuid.UUID
+}
+
+// How many presentations feed the column.
+func (q *Queries) CountColumnPresentations(ctx context.Context, arg CountColumnPresentationsParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countColumnPresentations, arg.AssessmentID, arg.OrgID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countPresentationResources = `-- name: CountPresentationResources :one
 SELECT count(*) FROM presentation_resources WHERE presentation_id = $1 AND org_id = $2
 `
@@ -156,6 +173,32 @@ func (q *Queries) CreatePresentationCategory(ctx context.Context, arg CreatePres
 	return err
 }
 
+const createPresentationColumn = `-- name: CreatePresentationColumn :exec
+INSERT INTO assessments (id, org_id, class_id, kind, title, category_id, max_points)
+VALUES ($1, $2, $3, 'manual', $4, $5, 20)
+`
+
+type CreatePresentationColumnParams struct {
+	ID         uuid.UUID
+	OrgID      uuid.UUID
+	ClassID    uuid.UUID
+	Title      string
+	CategoryID *uuid.UUID
+}
+
+// A new presentation column: a manual column over 20, no date (a student
+// who presents nothing in it is never missing), provisional.
+func (q *Queries) CreatePresentationColumn(ctx context.Context, arg CreatePresentationColumnParams) error {
+	_, err := q.db.Exec(ctx, createPresentationColumn,
+		arg.ID,
+		arg.OrgID,
+		arg.ClassID,
+		arg.Title,
+		arg.CategoryID,
+	)
+	return err
+}
+
 const createPresentationResource = `-- name: CreatePresentationResource :exec
 INSERT INTO presentation_resources (id, presentation_id, org_id, class_id, file_id, member_id)
 VALUES ($1, $2, $3, $4, $5, $6)
@@ -237,7 +280,7 @@ func (q *Queries) DeletePresentationResource(ctx context.Context, arg DeletePres
 const listPresentations = `-- name: ListPresentations :many
 
 SELECT p.id, p.class_id, p.title, p.description, p.scheduled_at, p.duration_minutes, p.room, p.status, p.status_motif,
-       p.status_changed_at, p.uploads_reopened, p.marks_published_at, p.created_at, p.updated_at
+       p.status_changed_at, p.uploads_reopened, p.marks_published_at, p.created_at, p.updated_at, p.assessment_id
 FROM presentations p
 WHERE p.class_id = $1 AND p.org_id = $2 AND ($3::uuid IS NULL OR p.id = $3::uuid)
 ORDER BY p.scheduled_at NULLS LAST, p.created_at, p.id
@@ -265,6 +308,7 @@ type ListPresentationsRow struct {
 	MarksPublishedAt *time.Time
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
+	AssessmentID     *uuid.UUID
 }
 
 // Student presentations (PR-T01s, docs/specs/presentations.md). The
@@ -295,6 +339,7 @@ func (q *Queries) ListPresentations(ctx context.Context, arg ListPresentationsPa
 			&i.MarksPublishedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.AssessmentID,
 		); err != nil {
 			return nil, err
 		}
@@ -307,7 +352,7 @@ func (q *Queries) ListPresentations(ctx context.Context, arg ListPresentationsPa
 }
 
 const lockPresentation = `-- name: LockPresentation :one
-SELECT id, title, status, status_motif, uploads_reopened, marks_published_at
+SELECT id, title, status, status_motif, uploads_reopened, marks_published_at, assessment_id
 FROM presentations
 WHERE id = $1 AND class_id = $2 AND org_id = $3
 FOR UPDATE
@@ -326,6 +371,7 @@ type LockPresentationRow struct {
 	StatusMotif      *string
 	UploadsReopened  bool
 	MarksPublishedAt *time.Time
+	AssessmentID     *uuid.UUID
 }
 
 func (q *Queries) LockPresentation(ctx context.Context, arg LockPresentationParams) (LockPresentationRow, error) {
@@ -338,6 +384,7 @@ func (q *Queries) LockPresentation(ctx context.Context, arg LockPresentationPara
 		&i.StatusMotif,
 		&i.UploadsReopened,
 		&i.MarksPublishedAt,
+		&i.AssessmentID,
 	)
 	return i, err
 }
@@ -617,6 +664,25 @@ func (q *Queries) PresentationCategories(ctx context.Context, arg PresentationCa
 	return items, nil
 }
 
+const presentationColumnHeld = `-- name: PresentationColumnHeld :one
+SELECT (EXISTS (SELECT 1 FROM grades g WHERE g.assessment_id = $1 AND g.org_id = $2)
+    OR EXISTS (SELECT 1 FROM grade_overrides o WHERE o.assessment_id = $1 AND o.org_id = $2))::boolean AS held
+`
+
+type PresentationColumnHeldParams struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+// Whether the column holds an override or a typed grade, of any member (a
+// removed one's too): removing the column would lose it.
+func (q *Queries) PresentationColumnHeld(ctx context.Context, arg PresentationColumnHeldParams) (bool, error) {
+	row := q.db.QueryRow(ctx, presentationColumnHeld, arg.ID, arg.OrgID)
+	var held bool
+	err := row.Scan(&held)
+	return held, err
+}
+
 const presentationFileTaken = `-- name: PresentationFileTaken :one
 SELECT EXISTS (SELECT 1 FROM presentation_resources WHERE file_id = $1 AND org_id = $2)::boolean
 `
@@ -631,6 +697,59 @@ func (q *Queries) PresentationFileTaken(ctx context.Context, arg PresentationFil
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const presentationGradeColumns = `-- name: PresentationGradeColumns :many
+SELECT a.id, a.title, a.category_id, a.grades_final_at, a.grades_published_at,
+       (SELECT count(*) FROM presentations p WHERE p.assessment_id = a.id AND p.org_id = a.org_id)::integer AS presentations
+FROM assessments a
+WHERE a.class_id = $1 AND a.org_id = $2 AND a.kind = 'manual'
+  AND EXISTS (SELECT 1 FROM presentations p WHERE p.assessment_id = a.id AND p.org_id = a.org_id)
+ORDER BY a.created_at, a.id
+LIMIT 200
+`
+
+type PresentationGradeColumnsParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type PresentationGradeColumnsRow struct {
+	ID                uuid.UUID
+	Title             string
+	CategoryID        *uuid.UUID
+	GradesFinalAt     *time.Time
+	GradesPublishedAt *time.Time
+	Presentations     int32
+}
+
+// The gradebook link (PR-T05). The class's presentation columns (those
+// that presentations feed), each with how many presentations feed it.
+func (q *Queries) PresentationGradeColumns(ctx context.Context, arg PresentationGradeColumnsParams) ([]PresentationGradeColumnsRow, error) {
+	rows, err := q.db.Query(ctx, presentationGradeColumns, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PresentationGradeColumnsRow
+	for rows.Next() {
+		var i PresentationGradeColumnsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.CategoryID,
+			&i.GradesFinalAt,
+			&i.GradesPublishedAt,
+			&i.Presentations,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const presentationMarks = `-- name: PresentationMarks :many
@@ -822,6 +941,28 @@ func (q *Queries) RemovePresentationAssignees(ctx context.Context, arg RemovePre
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const setPresentationColumn = `-- name: SetPresentationColumn :exec
+UPDATE presentations SET assessment_id = $1, updated_at = now()
+WHERE id = $2 AND class_id = $3 AND org_id = $4
+`
+
+type SetPresentationColumnParams struct {
+	AssessmentID *uuid.UUID
+	ID           uuid.UUID
+	ClassID      uuid.UUID
+	OrgID        uuid.UUID
+}
+
+func (q *Queries) SetPresentationColumn(ctx context.Context, arg SetPresentationColumnParams) error {
+	_, err := q.db.Exec(ctx, setPresentationColumn,
+		arg.AssessmentID,
+		arg.ID,
+		arg.ClassID,
+		arg.OrgID,
+	)
+	return err
 }
 
 const setPresentationMark = `-- name: SetPresentationMark :execrows

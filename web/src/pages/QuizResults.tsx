@@ -6,6 +6,7 @@
 // per question, the students), "Questions" (the quiz's questions and their
 // speed graders) and "Réglages" (settings, correction, extra time). A phone
 // draws the same sections stacked, with an app header and a sticky action.
+import { FinalSwitch } from '../workspace/FinalSwitch'
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
@@ -192,6 +193,7 @@ export function QuizResultsScreen({
             keepMounted: true,
             content: (
               <div data-testid="qres-tab-results" className="flex flex-col gap-4 pt-4">
+                <FinalSwitch testId="qres-final" classId={classId} columnId={quiz.id} readOnly={readOnly} className="rounded-xl border border-border px-3.5" />
                 <ResultsPanel classId={classId} quiz={quiz} readOnly={readOnly} phone={phone} results={results} orgId={orgId} />
               </div>
             ),

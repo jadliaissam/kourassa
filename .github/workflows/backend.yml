@@ -43,16 +43,18 @@ jobs:
       - name: build
         run: CGO_ENABLED=0 go build -trimpath -ldflags "-X github.com/jadliaissam/kourassa/backend/internal/config.BuildRevision=${GITHUB_SHA}" -o /tmp/kourassa ./cmd/kourassa
 
-  # Tests with the race detector, in five parallel shards: the packages, in
+  # Tests with the race detector, in two parallel shards: the packages, in
   # alphabetical order, are dealt out round-robin (the cost is spread over many
-  # packages, the biggest being chat at about 4.5 minutes).
+  # packages, the biggest being chat at about 4.5 minutes). Each shard repeats
+  # the setup and is billed in whole minutes, so two shards cost fewer
+  # Actions minutes than five, for a few more minutes of waiting.
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4]
+        shard: [0, 1]
     services:
       postgres:
         image: postgres:17-alpine
@@ -97,10 +99,10 @@ jobs:
           for _ in $(seq 1 30); do curl -fs http://localhost:9000/minio/health/live && exit 0; sleep 1; done
           docker logs minio; exit 1
 
-      - name: test (race; includes the .env.example completeness test) - shard ${{ matrix.shard }} of 5
+      - name: test (race; includes the .env.example completeness test) - shard ${{ matrix.shard }} of 2
         env:
           SHARD: ${{ matrix.shard }}
         run: |
-          go list ./... | awk -v k="$SHARD" 'NR % 5 == k' | xargs go test -race -count=1 -timeout 30m
+          go list ./... | awk -v k="$SHARD" 'NR % 2 == k' | xargs go test -race -count=1 -timeout 30m
 
       # The image itself is built and run by the ops job in ci.yml.

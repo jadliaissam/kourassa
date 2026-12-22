@@ -17,7 +17,7 @@ import { Skeleton } from '../ui/Skeleton'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import { GLOBAL_SCOPE, SURVEY_ERRORS, surveysQuery } from '../workspace/surveys-api'
 import { SurveyDetail } from './SurveyDetail'
-import { NewSurvey, SurveyRow } from './SurveyList'
+import { NewSurvey, SurveyListBody } from './SurveyList'
 import { useSurveyT } from './survey-scope'
 
 const listRoute = getRouteApi('/workspace/$orgId/surveys/')
@@ -31,7 +31,7 @@ export function GlobalSurveysPage() {
   const navigate = useNavigate()
   const list = useQuery(surveysQuery(GLOBAL_SCOPE))
   const readOnly = Boolean(useQuery({ ...meQuery, enabled: false }).data?.impersonator_id)
-  const [creating, setCreating] = useState(false)
+  const [creating, setCreating] = useState<string | null>(null)
   const items = list.data?.surveys
   const allowed = list.data?.public_allowed !== false
   const canCreate = !readOnly && allowed
@@ -44,14 +44,17 @@ export function GlobalSurveysPage() {
             <h1 data-testid={`${PREFIX}-title`} className="text-title-root md:text-title-1">
               {t('gsurveys.title')}
             </h1>
+            <p data-testid={`${PREFIX}-intro`} className="text-body-sm text-fg-muted md:text-body">
+              {t('gsurveys.list.intro')}
+            </p>
             {items && items.length > 0 && (
-              <p data-testid={`${PREFIX}-summary`} className="text-body-sm text-fg-muted md:text-body">
+              <p data-testid={`${PREFIX}-summary`} className="text-body-sm text-fg-muted">
                 {t('surveys.summary', { count: items.length })}
               </p>
             )}
           </div>
           {canCreate && (
-            <Button testId={`${PREFIX}-new`} variant="dark" className="max-md:w-full" size="lg" icon="plus" onClick={() => setCreating(true)}>
+            <Button testId={`${PREFIX}-new`} variant="dark" className="max-md:w-full" size="lg" icon="plus" onClick={() => setCreating('')}>
               {t('surveys.new')}
             </Button>
           )}
@@ -87,26 +90,23 @@ export function GlobalSurveysPage() {
             description={t('surveys.emptyHint')}
             action={
               canCreate ? (
-                <Button testId={`${PREFIX}-empty-new`} icon="plus" onClick={() => setCreating(true)}>
+                <Button testId={`${PREFIX}-empty-new`} icon="plus" onClick={() => setCreating('')}>
                   {t('surveys.new')}
                 </Button>
               ) : undefined
             }
           />
         ) : (
-          <ul data-testid={`${PREFIX}-list`} aria-label={t('surveys.listLabel')} className="flex flex-col gap-3">
-            {items!.map((s) => (
-              <SurveyRow key={s.id} scope={GLOBAL_SCOPE} prefix={PREFIX} s={s} onOpen={() => open(s.id)} />
-            ))}
-          </ul>
+          <SurveyListBody scope={GLOBAL_SCOPE} prefix={PREFIX} items={items!} canCreate={canCreate} onOpen={open} onCreate={(key) => setCreating(key)} />
         )}
-        {canCreate && creating && (
+        {canCreate && creating !== null && (
           <NewSurvey
             scope={GLOBAL_SCOPE}
             prefix={PREFIX}
-            onClose={() => setCreating(false)}
+            initialTemplate={creating}
+            onClose={() => setCreating(null)}
             onSaved={(s) => {
-              setCreating(false)
+              setCreating(null)
               open(s.id)
             }}
           />

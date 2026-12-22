@@ -271,3 +271,16 @@ test('a cell the category left out is marked "non comptée" with its grade struc
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
 })
+
+test('a published grade not counted yet is marked provisional (GF-T01)', async () => {
+  setup({
+    ...ALL,
+    columns: [col('q1', { kind: 'quiz', title: 'Quiz 1', provisional: true, cell: { status: 'graded', value: 9 } }), col('q2', { kind: 'quiz', title: 'Quiz 2', cell: { status: 'graded', value: 14 } })],
+  }, { ...STUDENT, locale: 'fr', prefs_saved: true })
+  const { container } = renderApp('/home/grades')
+  const id = 'grades-k1'
+  expect(await screen.findByTestId(`${id}-col-q1-provisional`)).toHaveTextContent('hors des moyennes')
+  expect(screen.queryByTestId(`${id}-col-q2-provisional`)).not.toBeInTheDocument()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+})

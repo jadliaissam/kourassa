@@ -39,11 +39,26 @@ export interface MyGradeColumn {
   replaces_id: string | null
   max_points: number
   published_at: string
+  /** Published but not counted yet (GF-T01): shown, left out of the averages and the final. */
+  provisional?: boolean
   cell: MyGradeCell
   /** Null under five counted grades. */
   stats: GradeStats | null
   /** The professor's feedback on an assignment (M5-T05); absent without any. */
   feedback?: GradeFeedback
+  /** A written exam (WE-T01): the scans of the student's copy, by page. */
+  written_exam?: boolean
+  copies?: MyExamCopy[]
+}
+
+/** A page of the student's scanned copy; url redirects to a signed URL. */
+export interface MyExamCopy {
+  id: string
+  name: string
+  mime: string
+  size: number
+  created_at: string
+  url: string
 }
 
 /** A criterion of a rubric grade as its student reads it: the level chosen, its points over the criterion's most, the comment. */

@@ -15,7 +15,7 @@ materials, quizzes and a gradebook, in French and Arabic.
 | `docs/ops/` | Runbooks (`rollback.md`, `rate-limiting.md`). |
 | `docs/releases/`, `docs/specs/` | Release notes and feature specs. |
 | `docker-compose.dev.yml` | Local Postgres 17 and MinIO (S3 stand-in). Dev-only credentials. |
-| `.github/workflows/` | CI: `ci.yml` runs `backend.yml` / `web.yml` for changed paths and always runs `ops` (actionlint, shellcheck, `stack-smoke.sh`); `ci-ok` is the required check. `ops` pushes the tested images to GHCR. A push to `main` with a green `ci-ok` runs `deploy.yml`, which deploys them without building (a sha already green as a PR head skips the tests); `ghcr-cleanup.yml` prunes images of unmerged PRs weekly; `e2e.yml` runs after it and nightly. |
+| `.github/workflows/` | CI: `ci.yml` runs `backend.yml` / `web.yml` for changed paths and `ops` (actionlint, shellcheck, `stack-smoke.sh`) on every push to `main` and on PRs that touch what it checks; `ci-ok` is the required check. `ops` pushes the tested images to GHCR. A push to `main` with a green `ci-ok` runs `deploy.yml`, which deploys them without building (a sha already green as a PR head skips the tests); `ghcr-cleanup.yml` prunes images of unmerged PRs weekly; `e2e.yml` runs by hand. |
 
 ## Develop
 
@@ -55,14 +55,22 @@ Images are built once, in CI, and what was tested is what ships (H3):
   `web/Dockerfile`) for the commit that will land (a PR's head commit),
   runs them with Postgres through `scripts/stack-smoke.sh`, and only then
   pushes them to GHCR as `kourassa-{api,web}:<sha>`.
+- On a PR, `ops` runs only when something it checks changed (Dockerfiles,
+  nginx, dependencies, migrations, scripts, workflows); it always runs on a
+  push to `main` before the deploy.
 - On a push to `main`, the `tested` job looks for a green PR run of that exact
   sha and both its images. When found, the tests are skipped and the images
-  from the PR are deployed. A sha without them (a merge commit, a direct push,
-  a PR from a fork) runs every check and the build first.
-- `deploy.yml` never builds: it deploys the existing `:<sha>` images to
-  CapRover (api, then web), waits until `/revision.txt` (API) and
-  `/web-revision.txt` (web) report the sha, and runs `scripts/smoke.sh`. Run
-  by hand with a sha, it is the rollback path.
+  from the PR are deployed. A merge commit whose tree is identical to its PR
+  head's, when that head has a green PR run, skips the backend and web tests;
+  `ops` then builds and smoke-tests its images. Anything else (main moved
+  since the PR, a direct push, a PR from a fork) runs every check and the
+  build first.
+- Deploys never build: they deploy the existing `:<sha>` images (api, then
+  web), wait until `/revision.txt` (API) and `/web-revision.txt` (web) report
+  the sha, and run `scripts/smoke.sh`. A push to `main` deploys production on
+  the Hetzner server (`deploy-hetzner.yml`); a push to `test` deploys the test
+  environment on CapRover (`deploy.yml`, `test.kourassa.online`). Run by hand
+  with a sha, each is its rollback path. Details: `docs/ops/hetzner.md`.
 - `ghcr-cleanup.yml` deletes, weekly, images older than 14 days of commits
   that are neither on `main` nor an open PR's head
   (`scripts/ghcr-cleanup.sh`). Every `main` commit's images are kept.

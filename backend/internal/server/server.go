@@ -20,6 +20,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/calendar"
 	"github.com/jadliaissam/kourassa/backend/internal/chat"
 	"github.com/jadliaissam/kourassa/backend/internal/classes"
+	"github.com/jadliaissam/kourassa/backend/internal/clientlog"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
 	"github.com/jadliaissam/kourassa/backend/internal/contact"
 	"github.com/jadliaissam/kourassa/backend/internal/courses"
@@ -31,7 +32,9 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/invites"
 	"github.com/jadliaissam/kourassa/backend/internal/labs"
 	"github.com/jadliaissam/kourassa/backend/internal/materials"
+	"github.com/jadliaissam/kourassa/backend/internal/mcp"
 	"github.com/jadliaissam/kourassa/backend/internal/notify"
+	"github.com/jadliaissam/kourassa/backend/internal/oauth"
 	"github.com/jadliaissam/kourassa/backend/internal/orgs"
 	"github.com/jadliaissam/kourassa/backend/internal/overview"
 	"github.com/jadliaissam/kourassa/backend/internal/participation"
@@ -50,6 +53,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/studentmerge"
 	"github.com/jadliaissam/kourassa/backend/internal/students"
 	"github.com/jadliaissam/kourassa/backend/internal/surveys"
+	"github.com/jadliaissam/kourassa/backend/internal/writtenexams"
 )
 
 // Pinger checks the database (*pgxpool.Pool implements it).
@@ -92,6 +96,8 @@ type Services struct {
 	Assignments *assignments.Service
 	// Presentations: the student presentations (PR-T01s).
 	Presentations *presentations.Service
+	// WrittenExams: the written exams and their scanned copies (WE-T01).
+	WrittenExams *writtenexams.Service
 	// Surveys: the class surveys and their public links (SV-T01s).
 	Surveys *surveys.Service
 	// Attempts serves the students' quiz attempts (M3-T06).
@@ -125,6 +131,15 @@ type Services struct {
 	Projects *projects.Service
 	// PhD serves PhD supervision records, co-supervisors, and comments (M13-T01a).
 	PhD *phd.Service
+	// OAuth is the MCP connector's authorization server, the professors'
+	// grants and the admin's providers, switch and limits (MCP-T01).
+	OAuth *oauth.Service
+	// MCP is the MCP connector's endpoint, /mcp (MCP-T02). Its tools run
+	// the handlers registered here, in process.
+	MCP *mcp.Service
+	// ClientLog receives the web app's error reports at
+	// POST /public/client-logs (docs/ops/monitoring.md).
+	ClientLog *clientlog.Service
 }
 
 // New returns the root handler for cfg, using database for health checks.
@@ -188,6 +203,19 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 		reg.Handle("POST /app/me/email/verify", authz.Self, authn.HandleVerifyCode)
 		reg.Handle("POST /app/me/email/resend", authz.Self, authn.HandleVerifyResend)
 		reg.Handle("POST /app/admin/professors/{accountId}/password-reset", authz.Platform, authn.HandleAdminReset)
+		// Login emails (LE-T01s): the admin changes a primary address and
+		// sends its reset link (no Google), adds and removes login emails; the
+		// account changes a login email's password or gives it up.
+		reg.Handle("GET /app/admin/accounts/{accountId}/logins", authz.Platform, authn.HandleAdminLogins)
+		reg.Handle("PUT /app/admin/accounts/{accountId}/email", authz.Platform, authn.HandleAdminChangeEmail)
+		reg.Handle("POST /app/admin/accounts/{accountId}/password-reset", authz.Platform, authn.HandleAdminSendReset)
+		reg.Handle("POST /app/admin/accounts/{accountId}/emails", authz.Platform, authn.HandleAdminAddEmail)
+		reg.Handle("DELETE /app/admin/accounts/{accountId}/emails/{emailId}", authz.Platform, authn.HandleAdminRemoveEmail)
+		reg.Handle("POST /app/admin/accounts/{accountId}/emails/{emailId}/password-reset", authz.Platform, authn.HandleAdminEmailReset)
+		reg.Handle("GET /app/me/emails", authz.Self, authn.HandleMyEmails)
+		reg.Handle("POST /app/me/emails/{emailId}/password", authz.Self, authn.HandleMyEmailPassword)
+		reg.Handle("DELETE /app/me/emails/{emailId}", authz.Self, authn.HandleMyEmailRemove)
+		reg.Handle("POST /app/me/emails/{emailId}/accept", authz.Self, authn.HandleMyEmailAccept)
 		// Read-only impersonation (M0-T20): stop is the one write an
 		// impersonation session may make.
 		reg.Handle("POST /app/auth/reauth", authz.Self, authn.HandleReauth)
@@ -221,6 +249,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	if svc.Reports != nil {
 		svc.Reports.Routes(reg)
 	}
+	if svc.ClientLog != nil {
+		svc.ClientLog.Routes(reg)
+	}
 	if svc.Materials != nil {
 		svc.Materials.Routes(reg)
 	}
@@ -232,6 +263,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.Presentations != nil {
 		svc.Presentations.Routes(reg)
+	}
+	if svc.WrittenExams != nil {
+		svc.WrittenExams.Routes(reg)
 	}
 	if svc.Surveys != nil {
 		svc.Surveys.Routes(reg)
@@ -286,6 +320,7 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.StudentMerge != nil {
 		svc.StudentMerge.Routes(reg)
+		svc.StudentMerge.PreparedRoutes(reg)
 	}
 	if svc.Engagement != nil {
 		svc.Engagement.Routes(reg)
@@ -308,6 +343,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	if svc.PhD != nil {
 		svc.PhD.Routes(reg)
 	}
+	if svc.OAuth != nil {
+		svc.OAuth.Routes(reg)
+	}
 	if svc.Realtime != nil && svc.Attendance != nil {
 		svc.Attendance.Socket(svc.Realtime)
 	}
@@ -329,6 +367,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	if svc.Realtime != nil {
 		// Any signed-in account; the hub guards each client message itself.
 		reg.Handle("GET /app/ws", authz.Self, svc.Realtime.Serve)
+	}
+	if svc.MCP != nil {
+		svc.MCP.Routes(reg)
 	}
 }
 

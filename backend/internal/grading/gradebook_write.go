@@ -353,6 +353,26 @@ func notLab(x dbq.LockGradebookColumnRow) error {
 	return nil
 }
 
+// presentationShape keeps a presentation column (PR-T05) over 20 points and
+// without a date (400 presentation_column): its cells are its presentations'
+// marks on 20, and a student assigned to none of them is never missing.
+func presentationShape(x dbq.LockGradebookColumnRow, in columnInput) error {
+	if x.Presentation && (*in.MaxPoints != Scale || in.ClosesAt != nil) {
+		return httpx.BadRequest("presentation_column", "a presentation column stays over 20 points, with no date")
+	}
+	return nil
+}
+
+// notPresentation refuses to type a cell of a presentation column (PR-T05,
+// 409 presentation_column): its cells are its presentations' marks; an
+// override sets one.
+func notPresentation(x dbq.LockGradebookColumnRow) error {
+	if x.Presentation {
+		return httpx.Conflict("presentation_column", "this column's marks come from its presentations: mark them there, or override the cell")
+	}
+	return nil
+}
+
 func sameInstant(a, b *time.Time) bool {
 	return (a == nil && b == nil) || (a != nil && b != nil && a.Equal(*b))
 }
@@ -388,6 +408,9 @@ func (s *Service) updateColumn(w http.ResponseWriter, r *http.Request, a auth.Ac
 		return err
 	}
 	if err := notLab(x); err != nil {
+		return err
+	}
+	if err := presentationShape(x, in); err != nil {
 		return err
 	}
 	if x.ReplacesAssessmentID != nil {
@@ -566,6 +589,9 @@ func (s *Service) setGrade(w http.ResponseWriter, r *http.Request, a auth.Actor,
 	}
 	c, x, mid, err := cellTarget(r, a, q, true)
 	if err != nil {
+		return err
+	}
+	if err := notPresentation(x); err != nil {
 		return err
 	}
 	ctx := r.Context()

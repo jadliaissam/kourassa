@@ -2139,6 +2139,341 @@ func TestCrossTenant(t *testing.T) {
 				return tag.RowsAffected(), err
 			},
 		},
+		{
+			// MCP-T01: grants are the professor's own (account_id), not the
+			// org's: A's professor neither sees nor writes B's professor's.
+			Name: "mcp_grants",
+			SeedRaw: func(ctx context.Context, owner dbq.DBTX, b testdb.Tenant) (any, error) {
+				return seedMcpGrant(ctx, owner, b)
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				g := h.(dbq.McpGrant)
+				rows, err := dbq.New(tx).ListMyMcpGrants(ctx, g.AccountID)
+				return slices.ContainsFunc(rows, func(r dbq.ListMyMcpGrantsRow) bool { return r.ID == g.ID }), err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := seedMcpGrant(ctx, tx, b)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE mcp_grants SET scopes = ARRAY['kourassa.read','kourassa.write'] WHERE id = $1", h.(dbq.McpGrant).ID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM mcp_grants WHERE id = $1", h.(dbq.McpGrant).ID)
+				return tag.RowsAffected(), err
+			},
+		},
+		{
+			Name: "mcp_limit_overrides",
+			SeedRaw: func(ctx context.Context, owner dbq.DBTX, b testdb.Tenant) (any, error) {
+				_, err := owner.Exec(ctx, "INSERT INTO mcp_limit_overrides (account_id, calls_per_day) VALUES ($1, 5)", b.Professor.ID)
+				return b.Professor.ID, err
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				_, err := dbq.New(tx).GetMcpLimitOverride(ctx, h.(uuid.UUID))
+				if errors.Is(err, pgx.ErrNoRows) {
+					return false, nil
+				}
+				return err == nil, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, "INSERT INTO mcp_limit_overrides (account_id, calls_per_day) VALUES ($1, 1000000)", b.Professor.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE mcp_limit_overrides SET calls_per_day = 1000000 WHERE account_id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM mcp_limit_overrides WHERE account_id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+		},
+		{
+			Name: "mcp_usage",
+			SeedRaw: func(ctx context.Context, owner dbq.DBTX, b testdb.Tenant) (any, error) {
+				_, err := owner.Exec(ctx, "INSERT INTO mcp_usage (account_id, bucket, window_start, count) VALUES ($1, 'day', '2026-01-01', 3)", b.Professor.ID)
+				return b.Professor.ID, err
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM mcp_usage WHERE account_id = $1", h.(uuid.UUID)).Scan(&n)
+				return n == 1, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, "INSERT INTO mcp_usage (account_id, bucket, window_start, count) VALUES ($1, 'minute', '2026-01-01', 999)", b.Professor.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE mcp_usage SET count = 0 WHERE account_id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM mcp_usage WHERE account_id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+		},
+		{
+			Name: "mcp_usage_daily",
+			SeedRaw: func(ctx context.Context, owner dbq.DBTX, b testdb.Tenant) (any, error) {
+				_, err := owner.Exec(ctx, "INSERT INTO mcp_usage_daily (account_id, org_id, day, provider_id, tool, calls) VALUES ($1, $2, '2026-01-01', $3, 'list_classes', 3)",
+					b.Professor.ID, b.Org.ID, db.NewID())
+				return b.Professor.ID, err
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM mcp_usage_daily WHERE account_id = $1", h.(uuid.UUID)).Scan(&n)
+				return n == 1, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, "INSERT INTO mcp_usage_daily (account_id, org_id, day, provider_id, tool) VALUES ($1, $2, '2026-01-02', $3, 'x')",
+					b.Professor.ID, b.Org.ID, db.NewID())
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE mcp_usage_daily SET calls = 0 WHERE account_id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM mcp_usage_daily WHERE account_id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+		},
+		{
+			// MCP-T03: the hourly usage of the admin's load chart.
+			Name: "mcp_usage_hourly",
+			SeedRaw: func(ctx context.Context, owner dbq.DBTX, b testdb.Tenant) (any, error) {
+				_, err := owner.Exec(ctx, "INSERT INTO mcp_usage_hourly (account_id, org_id, provider_id, hour, calls) VALUES ($1, $2, $3, '2026-01-01 10:00Z', 3)",
+					b.Professor.ID, b.Org.ID, db.NewID())
+				return b.Professor.ID, err
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM mcp_usage_hourly WHERE account_id = $1", h.(uuid.UUID)).Scan(&n)
+				return n == 1, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, "INSERT INTO mcp_usage_hourly (account_id, org_id, provider_id, hour) VALUES ($1, $2, $3, '2026-01-02 10:00Z')",
+					b.Professor.ID, b.Org.ID, db.NewID())
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE mcp_usage_hourly SET calls = 0 WHERE account_id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM mcp_usage_hourly WHERE account_id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+		},
+		{
+			// MCP-T02: an export's file is its professor's own (account_id).
+			Name: "mcp_files",
+			SeedRaw: func(ctx context.Context, owner dbq.DBTX, b testdb.Tenant) (any, error) {
+				g, err := seedMcpGrant(ctx, owner, b)
+				if err != nil {
+					return nil, err
+				}
+				id := db.NewID()
+				_, err = owner.Exec(ctx, `INSERT INTO mcp_files (id, token_hash, grant_id, account_id, org_id, tool, filename, content_type, body, expires_at)
+					VALUES ($1::uuid, sha256(convert_to($1::uuid::text, 'UTF8')), $2, $3, $4, 'export_gradebook', 'notes.xlsx', 'application/octet-stream', '\x00', now() + interval '10 minutes')`,
+					id, g.ID, b.Professor.ID, b.Org.ID)
+				return id, err
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM mcp_files WHERE id = $1", h.(uuid.UUID)).Scan(&n)
+				return n == 1, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				id := db.NewID()
+				_, err := tx.Exec(ctx, `INSERT INTO mcp_files (id, token_hash, grant_id, account_id, org_id, tool, filename, content_type, body, expires_at)
+					VALUES ($1::uuid, sha256(convert_to($1::uuid::text, 'UTF8')), $1::uuid, $2, $3, 'x', 'x', 'x', '\x00', now())`, id, b.Professor.ID, b.Org.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE mcp_files SET used_at = now() WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM mcp_files WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+		},
+		{
+			// MCP-T05: a write's confirmation is its professor's own
+			// (account_id).
+			Name: "mcp_confirmations",
+			SeedRaw: func(ctx context.Context, owner dbq.DBTX, b testdb.Tenant) (any, error) {
+				g, err := seedMcpGrant(ctx, owner, b)
+				if err != nil {
+					return nil, err
+				}
+				id := db.NewID()
+				_, err = owner.Exec(ctx, `INSERT INTO mcp_confirmations (id, token_hash, grant_id, account_id, org_id, tool, args_sha256, channel, preview, expires_at)
+					VALUES ($1::uuid, sha256(convert_to($1::uuid::text, 'UTF8')), $2, $3, $4, 'class_archive', sha256('x'), 'token', '{}', now() + interval '5 minutes')`,
+					id, g.ID, b.Professor.ID, b.Org.ID)
+				return id, err
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM mcp_confirmations WHERE id = $1", h.(uuid.UUID)).Scan(&n)
+				return n == 1, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				id := db.NewID()
+				_, err := tx.Exec(ctx, `INSERT INTO mcp_confirmations (id, token_hash, grant_id, account_id, org_id, tool, args_sha256, channel, preview, expires_at)
+					VALUES ($1::uuid, sha256(convert_to($1::uuid::text, 'UTF8')), $1::uuid, $2, $3, 'x', sha256('x'), 'token', '{}', now())`, id, b.Professor.ID, b.Org.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE mcp_confirmations SET used_at = now() WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM mcp_confirmations WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+		},
+		{
+			// MCP-T07: a task is its professor's own (account_id).
+			Name: "mcp_tasks",
+			SeedRaw: func(ctx context.Context, owner dbq.DBTX, b testdb.Tenant) (any, error) {
+				g, err := seedMcpGrant(ctx, owner, b)
+				if err != nil {
+					return nil, err
+				}
+				id := db.NewID()
+				_, err = owner.Exec(ctx, `INSERT INTO mcp_tasks (id, grant_id, account_id, org_id, client_id, protocol_version, tool, args, args_sha256, locale, ttl_ms, expires_at)
+					VALUES ($1, $2, $3, $4, 'kc_rls_client', '2026-07-28', 'export_gradebook', '{}', sha256('x'), 'fr', 3600000, now() + interval '1 hour')`,
+					id, g.ID, b.Professor.ID, b.Org.ID)
+				return id, err
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM mcp_tasks WHERE id = $1", h.(uuid.UUID)).Scan(&n)
+				return n == 1, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO mcp_tasks (id, grant_id, account_id, org_id, client_id, protocol_version, tool, args, args_sha256, locale, ttl_ms, expires_at)
+					VALUES ($1, $1, $2, $3, 'x', '2026-07-28', 'x', '{}', sha256('x'), 'fr', 3600000, now())`, db.NewID(), b.Professor.ID, b.Org.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE mcp_tasks SET status = 'cancelled' WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM mcp_tasks WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+		},
+	})
+}
+
+// seedMcpGrant gives tn's professor a grant to a new DCR client of the
+// seeded Claude provider.
+func seedMcpGrant(ctx context.Context, q dbq.DBTX, tn testdb.Tenant) (dbq.McpGrant, error) {
+	claude := uuid.MustParse("01940000-0000-7000-8000-000000000001")
+	if _, err := q.Exec(ctx, `INSERT INTO oauth_clients (client_id, kind, name, redirect_uris, application_type, provider_id)
+		VALUES ('kc_rls_client', 'dcr', 'RLS', ARRAY['https://claude.ai/cb'], 'web', $1) ON CONFLICT DO NOTHING`, claude); err != nil {
+		return dbq.McpGrant{}, err
+	}
+	return dbq.New(q).CreateMcpGrant(ctx, dbq.CreateMcpGrantParams{ID: db.NewID(), AccountID: tn.Professor.ID, OrgID: tn.Org.ID,
+		ClientID: "kc_rls_client", ProviderID: claude, Scopes: []string{"kourassa.read"}})
+}
+
+// The alerts are the platform admin's: a professor's call may insert its
+// own (or a global) alert but reads, changes and deletes none.
+func TestMcpAlertsPolicies(t *testing.T) {
+	pool := testdb.New(t)
+	a, b := testdb.NewTenant(t, pool, "alerts-a"), testdb.NewTenant(t, pool, "alerts-b")
+	ctx := context.Background()
+	insert := func(tx pgx.Tx, acct *uuid.UUID, kind string) error {
+		_, err := tx.Exec(ctx, `INSERT INTO mcp_alerts (id, account_id, kind, limit_name, limit_value, window_start) VALUES ($1, $2, $3, 'day', 10, '2026-01-01')`,
+			db.NewID(), acct, kind)
+		return err
+	}
+	mustInTx(t, pool, a.Scope(), func(_ *dbq.Queries, tx pgx.Tx) error {
+		if err := insert(tx, &a.Professor.ID, "reached"); err != nil {
+			return err
+		}
+		return insert(tx, nil, "global_capacity")
+	})
+	if err := inTx(t, pool, a.Scope(), func(_ *dbq.Queries, tx pgx.Tx) error { return insert(tx, &b.Professor.ID, "reached") }); !testdb.IsPermissionDenied(err) {
+		t.Errorf("A's professor inserts B's alert: %v", err)
+	}
+	mustInTx(t, pool, a.Scope(), func(_ *dbq.Queries, tx pgx.Tx) error {
+		var n int
+		if err := tx.QueryRow(ctx, "SELECT count(*) FROM mcp_alerts").Scan(&n); err != nil || n != 0 {
+			t.Errorf("a professor reads %d alerts (%v)", n, err)
+		}
+		tag, err := tx.Exec(ctx, "UPDATE mcp_alerts SET read_at = now()")
+		if err != nil || tag.RowsAffected() != 0 {
+			t.Errorf("a professor marks %d alerts read (%v)", tag.RowsAffected(), err)
+		}
+		return nil
+	})
+	mustInTx(t, pool, db.Scope{AccountID: db.NewID(), Role: db.RolePlatformAdmin}, func(_ *dbq.Queries, tx pgx.Tx) error {
+		var n int
+		if err := tx.QueryRow(ctx, "SELECT count(*) FROM mcp_alerts").Scan(&n); err != nil || n != 2 {
+			t.Errorf("the admin reads %d alerts (%v)", n, err)
+		}
+		return nil
+	})
+}
+
+// The MCP providers, their matches and the settings: every scope reads
+// them (the OAuth endpoints run with none); only the platform admin writes.
+func TestMcpPlatformConfigPolicies(t *testing.T) {
+	pool := testdb.New(t)
+	tn := testdb.NewTenant(t, pool, "mcp-config")
+	ctx := context.Background()
+	claude := "01940000-0000-7000-8000-000000000001"
+	for _, s := range []db.Scope{{}, tn.Scope(), {AccountID: tn.Professor.ID, Role: db.RoleProfessor}, {AccountID: db.NewID(), Role: db.RoleStudent}} {
+		mustInTx(t, pool, s, func(_ *dbq.Queries, tx pgx.Tx) error {
+			for _, tbl := range []string{"mcp_providers", "mcp_provider_matches", "mcp_settings"} {
+				var n int
+				if err := tx.QueryRow(ctx, "SELECT count(*) FROM "+tbl).Scan(&n); err != nil || n == 0 {
+					t.Errorf("scope %+v reads %d %s rows (%v)", s, n, tbl, err)
+				}
+			}
+			for name, sql := range map[string]string{
+				"update provider": "UPDATE mcp_providers SET enabled = false",
+				"delete match":    "DELETE FROM mcp_provider_matches",
+				"update settings": "UPDATE mcp_settings SET enabled = false",
+			} {
+				if tag, err := tx.Exec(ctx, sql); err != nil || tag.RowsAffected() != 0 {
+					t.Errorf("scope %+v %s: %d rows (%v)", s, name, tag.RowsAffected(), err)
+				}
+			}
+			return nil
+		})
+		for name, sql := range map[string]string{
+			"insert provider": "INSERT INTO mcp_providers (id, name, enabled) VALUES (gen_random_uuid(), 'Rogue', true)",
+			"insert match":    "INSERT INTO mcp_provider_matches (provider_id, match_kind, match_value) VALUES ('" + claude + "', 'cimd_host', 'rogue.example')",
+		} {
+			if err := inTx(t, pool, s, func(_ *dbq.Queries, tx pgx.Tx) error { _, err := tx.Exec(ctx, sql); return err }); !testdb.IsPermissionDenied(err) {
+				t.Errorf("scope %+v %s: %v", s, name, err)
+			}
+		}
+	}
+	mustInTx(t, pool, db.Scope{AccountID: db.NewID(), Role: db.RolePlatformAdmin}, func(_ *dbq.Queries, tx pgx.Tx) error {
+		id := db.NewID()
+		for _, sql := range []string{
+			"INSERT INTO mcp_providers (id, name, enabled) VALUES ('" + id.String() + "', 'Admin made', false)",
+			"INSERT INTO mcp_provider_matches (provider_id, match_kind, match_value) VALUES ('" + id.String() + "', 'cimd_host', 'admin.example')",
+			"UPDATE mcp_providers SET enabled = true WHERE id = '" + id.String() + "'",
+			"UPDATE mcp_settings SET enabled = false",
+			"DELETE FROM mcp_provider_matches WHERE provider_id = '" + id.String() + "'",
+			"DELETE FROM mcp_providers WHERE id = '" + id.String() + "'",
+		} {
+			if tag, err := tx.Exec(ctx, sql); err != nil || tag.RowsAffected() != 1 {
+				t.Errorf("admin %q: %d rows (%v)", sql, tag.RowsAffected(), err)
+			}
+		}
+		return nil
 	})
 }
 
@@ -2254,6 +2589,9 @@ func TestRLSParity(t *testing.T) {
 			StartsOn: date(2025, 9, 15), EndsOn: date(2026, 1, 31)}); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := seedMcpGrant(ctx, pool, tn); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	type query struct {
@@ -2309,6 +2647,14 @@ func TestRLSParity(t *testing.T) {
 			}},
 			{"semesters (sqlc)", func(q dbq.DBTX) ([]string, error) {
 				rows, err := dbq.New(q).ListSemesters(ctx, tn.Org.ID)
+				var out []string
+				for _, r := range rows {
+					out = append(out, r.ID.String())
+				}
+				return out, err
+			}},
+			{"MCP grants (sqlc)", func(q dbq.DBTX) ([]string, error) {
+				rows, err := dbq.New(q).ListMyMcpGrants(ctx, tn.Professor.ID)
 				var out []string
 				for _, r := range rows {
 					out = append(out, r.ID.String())
@@ -2752,7 +3098,7 @@ func seedRosterImport(ctx context.Context, q *dbq.Queries, tn testdb.Tenant) (db
 		ObjectKey: "orgs/" + tn.Org.ID.String() + "/" + fid.String(), Name: "l.csv", Mime: "text/csv", Size: 10}); err != nil {
 		return dbq.RosterImport{}, err
 	}
-	return q.CreateRosterImport(ctx, dbq.CreateRosterImportParams{ID: db.NewID(), OrgID: tn.Org.ID, ClassID: c.ID, FileID: fid, CreatedBy: tn.Professor.ID,
+	return q.CreateRosterImport(ctx, dbq.CreateRosterImportParams{ID: db.NewID(), OrgID: tn.Org.ID, ClassID: c.ID, FileID: &fid, CreatedBy: tn.Professor.ID,
 		Headers: []byte(`["Nom"]`), Rows: []byte(`[["Victim"]]`)})
 }
 

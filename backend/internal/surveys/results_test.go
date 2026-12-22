@@ -548,7 +548,13 @@ func TestSurveyResultsFilterFloor(t *testing.T) {
 		}
 	}
 	check("", 7, 0)
-	check("?from="+today(), 7, 0)
+	// The day of the public responses' stamp (a UTC midnight) in the org's
+	// zone: between 23:00 and midnight UTC it is the day before today().
+	var day string
+	if err := f.owner.QueryRow(context.Background(), `SELECT to_char(date_trunc('day', now()) AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD')`).Scan(&day); err != nil {
+		t.Fatal(err)
+	}
+	check("?from="+day, 7, 0)
 	check("?source=class", 0, 5) // five shown, but two left out: their difference is the public answers
 	check("?source=public", 0, 2)
 }

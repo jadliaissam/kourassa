@@ -41,6 +41,7 @@ var shownNamesAllowed = map[string]string{
 	"ExportPhdRecords": "data export",
 	// Outputs to someone other than the requester (decision 7, N-T04s).
 	"PublicationContext": "email: both names, mailer.Name picks per recipient's locale",
+	"McpProfessorName":   "email to the platform admins (MCP-T03): both names, mailer.Name picks per recipient's locale",
 	"ProjectorCheckIns":  "projector: both names, TickerName of each; the room's screen picks",
 	// The French order of the org's student look-ups is the index's
 	// (accounts_org_active_students_idx, 00139); the Ar variants on the Arabic one (00158).
@@ -227,7 +228,11 @@ func TestRawNameRead(t *testing.T) {
 // The SQL functions of the migrations whose latest body reads
 // accounts.display_name: each shows it through app_name or is here with its
 // reason (docs/plans/NAMES.md decision 5).
-var functionNamesAllowed = map[string]string{}
+var functionNamesAllowed = map[string]string{
+	// The weekly MCP suggestion's email to the platform admins (MCP-T03):
+	// both names, mailer.Name picks per recipient's locale.
+	"app_mcp_alert_repeated": "email: both names, mailer.Name picks per recipient's locale",
+}
 
 var (
 	fnEvent  = regexp.MustCompile(`(?is)\bdrop\s+function\s+(?:if\s+exists\s+)?(\w+)|\bcreate\s+(?:or\s+replace\s+)?function\s+(\w+)\s*\(`)

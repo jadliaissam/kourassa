@@ -123,6 +123,24 @@ type StudentColumn struct {
 	// Excluded: the professor left the column out of the averages
 	// (UX11-T01s): it counts in nothing.
 	Excluded bool `json:"excluded"`
+	// Provisional: published, not yet added to the gradebook as final
+	// (GF-T01): it counts in nothing for now.
+	Provisional bool `json:"provisional"`
+	// WrittenExam: the column is a written exam (WE-T01); Copies are then
+	// the scans of the student's copy, by upload.
+	WrittenExam bool          `json:"written_exam,omitempty"`
+	Copies      []StudentCopy `json:"copies,omitempty"`
+}
+
+// StudentCopy is one scan of the student's copy of a published written
+// exam; URL redirects to a signed URL.
+type StudentCopy struct {
+	ID        uuid.UUID `json:"id"`
+	Name      string    `json:"name"`
+	Mime      string    `json:"mime"`
+	Size      int64     `json:"size"`
+	CreatedAt time.Time `json:"created_at"`
+	URL       string    `json:"url"`
 }
 
 // ColumnFeedback is the professor's feedback on the student's work for a
@@ -199,8 +217,10 @@ func StudentGrades(book Book, member uuid.UUID) (StudentGradesView, bool) {
 	// not.
 	shown := make([]bool, len(book.Categories))
 	counting, drafts := 0, 0 // the columns of the categories that weigh in the final
-	for _, c := range book.Columns {
-		if c.CategoryID == nil {
+	for j, c := range book.Columns {
+		// A presentation column the student presents nothing in (PR-T05) is
+		// not theirs: neither listed nor waited for.
+		if c.CategoryID == nil || row.Cells[j].Outside {
 			continue
 		}
 		i, ok := catAt[*c.CategoryID]
@@ -208,8 +228,9 @@ func StudentGrades(book Book, member uuid.UUID) (StudentGradesView, bool) {
 			continue
 		}
 		shown[i] = shown[i] || c.PublishedAt != nil
-		// A column left out of the averages holds nothing back (UX11-T01s).
-		if c.Excluded {
+		// A column left out of the averages (UX11-T01s), or provisional
+		// (GF-T01), counts in nothing: it holds nothing back.
+		if c.Excluded || c.Provisional {
 			continue
 		}
 		total[i]++
@@ -226,12 +247,13 @@ func StudentGrades(book Book, member uuid.UUID) (StudentGradesView, bool) {
 
 	values := make([]float64, 0, len(book.Students))
 	for j, c := range book.Columns {
-		if c.PublishedAt == nil {
+		if c.PublishedAt == nil || row.Cells[j].Outside {
 			continue
 		}
 		cell := row.Cells[j]
 		col := StudentColumn{ID: c.ID, Kind: c.Kind, Title: c.Title, CategoryID: c.CategoryID, MaxPoints: c.MaxPoints, PublishedAt: *c.PublishedAt,
-			Cell: StudentCell{Status: cell.Status, Value: cell.Value, Points: cell.Points, Overridden: cell.Overridden}, Excluded: c.Excluded}
+			Cell: StudentCell{Status: cell.Status, Value: cell.Value, Points: cell.Points, Overridden: cell.Overridden}, Excluded: c.Excluded,
+			Provisional: c.Provisional}
 		if cell.Overridden && c.Kind == KindQuiz {
 			col.Cell.Raw = cell.Raw
 		}
@@ -309,6 +331,9 @@ func (s *Service) myGrades(w http.ResponseWriter, r *http.Request, a auth.Actor,
 	if err := addFeedback(r.Context(), q, &v, mine.Class, mine.MemberID); err != nil {
 		return err
 	}
+	if err := addCopies(r.Context(), q, &v, mine.Class, mine.MemberID); err != nil {
+		return err
+	}
 	v.Rules, v.ServerTime = rulesOf(mine.Class), now
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, v)
@@ -324,7 +349,10 @@ type MemberColumn struct {
 	ReplacesID  *uuid.UUID `json:"replaces_id"`
 	MaxPoints   float64    `json:"max_points"`
 	PublishedAt *time.Time `json:"published_at"`
-	Cell        Cell       `json:"cell"`
+	// FinalAt: when its marks were added to the gradebook (GF-T01); null:
+	// provisional, counted in nothing.
+	FinalAt *time.Time `json:"final_at"`
+	Cell    Cell       `json:"cell"`
 	// Excluded: left out of the averages (UX11-T01s).
 	Excluded bool `json:"excluded"`
 }
@@ -420,7 +448,7 @@ func (s *Service) memberGrades(w http.ResponseWriter, r *http.Request, a auth.Ac
 		}
 		for j, col := range book.Columns {
 			out.Columns = append(out.Columns, MemberColumn{ID: col.ID, Kind: col.Kind, Title: col.Title, CategoryID: col.CategoryID, ReplacesID: col.ReplacesID,
-				MaxPoints: col.MaxPoints, PublishedAt: col.PublishedAt, Cell: row.Cells[j], Excluded: col.Excluded})
+				MaxPoints: col.MaxPoints, PublishedAt: col.PublishedAt, FinalAt: col.FinalAt, Cell: row.Cells[j], Excluded: col.Excluded})
 		}
 	}
 	attempts, err := q.MemberQuizAttempts(ctx, dbq.MemberQuizAttemptsParams{MemberID: m.ID, ClassID: c.ID, OrgID: c.OrgID})
@@ -506,6 +534,37 @@ func addFeedback(ctx context.Context, q *dbq.Queries, v *StudentGradesView, c db
 		if fb.Comment != "" || fb.Rubric != nil || fb.LatePenalty != nil {
 			col.Feedback = &fb
 		}
+	}
+	return nil
+}
+
+// addCopies marks the student's published written exam columns (WE-T01) and
+// puts the scans of the student's copy on them. Only the columns already
+// listed get any.
+func addCopies(ctx context.Context, q *dbq.Queries, v *StudentGradesView, c dbq.Class, member uuid.UUID) error {
+	ids, err := q.WrittenExamIDs(ctx, dbq.WrittenExamIDsParams{ClassID: c.ID, OrgID: c.OrgID})
+	if err != nil {
+		return err
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	for i := range v.Columns {
+		if slices.Contains(ids, v.Columns[i].ID) {
+			v.Columns[i].WrittenExam = true
+		}
+	}
+	rows, err := q.MyWrittenExamCopies(ctx, dbq.MyWrittenExamCopiesParams{MemberID: member, ClassID: c.ID, OrgID: c.OrgID})
+	if err != nil {
+		return err
+	}
+	for _, x := range rows {
+		at := slices.IndexFunc(v.Columns, func(col StudentColumn) bool { return col.ID == x.AssessmentID })
+		if at < 0 {
+			continue
+		}
+		v.Columns[at].Copies = append(v.Columns[at].Copies, StudentCopy{ID: x.ID, Name: x.Name, Mime: x.Mime, Size: x.Size, CreatedAt: x.CreatedAt,
+			URL: "/app/me/classes/" + c.ID.String() + "/written-exams/" + x.AssessmentID.String() + "/copies/" + x.ID.String()})
 	}
 	return nil
 }

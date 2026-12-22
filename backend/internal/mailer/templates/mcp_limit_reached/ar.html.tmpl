@@ -1,0 +1,9 @@
+{{define "title"}}بلوغ حدّ MCP{{end}}
+{{define "content" -}}
+<p style="margin:0 0 16px;">بلغ <strong><bdi>{{.Data.professor}}</bdi></strong> (<bdi>{{.Data.org}}</bdi>) حدّه {{if eq .Data.limit "day"}}من الطلبات في اليوم{{else}}من عمليات الكتابة في الساعة{{end}} (<span dir="ltr">{{.Data.value}}</span>) على الساعة <span dir="ltr">{{.Data.time}}</span> بتوقيت الدار البيضاء.</p>
+<p style="margin:0 0 24px;">تُرفض طلباته التالية حتى نهاية الفترة.</p>
+<p style="margin:0;"><a href="{{.Data.url}}" style="display:inline-block;padding:12px 22px;border-radius:10px;background:#5b4ee6;color:#ffffff;font-weight:bold;text-decoration:none;">عرض بطاقة الأستاذ</a></p>
+{{- end}}
+{{define "footer" -}}
+تتلقى هذه الرسالة لأنك تدير Kourassa. تُضبط التنبيهات في صفحة موصل الذكاء الاصطناعي (MCP).
+{{- end}}

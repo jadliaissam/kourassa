@@ -3,6 +3,7 @@
 // student; the full table stays on larger screens. A manual column's grade
 // is typed in the row's field and saved when the field is left (or on Enter);
 // a quiz's cell, an override or an excusal is shown, not edited here.
+import { FinalSwitch } from '../workspace/FinalSwitch'
 import { useQueryClient } from '@tanstack/react-query'
 import { useRef, useState, type ReactNode } from 'react'
 import { errorMessageKey } from '../api/messages'
@@ -28,17 +29,22 @@ export function PhoneTools({
   readOnly,
   hasColumns,
   drafts,
+  provisional,
   group,
   onAdd,
   onPublish,
+  onFinalize,
 }: {
   classId: string
   readOnly: boolean
   hasColumns: boolean
   drafts: number
+  /** The columns not counted in the gradebook yet (GF-T01). */
+  provisional: number
   group: ReactNode
   onAdd: () => void
   onPublish: () => void
+  onFinalize: () => void
 }) {
   const { t, locale } = useI18n()
   return (
@@ -75,6 +81,21 @@ export function PhoneTools({
                 }}
               >
                 {t('gradebook.addColumn')}
+              </button>
+            )}
+            {!readOnly && hasColumns && provisional > 0 && (
+              <button
+                type="button"
+                data-testid="gradebook-phone-finalize-all"
+                role="menuitem"
+                tabIndex={-1}
+                className={menuItemClass}
+                onClick={() => {
+                  close()
+                  onFinalize()
+                }}
+              >
+                {t('gradebook.final.open')} ({provisional})
               </button>
             )}
             {!readOnly && hasColumns && drafts > 0 && (
@@ -175,10 +196,10 @@ export function PhoneBook({
   const column = data.columns[j]!
   const done = students.filter((s) => s.cells[j]!.status === 'graded').length
   const draft = column.published_at === null
-  const kind = column.lab_id ? t('gradebook.lab') : column.replaces_id ? t('gradebook.kind.rattrapage') : t(column.kind === 'quiz' ? 'gradebook.quiz' : 'gradebook.kind.manual')
+  const kind = column.lab_id ? t('gradebook.lab') : column.presentation ? t('gradebook.kind.presentation') : column.replaces_id ? t('gradebook.kind.rattrapage') : t(column.kind === 'quiz' ? 'gradebook.quiz' : 'gradebook.kind.manual')
   const categoryName = (c: BookColumn) => data.categories.find((x) => x.id === c.category_id)?.name ?? t('gradebook.noCategory')
   const meta = (c: BookColumn) =>
-    [c.published_at === null ? t('gradebook.phone.draft') : t('gradebook.phone.published'), c.mean === null ? null : t('gradebook.mean', { mean: num(c.mean) }), (c.to_grade ?? 0) > 0 ? t('gradebook.phone.toGrade', { count: c.to_grade ?? 0 }) : null]
+    [c.published_at === null ? t('gradebook.phone.draft') : t('gradebook.phone.published'), c.final_at === null ? t('gradebook.final.provisional') : null, c.mean === null ? null : t('gradebook.mean', { mean: num(c.mean) }), (c.to_grade ?? 0) > 0 ? t('gradebook.phone.toGrade', { count: c.to_grade ?? 0 }) : null]
       .filter(Boolean)
       .join(' · ')
   return (
@@ -207,6 +228,7 @@ export function PhoneBook({
       <p data-testid="gradebook-phone-hint" className="text-caption text-fg-muted">
         {t('gradebook.phone.hint')}
       </p>
+      <FinalSwitch testId="gradebook-phone-final" classId={classId} columnId={column.id} readOnly={readOnly} className="rounded-2xl border border-border bg-surface px-4" />
       <section data-testid="gradebook-phone-list" aria-label={t('gradebook.label')} className="rounded-2xl border border-border bg-surface px-4 py-3.5">
         <div data-testid="gradebook-phone-list-head" className="mb-1.5 flex items-center justify-between gap-2">
           <h3 data-testid="gradebook-phone-count" className="text-body font-semibold">
@@ -226,7 +248,7 @@ export function PhoneBook({
           <ul data-testid="gradebook-phone-rows">
             {students.map((s) => {
               const cell = s.cells[j]!
-              const editable = !readOnly && column.kind === 'manual' && !cell.overridden
+              const editable = !readOnly && column.kind === 'manual' && !column.presentation && !cell.overridden
               return (
                 <li key={s.member_id} data-testid={`gradebook-phone-row-${s.member_id}`} className="flex min-h-14 items-center gap-2.5 border-t border-divider">
                   <Avatar testId={`gradebook-phone-row-${s.member_id}-avatar`} name={s.name} toneKey={s.member_id} size={30} />
@@ -293,6 +315,12 @@ function StaticCell({ testId, column, cell, num }: { testId: string; column: Boo
   if (cell.status === 'excused') return <Badge testId={testId}>{t('gradebook.legend.excused')}</Badge>
   if (cell.status === 'missing') return <Badge testId={testId} tone="danger">{t('gradebook.phone.absent')}</Badge>
   if (cell.to_grade) return <Badge testId={testId} tone="todo">{t('gradebook.toGradeShort')}</Badge>
+  if (cell.outside)
+    return (
+      <span data-testid={testId} data-outside="true" title={t('gradebook.outsideShort')} aria-label={t('gradebook.outsideShort')} className="text-caption text-fg-muted">
+        {t('gradebook.outsideShort')}
+      </span>
+    )
   if (cell.status === 'pending')
     return (
       <span data-testid={testId} aria-label={t('gradebook.status.pending')} className="text-fg-muted">

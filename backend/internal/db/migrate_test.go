@@ -113,7 +113,13 @@ func TestMigrateToleratesNewerDatabase(t *testing.T) {
 // Platform tables deliberately have no RLS (docs/specs/db-tenancy.md). Any
 // other table must have RLS enabled and forced, and every table must grant
 // the request role something (otherwise it is unusable from InTx).
-var platformTables = []string{"orgs", "sessions", "jobs", "password_resets", "ws_dedupe", "topic_seq", "events", "email_verifications", "contact_daily"}
+// account_emails (LE-T01s): login looks an address up before any scope;
+// account_email_proposals (00185) marks some of them, read at login too.
+// The MCP connector's (MCP-T01, migration 00176): the OAuth tables are read
+// by a token, code, request or client id before any scope. (Its providers,
+// matches and settings have RLS: everyone reads, the platform admin writes.)
+var platformTables = []string{"orgs", "sessions", "jobs", "password_resets", "ws_dedupe", "topic_seq", "events", "email_verifications", "contact_daily", "account_emails", "account_email_proposals",
+	"oauth_clients", "oauth_auth_requests", "oauth_codes", "oauth_tokens", "mcp_sessions"}
 
 func TestSchemaTenancyRules(t *testing.T) {
 	pool := testdb.New(t)

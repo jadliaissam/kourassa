@@ -1,0 +1,8 @@
+{{define "title"}}سعة MCP اليومية{{end}}
+{{define "content" -}}
+<p style="margin:0 0 24px;">بلغت طلبات MCP اليوم (<span dir="ltr">{{.Data.used}}</span>) نسبة <span dir="ltr">{{.Data.percent}}٪</span> من السعة اليومية (<span dir="ltr">{{.Data.capacity}}</span>) على الساعة <span dir="ltr">{{.Data.time}}</span> بتوقيت الدار البيضاء.</p>
+<p style="margin:0;"><a href="{{.Data.url}}" style="display:inline-block;padding:12px 22px;border-radius:10px;background:#5b4ee6;color:#ffffff;font-weight:bold;text-decoration:none;">عرض الاستخدام</a></p>
+{{- end}}
+{{define "footer" -}}
+تتلقى هذه الرسالة لأنك تدير Kourassa. تُضبط التنبيهات في صفحة موصل الذكاء الاصطناعي (MCP).
+{{- end}}

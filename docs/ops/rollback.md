@@ -1,5 +1,11 @@
 # Rollback
 
+> **Production moves to Hetzner** (`hetzner.md`). Once it has, roll back with
+> `gh workflow run deploy-hetzner.yml --ref main -f sha=<full sha>` (or
+> `./deploy.sh <api-image> <web-image>` on the server); `deploy.yml` then
+> deploys the test environment on CapRover. The CapRover steps below hold
+> until the move.
+
 Production is two CapRover apps, `kourassa-api` and `kourassa-web`, each running
 an image from GHCR tagged with the full git sha of the commit it was built from:
 

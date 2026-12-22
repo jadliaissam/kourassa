@@ -1,0 +1,123 @@
+# Production on the Hetzner server (/opt/kourassa), run by deploy.sh.
+#
+# Files next to this one on the server (never in the repo):
+#   .env        POSTGRES_PASSWORD, KOURASSA_API_DB_PASSWORD, PUBLIC_BASE_URL,
+#               SITE_ADDRESS (Caddy site address, e.g. "kourassa.online, www.kourassa.online")
+#   api.env     the rest of the API settings (MAILER, SMTP_*, S3_*, GOOGLE_*, AI_*, ...),
+#               names in backend/.env.example; optional
+#   web.env     FILES_ORIGIN, VIDEO_FRAME_SRC for the web nginx; optional
+#   images.env  API_IMAGE, WEB_IMAGE: written by deploy.sh on every deploy
+#   alloy.env   Grafana Cloud URLs and token (alloy.env.example); optional:
+#               when present, deploy.sh starts the "monitoring" profile (alloy)
+name: kourassa
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    shm_size: 256mb
+    environment:
+      POSTGRES_USER: kourassa
+      POSTGRES_DB: kourassa
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kourassa -d kourassa"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks: [internal]
+
+  api:
+    image: ${API_IMAGE:?set by deploy.sh}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - path: api.env
+        required: false
+    environment:
+      # Superuser: migrations and startup only. The request pool connects as
+      # the restricted kourassa_api role, which startup creates from this URL.
+      DATABASE_URL: postgres://kourassa:${POSTGRES_PASSWORD}@db:5432/kourassa?sslmode=disable
+      API_DATABASE_URL: postgres://kourassa_api:${KOURASSA_API_DB_PASSWORD:?set in .env}@db:5432/kourassa?sslmode=disable
+      TRUST_PROXY_HEADERS: "true"
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?set in .env}
+      # Prometheus metrics on the internal network only (alloy scrapes them);
+      # no port is published and Caddy never routes to it.
+      METRICS_ADDR: ":9100"
+      DEPLOY_ENV: production
+    networks: [internal]
+
+  web:
+    image: ${WEB_IMAGE:?set by deploy.sh}
+    restart: unless-stopped
+    depends_on: [api]
+    env_file:
+      - path: web.env
+        required: false
+    environment:
+      API_UPSTREAM: http://api:8080
+    networks: [internal]
+
+  # TLS (Let's Encrypt) and the public ports. Passes the client address on to
+  # the web nginx, which takes it from X-Forwarded-For (see Caddyfile).
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [web]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?set in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [internal]
+
+  # Logs and metrics to Grafana Cloud (alloy/config.alloy). Off unless
+  # alloy.env exists: deploy.sh then adds --profile monitoring.
+  alloy:
+    image: grafana/alloy:v1.22.1
+    profiles: [monitoring]
+    restart: unless-stopped
+    depends_on: [api]
+    env_file:
+      - path: alloy.env
+        required: false
+    command:
+      - run
+      - --server.http.listen-addr=127.0.0.1:12345
+      - --storage.path=/var/lib/alloy/data
+      - --disable-reporting
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - alloy_data:/var/lib/alloy/data
+      # Container logs and container metrics (cadvisor).
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/lib/docker:/var/lib/docker:ro
+      - /sys:/sys:ro
+      # Host metrics (node exporter).
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host/root:ro,rslave
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+    networks: [internal]
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:
+  alloy_data:
+
+networks:
+  internal:

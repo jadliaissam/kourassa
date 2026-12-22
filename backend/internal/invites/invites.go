@@ -91,6 +91,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 		// Acceptance with Google goes through auth's callback.
 		s.cfg.Auth.SetGoogleInvites(s)
 	}
+	s.mineRoutes(reg)
 }
 
 // Status of an invite, derived from its timestamps.
@@ -347,9 +348,11 @@ func errNotAProfessor() error {
 }
 
 // isStudentEmail asks a definer function (migration 00154): the request's
-// scope does not see the students of every org.
+// scope does not see the students of every org. A login email of any account
+// (LE-T01s, no RLS) is refused alike: one account per address.
 func isStudentEmail(ctx context.Context, q dbq.DBTX, email string) (student bool, err error) {
-	err = q.QueryRow(ctx, `SELECT app_email_is_student($1)`, email).Scan(&student)
+	err = q.QueryRow(ctx, `SELECT app_email_is_student($1)
+	                          OR EXISTS (SELECT 1 FROM account_emails e WHERE lower(e.email) = lower($1))`, email).Scan(&student)
 	return student, err
 }
 
@@ -720,21 +723,28 @@ func (s *Service) accept(ctx context.Context, token string, org uuid.UUID, p new
 				return err
 			}
 		}
-		if err := q.UpsertActiveMembership(ctx, dbq.UpsertActiveMembershipParams{OrgID: f.OrgID, ProfessorID: acct.ID}); err != nil {
-			return err
-		}
-		if _, err := q.MarkInviteAccepted(ctx, dbq.MarkInviteAcceptedParams{ID: inv.ID, OrgID: f.OrgID}); err != nil {
-			return err
-		}
 		meta := map[string]any{"account": acct.ID, "new_account": isNew}
 		if p.google != nil {
 			meta["via"] = "google"
 		}
-		if err := audit.Org(ctx, q, auth.Actor{AccountID: acct.ID}, f.OrgID, "invite.accepted", "invite", inv.ID, meta); err != nil {
-			return err
-		}
-		// The admin home's onboarding and activity counters (M0-T23).
-		return adminhome.Notify(ctx, tx, "invite")
+		return s.join(ctx, tx, inv, f.OrgID, acct.ID, meta)
 	})
 	return acct, err
+}
+
+// join makes the professor a member of org and closes the invite, in the
+// caller's transaction (scoped to org, the invite locked and open).
+func (s *Service) join(ctx context.Context, tx pgx.Tx, inv dbq.Invite, org, professor uuid.UUID, meta map[string]any) error {
+	q := dbq.New(tx)
+	if err := q.UpsertActiveMembership(ctx, dbq.UpsertActiveMembershipParams{OrgID: org, ProfessorID: professor}); err != nil {
+		return err
+	}
+	if _, err := q.MarkInviteAccepted(ctx, dbq.MarkInviteAcceptedParams{ID: inv.ID, OrgID: org}); err != nil {
+		return err
+	}
+	if err := audit.Org(ctx, q, auth.Actor{AccountID: professor}, org, "invite.accepted", "invite", inv.ID, meta); err != nil {
+		return err
+	}
+	// The admin home's onboarding and activity counters (M0-T23).
+	return adminhome.Notify(ctx, tx, "invite")
 }

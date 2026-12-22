@@ -23,6 +23,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/calendar"
 	"github.com/jadliaissam/kourassa/backend/internal/chat"
 	"github.com/jadliaissam/kourassa/backend/internal/classes"
+	"github.com/jadliaissam/kourassa/backend/internal/clientlog"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
 	"github.com/jadliaissam/kourassa/backend/internal/contact"
 	"github.com/jadliaissam/kourassa/backend/internal/courses"
@@ -33,7 +34,9 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/invites"
 	"github.com/jadliaissam/kourassa/backend/internal/labs"
 	"github.com/jadliaissam/kourassa/backend/internal/materials"
+	"github.com/jadliaissam/kourassa/backend/internal/mcp"
 	"github.com/jadliaissam/kourassa/backend/internal/notify"
+	"github.com/jadliaissam/kourassa/backend/internal/oauth"
 	"github.com/jadliaissam/kourassa/backend/internal/orgs"
 	"github.com/jadliaissam/kourassa/backend/internal/overview"
 	"github.com/jadliaissam/kourassa/backend/internal/participation"
@@ -53,6 +56,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/students"
 	"github.com/jadliaissam/kourassa/backend/internal/surveys"
 	"github.com/jadliaissam/kourassa/backend/internal/testdb"
+	"github.com/jadliaissam/kourassa/backend/internal/writtenexams"
 )
 
 type pinger func(context.Context) error
@@ -167,7 +171,7 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 	svc := auth.New(config.Default(), api)
 	mux := http.NewServeMux()
 	reg := authz.NewRegistry(mux, svc)
-	Routes(reg, config.Default(), api, Services{Auth: svc, Contact: contact.New(api, contact.Config{}), Reports: reports.New(reports.Config{}), Materials: materials.New(api), Grading: grading.New(api), Quizzes: quizzes.New(api), Labs: labs.New(api), Assignments: assignments.New(api), Presentations: presentations.New(api), Surveys: surveys.New(api, surveys.Config{}), Rubrics: rubrics.New(api), AI: ai.New(api, testRing(t)), Notify: notify.New(api), Announcements: announcements.New(api), Chat: chat.New(api, chat.Config{}), Calendar: calendar.New(api), Attempts: attempts.New(api), Orgs: orgs.New(api, files.New(api, nil, files.Limits{})), Files: files.New(api, nil, files.Limits{}), Academic: academic.New(api), Invites: invites.New(api, invites.Config{BaseURL: config.Default().PublicBaseURL, Auth: svc}), Professors: professors.New(api), Realtime: realtime.New(api, svc, nil, realtime.Options{}), AdminHome: adminhome.New(api, "test", nil), StudentMerge: studentmerge.New(api), Engagement: engagement.New(api), Risk: risk.New(api), Search: search.New(api), Overview: overview.New(api), Students: students.New(api, chat.New(api, chat.Config{})), Projects: projects.New(api), PhD: phd.New(api), Courses: courses.New(api), Classes: classes.New(api), Roster: roster.New(api, files.New(api, nil, files.Limits{})), Attendance: attendance.New(api, attendance.Config{}), Participation: participation.New(api), Feedback: feedback.New(api, files.New(api, nil, files.Limits{}), feedback.Config{}), Profiles: profiles.New(api, files.New(api, nil, files.Limits{}))})
+	Routes(reg, config.Default(), api, Services{Auth: svc, Contact: contact.New(api, contact.Config{}), Reports: reports.New(reports.Config{}), ClientLog: clientlog.New(clientlog.Config{Enabled: true}), Materials: materials.New(api), Grading: grading.New(api), Quizzes: quizzes.New(api), Labs: labs.New(api), Assignments: assignments.New(api), Presentations: presentations.New(api), WrittenExams: writtenexams.New(api), Surveys: surveys.New(api, surveys.Config{}), Rubrics: rubrics.New(api), AI: ai.New(api, testRing(t)), Notify: notify.New(api), Announcements: announcements.New(api), Chat: chat.New(api, chat.Config{}), Calendar: calendar.New(api), Attempts: attempts.New(api), Orgs: orgs.New(api, files.New(api, nil, files.Limits{})), Files: files.New(api, nil, files.Limits{}), Academic: academic.New(api), Invites: invites.New(api, invites.Config{BaseURL: config.Default().PublicBaseURL, Auth: svc}), Professors: professors.New(api), Realtime: realtime.New(api, svc, nil, realtime.Options{}), AdminHome: adminhome.New(api, "test", nil), StudentMerge: studentmerge.New(api), Engagement: engagement.New(api), Risk: risk.New(api), Search: search.New(api), Overview: overview.New(api), Students: students.New(api, chat.New(api, chat.Config{})), Projects: projects.New(api), PhD: phd.New(api), Courses: courses.New(api), Classes: classes.New(api), Roster: roster.New(api, files.New(api, nil, files.Limits{})), Attendance: attendance.New(api, attendance.Config{}), Participation: participation.New(api), Feedback: feedback.New(api, files.New(api, nil, files.Limits{}), feedback.Config{}), Profiles: profiles.New(api, files.New(api, nil, files.Limits{})), OAuth: oauth.New(config.Default(), api), MCP: mcp.New(config.Default(), api, svc, oauth.New(config.Default(), api))})
 	world := authztest.NewWorld(t, svc, owner)
 	if n := authztest.CheckRegistry(t, mux, world, reg.Routes()); n < 1 {
 		t.Fatalf("checked %d routes", n)
@@ -200,11 +204,18 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"POST /public/invites/lookup":                            authz.Public,
 		"GET /app/me/orgs":                                       authz.Professor, "POST /app/me/active-org": authz.Professor,
 		"POST /public/invites/accept": authz.Public,
-		"GET /app/me/sessions":        authz.Self, "DELETE /app/me/sessions/{id}": authz.Self,
+		"GET /app/me/invites":         authz.Professor, "POST /app/me/invites/{inviteId}/accept": authz.Professor,
+		"GET /app/me/sessions": authz.Self, "DELETE /app/me/sessions/{id}": authz.Self,
 		"POST /app/me/sessions/revoke-others": authz.Self,
 		"POST /public/password/forgot":        authz.Public, "POST /public/password/reset": authz.Public,
 		"POST /app/admin/professors/{accountId}/password-reset": authz.Platform,
-		"GET /app/admin/professors":                             authz.Platform, "GET /app/admin/professors/{id}": authz.Platform,
+		"GET /app/admin/accounts/{accountId}/logins":            authz.Platform, "PUT /app/admin/accounts/{accountId}/email": authz.Platform,
+		"POST /app/admin/accounts/{accountId}/password-reset": authz.Platform, "POST /app/admin/accounts/{accountId}/emails": authz.Platform,
+		"DELETE /app/admin/accounts/{accountId}/emails/{emailId}":              authz.Platform,
+		"POST /app/admin/accounts/{accountId}/emails/{emailId}/password-reset": authz.Platform,
+		"GET /app/me/emails": authz.Self, "POST /app/me/emails/{emailId}/password": authz.Self, "DELETE /app/me/emails/{emailId}": authz.Self,
+		"POST /app/me/emails/{emailId}/accept": authz.Self,
+		"GET /app/admin/professors":            authz.Platform, "GET /app/admin/professors/{id}": authz.Platform,
 		"POST /app/admin/professors/{id}/deactivate": authz.Platform, "POST /app/admin/professors/{id}/reactivate": authz.Platform,
 		"GET /app/admin/audit":          authz.Platform,
 		"PUT /app/admin/orgs/{id}/logo": authz.Platform, "DELETE /app/admin/orgs/{id}/logo": authz.Platform,
@@ -241,6 +252,7 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"POST /app/classes/{id}/members/{memberId}/remove": authz.Professor, "GET /app/classes/{id}/members/{memberId}/deletion-preview": authz.Professor, "POST /app/classes/{id}/members/{memberId}/delete": authz.Professor, "GET /app/classes/{id}/members/{memberId}": authz.Professor, "PUT /app/classes/{id}/members/{memberId}/note": authz.Professor, "GET /app/me/classes/{id}/justifications": authz.Student, "POST /app/me/classes/{id}/justifications": authz.Student, "GET /app/classes/{id}/justifications": authz.Professor, "POST /app/classes/{id}/justifications/{jid}/approve": authz.Professor, "POST /app/classes/{id}/justifications/{jid}/reject": authz.Professor,
 		"POST /public/contact":                                                               authz.Public,
 		"POST /public/reports":                                                               authz.Public,
+		"POST /public/client-logs":                                                           authz.Public,
 		"PUT /app/courses/{id}/syllabus":                                                     authz.Professor,
 		"GET /app/courses/{id}/classes":                                                      authz.Professor,
 		"GET /app/courses/{id}/collaborators":                                                authz.Professor,
@@ -260,6 +272,11 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"GET /app/courses/{id}/items/{iid}":                                                  authz.Professor,
 		"PUT /app/courses/{id}/items/{iid}":                                                  authz.Professor,
 		"DELETE /app/courses/{id}/items/{iid}":                                               authz.Professor,
+		"POST /app/courses/{id}/items/{iid}/move":                                            authz.Professor,
+		"POST /app/courses/{id}/outline":                                                     authz.Professor,
+		"POST /app/courses/{id}/outline/check":                                               authz.Professor,
+		"POST /app/courses/{id}/files/inline":                                                authz.Professor,
+		"POST /app/courses/{id}/files/fetch":                                                 authz.Professor,
 		"GET /app/courses/{id}/questions":                                                    authz.Professor,
 		"POST /app/courses/{id}/questions":                                                   authz.Professor,
 		"POST /app/courses/{id}/questions/copy":                                              authz.Professor,
@@ -393,6 +410,8 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"PUT /app/classes/{id}/labs/{lid}/grade":                                             authz.Professor,
 		"DELETE /app/classes/{id}/labs/{lid}/grade":                                          authz.Professor,
 		"POST /app/classes/{id}/gradebook/unpublish":                                         authz.Professor,
+		"POST /app/classes/{id}/gradebook/finalize":                                          authz.Professor,
+		"POST /app/classes/{id}/gradebook/unfinalize":                                        authz.Professor,
 		"POST /app/classes/{id}/gradebook/publish":                                           authz.Professor,
 		"POST /app/classes/{id}/gradebook/columns":                                           authz.Professor,
 		"PUT /app/classes/{id}/gradebook/columns/{aid}":                                      authz.Professor,
@@ -439,6 +458,8 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"GET /app/me/classes/{id}/syllabus":                                                  authz.Student,
 		"POST /app/classes/{id}/roster-imports":                                              authz.Professor, "POST /app/classes/{id}/roster-imports/{importId}/preview": authz.Professor,
 		"POST /app/classes/{id}/roster-imports/{importId}/commit": authz.Professor, "POST /app/classes/{id}/roster-imports/{importId}/discard": authz.Professor,
+		// MCP-T07: an inline list (roster_import) and its dry run.
+		"POST /app/classes/{id}/roster-imports/inline": authz.Professor, "POST /app/classes/{id}/roster-imports/check": authz.Professor,
 		"GET /app/classes/{id}/roster":              authz.Professor,
 		"GET /app/classes/{id}/attendance/sessions": authz.Professor, "POST /app/classes/{id}/attendance/sessions": authz.Professor,
 		"PUT /app/classes/{id}/attendance/sessions/{sessionId}": authz.Professor, "DELETE /app/classes/{id}/attendance/sessions/{sessionId}": authz.Professor,
@@ -451,6 +472,7 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"POST /app/me/email/verify": authz.Self, "POST /app/me/email/resend": authz.Self,
 		"POST /app/join": authz.Student, "GET /app/me/classes": authz.Student, "GET /app/me/classes/{id}": authz.Student, "GET /app/me/classes/{id}/attendance": authz.Student,
 		"GET /app/classes/{id}/matches": authz.Professor, "POST /app/classes/{id}/matches/confirm": authz.Professor,
+		"POST /app/classes/{id}/roster/accounts": authz.Professor, "POST /app/classes/{id}/prepared-merges": authz.Professor, // PA-T01s
 		"GET /app/classes/{id}/identity-reviews": authz.Professor, "POST /app/classes/{id}/identity-reviews/{reviewId}/approve": authz.Professor,
 		"POST /app/classes/{id}/identity-reviews/{reviewId}/reject": authz.Professor,
 		"GET /app/me/profile": authz.Student, "PUT /app/me/profile": authz.Student, "PUT /app/me/photo": authz.Student, "DELETE /app/me/photo": authz.Student,
@@ -478,12 +500,19 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"DELETE /app/classes/{id}/presentations/{pid}": authz.Professor, "PUT /app/classes/{id}/presentations/{pid}/assignees": authz.Professor,
 		"PUT /app/classes/{id}/presentations/{pid}/categories": authz.Professor, "PUT /app/classes/{id}/presentations/{pid}/marks": authz.Professor,
 		"POST /app/classes/{id}/presentations/{pid}/marks/publish": authz.Professor, "DELETE /app/classes/{id}/presentations/{pid}/marks/publish": authz.Professor,
+		"PUT /app/classes/{id}/presentations/{pid}/gradebook": authz.Professor, "DELETE /app/classes/{id}/presentations/{pid}/gradebook": authz.Professor,
 		"PUT /app/classes/{id}/presentations/{pid}/status": authz.Professor, "PUT /app/classes/{id}/presentations/{pid}/uploads": authz.Professor,
 		"POST /app/classes/{id}/presentations/{pid}/resources": authz.Professor, "GET /app/classes/{id}/presentations/{pid}/resources/{rid}": authz.Professor,
 		"DELETE /app/classes/{id}/presentations/{pid}/resources/{rid}": authz.Professor,
 		"GET /app/me/classes/{id}/presentations":                       authz.Student, "GET /app/me/classes/{id}/presentations/{pid}": authz.Student,
 		"PUT /app/me/classes/{id}/presentations/{pid}/status": authz.Student, "POST /app/me/classes/{id}/presentations/{pid}/resources": authz.Student,
 		"GET /app/me/classes/{id}/presentations/{pid}/resources/{rid}": authz.Student, "DELETE /app/me/classes/{id}/presentations/{pid}/resources/{rid}": authz.Student,
+		// WE-T01: written exams and their scanned copies.
+		"GET /app/classes/{id}/written-exams": authz.Professor, "POST /app/classes/{id}/written-exams": authz.Professor,
+		"GET /app/classes/{id}/written-exams/{aid}": authz.Professor, "POST /app/classes/{id}/written-exams/{aid}/copies": authz.Professor,
+		"GET /app/classes/{id}/written-exams/{aid}/copies/{cid}": authz.Professor, "DELETE /app/classes/{id}/written-exams/{aid}/copies/{cid}": authz.Professor,
+		"GET /app/me/classes/{id}/written-exams/{aid}/copies/{cid}": authz.Student,
+		"POST /app/classes/{id}/written-exams/{aid}/copies/inline":  authz.Professor,
 		// SV-T01s: surveys (the professor's, the students', the public link).
 		"GET /app/surveys/templates":    authz.Professor,
 		"GET /app/classes/{id}/surveys": authz.Professor, "POST /app/classes/{id}/surveys": authz.Professor,
@@ -573,6 +602,28 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"PATCH /app/me/phd/{id}/deliverables/{deliverableId}":  authz.Student,
 		"DELETE /app/me/phd/{id}/deliverables/{deliverableId}": authz.Student,
 		"GET /app/phd/{id}/timeline":                           authz.Professor, "GET /app/me/phd/{id}/timeline": authz.Student,
+		// MCP connector's authorization server (MCP-T01).
+		"GET /.well-known/oauth-protected-resource": authz.Public, "GET /.well-known/oauth-protected-resource/mcp": authz.Public,
+		"GET /.well-known/oauth-authorization-server": authz.Public, "GET /oauth/authorize": authz.Public,
+		"POST /oauth/token": authz.Public, "POST /oauth/register": authz.Public, "POST /oauth/revoke": authz.Public,
+		// The CORS preflights of the cross-origin OAuth endpoints (authz.CrossOrigin).
+		"OPTIONS /.well-known/oauth-protected-resource": authz.Public, "OPTIONS /.well-known/oauth-protected-resource/mcp": authz.Public,
+		"OPTIONS /.well-known/oauth-authorization-server": authz.Public, "OPTIONS /oauth/token": authz.Public,
+		"OPTIONS /oauth/register": authz.Public, "OPTIONS /oauth/revoke": authz.Public,
+		"GET /app/oauth/requests/{id}": authz.Self, "POST /app/oauth/requests/{id}/approve": authz.Self,
+		"POST /app/oauth/requests/{id}/deny": authz.Self,
+		"POST /mcp":                          authz.Public, "GET /mcp": authz.Public, "DELETE /mcp": authz.Public, "OPTIONS /mcp": authz.Public, // MCP-T02
+		"GET /mcp/files/{token}": authz.Public, "OPTIONS /mcp/files/{token}": authz.Public,
+		"GET /app/mcp/grants": authz.Professor, "DELETE /app/mcp/grants/{id}": authz.Professor,
+		"GET /app/admin/mcp/providers": authz.Platform, "POST /app/admin/mcp/providers": authz.Platform,
+		"PUT /app/admin/mcp/providers/{id}": authz.Platform, "DELETE /app/admin/mcp/providers/{id}": authz.Platform,
+		"GET /app/admin/mcp/settings": authz.Platform, "PUT /app/admin/mcp/settings": authz.Platform,
+		"GET /app/admin/professors/{id}/mcp-limits": authz.Platform, "PUT /app/admin/professors/{id}/mcp-limits": authz.Platform,
+		"DELETE /app/admin/professors/{id}/mcp-limits": authz.Platform,
+		"GET /app/admin/mcp/usage":                     authz.Platform, "GET /app/admin/professors/{id}/mcp-usage": authz.Platform, // MCP-T03
+		"POST /app/admin/professors/{id}/mcp-grants/{grantId}/revoke": authz.Platform,
+		"GET /app/admin/mcp/alerts":                                   authz.Platform, "POST /app/admin/mcp/alerts/read": authz.Platform,
+		"GET /app/admin/mcp/alerts/count": authz.Platform,
 	}
 	got := map[string]authz.Access{}
 	for _, r := range reg.Routes() {

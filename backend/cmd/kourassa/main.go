@@ -46,6 +46,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/calendar"
 	"github.com/jadliaissam/kourassa/backend/internal/chat"
 	"github.com/jadliaissam/kourassa/backend/internal/classes"
+	"github.com/jadliaissam/kourassa/backend/internal/clientlog"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
 	"github.com/jadliaissam/kourassa/backend/internal/contact"
 	"github.com/jadliaissam/kourassa/backend/internal/courses"
@@ -59,7 +60,10 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/labs"
 	"github.com/jadliaissam/kourassa/backend/internal/mailer"
 	"github.com/jadliaissam/kourassa/backend/internal/materials"
+	"github.com/jadliaissam/kourassa/backend/internal/mcp"
 	"github.com/jadliaissam/kourassa/backend/internal/notify"
+	"github.com/jadliaissam/kourassa/backend/internal/oauth"
+	"github.com/jadliaissam/kourassa/backend/internal/obs"
 	"github.com/jadliaissam/kourassa/backend/internal/orgs"
 	"github.com/jadliaissam/kourassa/backend/internal/overview"
 	"github.com/jadliaissam/kourassa/backend/internal/participation"
@@ -79,6 +83,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/studentmerge"
 	"github.com/jadliaissam/kourassa/backend/internal/students"
 	"github.com/jadliaissam/kourassa/backend/internal/surveys"
+	"github.com/jadliaissam/kourassa/backend/internal/writtenexams"
 )
 
 const (
@@ -267,6 +272,13 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
+	// LOG_LEVEL and the release number on every line (docs/ops/monitoring.md).
+	logger, err := obs.NewLogger(os.Stderr, obs.LogOptions{Level: cfg.LogLevel, Version: cfg.Version})
+	if err != nil {
+		return fmt.Errorf("config: LOG_LEVEL: %w", err)
+	}
+	slog.SetDefault(logger)
+	start := time.Now()
 	owner, err := startup(ctx, cfg)
 	if err != nil {
 		return err
@@ -324,8 +336,10 @@ func run(ctx context.Context) error {
 	// Every AI provider call goes through the one guarded client (M9-T02a).
 	aiSvc := ai.New(pool, ring).WithClient(netguard.New(netguard.Options{AllowInsecureLocal: cfg.AIAllowInsecureLocal, Timeout: ai.CallTimeout})).WithInsecureLocal(cfg.AIAllowInsecureLocal).WithProviderURLs(cfg.AIAnthropicBaseURL, cfg.AIGeminiBaseURL).WithLimits(ai.Limits{MonthlyRequests: cfg.AIMonthlyRequests, PerMinute: cfg.AIRatePerMinute})
 	eng := engagement.New(pool)
+	oauthSvc := oauth.New(cfg, pool)
 	srv := surveys.New(pool, surveys.Config{TrustProxyHeaders: cfg.TrustProxyHeaders, CookieSecure: cfg.CookieSecure, ReadPerIPMin: cfg.SurveyReadPerIPMin, ReadPerLinkMin: cfg.SurveyReadPerLinkMin, SubmitPerIPMin: cfg.SurveySubmitPerIPMin, SubmitPerLinkMin: cfg.SurveySubmitPerLinkMin, SubmitGlobalPerLinkMin: cfg.SurveySubmitGlobalPerLinkMin, MissPerIPMin: cfg.SurveyMissPerIPMin})
-	bg, err := newBackground(pool, lockPool, m, authn, hub, att, dr, mat, crs, quizSvc, quizAttempts, grd, cls, fs, labSvc, ntf, ann, aiSvc, eng, srv, fs.Store(), listen)
+	mcpSvc := mcp.New(cfg, pool, authn, oauthSvc)
+	bg, err := newBackground(pool, lockPool, m, authn, hub, att, dr, mat, crs, quizSvc, quizAttempts, grd, cls, fs, labSvc, ntf, ann, aiSvc, eng, srv, oauthSvc, mcpSvc, fs.Store(), listen)
 	if err != nil {
 		return err
 	}
@@ -334,15 +348,34 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	slog.Info("kourassa starting", "addr", ln.Addr().String(), "revision", cfg.Revision, "mailer", cfg.Mailer, "files", cfg.FilesEnabled())
+	slog.Info("kourassa starting", "addr", ln.Addr().String(), "revision", cfg.Revision, "env", cfg.DeployEnv, "log_level", cfg.LogLevel, "log_access", cfg.LogAccess, "metrics_addr", cfg.MetricsAddr, "mailer", cfg.Mailer, "files", cfg.FilesEnabled())
 
 	// The worker and the sweeper stop with ctx, in parallel with the HTTP
 	// drain; the pool closes only after both are done. If the server fails on
 	// its own, stop them too.
+	// The routes are registered before the workers start: an MCP task's
+	// run reaches the web app's handlers through the registry.
+	chatSvc := chat.New(pool, chat.Config{SendRate: cfg.ChatSendRate}).WithFiles(fs)
+	handler := server.New(cfg, pool, server.Services{Auth: authn, Orgs: orgs.New(pool, fs), Files: fs, Academic: academic.New(pool), Invites: invites.New(pool, invites.Config{BaseURL: cfg.PublicBaseURL, TrustProxyHeaders: cfg.TrustProxyHeaders, LookupPerMin: cfg.InviteLookupRatePerMin, Auth: authn, Media: fs}), Professors: professors.New(pool), Realtime: hub, AdminHome: adminhome.New(pool, cfg.Revision, hub.Connections), StudentMerge: studentmerge.New(pool), Engagement: eng, Risk: risk.New(pool), Search: search.New(pool), Overview: overview.New(pool), Courses: crs, Classes: cls, Roster: roster.New(pool, fs).WithBaseURL(cfg.PublicBaseURL), Attendance: att, Participation: participation.New(pool), Feedback: feedback.New(pool, fs, feedback.Config{BaseURL: cfg.PublicBaseURL, PerHour: cfg.FeedbackRatePerHour}), Profiles: profiles.New(pool, fs), Materials: mat, Grading: grd, Quizzes: quizSvc, Labs: labSvc, Assignments: assignments.New(pool).WithFiles(fs), Presentations: presentations.New(pool).WithFiles(fs), WrittenExams: writtenexams.New(pool).WithFiles(fs), Surveys: srv, Rubrics: rubrics.New(pool), AI: aiSvc, Notify: ntf, Announcements: ann, Chat: chatSvc, Students: students.New(pool, chatSvc), Projects: projects.New(pool).WithFiles(fs).WithChat(chatSvc), PhD: phd.New(pool).WithFiles(fs), OAuth: oauthSvc, MCP: mcpSvc, Calendar: calendar.New(pool).WithFeed(calendar.FeedConfig{BaseURL: cfg.PublicBaseURL, PerHour: cfg.CalendarFeedRatePerHour, PerIPHour: cfg.CalendarFeedIPRatePerHour, TrustProxyHeaders: cfg.TrustProxyHeaders}), Attempts: quizAttempts, Contact: contact.New(pool, contact.Config{PerHour: cfg.ContactRatePerHour, MaxPerDay: cfg.ContactMaxPerDay, TrustProxyHeaders: cfg.TrustProxyHeaders}), Reports: reports.New(reports.Config{PerMin: cfg.ReportRatePerMin, TrustProxyHeaders: cfg.TrustProxyHeaders}), ClientLog: clientlog.New(clientlog.Config{Enabled: cfg.ClientLogs, PerMin: cfg.ClientLogRatePerMin, TrustProxyHeaders: cfg.TrustProxyHeaders})})
+	access, err := obs.ParseAccessLog(cfg.LogAccess)
+	if err != nil {
+		return fmt.Errorf("config: LOG_ACCESS: %w", err)
+	}
+	// Request ids, access lines, panic recovery and the HTTP metrics.
+	handler = obs.Middleware(handler, obs.MiddlewareOptions{Access: access, Slow: cfg.LogSlow})
+	if cfg.MetricsAddr != "" {
+		stopMetrics, err := serveMetrics(cfg.MetricsAddr, obs.Sources{
+			Version: cfg.Version, Revision: cfg.Revision, Env: cfg.DeployEnv, Start: start,
+			Ping: pool.Ping, Pool: func() obs.PoolStats { return poolStats(pool) }, DBSize: dbSize(pool), WebSockets: hub.Connections,
+		})
+		if err != nil {
+			return fmt.Errorf("METRICS_ADDR: %w", err)
+		}
+		defer stopMetrics()
+	}
 	bctx, stopBackground := context.WithCancel(ctx)
 	bgDone := bg.start(bctx)
-	chatSvc := chat.New(pool, chat.Config{SendRate: cfg.ChatSendRate}).WithFiles(fs)
-	err = serve(ctx, ln, server.New(cfg, pool, server.Services{Auth: authn, Orgs: orgs.New(pool, fs), Files: fs, Academic: academic.New(pool), Invites: invites.New(pool, invites.Config{BaseURL: cfg.PublicBaseURL, TrustProxyHeaders: cfg.TrustProxyHeaders, LookupPerMin: cfg.InviteLookupRatePerMin, Auth: authn, Media: fs}), Professors: professors.New(pool), Realtime: hub, AdminHome: adminhome.New(pool, cfg.Revision, hub.Connections), StudentMerge: studentmerge.New(pool), Engagement: eng, Risk: risk.New(pool), Search: search.New(pool), Overview: overview.New(pool), Courses: crs, Classes: cls, Roster: roster.New(pool, fs).WithBaseURL(cfg.PublicBaseURL), Attendance: att, Participation: participation.New(pool), Feedback: feedback.New(pool, fs, feedback.Config{BaseURL: cfg.PublicBaseURL, PerHour: cfg.FeedbackRatePerHour}), Profiles: profiles.New(pool, fs), Materials: mat, Grading: grd, Quizzes: quizSvc, Labs: labSvc, Assignments: assignments.New(pool).WithFiles(fs), Presentations: presentations.New(pool).WithFiles(fs), Surveys: srv, Rubrics: rubrics.New(pool), AI: aiSvc, Notify: ntf, Announcements: ann, Chat: chatSvc, Students: students.New(pool, chatSvc), Projects: projects.New(pool).WithFiles(fs).WithChat(chatSvc), PhD: phd.New(pool).WithFiles(fs), Calendar: calendar.New(pool).WithFeed(calendar.FeedConfig{BaseURL: cfg.PublicBaseURL, PerHour: cfg.CalendarFeedRatePerHour, PerIPHour: cfg.CalendarFeedIPRatePerHour, TrustProxyHeaders: cfg.TrustProxyHeaders}), Attempts: quizAttempts, Contact: contact.New(pool, contact.Config{PerHour: cfg.ContactRatePerHour, MaxPerDay: cfg.ContactMaxPerDay, TrustProxyHeaders: cfg.TrustProxyHeaders}), Reports: reports.New(reports.Config{PerMin: cfg.ReportRatePerMin, TrustProxyHeaders: cfg.TrustProxyHeaders})}), hub.Shutdown)
+	err = serve(ctx, ln, handler, hub.Shutdown)
 	stopBackground()
 	select {
 	case <-bgDone:
@@ -351,6 +384,54 @@ func run(ctx context.Context) error {
 		slog.Error("background tasks did not stop in time; exiting anyway", "timeout", backgroundStopTimeout.String())
 	}
 	return err
+}
+
+// serveMetrics serves GET /metrics (Prometheus text format) on addr, an
+// internal port that neither Caddy nor the web nginx exposes: Grafana Alloy
+// scrapes it on the compose network. The returned func stops it.
+func serveMetrics(addr string, src obs.Sources) (func(), error) {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	// One path, no mux: public routes all go through authz.Registry.
+	metrics := obs.MetricsHandler(src)
+	only := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/metrics" {
+			http.NotFound(w, r)
+			return
+		}
+		metrics.ServeHTTP(w, r)
+	})
+	srv := &http.Server{Handler: only, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 30 * time.Second, ErrorLog: slog.NewLogLogger(slog.Default().Handler(), slog.LevelWarn)}
+	go func() {
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("metrics listener stopped", "err", err)
+		}
+	}()
+	slog.Info("metrics listening", "addr", ln.Addr().String())
+	return func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	}, nil
+}
+
+func poolStats(pool *pgxpool.Pool) obs.PoolStats {
+	st := pool.Stat()
+	return obs.PoolStats{
+		Total: st.TotalConns(), Acquired: st.AcquiredConns(), Idle: st.IdleConns(), Max: st.MaxConns(),
+		AcquireCount: st.AcquireCount(), EmptyAcquire: st.EmptyAcquireCount(), AcquireWait: st.AcquireDuration(),
+	}
+}
+
+// dbSize reads the database's size (one cheap catalog call per scrape).
+func dbSize(pool *pgxpool.Pool) func(context.Context) (int64, error) {
+	return func(ctx context.Context) (int64, error) {
+		var n int64
+		err := pool.QueryRow(ctx, "SELECT pg_database_size(current_database())").Scan(&n)
+		return n, err
+	}
 }
 
 // newFiles returns the files service: on the S3_* bucket, or without storage
@@ -387,6 +468,8 @@ func serve(ctx context.Context, ln net.Listener, h http.Handler, onShutdown func
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       120 * time.Second,
+		// The server's own errors (TLS, bad requests) as JSON log lines.
+		ErrorLog: slog.NewLogLogger(slog.Default().Handler(), slog.LevelWarn),
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()

@@ -213,7 +213,7 @@ func (f *bookFixture) rattrapage(t *testing.T, exam uuid.UUID, max float64) uuid
 	t.Helper()
 	f.n++
 	id := db.NewID()
-	f.exec(t, `INSERT INTO assessments (id, org_id, class_id, kind, title, max_points, replaces_assessment_id, created_at) VALUES ($1, $2, $3, 'manual', 'Rattrapage', $4, $5, $6)`,
+	f.exec(t, `INSERT INTO assessments (id, org_id, class_id, kind, title, max_points, replaces_assessment_id, created_at, grades_final_at) VALUES ($1, $2, $3, 'manual', 'Rattrapage', $4, $5, $6, $6)`,
 		id, f.org, f.class, max, exam, f.now.Add(-100*time.Hour).Add(time.Duration(f.n)*time.Minute))
 	return id
 }

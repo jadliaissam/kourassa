@@ -11,6 +11,7 @@
 // grade /20 in a category (M4-T07: its gradebook column, typed in the grid's
 // grade column or in the gradebook). Opening, closing and deleting a draft
 // are in the header. A closed lab, or an archived class, is read only.
+import { FinalSwitch } from '../workspace/FinalSwitch'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
@@ -470,7 +471,8 @@ function ScheduleCard({ s, lab, editable }: { s: Settings; lab: Lab; editable: b
 
 // The lab's grade (M4-T07): "Noter ce TP sur 20" in a category of the
 // class. Turned on, the gradebook gets one manual column over 20 for the
-// lab, a draft until published there; turned off, the column goes, only
+// lab, provisional until added to the gradebook and a draft until
+// published there (two switches, GF-T01); turned off, the column goes, only
 // while it holds no grade. Any lab state; read only in an archived class.
 function GradeSettings({ classId, lab, readOnly }: { classId: string; lab: Lab; readOnly: boolean }) {
   const { t } = useI18n()
@@ -522,6 +524,7 @@ function GradeSettings({ classId, lab, readOnly }: { classId: string; lab: Lab; 
           else setPicked(e.target.value)
         }}
       />
+      {lab.grade && <FinalSwitch testId="lab-grade-final" classId={classId} columnId={lab.grade.column_id} readOnly={readOnly} />}
       {lab.grade && (
         <p data-testid="lab-grade-where" className="text-sm text-fg-muted">
           {t('labs.grade.where')}{' '}

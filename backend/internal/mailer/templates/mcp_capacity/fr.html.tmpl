@@ -1,0 +1,8 @@
+{{define "title"}}Capacité MCP du jour{{end}}
+{{define "content" -}}
+<p style="margin:0 0 24px;">Les appels MCP d'aujourd'hui (<span dir="ltr">{{.Data.used}}</span>) atteignent <span dir="ltr">{{.Data.percent}} %</span> de la capacité quotidienne (<span dir="ltr">{{.Data.capacity}}</span>) à <span dir="ltr">{{.Data.time}}</span>, heure de Casablanca.</p>
+<p style="margin:0;"><a href="{{.Data.url}}" style="display:inline-block;padding:12px 22px;border-radius:10px;background:#5b4ee6;color:#ffffff;font-weight:bold;text-decoration:none;">Voir l'utilisation</a></p>
+{{- end}}
+{{define "footer" -}}
+Vous recevez ce message parce que vous administrez Kourassa. Les alertes se règlent sur la page Connecteur IA (MCP).
+{{- end}}

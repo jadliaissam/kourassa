@@ -148,12 +148,16 @@ func resettable(acct dbq.Account, now time.Time) bool {
 }
 
 // forgotStudents sends a reset link to the student account of email when it
-// is active, or frozen for deletion within its grace (M1-T23b).
+// is active, or frozen for deletion within its grace (M1-T23b). An address
+// that is no student's may be a login email (forgotLoginEmail).
 func (s *Service) forgotStudents(ctx context.Context, tx pgx.Tx, email string) error {
 	q := dbq.New(tx)
 	rows, err := q.StudentLogins(ctx, email)
 	if err != nil {
 		return err
+	}
+	if len(rows) == 0 {
+		return s.forgotLoginEmail(ctx, tx, email)
 	}
 	for _, r := range rows {
 		if r.Status != "active" && r.Status != "pending_deletion" {
@@ -262,6 +266,7 @@ func (s *Service) HandleReset(w http.ResponseWriter, r *http.Request) error {
 	if acct.OrgID != nil {
 		scope.OrgID = *acct.OrgID
 	}
+	address := acct.Email
 	err = db.InTx(ctx, s.pool, scope, func(tx pgx.Tx) error {
 		q := dbq.New(tx)
 		pr, a, err := check(tx)
@@ -271,6 +276,11 @@ func (s *Service) HandleReset(w http.ResponseWriter, r *http.Request) error {
 		if a.ID != acct.ID {
 			return errReset("reset_not_found")
 		}
+		// A link sent to a login email (LE-T01s) sets that address's password.
+		if pr.AccountEmailID != nil {
+			address, err = s.resetLoginEmail(ctx, tx, pr, a, hash)
+			return err
+		}
 		if n, err := q.SetAccountPassword(ctx, dbq.SetAccountPasswordParams{ID: pr.AccountID, PasswordHash: &hash}); err != nil || n != 1 {
 			if err == nil {
 				err = errors.New("password not updated")
@@ -278,7 +288,7 @@ func (s *Service) HandleReset(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		now := s.now()
-		if err := q.SpendPasswordResets(ctx, dbq.SpendPasswordResetsParams{AccountID: pr.AccountID, Now: &now}); err != nil {
+		if err := q.SpendPasswordResets(ctx, dbq.SpendPasswordResetsParams{AccountID: pr.AccountID, Now: &now}); err != nil { // the primary's links
 			return err
 		}
 		// An address never confirmed may carry someone else's Google identity.
@@ -295,6 +305,9 @@ func (s *Service) HandleReset(w http.ResponseWriter, r *http.Request) error {
 		}
 		n, err := q.DeleteAllAccountSessions(ctx, pr.AccountID)
 		if err != nil {
+			return err
+		}
+		if _, err := RevokeMCPGrants(ctx, q, MCPGrantFilter{AccountID: &pr.AccountID}, MCPRevokedPasswordReset, &pr.AccountID); err != nil {
 			return err
 		}
 		// A student frozen for deletion gets the account back (M1-T23b), on
@@ -318,7 +331,7 @@ func (s *Service) HandleReset(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	// The mailbox's holder is back in: the address's sign-in failures go.
-	s.emails.passwordReset(acct.Email)
+	s.emails.passwordReset(address)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -333,35 +346,9 @@ func (s *Service) ipKey(r *http.Request) string {
 }
 
 // HandleAdminReset answers POST /app/admin/professors/{accountId}/password-reset
-// (Platform): the admin sends a reset link to an active professor. No
-// cooldown: the admin acts on a support request.
+// (Platform): the admin sends a reset link to an active professor without
+// Google, at most once per ResetCooldown (HandleAdminSendReset for any
+// account).
 func (s *Service) HandleAdminReset(w http.ResponseWriter, r *http.Request) error {
-	a, _ := ActorFrom(r.Context())
-	id, err := uuid.Parse(r.PathValue("accountId"))
-	if err != nil {
-		return httpx.NotFound("not_found")
-	}
-	ctx := r.Context()
-	err = db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
-		q := dbq.New(tx)
-		acct, err := q.GetAccount(ctx, id)
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && (acct.Kind != db.RoleProfessor || acct.OrgID != nil)) {
-			return httpx.NotFound("not_found")
-		}
-		if err != nil {
-			return err
-		}
-		if acct.Status != "active" {
-			return httpx.Conflict("account_disabled", "this professor's account is disabled")
-		}
-		if err := s.issueReset(ctx, tx, acct, &a.AccountID); err != nil {
-			return err
-		}
-		return insertAudit(ctx, q, &a.AccountID, "auth.password_reset_sent", &acct.ID, nil)
-	})
-	if err != nil {
-		return err
-	}
-	w.WriteHeader(http.StatusAccepted)
-	return nil
+	return s.adminSendReset(w, r, db.RoleProfessor)
 }

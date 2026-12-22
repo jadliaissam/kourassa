@@ -185,6 +185,8 @@ test('list → thread → back: the class thread fills the screen, the address f
   fireEvent.change(input, { target: { value: 'Bonjour' } })
   expect(screen.getByTestId('class-chat-conversation-composer-counter')).not.toHaveClass('sr-only')
   expect(screen.getByTestId('class-chat-conversation-composer-emoji')).toBeInTheDocument()
+  // The shorter placeholder holds on one line beside attach, emoji and send.
+  expect(input).toHaveAttribute('placeholder', 'Message à la classe…')
   // The help line shows on a phone (the desktop hides it under 640 px).
   expect(screen.getByTestId('class-chat-conversation-composer-hint')).not.toHaveClass('max-sm:hidden')
   expectNoDuplicateTestIds(document.body)
@@ -208,16 +210,20 @@ test('a student’s DM opens as a thread and a reload at its address opens it ag
   expect(await screen.findByTestId('class-dm-conversation-m-d01-body')).toBeInTheDocument()
 })
 
-test('a message has an "Actions" button (44 px, aria-expanded) that shows its actions under it; Esc closes and returns the focus', async () => {
+test('a message has an "Actions" button (44 px hit area, aria-expanded) that shows its actions under it; Esc closes and returns the focus', async () => {
   professor()
   renderApp(`${URL_BASE}&thread=class`)
   const P = 'class-chat-conversation-m-m01'
   await screen.findByTestId(`${P}-body`)
   expect(screen.queryByTestId(`${P}-toolbar`)).not.toBeInTheDocument()
   const toggle = screen.getByTestId(`${P}-actions-toggle`)
-  expect(toggle).toHaveClass('size-11')
+  // 32 px drawn, 44 px to tap (6 px all round).
+  expect(toggle).toHaveClass('size-8', 'after:-inset-1.5')
   expect(toggle).toHaveAccessibleName('Actions du message')
   expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  // Mobile first: a wider column, and a long word or link breaks inside its bubble.
+  expect(screen.getByTestId(`${P}-column`)).toHaveClass('max-w-[88%]')
+  expect(screen.getByTestId(`${P}-body`)).toHaveClass('max-w-full', 'wrap-anywhere')
   fireEvent.click(toggle)
   const bar = await screen.findByTestId(`${P}-toolbar`)
   expect(toggle).toHaveAttribute('aria-expanded', 'true')
