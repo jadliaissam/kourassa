@@ -426,3 +426,137 @@ a new `base_url` on another host opens links in the browser until a new build.
 - Presentations tab: each presentation with status, time, room, assignees;
   its status (with a motif for cancelled or excused), and marks by criterion
   for each assignee with the total; save the marks, publish or hide them.
+
+### Professor courses (MA8a, app 0.16.0)
+
+- Courses (`GET /app/courses`, `?shared=1`): mine and shared with me (with
+  the owner and the access); "New course" (title, description, teaching
+  language). A course has the tabs Content, Syllabus, Question bank and
+  (owner) Sharing; the owner edits its information.
+- Content: sections and their chapters (add, rename, move up or down,
+  delete); a section opens its items: add a page, a link, a video or a file
+  (picked on the phone, uploaded as a course file: `POST …/files`, the bytes
+  to the bucket, `…/confirm`), move up, delete. A page is written in
+  Markdown with Write and Preview; a link or video changes its address; a
+  file opens. Read-only for read and copy access.
+- Syllabus: the same Markdown editor (`PUT …/syllabus`).
+- Question bank: the questions (kind, points, tags); "Generate questions"
+  (topic, how many of each kind, level, provider; `POST …/ai/generate`),
+  the recent generations (read again every 4 s while one runs) and the
+  drafts to add to the bank or discard.
+- Sharing: find a colleague by email (`…/collaborators/lookup`), give read,
+  copy or edit access, remove an access.
+- The class page gets a Materials tab: each section hidden, visible or
+  scheduled (a wall-clock date) for this class.
+- The professor's calendar uses `GET /app/calendar` with the student
+  calendar's screen.
+- More holds the professor's tools. Search (`GET /app/orgs/{org}/search`,
+  3 to 100 characters, asked 300 ms after typing) groups students, work,
+  materials and classes; a hit opens its class, a material its course. The
+  other tools open their web page until they are built.
+
+### Professor surveys (MA8b, app 0.17.0)
+
+- A class gets a Polls tab (`/app/classes/{id}/surveys`); More gets Surveys,
+  the professor's public research surveys (`/app/global-surveys`). Same
+  screens for both; a global survey is always anonymous and public.
+- New: title, then blank or a built-in template (`/app/surveys/templates`).
+- A survey shows its state with Open (Reopen when closed), Close, Duplicate
+  and Delete, and the tabs Form, Settings, Access (when public links are
+  allowed or in use) and Results.
+- Form: pages (title, text, move, remove) and questions of the 17 types:
+  label, help, required, placeholder, student ID, options, grid rows,
+  rating scale, number and slider bounds; move, duplicate, remove. Logic
+  rules written on the web are kept as they are and marked. A survey with
+  responses changes its texts only. Saved as a whole (`PUT …/form`); a
+  draft must be saved before it opens.
+- Settings: title, description, thanks, opening and closing (org wall
+  clock, the system pickers), anonymous, edit after sending, drafts,
+  responses per student, reminder, target groups.
+- Access: sign-in, public link or both; the link's cap and proof of work;
+  the link with its QR code, share, pause and regenerate.
+- Results (`…/results`, by source when there is a public link): counts and
+  rate, each question's counts, numbers, ranking and latest texts; the
+  respondents of a class poll; export as Excel, CSV or JSON with the
+  server's default columns (`…/export/preview` then `POST …/export`).
+
+### Professor supervision and account tools (MA8c, app 0.18.0)
+
+- Projects (`/app/projects`): by state (active, completed, archived, all),
+  search by title or student; new project (title, kind, description,
+  company, external supervisor, dates, up to 6 students found by
+  `/app/projects/students`). A project: details with edit, complete,
+  archive or reactivate, delete, link and unlink students; Plan
+  (milestones with a wall-clock due date, status, edit, delete); Meetings
+  (schedule with date, place and agenda; close with minutes; delete);
+  Reports (versions, files, feedback: approved, revision or comment).
+  Discussion: the project's chat with the supervisor's routes
+  (`/app/projects/{id}/chat`).
+- PhD (`/app/phd`): new record (student from `/app/phd/students`, title,
+  abstract, laboratory, specialty, enrolment year); a record: details with
+  edit, defended, suspended or active again, delete, co-supervisors found by
+  `/app/phd/professors`; stages (due day, status), annual reports with the
+  director's note, publications (add, delete) and comments. A co-supervisor
+  reads only.
+- Feedback (`POST /app/feedback`): a message with the app version as page
+  and revision.
+- AI connector: the connector address (the site and `/mcp`) to copy, the
+  connected assistants (`/app/mcp/grants`) with their access, and
+  disconnect.
+- Rubrics open their web page.
+
+### Admin console (MA9, app 0.19.0)
+
+- Home (`/app/admin/home`, refreshed by `admin.*` events): activity
+  figures, system health (revision, realtime connections, database, files,
+  last backup), pending invites, storage by institution and professor, the
+  last audit rows.
+- Institutions (`/app/admin/orgs`, by status; new with a slug made from the
+  name): settings (name, slug, time zone, language, upload size and types,
+  grade e-mails), public surveys on or off, archive and restore; professor
+  invites (send, resend, revoke); years and semesters (create, edit,
+  delete); students' sign-in addresses (search, change the primary address,
+  add or remove an address, send a password link, read-only view); student
+  merge (keep and absorb, preview with what moves and the conflicts, then
+  the admin's password); AI usage of the month and the institution key's
+  monthly budget.
+- Professors (`/app/admin/professors`, search and status): profile,
+  institutions and pending invites, read-only view, sign-in addresses,
+  password link, deactivate or reactivate, connected AI assistants with
+  revoke.
+- Read-only view: the admin's password (`/app/auth/reauth`, skipped for an
+  account without one), the institution and a reason, then
+  `/app/admin/impersonations`; the session becomes the viewed account's.
+  The banner's "Back to my account" calls `/app/auth/impersonation/stop`
+  and reloads the account.
+- Audit (`/app/admin/audit`): newest first, by action prefix, a page at a
+  time.
+- More holds the AI connector console (usage over the last 7 Casablanca
+  days, alerts with mark as read, global settings with the confirmation to
+  turn it off, providers with their hosts) and the feedback inbox (open or
+  all, screenshot, handled or reopen).
+
+### Hardening (MA10, app 0.20.0)
+
+- A professor creates a class in the app: name, one of their courses and a
+  semester of the institution (`GET /app/years`); the other settings start
+  as the server's defaults and change in the class's Settings tab.
+- Right-to-left: the back arrow, the chevron and the send icon mirror in
+  Arabic (`autoMirrored`).
+- 1.0.0 waits for what only the owner can do: the release keystore and the
+  signing secrets, the checks on real phones (small phone, mid-range,
+  tablet, Samsung, Xiaomi) with TalkBack, and the measured start-up and
+  scrolling targets. Release note: `docs/releases/android-1.0.md`.
+- 0.20.1: the Firebase project registers `online.kourassa.app`, so the
+  application id stays as it is.
+- 0.20.2: the Google web client id is committed in `android/gradle.properties`
+  (`kourassa.googleServerClientId`), so Google sign-in does not depend on a
+  repository variable.
+- 0.20.3: screens keep clear of notches, punch-hole cameras and side
+  cutouts in every orientation (safe drawing insets on the sign-in screens,
+  the bottom bar and the rail), on top of the status and navigation bars.
+- 0.20.4: a crash's report is kept on the phone and shown at the next start
+  (copy, share, continue); release builds keep readable names for it
+  (`-dontobfuscate`, shrinking stays on).
+- 0.20.5: gradient stops share one colour space (`gradientStops`): mixing
+  Display P3 tokens with sRGB colours crashed at launch on wide-gamut screens.

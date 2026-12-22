@@ -74,7 +74,7 @@ import online.kourassa.app.ui.theme.KTheme
 import online.kourassa.app.ui.theme.Tone
 
 /** The professor's class tabs on the phone; assessment and content come in the next milestones. */
-enum class ProfTab { Overview, Students, Attendance, Assignments, Quizzes, Labs, Exams, Presentations, Gradebook, Announcements, Discussion, Risk, Settings, More }
+enum class ProfTab { Overview, Students, Attendance, Materials, Assignments, Quizzes, Labs, Exams, Presentations, Gradebook, Surveys, Announcements, Discussion, Risk, Settings, More }
 
 private val COLUMN = Modifier.widthIn(max = 720.dp).fillMaxWidth()
 
@@ -98,12 +98,14 @@ fun ProfClassScreen(graph: AppGraph, classId: String, title: String, onBack: () 
             ProfTab.Overview to stringResource(R.string.class_tab_overview),
             ProfTab.Students to (stringResource(R.string.class_tab_students) + if (pending > 0) " ($pending)" else ""),
             ProfTab.Attendance to stringResource(R.string.class_tab_attendance),
+            ProfTab.Materials to stringResource(R.string.class_tab_materials),
             ProfTab.Assignments to stringResource(R.string.class_tab_assignments),
             ProfTab.Quizzes to stringResource(R.string.class_tab_quizzes),
             ProfTab.Labs to stringResource(R.string.class_tab_labs),
             ProfTab.Exams to stringResource(R.string.class_tab_exams),
             ProfTab.Presentations to stringResource(R.string.class_tab_presentations),
             ProfTab.Gradebook to stringResource(R.string.class_tab_grades),
+            ProfTab.Surveys to stringResource(R.string.surveys_title),
             ProfTab.Announcements to stringResource(R.string.class_tab_announcements),
             ProfTab.Discussion to stringResource(R.string.class_tab_discussion),
             ProfTab.Risk to stringResource(R.string.risk_title),
@@ -130,12 +132,14 @@ fun ProfClassScreen(graph: AppGraph, classId: String, title: String, onBack: () 
                     ProfTab.Overview -> LoadedContent(overview) { o -> OverviewTab(o, onTab = { tab = it }) }
                     ProfTab.Students -> StudentsTab(graph, k, groups.value.orEmpty(), live, readOnly)
                     ProfTab.Attendance -> ProfAttendanceTab(graph, k, groups.value.orEmpty(), live, readOnly)
+                    ProfTab.Materials -> ProfMaterialsTab(graph, k, live, readOnly)
                     ProfTab.Assignments -> ProfAssignmentsTab(graph, k, live, readOnly)
                     ProfTab.Quizzes -> ProfQuizzesTab(graph, k, live, readOnly)
                     ProfTab.Labs -> ProfLabsTab(graph, k, live, readOnly)
                     ProfTab.Exams -> ProfExamsTab(graph, k, live, readOnly)
                     ProfTab.Presentations -> ProfPresentationsTab(graph, k, live, readOnly)
                     ProfTab.Gradebook -> ProfGradebookTab(graph, k, live, readOnly)
+                    ProfTab.Surveys -> ProfSurveysTab(graph, k.id, readOnly)
                     ProfTab.Announcements -> ProfAnnouncementsTab(graph, k, groups.value.orEmpty(), live, readOnly)
                     ProfTab.Discussion -> ProfDiscussionTab(graph, k, live)
                     ProfTab.Risk -> ProfRiskTab(graph, k, live)

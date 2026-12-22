@@ -47,14 +47,14 @@ private const val WINDOW_DAYS = 28
  * previous and next windows.
  */
 @Composable
-fun StudentCalendar(graph: AppGraph) {
+fun StudentCalendar(graph: AppGraph, professor: Boolean = false) {
     val c = KTheme.colors
     var offset by rememberSaveable { mutableIntStateOf(0) }
     val live = rememberLiveRefresh(graph, "quiz.*", "lab.*", "assignment.*", "attendance.*", "membership.changed")
     val zone = graph.session.account?.activeOrgTimezone
     val loaded = rememberLoaded(offset, refresh = live) {
         val from = Dates.plusDays(Dates.startOfToday(zone), offset * WINDOW_DAYS)
-        graph.studentApi.calendar(from, Dates.plusDays(from, WINDOW_DAYS))
+        graph.studentApi.calendar(from, Dates.plusDays(from, WINDOW_DAYS), professor)
     }
     val from = Dates.plusDays(Dates.startOfToday(zone), offset * WINDOW_DAYS)
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {

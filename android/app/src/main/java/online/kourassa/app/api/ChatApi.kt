@@ -116,7 +116,8 @@ sealed interface ChatPlace {
 
     data class Channel(override val channelId: String) : ChatPlace
 
-    data class Project(val projectId: String, override val channelId: String) : ChatPlace
+    /** [professor]: the supervisor's routes (`/app/projects/…`) instead of the student's (`/app/me/projects/…`). */
+    data class Project(val projectId: String, override val channelId: String, val professor: Boolean = false) : ChatPlace
 }
 
 class ChatApi(private val http: Http) {
@@ -130,7 +131,7 @@ class ChatApi(private val http: Http) {
     private fun pageUrl(place: ChatPlace, before: String?, after: String?): HttpUrl {
         val path = when (place) {
             is ChatPlace.Channel -> "app/chat/channels/${enc(place.channelId)}/messages"
-            is ChatPlace.Project -> "app/me/projects/${enc(place.projectId)}/chat"
+            is ChatPlace.Project -> "${projects(place)}/${enc(place.projectId)}/chat"
         }
         return http.url(path).newBuilder().apply {
             before?.let { addQueryParameter("before", it) }
@@ -142,13 +143,15 @@ class ChatApi(private val http: Http) {
     suspend fun messages(place: ChatPlace, before: String? = null, after: String? = null): ApiResult<MessagePage> =
         http.call("GET", pageUrl(place, before, after), null, MessagePage.serializer())
 
+    private fun projects(place: ChatPlace.Project) = if (place.professor) "app/projects" else "app/me/projects"
+
     /** A project's discussion: its channel and newest page. */
-    suspend fun projectChat(projectId: String): ApiResult<MessagePage> = messages(ChatPlace.Project(projectId, ""))
+    suspend fun projectChat(projectId: String, professor: Boolean = false): ApiResult<MessagePage> = messages(ChatPlace.Project(projectId, "", professor))
 
     suspend fun send(place: ChatPlace, body: SendBody): ApiResult<ChatMessage> {
         val path = when (place) {
             is ChatPlace.Channel -> "app/chat/channels/${enc(place.channelId)}/messages"
-            is ChatPlace.Project -> "app/me/projects/${enc(place.projectId)}/chat/messages"
+            is ChatPlace.Project -> "${projects(place)}/${enc(place.projectId)}/chat/messages"
         }
         return http.send("POST", path, body, SendBody.serializer(), MessageAnswer.serializer()).map { it.message }
     }

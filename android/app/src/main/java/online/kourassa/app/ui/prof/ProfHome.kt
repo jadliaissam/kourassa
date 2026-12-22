@@ -19,6 +19,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import kotlinx.coroutines.launch
+import online.kourassa.app.ui.kit.PrimaryButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -148,6 +151,8 @@ fun ProfClasses(graph: AppGraph, onClass: (SchoolClass) -> Unit) {
     val classes = rememberLoaded(refresh = live) { graph.profApi.allClasses() }
     val summary = rememberLoaded(refresh = live) { graph.profApi.summary() }
     var filter by rememberSaveable { mutableStateOf(Filter.Active) }
+    var creating by remember { mutableStateOf(false) }
+    if (creating) NewClassDialog(graph, onDismiss = { creating = false }) { creating = false; classes.reload(); onClass(it) }
     LoadedContent(classes) { list ->
         val sums = summary.value?.classes.orEmpty().associateBy { it.id }
         val shown = list.filter {
@@ -168,6 +173,7 @@ fun ProfClasses(graph: AppGraph, onClass: (SchoolClass) -> Unit) {
                 { filter = it },
                 COLUMN.padding(horizontal = 16.dp, vertical = 8.dp),
             )
+            if (graph.session.account?.impersonating != true) PrimaryButton(stringResource(R.string.class_new), onClick = { creating = true }, modifier = COLUMN.padding(horizontal = 16.dp))
             if (shown.isEmpty()) {
                 EmptyState(stringResource(if (list.isEmpty()) R.string.workspace_classes_empty else R.string.classesList_emptyFilter), icon = R.drawable.ic_school)
             } else {
@@ -182,4 +188,47 @@ fun ProfClasses(graph: AppGraph, onClass: (SchoolClass) -> Unit) {
             }
         }
     }
+}
+
+/** A new class: its name, a course of the professor's and a semester of the institution; the rest starts as the server's defaults. */
+@Composable
+private fun NewClassDialog(graph: AppGraph, onDismiss: () -> Unit, onCreated: (SchoolClass) -> Unit) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val courses = rememberLoaded(Unit) { graph.contentApi.courses() }
+    val years = rememberLoaded(Unit) { graph.profApi.years() }
+    var title by remember { mutableStateOf("") }
+    var course by remember { mutableStateOf("") }
+    var semester by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var failure by remember { mutableStateOf<online.kourassa.app.api.ApiResult<*>?>(null) }
+    val courseChoices = courses.value?.courses.orEmpty().filter { it.access == "owner" }.map { online.kourassa.app.api.Choice(it.id, it.title) }
+    val semesterChoices = years.value.orEmpty().flatMap { y -> y.semesters.map { online.kourassa.app.api.Choice(it.id, "${y.label} · ${it.label}") } }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.class_new)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                online.kourassa.app.ui.common.ErrorText.text(failure, online.kourassa.app.api.ProfApi.CLASS_ERRORS)?.let { online.kourassa.app.ui.kit.Banner(it, online.kourassa.app.ui.theme.Tone.Danger) }
+                online.kourassa.app.ui.kit.KTextField(title, { title = it.take(200) }, stringResource(R.string.class_field_title), hint = stringResource(R.string.class_field_titleHint))
+                online.kourassa.app.ui.student.Picker(stringResource(R.string.class_field_course), courseChoices, course, stringResource(R.string.class_field_coursePick), true) { course = it }
+                if (years.value != null && semesterChoices.isEmpty()) Text(stringResource(R.string.class_field_noSemester), style = MaterialTheme.typography.bodySmall, color = KTheme.colors.fgMuted)
+                else online.kourassa.app.ui.student.Picker(stringResource(R.string.class_field_semester), semesterChoices, semester, stringResource(R.string.class_field_semesterPick), true) { semester = it }
+                Text(stringResource(R.string.class_createHint), style = MaterialTheme.typography.bodySmall, color = KTheme.colors.fgMuted)
+            }
+        },
+        confirmButton = {
+            PrimaryButton(stringResource(R.string.class_new), loading = busy, enabled = title.isNotBlank() && course.isNotEmpty() && semester.isNotEmpty() && !busy, onClick = {
+                busy = true
+                scope.launch {
+                    when (val r = graph.profApi.createClass(online.kourassa.app.api.ClassSettingsBody.new(title.trim(), course, semester))) {
+                        is online.kourassa.app.api.ApiResult.Ok -> onCreated(r.value)
+                        else -> failure = r
+                    }
+                    busy = false
+                }
+            })
+        },
+        dismissButton = { online.kourassa.app.ui.kit.GhostButton(stringResource(R.string.common_cancel), onClick = onDismiss) },
+        containerColor = KTheme.colors.surface,
+    )
 }

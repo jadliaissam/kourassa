@@ -58,6 +58,9 @@ data class ClassSettingsBody(
     @SerialName("allocated_tp_minutes") val allocatedTpMinutes: Int? = null,
 ) {
     companion object {
+        /** A new class with the server's defaults (web CLASS_DEFAULTS). */
+        fun new(title: String, courseId: String, semesterId: String) = ClassSettingsBody(title, courseId, semesterId, true, false, true, 120, 10, 20, "manual")
+
         fun of(c: SchoolClass) = ClassSettingsBody(
             c.title, c.courseId, c.semesterId, c.joinEnabled, c.joinAutoApprove, c.projectorShowNames,
             c.defaultSessionMinutes, c.defaultLateAfterMinutes, c.qrStepSeconds, c.gradeRelease,
@@ -380,6 +383,35 @@ private data class OpenDmBody(@SerialName("member_id") val memberId: String)
 @Serializable
 private data class ProfChannelAnswer(val channel: ChatChannel)
 
+@Serializable
+data class SearchHit(
+    val id: String,
+    val name: String? = null,
+    val title: String? = null,
+    val email: String? = null,
+    @SerialName("class_id") val classId: String? = null,
+    @SerialName("class_title") val classTitle: String? = null,
+    @SerialName("course_title") val courseTitle: String? = null,
+    @SerialName("course_id") val courseId: String? = null,
+    @SerialName("section_title") val sectionTitle: String? = null,
+    @SerialName("class_archived") val classArchived: Boolean = false,
+    val archived: Boolean = false,
+    val kind: String? = null,
+)
+
+@Serializable
+data class SearchResult(
+    val students: List<SearchHit> = emptyList(),
+    val assignments: List<SearchHit> = emptyList(),
+    val quizzes: List<SearchHit> = emptyList(),
+    val labs: List<SearchHit> = emptyList(),
+    val materials: List<SearchHit> = emptyList(),
+    val classes: List<SearchHit> = emptyList(),
+)
+
+@Serializable
+private data class ProfYears(val years: List<AdminYear> = emptyList())
+
 /** A socket request's answer: the data, or the refusal's code (`offline` when not connected). */
 sealed interface SocketAnswer<out T> {
     data class Ok<T>(val value: T) : SocketAnswer<T>
@@ -390,6 +422,11 @@ class ProfApi(private val http: Http, private val realtime: Realtime) {
     private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
     private fun base(id: String) = "app/classes/${enc(id)}"
     private fun sessions(id: String) = "${base(id)}/attendance/sessions"
+
+    suspend fun search(orgId: String, q: String): ApiResult<SearchResult> {
+        val url = http.url("app/orgs/${enc(orgId)}/search").newBuilder().addQueryParameter("q", q).build()
+        return http.call("GET", url, null, SearchResult.serializer())
+    }
 
     suspend fun summary(): ApiResult<ClassesSummary> = http.get("app/classes/summary", ClassesSummary.serializer())
 
@@ -419,6 +456,12 @@ class ProfApi(private val http: Http, private val realtime: Realtime) {
     suspend fun klass(id: String): ApiResult<SchoolClass> = http.get(base(id), ClassAnswer.serializer()).map { it.klass }
 
     suspend fun overview(id: String): ApiResult<ClassOverview> = http.get("${base(id)}/overview", ClassOverview.serializer())
+
+    suspend fun createClass(body: ClassSettingsBody): ApiResult<SchoolClass> =
+        http.send("POST", "app/classes", body, ClassSettingsBody.serializer(), ClassAnswer.serializer()).map { it.klass }
+
+    /** The active institution's years and their semesters, newest first. */
+    suspend fun years(): ApiResult<List<AdminYear>> = http.get("app/years", ProfYears.serializer()).map { it.years }
 
     suspend fun updateClass(id: String, body: ClassSettingsBody): ApiResult<SchoolClass> =
         http.send("PUT", base(id), body, ClassSettingsBody.serializer(), ClassAnswer.serializer()).map { it.klass }
