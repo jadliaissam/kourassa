@@ -8,7 +8,7 @@ import androidx.compose.ui.graphics.Color
  * palette mixes Display P3 tokens with sRGB ones (seeded colours, Remote Config).
  * Every stop is converted to the first stop's space.
  */
-fun gradientStops(vararg colors: Color): List<Color> {
+fun gradientStops(colors: List<Color>): List<Color> {
     val space = colors.firstOrNull()?.colorSpace ?: return emptyList()
     return colors.map { if (it.colorSpace == space) it else it.convert(space) }
 }

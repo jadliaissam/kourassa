@@ -11,9 +11,9 @@ class GradientsTest {
     fun stopsShareTheFirstColourSpace() {
         val p3 = Color(0.3f, 0.8f, 0.6f, 1f, ColorSpaces.DisplayP3)
         val srgb = Color(0xFF4F39F6)
-        val stops = gradientStops(p3, srgb, Color.Black)
+        val stops = gradientStops(listOf(p3, srgb, Color.Black))
         assertEquals(3, stops.size)
         assertTrue(stops.all { it.colorSpace == ColorSpaces.DisplayP3 })
-        assertTrue(gradientStops().isEmpty())
+        assertTrue(gradientStops(emptyList()).isEmpty())
     }
 }
