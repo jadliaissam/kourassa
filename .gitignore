@@ -26,3 +26,7 @@ test-results/
 
 # UX comparison shots (UX0-T02): local; a task commits them only with `git add -f` when it says so
 /docs/ui-redesign/shots/
+
+# Android signing keys
+*.jks
+*.keystore
