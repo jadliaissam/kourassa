@@ -549,3 +549,6 @@ a new `base_url` on another host opens links in the browser until a new build.
   scrolling targets. Release note: `docs/releases/android-1.0.md`.
 - 0.20.1: the Firebase project registers `online.kourassa.app`, so the
   application id stays as it is.
+- 0.20.2: the Google web client id is committed in `android/gradle.properties`
+  (`kourassa.googleServerClientId`), so Google sign-in does not depend on a
+  repository variable.
