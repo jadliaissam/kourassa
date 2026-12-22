@@ -1,5 +1,8 @@
 package online.kourassa.app.ui.student
 
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import online.kourassa.app.ui.kit.KRow
 import online.kourassa.app.ui.kit.GroupCard
 import androidx.activity.compose.BackHandler
@@ -202,10 +205,7 @@ private fun SurveyScreen(graph: AppGraph, classId: String, id: String, zone: Str
     var survey by remember(id) { mutableStateOf<StudentSurvey?>(null) }
     LaunchedEffect(loaded.value) { loaded.value?.let { fresh -> survey = fresh.copy(form = fresh.form ?: survey?.form) } }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
-            online.kourassa.app.ui.kit.BackButton(onBack, stringResource(R.string.surveys_form_back))
-            Text(survey?.title.orEmpty(), style = MaterialTheme.typography.titleLarge, color = c.fg, modifier = Modifier.weight(1f).semantics { heading() })
-        }
+        online.kourassa.app.ui.kit.ScreenHeader(survey?.title.orEmpty(), subtitle = survey?.let { closing(it, zone) }, onBack = onBack, backLabel = stringResource(R.string.surveys_form_back))
         val s = survey
         if (s == null || s.form == null) {
             if (loaded.failure != null) Banner(ErrorText.text(loaded.failure, SURVEY_ERRORS).orEmpty(), Tone.Danger, Modifier.padding(16.dp))
@@ -216,10 +216,12 @@ private fun SurveyScreen(graph: AppGraph, classId: String, id: String, zone: Str
         val onSaved: (StudentSurvey) -> Unit = { fresh -> survey = fresh.copy(form = fresh.form ?: s.form) }
         when (active) {
             is Mode.Thanks -> Column(Modifier.widthIn(max = 720.dp).padding(16.dp)) {
-                KCard(Modifier.fillMaxWidth()) {
-                    Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = c.successFg, modifier = Modifier.size(28.dp))
-                    Text(stringResource(R.string.surveys_form_thanks), style = MaterialTheme.typography.titleLarge, color = c.fg, modifier = Modifier.semantics { heading() })
-                    Text(active.message.ifBlank { s.thanksMessage.ifBlank { stringResource(R.string.surveys_form_thanksDefault) } }, style = MaterialTheme.typography.bodyLarge, color = c.fgMuted)
+                KCard(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 30.dp)) {
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        online.kourassa.app.ui.kit.IconTile(R.drawable.ic_check, Tone.Success, size = 76)
+                        Text(stringResource(R.string.surveys_form_thanks), style = MaterialTheme.typography.headlineSmall, color = c.fg, modifier = Modifier.semantics { heading() })
+                        Text(active.message.ifBlank { s.thanksMessage.ifBlank { stringResource(R.string.surveys_form_thanksDefault) } }, style = MaterialTheme.typography.bodyMedium, color = c.fgMuted, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    }
                 }
             }
             Mode.New -> key("new") {
@@ -253,11 +255,10 @@ private fun SurveyScreen(graph: AppGraph, classId: String, id: String, zone: Str
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (s.description.isNotBlank()) Text(s.description, style = MaterialTheme.typography.bodyLarge, color = c.fgMuted)
-                Text(closing(s, zone), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
                 if (s.anonymous) Banner(stringResource(R.string.surveys_preview_anonymous), Tone.Brand)
                 Text(if (s.submitted > 0) trp(R.plurals.surveys_form_youAnswered, s.submitted) else stringResource(R.string.surveys_form_toAnswer), color = c.fg)
                 if (s.canSubmit && !readOnly) {
-                    PrimaryButton(stringResource(if (s.hasDraft) R.string.surveys_form_continueDraft else R.string.surveys_form_answerAgain), onClick = { mode = Mode.New })
+                    PrimaryButton(stringResource(if (s.hasDraft) R.string.surveys_form_continueDraft else R.string.surveys_form_answerAgain), onClick = { mode = Mode.New }, modifier = Modifier.fillMaxWidth())
                 }
                 for (r in s.responses) {
                     Row(
@@ -333,7 +334,12 @@ private fun SurveyRunner(
             if (s.anonymous) Banner(stringResource(R.string.surveys_preview_anonymous), Tone.Brand)
         }
         if (readOnly) Banner(stringResource(R.string.surveys_form_readOnly), Tone.Neutral)
-        if (pages.size > 1) Text(tr(R.string.surveys_preview_step, "page" to idx + 1, "total" to pages.size), style = MaterialTheme.typography.labelMedium, color = c.fgMuted)
+        if (pages.size > 1) {
+            Text(tr(R.string.surveys_preview_step, "page" to idx + 1, "total" to pages.size), style = MaterialTheme.typography.labelMedium, color = c.fgMuted)
+            Box(Modifier.fillMaxWidth().height(8.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(4.dp)).background(c.surfaceHover)) {
+                Box(Modifier.fillMaxWidth((idx + 1f) / pages.size).fillMaxHeight().clip(androidx.compose.foundation.shape.RoundedCornerShape(4.dp)).background(c.primary))
+            }
+        }
         if (page.title.isNotBlank()) Text(page.title, style = MaterialTheme.typography.titleMedium, color = c.fg, modifier = Modifier.semantics { heading() })
         if (page.description.isNotBlank()) Markdown(page.description)
         failureText?.let { Banner(it, Tone.Danger) }
@@ -401,7 +407,8 @@ private fun SurveyQuestion(q: FormQuestion, value: JsonElement?, error: String?,
         Markdown(q.label)
         return
     }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    KCard(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp)) {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
             (q.label.ifBlank { q.key }) + if (q.required) " *" else "",
             style = MaterialTheme.typography.titleSmall,
@@ -410,6 +417,7 @@ private fun SurveyQuestion(q: FormQuestion, value: JsonElement?, error: String?,
         if (q.help.isNotBlank()) Text(q.help, style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
         SurveyControl(q, value, enabled, onChange)
         error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.dangerFg) }
+      }
     }
 }
 
