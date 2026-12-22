@@ -1,5 +1,8 @@
 package online.kourassa.app.ui.prof
 
+import online.kourassa.app.ui.kit.SectionTab
+import online.kourassa.app.ui.kit.SectionTabs
+
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
@@ -95,35 +98,24 @@ fun ProfClassScreen(graph: AppGraph, classId: String, title: String, onBack: () 
         if (k?.archived == true) Banner(tr(R.string.class_archivedBody, "date" to (Dates.parse(k.purgeAt)?.let { Dates.day(it, null) } ?: "—")), Tone.Neutral, Modifier.padding(horizontal = 12.dp))
         val pending = overview.value?.counts?.pendingRequests ?: 0
         val tabs = listOf(
-            ProfTab.Overview to stringResource(R.string.class_tab_overview),
-            ProfTab.Students to (stringResource(R.string.class_tab_students) + if (pending > 0) " ($pending)" else ""),
-            ProfTab.Attendance to stringResource(R.string.class_tab_attendance),
-            ProfTab.Materials to stringResource(R.string.class_tab_materials),
-            ProfTab.Assignments to stringResource(R.string.class_tab_assignments),
-            ProfTab.Quizzes to stringResource(R.string.class_tab_quizzes),
-            ProfTab.Labs to stringResource(R.string.class_tab_labs),
-            ProfTab.Exams to stringResource(R.string.class_tab_exams),
-            ProfTab.Presentations to stringResource(R.string.class_tab_presentations),
-            ProfTab.Gradebook to stringResource(R.string.class_tab_grades),
-            ProfTab.Surveys to stringResource(R.string.surveys_title),
-            ProfTab.Announcements to stringResource(R.string.class_tab_announcements),
-            ProfTab.Discussion to stringResource(R.string.class_tab_discussion),
-            ProfTab.Risk to stringResource(R.string.risk_title),
-            ProfTab.Settings to stringResource(R.string.class_tab_settings),
-            ProfTab.More to stringResource(R.string.mobile_more),
+            SectionTab(ProfTab.Overview, stringResource(R.string.class_tab_overview), R.drawable.ic_home),
+            SectionTab(ProfTab.Students, stringResource(R.string.class_tab_students), R.drawable.ic_groups, pending),
+            SectionTab(ProfTab.Attendance, stringResource(R.string.class_tab_attendance), R.drawable.ic_check),
+            SectionTab(ProfTab.Materials, stringResource(R.string.class_tab_materials), R.drawable.ic_book),
+            SectionTab(ProfTab.Assignments, stringResource(R.string.class_tab_assignments), R.drawable.ic_list),
+            SectionTab(ProfTab.Quizzes, stringResource(R.string.class_tab_quizzes), R.drawable.ic_timer),
+            SectionTab(ProfTab.Labs, stringResource(R.string.class_tab_labs), R.drawable.ic_school),
+            SectionTab(ProfTab.Exams, stringResource(R.string.class_tab_exams), R.drawable.ic_grades),
+            SectionTab(ProfTab.Presentations, stringResource(R.string.class_tab_presentations), R.drawable.ic_person),
+            SectionTab(ProfTab.Gradebook, stringResource(R.string.class_tab_grades), R.drawable.ic_grades),
+            SectionTab(ProfTab.Surveys, stringResource(R.string.surveys_title), R.drawable.ic_list),
+            SectionTab(ProfTab.Announcements, stringResource(R.string.class_tab_announcements), R.drawable.ic_notifications),
+            SectionTab(ProfTab.Discussion, stringResource(R.string.class_tab_discussion), R.drawable.ic_chat),
+            SectionTab(ProfTab.Risk, stringResource(R.string.risk_title), R.drawable.ic_alert),
+            SectionTab(ProfTab.Settings, stringResource(R.string.class_tab_settings), R.drawable.ic_settings),
+            SectionTab(ProfTab.More, stringResource(R.string.mobile_more), R.drawable.ic_menu),
         )
-        ScrollableTabRow(
-            selectedTabIndex = tabs.indexOfFirst { it.first == tab }.coerceAtLeast(0),
-            containerColor = c.canvas,
-            contentColor = c.primaryFg,
-            edgePadding = 12.dp,
-            indicator = { positions ->
-                val i = tabs.indexOfFirst { it.first == tab }
-                if (i in positions.indices) TabRowDefaults.SecondaryIndicator(Modifier.tabIndicatorOffset(positions[i]), color = c.primary)
-            },
-        ) {
-            for ((t, label) in tabs) Tab(selected = t == tab, onClick = { tab = t }, text = { Text(label) }, selectedContentColor = c.primaryFg, unselectedContentColor = c.fgMuted)
-        }
+        SectionTabs(tabs, tab, { tab = it }, sheetTitle = k?.title ?: title, moreLabel = stringResource(R.string.mobile_more))
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             if (k == null) {
                 LoadedContent(klass) { }

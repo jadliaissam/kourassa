@@ -202,8 +202,8 @@ private fun SurveyScreen(graph: AppGraph, classId: String, id: String, zone: Str
     var survey by remember(id) { mutableStateOf<StudentSurvey?>(null) }
     LaunchedEffect(loaded.value) { loaded.value?.let { fresh -> survey = fresh.copy(form = fresh.form ?: survey?.form) } }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_arrow_back), stringResource(R.string.surveys_form_back), tint = c.fgMuted, modifier = Modifier.autoMirror()) }
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+            online.kourassa.app.ui.kit.BackButton(onBack, stringResource(R.string.surveys_form_back))
             Text(survey?.title.orEmpty(), style = MaterialTheme.typography.titleLarge, color = c.fg, modifier = Modifier.weight(1f).semantics { heading() })
         }
         val s = survey

@@ -136,8 +136,8 @@ fun PhdScreen(graph: AppGraph, phdId: String, onBack: () -> Unit) {
     var tab by rememberSaveable(phdId) { mutableStateOf(PhdTab.Overview) }
     BackHandler(onBack = onBack)
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_arrow_back), stringResource(R.string.phd_studentBackToList), tint = c.fgMuted, modifier = Modifier.autoMirror()) }
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+            online.kourassa.app.ui.kit.BackButton(onBack, stringResource(R.string.phd_studentBackToList))
             Text(stringResource(R.string.phd_studentTitle), style = MaterialTheme.typography.titleLarge, color = c.fg, modifier = Modifier.weight(1f).semantics { heading() })
         }
         ScrollableTabRow(selectedTabIndex = tab.ordinal, containerColor = c.canvas, contentColor = c.primaryFg, edgePadding = 12.dp) {

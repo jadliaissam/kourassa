@@ -18,10 +18,10 @@ data class ShadowLayer(val y: Int, val blur: Int, val spread: Int, val color: (S
 enum class Elevation(val inset: ShadowLayer?, val drops: List<ShadowLayer>) {
     Flat(null, emptyList()),
 
-    /** `inset 0 1px 0 0 highlight, 0 1px 2px 0 tint-sm, 0 1px 3px 0 tint-xs` */
+    /** The redesign's card: `0 1px 2px tint-sm (6 %), 0 10px 24px -14px tint-md (16 %)`. */
     Card(
-        ShadowLayer(1, 0, 0) { it.shadowHighlight },
-        listOf(ShadowLayer(1, 2, 0) { it.shadowTintSm }, ShadowLayer(1, 3, 0) { it.shadowTintXs }),
+        null,
+        listOf(ShadowLayer(1, 2, 0) { it.shadowTintSm }, ShadowLayer(10, 24, -14) { it.shadowTintMd }),
     ),
 
     /** `inset 0 1px 0 0 highlight, 0 2px 4px -1px tint-sm, 0 8px 16px -4px tint-md, 0 16px 32px -8px tint-xs` */

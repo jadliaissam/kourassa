@@ -12,7 +12,7 @@ data class ToneColors(val container: Color, val content: Color, val ring: Color,
 
 private fun Scale.tinted(dark: Boolean, text: Color = s700, ringAlpha: Float = 0.15f) =
     if (dark) ToneColors(s500.copy(alpha = 0.12f), s300, s400.copy(alpha = 0.20f), s500)
-    else ToneColors(s50, text, s600.copy(alpha = ringAlpha), s500)
+    else ToneColors(s100, text, s600.copy(alpha = ringAlpha), s500)
 
 private val Success = Scale(
     Palette.Success50, Palette.Success100, Palette.Success200, Palette.Success300, Palette.Success400, Palette.Success500,
@@ -27,7 +27,7 @@ private val Danger = Scale(
     Palette.Danger600, Palette.Danger700, Palette.Danger800, Palette.Danger900, Palette.Danger950,
 )
 
-// Light: bg-x-50 text-x-700 ring-x-600/15; dark: bg-x-500/12 text-x-300 ring-x-400/20; dot x-500.
+// Light (the redesign's pills and bubbles): bg-x-100 text-x-700 ring-x-600/15; dark: bg-x-500/12 text-x-300 ring-x-400/20; dot x-500.
 fun toneColors(tone: Tone, colors: SemanticColors, brand: Scale, accent: Scale, dark: Boolean): ToneColors = when (tone) {
     Tone.Neutral -> ToneColors(colors.surfaceSunken, colors.fgMuted, colors.border, colors.fgSubtle)
     Tone.Brand -> brand.tinted(dark)

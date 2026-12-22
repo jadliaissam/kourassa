@@ -1,5 +1,8 @@
 package online.kourassa.app.ui.student
 
+import online.kourassa.app.ui.kit.SectionTab
+import online.kourassa.app.ui.kit.SectionTabs
+
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
@@ -89,8 +92,8 @@ fun ClassScreen(graph: AppGraph, classId: String, title: String, onBack: () -> U
     }
     BackHandler(onBack = onBack)
     Column(Modifier.fillMaxSize().testTag("student-class")) {
-        Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_arrow_back), stringResource(R.string.account_phone_back), tint = c.fgMuted, modifier = Modifier.autoMirror()) }
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+            online.kourassa.app.ui.kit.BackButton(onBack, stringResource(R.string.account_phone_back))
             Column(Modifier.weight(1f)) {
                 Text(klass.value?.title ?: title, style = MaterialTheme.typography.titleLarge, color = c.fg, modifier = Modifier.semantics { heading() })
                 klass.value?.professorName?.takeIf { it.isNotEmpty() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = c.fgMuted) }
@@ -100,35 +103,23 @@ fun ClassScreen(graph: AppGraph, classId: String, title: String, onBack: () -> U
             if (k.pending) Banner(stringResource(R.string.studentClass_pending), Tone.Warning, Modifier.padding(horizontal = 12.dp))
             if (k.readOnly) Banner(stringResource(R.string.studentClass_readOnly), Tone.Neutral, Modifier.padding(horizontal = 12.dp))
         }
+        // The redesign's order: Annonces, Supports, Devoirs, Présence, then the rest under "Plus".
         val tabs = listOf(
-            ClassTab.Announcements to stringResource(R.string.announcements_title),
-            ClassTab.Discussion to stringResource(R.string.chat_title),
-            ClassTab.Attendance to stringResource(R.string.studentClass_section_attendance),
-            ClassTab.Materials to stringResource(R.string.studentClass_section_materials),
-            ClassTab.Assignments to stringResource(R.string.assignments_studentTitle),
-            ClassTab.Labs to stringResource(R.string.class_tab_labs),
-            ClassTab.Quizzes to stringResource(R.string.take_title),
-            ClassTab.Presentations to stringResource(R.string.class_tab_presentations),
-            ClassTab.Surveys to stringResource(R.string.class_tab_surveys),
-            ClassTab.Points to stringResource(R.string.engagement_column),
-            ClassTab.Grades to stringResource(R.string.studentClass_section_grades),
-            ClassTab.Syllabus to stringResource(R.string.syllabus_label),
-            ClassTab.More to stringResource(R.string.mobile_more),
-        ).filter { it.first != ClassTab.Points || points.value?.enabled == true }
-        ScrollableTabRow(
-            selectedTabIndex = tabs.indexOfFirst { it.first == tab }.coerceAtLeast(0),
-            containerColor = c.canvas,
-            contentColor = c.primaryFg,
-            edgePadding = 12.dp,
-            indicator = { positions ->
-                val i = tabs.indexOfFirst { it.first == tab }
-                if (i in positions.indices) TabRowDefaults.SecondaryIndicator(Modifier.tabIndicatorOffset(positions[i]), color = c.primary)
-            },
-        ) {
-            for ((t, label) in tabs) {
-                Tab(selected = t == tab, onClick = { tab = t }, text = { Text(label) }, selectedContentColor = c.primaryFg, unselectedContentColor = c.fgMuted)
-            }
-        }
+            SectionTab(ClassTab.Announcements, stringResource(R.string.announcements_title), R.drawable.ic_notifications),
+            SectionTab(ClassTab.Materials, stringResource(R.string.studentClass_section_materials), R.drawable.ic_book),
+            SectionTab(ClassTab.Assignments, stringResource(R.string.assignments_studentTitle), R.drawable.ic_list),
+            SectionTab(ClassTab.Attendance, stringResource(R.string.studentClass_section_attendance), R.drawable.ic_check),
+            SectionTab(ClassTab.Discussion, stringResource(R.string.chat_title), R.drawable.ic_chat),
+            SectionTab(ClassTab.Labs, stringResource(R.string.class_tab_labs), R.drawable.ic_school),
+            SectionTab(ClassTab.Quizzes, stringResource(R.string.take_title), R.drawable.ic_timer),
+            SectionTab(ClassTab.Presentations, stringResource(R.string.class_tab_presentations), R.drawable.ic_person),
+            SectionTab(ClassTab.Surveys, stringResource(R.string.class_tab_surveys), R.drawable.ic_list),
+            SectionTab(ClassTab.Points, stringResource(R.string.engagement_column), R.drawable.ic_grades),
+            SectionTab(ClassTab.Grades, stringResource(R.string.studentClass_section_grades), R.drawable.ic_grades),
+            SectionTab(ClassTab.Syllabus, stringResource(R.string.syllabus_label), R.drawable.ic_book),
+            SectionTab(ClassTab.More, stringResource(R.string.mobile_more), R.drawable.ic_menu),
+        ).filter { it.value != ClassTab.Points || points.value?.enabled == true }
+        SectionTabs(tabs, tab, { tab = it }, sheetTitle = klass.value?.title ?: title, moreLabel = stringResource(R.string.mobile_more))
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             val k = klass.value
             when (tab) {
@@ -269,8 +260,8 @@ private fun ItemScreen(graph: AppGraph, classId: String, itemId: String, onBack:
     val loaded = rememberLoaded(classId, itemId) { graph.studentApi.item(classId, itemId) }
     var done by rememberSaveable(itemId) { mutableStateOf<Boolean?>(null) }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_arrow_back), stringResource(R.string.account_phone_back), tint = c.fgMuted, modifier = Modifier.autoMirror()) }
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+            online.kourassa.app.ui.kit.BackButton(onBack, stringResource(R.string.account_phone_back))
             Text(loaded.value?.title.orEmpty(), style = MaterialTheme.typography.titleLarge, color = c.fg, modifier = Modifier.weight(1f).semantics { heading() })
         }
         LoadedContent(loaded) { item ->

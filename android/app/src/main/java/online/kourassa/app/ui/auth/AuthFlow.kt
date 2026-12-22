@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -152,22 +153,17 @@ private fun LoginScreen(graph: AppGraph, notice: String?, onForgot: () -> Unit, 
         title = stringResource(R.string.login_title),
         version = graph.version,
         modifier = Modifier.testTag("login"),
-        footer = {
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                GhostButton(stringResource(R.string.student_createAccount), onSignup)
-            }
-        },
     ) {
+        // The redesign's order: fields, sign in, forgot, "ou", Google, create an account.
         if (notice != null) Banner(notice, Tone.Brand)
         ErrorText.text(failure)?.let { Banner(it, Tone.Danger) }
-        if (googleOn) {
-            GoogleButton(graph, onResult = { failure = it.takeIf { r -> r !is ApiResult.Ok } })
-            OrDivider()
-        }
         EmailField(email, { email = it })
         PasswordField(password, { password = it }, stringResource(R.string.login_password), onDone = submit)
         PrimaryButton(stringResource(R.string.login_submit), onClick = submit, modifier = Modifier.fillMaxWidth(), loading = busy, enabled = email.isNotBlank() && password.isNotEmpty())
-        GhostButton(stringResource(R.string.login_forgot), onForgot, Modifier.align(Alignment.CenterHorizontally))
+        GhostButton(stringResource(R.string.login_forgot), onForgot, Modifier.fillMaxWidth())
+        OrDivider()
+        if (googleOn) GoogleButton(graph, onResult = { failure = it.takeIf { r -> r !is ApiResult.Ok } })
+        online.kourassa.app.ui.kit.TonalButton(stringResource(R.string.student_createAccount), onSignup, Modifier.fillMaxWidth())
     }
 }
 
@@ -175,9 +171,9 @@ private fun LoginScreen(graph: AppGraph, notice: String?, onForgot: () -> Unit, 
 private fun OrDivider() {
     val c = KTheme.colors
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        HorizontalDivider(Modifier.weight(1f), color = c.border)
-        Text(stringResource(R.string.login_or), style = MaterialTheme.typography.labelMedium, color = c.fgMuted)
-        HorizontalDivider(Modifier.weight(1f), color = c.border)
+        HorizontalDivider(Modifier.weight(1f), color = c.borderStrong)
+        Text(stringResource(R.string.login_or), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
+        HorizontalDivider(Modifier.weight(1f), color = c.borderStrong)
     }
 }
 
@@ -202,14 +198,14 @@ fun GoogleButton(graph: AppGraph, onResult: (ApiResult<*>) -> Unit, joinCode: St
             }
         },
         enabled = !busy,
-        modifier = Modifier.fillMaxWidth().testTag("google"),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("google"),
         shape = Radii.Control,
         border = androidx.compose.foundation.BorderStroke(1.dp, c.border),
         colors = ButtonDefaults.outlinedButtonColors(containerColor = c.surface, contentColor = c.fg),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Image(painterResource(R.drawable.ic_google), contentDescription = null, modifier = Modifier.size(18.dp))
-            Text(stringResource(R.string.login_google), style = MaterialTheme.typography.labelLarge)
+            Text(stringResource(R.string.login_google), style = MaterialTheme.typography.labelLarge, color = c.fg)
         }
     }
 }

@@ -39,6 +39,11 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -163,8 +168,20 @@ fun RoleShell(
     val chatUnread = online.kourassa.app.ui.common.rememberLoaded(account.activeOrgId, refresh = chatLive) {
         if (Dest.StudentChat in tabs) graph.chatApi.unread() else online.kourassa.app.api.ApiResult.Ok(online.kourassa.app.api.UnreadTotals())
     }.value?.total ?: 0
+    // The professor's institution, shown as a pill on the home (the redesign's Accueil).
+    val orgName = online.kourassa.app.ui.common.rememberLoaded(account.activeOrgId) {
+        if (account.isProfessor) graph.authApi.myOrgs() else online.kourassa.app.api.ApiResult.Ok(emptyList())
+    }.value?.firstOrNull { it.id == account.activeOrgId }?.name
     ShellLayout(tabs, tab, { tab = it }, badges = mapOf(Dest.StudentChat to chatUnread), topBar = {
-        TopBar(title = stringResource(tab.label), bell = if (hasBell) unread else null, onBell = { bell = true })
+        TopBar(
+            title = stringResource(tab.label),
+            subtitle = if (tab == Dest.StudentToday) online.kourassa.app.ui.common.Dates.shortDay(java.util.Date(), null) else null,
+            org = if (tab == Dest.ProfHome) orgName else null,
+            onOrg = { tab = Dest.More },
+            bell = if (hasBell) unread else null,
+            onBell = { bell = true },
+            onSearch = if (account.isProfessor && !account.isAdmin) ({ profTool = online.kourassa.app.ui.prof.ProfTool.Search; tab = Dest.More }) else null,
+        )
     }, banner = {
         if (account.impersonating) {
             Banner("${tr(R.string.impersonation_banner_title)} ${tr(R.string.impersonation_banner_who)} ${account.name(false)}", Tone.Warning)
@@ -273,7 +290,7 @@ private fun BottomBar(tabs: List<Dest>, tab: Dest, onTab: (Dest) -> Unit, badges
     val colors = KTheme.colors
     val dark = KTheme.isDark
     val brand = toneColors(Tone.Brand, colors, KTheme.brand, KTheme.accent, dark)
-    val selected = colors.primaryFg
+    val selected = colors.primary
     Column {
         HorizontalDivider(color = colors.border, thickness = 1.dp)
         NavigationBar(
@@ -288,7 +305,7 @@ private fun BottomBar(tabs: List<Dest>, tab: Dest, onTab: (Dest) -> Unit, badges
                     selected = t == tab,
                     onClick = { onTab(t) },
                     icon = { TabIcon(t, badges[t] ?: 0) },
-                    label = { Text(stringResource(t.label), maxLines = 1) },
+                    label = { Text(stringResource(t.label), maxLines = 1, style = MaterialTheme.typography.labelSmall) },
                     colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = selected,
                         selectedTextColor = selected,
@@ -336,29 +353,70 @@ private fun Rail(tabs: List<Dest>, tab: Dest, onTab: (Dest) -> Unit, badges: Map
     }
 }
 
-/** The space's top bar: the tab's title and the bell with its unread badge ([bell] null: no bell). */
+/**
+ * The space's top bar (the redesign's): the tab's title in 24 sp ExtraBold (or the
+ * institution's pill on the professor's home), then round buttons for search and
+ * the bell, which carries a red dot when something is unread ([bell] null: no bell).
+ */
 @Composable
-private fun TopBar(title: String, bell: Int?, onBell: () -> Unit) {
+private fun TopBar(
+    title: String,
+    bell: Int?,
+    onBell: () -> Unit,
+    subtitle: String? = null,
+    org: String? = null,
+    onOrg: () -> Unit = {},
+    onSearch: (() -> Unit)? = null,
+) {
     val c = KTheme.colors
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 4.dp),
+        Modifier.fillMaxWidth().heightIn(min = 62.dp).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
     ) {
-        Text(title, style = MaterialTheme.typography.titleLarge, color = c.fg, modifier = Modifier.weight(1f).semantics { heading() })
+        if (org != null) {
+            Row(Modifier.weight(1f)) { OrgPill(org, onOrg) }
+        } else {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.headlineLarge, color = c.fg, modifier = Modifier.semantics { heading() })
+                if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
+            }
+        }
+        if (onSearch != null) online.kourassa.app.ui.kit.CircleIconButton(R.drawable.ic_search, stringResource(R.string.search_label), onSearch)
         if (bell != null) {
             val label = when {
                 bell <= 0 -> stringResource(R.string.notifications_bell)
                 bell >= 100 -> stringResource(R.string.notifications_bellUnreadMany)
                 else -> trp(R.plurals.notifications_bellUnread, bell)
             }
-            IconButton(onClick = onBell, modifier = Modifier.testTag("bell").semantics { contentDescription = label }) {
-                BadgedBox(badge = {
-                    if (bell > 0) Badge(containerColor = c.primary, contentColor = c.fgOnBrand) { Text(if (bell >= 100) "99+" else bell.toString()) }
-                }) {
-                    Icon(painterResource(R.drawable.ic_notifications), contentDescription = null, tint = c.fgMuted)
-                }
-            }
+            online.kourassa.app.ui.kit.CircleIconButton(R.drawable.ic_notifications, label, onBell, Modifier.testTag("bell"), dot = bell > 0)
         }
+    }
+}
+
+/** The institution as a pill: its initial in a gradient disc and its name (opens More, where it can be switched). */
+@Composable
+private fun OrgPill(name: String, onClick: () -> Unit) {
+    val c = KTheme.colors
+    val brand = KTheme.brand
+    Row(
+        Modifier.heightIn(min = 44.dp)
+            .clip(androidx.compose.foundation.shape.CircleShape)
+            .background(c.surface)
+            .border(1.dp, c.border, androidx.compose.foundation.shape.CircleShape)
+            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+            .padding(start = 6.dp, end = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(9.dp),
+    ) {
+        androidx.compose.foundation.layout.Box(
+            Modifier.size(30.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                .background(androidx.compose.ui.graphics.Brush.linearGradient(online.kourassa.app.ui.theme.gradientStops(listOf(brand.s600, brand.s400)))),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(name.trim().take(1).uppercase(), style = MaterialTheme.typography.labelLarge.copy(fontFamily = online.kourassa.app.ui.theme.Jakarta, fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold), color = c.fgOnBrand)
+        }
+        Text(name, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = c.fg, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }
 

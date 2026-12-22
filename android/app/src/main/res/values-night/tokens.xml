@@ -3,8 +3,8 @@
 <resources>
     <color name="token_canvas">#FF080A0E</color>
     <color name="token_surface">#FF0E1016</color>
-    <color name="token_brand_400">#FF8B94FF</color>
-    <color name="token_brand_600">#FF5B56ED</color>
-    <color name="token_brand_800">#FF3B34A5</color>
+    <color name="token_brand_400">#FF8894FF</color>
+    <color name="token_brand_600">#FF5954F3</color>
+    <color name="token_brand_800">#FF3932AA</color>
     <color name="token_white">#FFFFFFFF</color>
 </resources>

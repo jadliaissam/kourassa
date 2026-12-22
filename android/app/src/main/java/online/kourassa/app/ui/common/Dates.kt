@@ -21,6 +21,14 @@ object Dates {
     fun day(d: Date, zone: String?): String =
         SimpleDateFormat("EEEE d MMMM", Locale.getDefault()).apply { timeZone = tz(zone) }.format(d).replaceFirstChar { it.titlecase(Locale.getDefault()) }
 
+    /** "mer. 23 déc." in [zone] (the redesign's short dates). */
+    fun shortDay(d: Date, zone: String?): String =
+        SimpleDateFormat("EEE d MMM", Locale.getDefault()).apply { timeZone = tz(zone) }.format(d).replaceFirstChar { it.titlecase(Locale.getDefault()) }
+
+    /** "Mer. 10:30" in [zone]: the weekday and the time. */
+    fun weekdayTime(d: Date, zone: String?): String =
+        SimpleDateFormat("EEE", Locale.getDefault()).apply { timeZone = tz(zone) }.format(d).replaceFirstChar { it.titlecase(Locale.getDefault()) } + " " + time(d, zone)
+
     /** "08:30" (the locale's short time) in [zone]. */
     fun time(d: Date, zone: String?): String = DateFormat.getTimeInstance(DateFormat.SHORT, Locale.getDefault()).apply { timeZone = tz(zone) }.format(d)
 

@@ -223,8 +223,8 @@ private fun AttemptScreen(graph: AppGraph, attemptId: String, zone: String?, onC
     val loaded = rememberLoaded(attemptId) { graph.quizApi.attempt(attemptId) }
     val c = KTheme.colors
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onClose) { Icon(painterResource(R.drawable.ic_arrow_back), stringResource(R.string.take_back), tint = c.fgMuted, modifier = Modifier.autoMirror()) }
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+            online.kourassa.app.ui.kit.BackButton(onClose, stringResource(R.string.take_back))
             Text(loaded.value?.title ?: stringResource(R.string.take_title), style = MaterialTheme.typography.titleLarge, color = c.fg, modifier = Modifier.weight(1f).semantics { heading() })
         }
         LoadedContent(loaded) { attempt ->
@@ -671,8 +671,8 @@ private fun ReviewScreen(graph: AppGraph, classId: String, quizId: String, zone:
     val c = KTheme.colors
     val loaded = rememberLoaded(classId, quizId) { graph.quizApi.review(classId, quizId) }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_arrow_back), stringResource(R.string.take_back), tint = c.fgMuted, modifier = Modifier.autoMirror()) }
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+            online.kourassa.app.ui.kit.BackButton(onBack, stringResource(R.string.take_back))
             Text(loaded.value?.title ?: stringResource(R.string.myReview_open), style = MaterialTheme.typography.titleLarge, color = c.fg, modifier = Modifier.weight(1f).semantics { heading() })
         }
         if (loaded.value == null && loaded.failure is ApiResult.HttpError) {

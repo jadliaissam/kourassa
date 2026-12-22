@@ -126,8 +126,8 @@ private fun LabScreen(graph: AppGraph, classId: String, labId: String, zone: Str
     val c = KTheme.colors
     val loaded = rememberLoaded(classId, labId, refresh = live) { graph.labsApi.get(classId, labId) }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_arrow_back), stringResource(R.string.account_phone_back), tint = c.fgMuted, modifier = Modifier.autoMirror()) }
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+            online.kourassa.app.ui.kit.BackButton(onBack, stringResource(R.string.account_phone_back))
             Text(loaded.value?.title.orEmpty(), style = MaterialTheme.typography.titleLarge, color = c.fg, modifier = Modifier.weight(1f).semantics { heading() })
         }
         LoadedContent(loaded) { lab -> LabBody(graph, classId, lab, zone, readOnly, onChanged = { loaded.reload() }) }

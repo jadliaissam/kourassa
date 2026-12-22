@@ -1,5 +1,16 @@
 package online.kourassa.app.ui.student
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.sp
+import online.kourassa.app.ui.kit.RowDivider
+import online.kourassa.app.ui.kit.SectionHeader
+import online.kourassa.app.ui.theme.Radii
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -38,8 +49,8 @@ import online.kourassa.app.ui.theme.Tone
 val CLASS_EVENTS = arrayOf("membership.changed", "quiz.*", "lab.*", "attendance.*", "content.*", "announcement.*", "grades.*", "assignment.*", "engagement.*", "justification.*", "survey.*", "presentation.*", "chat.settings", "chat.mute")
 
 /**
- * Today (the web's /home on a phone): what is open now and the next 7 days,
- * then the classes. Tapping a class opens it.
+ * Today (the redesign's Aujourd'hui): what is open now as hero cards, the next
+ * 7 days in one card, then the classes in one card. Tapping a class opens it.
  */
 @Composable
 fun StudentToday(graph: AppGraph, onClass: (MyClass) -> Unit) {
@@ -50,34 +61,101 @@ fun StudentToday(graph: AppGraph, onClass: (MyClass) -> Unit) {
         val from = java.util.Date()
         graph.studentApi.calendar(from, Dates.plusDays(Dates.startOfToday(zone), 8))
     }
+    val col = Modifier.widthIn(max = 720.dp).fillMaxWidth()
     LoadedContent(classes) { list ->
-        LazyColumn(Modifier.fillMaxSize().testTag("student-today"), horizontalAlignment = Alignment.CenterHorizontally) {
-            item { Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) { OpenNow(list, onClass) } }
+        LazyColumn(
+            Modifier.fillMaxSize().testTag("student-today"),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            val open = list.filter { it.openQuizzes.isNotEmpty() || it.openLabs.isNotEmpty() }
+            if (open.isNotEmpty()) {
+                item(key = "open-title") { SectionHeader(stringResource(R.string.studentClass_openNow_title), col) }
+                items(open, key = { "open:" + it.classId }) { c -> OpenHero(c, col) { onClass(c) } }
+            }
             val next = upcoming.value.orEmpty()
             if (next.isNotEmpty()) {
-                item { SectionTitle(stringResource(R.string.mobile_upcoming), Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) }
-                items(next.take(8), key = { "${it.kind}:${it.id}:${it.start}" }) { CalendarRow(it, Modifier.widthIn(max = 720.dp).padding(horizontal = 16.dp, vertical = 4.dp)) }
+                item(key = "next-title") { SectionHeader(stringResource(R.string.mobile_upcoming), col) }
+                item(key = "next") {
+                    KCard(col, contentPadding = PaddingValues(vertical = 2.dp)) {
+                        next.take(8).forEachIndexed { i, it ->
+                            if (i > 0) RowDivider(start = 62.dp)
+                            CalendarRow(it, Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+                        }
+                    }
+                }
             }
-            item { SectionTitle(stringResource(R.string.home_title), Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) }
+            item(key = "classes-title") { SectionHeader(stringResource(R.string.home_title), col) }
             if (list.isEmpty()) {
-                item { EmptyState(stringResource(R.string.home_noClasses), body = stringResource(R.string.home_noClassesHint), icon = R.drawable.ic_school) }
+                item(key = "empty") { EmptyState(stringResource(R.string.home_noClasses), body = stringResource(R.string.home_noClassesHint), icon = R.drawable.ic_school) }
+            } else {
+                item(key = "classes") { ClassList(list, onClass, col) }
             }
-            items(list, key = { it.classId }) { c -> ClassCard(c, { onClass(c) }, Modifier.widthIn(max = 720.dp).padding(horizontal = 16.dp, vertical = 6.dp)) }
+        }
+    }
+}
+
+/** An open quiz or lab of a class, on the solid primary card of the redesign. */
+@Composable
+private fun OpenHero(c: MyClass, modifier: Modifier, onOpen: () -> Unit) {
+    val col = KTheme.colors
+    val on = col.fgOnBrand
+    val q = c.openQuizzes.firstOrNull()
+    val l = c.openLabs.firstOrNull()
+    val line = when {
+        q != null -> tr(R.string.home_quizOpen, "until" to (Dates.parse(q.closesAt)?.let { Dates.time(it, c.timezone) }.orEmpty()))
+        l != null -> Dates.parse(l.closesAt)?.let { tr(R.string.home_labOpenUntil, "until" to Dates.time(it, c.timezone)) } ?: stringResource(R.string.home_labOpen)
+        else -> ""
+    }
+    Column(
+        modifier.clip(Radii.Hero).background(col.primary).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (c.professorName.isNotEmpty()) Text(c.professorName, style = MaterialTheme.typography.labelMedium, color = on)
+        Text(c.title, style = MaterialTheme.typography.headlineSmall, color = on, modifier = Modifier.semantics { heading() })
+        Text(line, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp), color = on)
+        Box(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(Radii.Control).background(col.surface)
+                .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onOpen),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(stringResource(R.string.mobile_open_class), style = MaterialTheme.typography.labelLarge, color = KTheme.brand.s800)
+        }
+    }
+}
+
+/** The classes in one card: a tinted bubble, the title, the professor, a status pill. */
+@Composable
+fun ClassList(list: List<MyClass>, onClass: (MyClass) -> Unit, modifier: Modifier = Modifier) {
+    KCard(modifier, contentPadding = PaddingValues(vertical = 2.dp)) {
+        list.forEachIndexed { i, c ->
+            if (i > 0) RowDivider(start = 62.dp)
+            ClassRow(c, i) { onClass(c) }
         }
     }
 }
 
 @Composable
-private fun OpenNow(list: List<MyClass>, onClass: (MyClass) -> Unit) {
-    val open = list.filter { it.openQuizzes.isNotEmpty() || it.openLabs.isNotEmpty() }
-    if (open.isEmpty()) return
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionTitle(stringResource(R.string.studentClass_openNow_title))
-        for (c in open) {
-            KCard(Modifier.fillMaxWidth(), onClick = { onClass(c) }) {
-                Text(c.title, style = MaterialTheme.typography.titleMedium, color = KTheme.colors.fg)
-                Badges(c)
-            }
+private fun ClassRow(c: MyClass, index: Int, onClick: () -> Unit) {
+    val col = KTheme.colors
+    val tones = listOf(Tone.Brand, Tone.Accent, Tone.Warning, Tone.Danger, Tone.Success)
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 54.dp).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = c.title, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        IconTile(R.drawable.ic_school, if (c.pending || c.readOnly) Tone.Neutral else tones[index % tones.size])
+        Column(Modifier.weight(1f)) {
+            Text(c.title, style = MaterialTheme.typography.titleSmall, color = col.fg)
+            val sub = listOfNotNull(c.professorName.ifEmpty { null }, c.groups.takeIf { it.isNotEmpty() }?.joinToString(" · ") { it.name }).joinToString(" · ")
+            if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall, color = col.fgMuted, modifier = Modifier.padding(top = 1.dp))
+        }
+        when {
+            c.pending -> StatusChip(stringResource(R.string.home_classPending), Tone.Warning)
+            c.openQuizzes.isNotEmpty() -> StatusChip(tr(R.string.home_quizOpen, "until" to (Dates.parse(c.openQuizzes.first().closesAt)?.let { Dates.time(it, c.timezone) }.orEmpty())), Tone.Brand)
+            c.openLabs.isNotEmpty() -> StatusChip(stringResource(R.string.home_labOpen), Tone.Accent)
         }
     }
 }
@@ -132,15 +210,22 @@ fun CalendarRow(item: CalendarItem, modifier: Modifier = Modifier) {
         "assignment" -> R.drawable.ic_list
         else -> R.drawable.ic_school
     }
+    val tone = when (item.kind) {
+        "session" -> Tone.Brand
+        "assignment" -> Tone.Warning
+        "lab" -> Tone.Success
+        else -> Tone.Accent
+    }
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        IconTile(icon, if (item.kind == "session") Tone.Accent else Tone.Brand, size = 36)
+        IconTile(icon, tone)
         Column(Modifier.weight(1f)) {
             val title = item.title.ifEmpty { item.group?.name ?: stringResource(R.string.attendance_wholeClass) }
-            Text("${stringResource(kind)} · $title", style = MaterialTheme.typography.bodyLarge, color = c.fg)
+            Text("${stringResource(kind)} · $title", style = MaterialTheme.typography.titleSmall, color = c.fg)
             Text(
-                listOfNotNull(start?.let { "${Dates.day(it, item.timezone)} ${Dates.time(it, item.timezone)}" }, item.classTitle.ifEmpty { null }).joinToString(" · "),
+                listOfNotNull(start?.let { "${Dates.shortDay(it, item.timezone)} ${Dates.time(it, item.timezone)}" }, item.classTitle.ifEmpty { null }).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
                 color = c.fgMuted,
+                modifier = Modifier.padding(top = 1.dp),
             )
         }
         if (item.extended) StatusChip(stringResource(R.string.calendar_extended), Tone.Success)

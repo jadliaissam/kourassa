@@ -78,10 +78,10 @@ enum class AdminTool(@StringRes val label: Int, @DrawableRes val icon: Int) {
 
 @Composable
 fun AdminToolLinks(onOpen: (AdminTool) -> Unit) {
-    KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 12.dp)) {
-        SectionTitle(stringResource(R.string.mobile_tools), Modifier.padding(horizontal = 20.dp))
-        for (t in AdminTool.entries) ListRow(stringResource(t.label), icon = t.icon, onClick = { onOpen(t) })
-    }
+    online.kourassa.app.ui.kit.ToolGrid(
+        stringResource(R.string.mobile_tools),
+        AdminTool.entries.map { t -> online.kourassa.app.ui.kit.ToolItem(stringResource(t.label), t.icon, online.kourassa.app.ui.theme.Tone.Neutral) { onOpen(t) } },
+    )
 }
 
 @Composable

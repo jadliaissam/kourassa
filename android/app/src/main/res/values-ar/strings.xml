@@ -55,4 +55,14 @@
     <string name="mobile_crash_copy">نسخ</string>
     <string name="mobile_crash_share">مشاركة</string>
     <string name="mobile_crash_continue">متابعة</string>
+    <!-- 2026-12 mobile redesign -->
+    <string name="mobile_home_hello">مرحبًا %1$s</string>
+    <string name="mobile_home_next">الحصة القادمة</string>
+    <string name="mobile_home_live">حصة جارية الآن</string>
+    <string name="mobile_home_todo">للمعالجة</string>
+    <string name="mobile_home_grade">أوراق للتصحيح</string>
+    <string name="mobile_home_pending">طلبات الانضمام</string>
+    <string name="mobile_see_all">عرض الكل</string>
+    <string name="mobile_open_class">فتح الفصل</string>
+    <string name="mobile_kpi_sessions">الحصص</string>
 </resources>

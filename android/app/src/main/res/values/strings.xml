@@ -56,4 +56,14 @@
     <string name="mobile_crash_copy">Copier</string>
     <string name="mobile_crash_share">Partager</string>
     <string name="mobile_crash_continue">Continuer</string>
+    <!-- 2026-12 mobile redesign -->
+    <string name="mobile_home_hello">Bonjour %1$s</string>
+    <string name="mobile_home_next">Prochaine séance</string>
+    <string name="mobile_home_live">Séance en cours</string>
+    <string name="mobile_home_todo">À traiter</string>
+    <string name="mobile_home_grade">Copies à corriger</string>
+    <string name="mobile_home_pending">Demandes d’inscription</string>
+    <string name="mobile_see_all">Voir tout</string>
+    <string name="mobile_open_class">Ouvrir la classe</string>
+    <string name="mobile_kpi_sessions">Séances</string>
 </resources>

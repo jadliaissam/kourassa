@@ -58,31 +58,40 @@ fun StudentCalendar(graph: AppGraph, professor: Boolean = false) {
     }
     val from = Dates.plusDays(Dates.startOfToday(zone), offset * WINDOW_DAYS)
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = { offset-- }) {
-            Icon(painterResource(R.drawable.ic_chevron_right), stringResource(R.string.calendar_prevWeek), tint = c.fgMuted, modifier = Modifier.rotate(180f).autoMirror())
-        }
+    Row(
+        Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
         Text(
-            "${Dates.day(from, zone)} – ${Dates.day(Dates.plusDays(from, WINDOW_DAYS - 1), zone)}",
-            style = MaterialTheme.typography.titleSmall,
-            color = c.fg,
+            "${Dates.shortDay(from, zone)} – ${Dates.shortDay(Dates.plusDays(from, WINDOW_DAYS - 1), zone)}",
+            style = MaterialTheme.typography.bodySmall,
+            color = c.fgMuted,
             modifier = Modifier.weight(1f).semantics { heading() },
         )
         if (offset != 0) GhostButton(stringResource(R.string.calendar_today), onClick = { offset = 0 })
-        IconButton(onClick = { offset++ }) {
-            Icon(painterResource(R.drawable.ic_chevron_right), stringResource(R.string.calendar_nextWeek), tint = c.fgMuted, modifier = Modifier.autoMirror())
-        }
+        online.kourassa.app.ui.kit.CircleIconButton(R.drawable.ic_arrow_back, stringResource(R.string.calendar_prevWeek), { offset-- }, mirror = true)
+        online.kourassa.app.ui.kit.CircleIconButton(R.drawable.ic_chevron_right, stringResource(R.string.calendar_nextWeek), { offset++ }, mirror = true)
     }
     LoadedContent(loaded) { items ->
         if (items.isEmpty()) {
             EmptyState(stringResource(R.string.calendar_empty), icon = R.drawable.ic_calendar)
         } else {
             val days = items.sortedBy { it.start }.groupBy { Dates.parse(it.start)?.let { d -> Dates.dayKey(d, it.timezone) } ?: 0 }
-            LazyColumn(Modifier.widthIn(max = 720.dp).fillMaxSize().testTag("student-calendar"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((_, dayItems) in days) {
+            LazyColumn(Modifier.widthIn(max = 720.dp).fillMaxSize().testTag("student-calendar"), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((key, dayItems) in days) {
                     val first = Dates.parse(dayItems.first().start)
-                    item { Text(first?.let { Dates.day(it, dayItems.first().timezone) }.orEmpty(), style = MaterialTheme.typography.titleSmall, color = c.primaryFg, modifier = Modifier.padding(top = 8.dp).semantics { heading() }) }
-                    items(dayItems, key = { "${it.kind}:${it.id}:${it.start}" }) { CalendarRow(it) }
+                    item(key = "d$key") {
+                        online.kourassa.app.ui.kit.SectionHeader(first?.let { Dates.shortDay(it, dayItems.first().timezone) }.orEmpty(), Modifier.padding(top = 6.dp))
+                    }
+                    item(key = "c$key") {
+                        online.kourassa.app.ui.kit.KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 2.dp)) {
+                            dayItems.forEachIndexed { i, it ->
+                                if (i > 0) online.kourassa.app.ui.kit.RowDivider(start = 62.dp)
+                                CalendarRow(it, Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+                            }
+                        }
+                    }
                 }
             }
         }

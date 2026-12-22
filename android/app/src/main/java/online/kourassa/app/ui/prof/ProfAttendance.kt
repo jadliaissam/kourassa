@@ -114,18 +114,10 @@ internal fun sessionStatusLabel(status: String) = when (status) {
     else -> R.string.attendance_status_closed
 }
 
-/** A back arrow, a title and an optional line under it. */
+/** A back button, a title and an optional line under it (the redesign's screen header). */
 @Composable
 internal fun BackHeader(title: String, subtitle: String?, onBack: () -> Unit, actions: @Composable () -> Unit = {}) {
-    val c = KTheme.colors
-    Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_arrow_back), stringResource(R.string.account_phone_back), tint = c.fgMuted, modifier = Modifier.autoMirror()) }
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleLarge, color = c.fg, modifier = Modifier.semantics { heading() })
-            if (!subtitle.isNullOrEmpty()) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
-        }
-        actions()
-    }
+    online.kourassa.app.ui.kit.ScreenHeader(title, subtitle = subtitle, onBack = onBack) { actions() }
 }
 
 /**
