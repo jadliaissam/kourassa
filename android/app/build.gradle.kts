@@ -61,7 +61,7 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.kourassa"
+        applicationId = "online.kourassa.app"
         minSdk = 24
         targetSdk = 37
         versionCode = appVersionCode

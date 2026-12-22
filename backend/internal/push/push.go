@@ -72,7 +72,7 @@ func (s *Service) assetLinks(w http.ResponseWriter, _ *http.Request) error {
 }
 
 // AndroidPackage is the app's application id (android/app/build.gradle.kts).
-const AndroidPackage = "com.kourassa"
+const AndroidPackage = "online.kourassa.app"
 
 type deviceIn struct {
 	Token      string `json:"token"`

@@ -19,4 +19,4 @@ class BaselineProfileGenerator {
     }
 }
 
-internal const val TARGET_PACKAGE = "com.kourassa"
+internal const val TARGET_PACKAGE = "online.kourassa.app"
