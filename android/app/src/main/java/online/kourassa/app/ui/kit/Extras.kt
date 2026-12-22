@@ -538,3 +538,17 @@ fun GroupSegment(index: Int, count: Int, modifier: Modifier = Modifier, dividerS
         content()
     }
 }
+
+/** A label and its value on one row of a grouped card (the redesign's details lists). */
+@Composable
+fun KeyValueRow(label: String, value: String) {
+    val c = KTheme.colors
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp), color = c.fgMuted, modifier = Modifier.weight(1f))
+        Text(value, style = MaterialTheme.typography.titleSmall, color = c.fg, textAlign = TextAlign.End)
+    }
+}
