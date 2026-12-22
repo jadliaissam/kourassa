@@ -18,16 +18,17 @@ class App : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        CrashReport.install(this)
         // Foreground = at least one started activity: the socket runs then, push shows otherwise.
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             private var started = 0
 
             override fun onActivityStarted(activity: Activity) {
-                if (started++ == 0) graph.foreground = true
+                if (started++ == 0) runCatching { graph.foreground = true }
             }
 
             override fun onActivityStopped(activity: Activity) {
-                if (--started == 0) graph.foreground = false
+                if (--started == 0) runCatching { graph.foreground = false }
             }
 
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit

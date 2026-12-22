@@ -1,5 +1,6 @@
 package online.kourassa.app.ui.kit
 
+import online.kourassa.app.ui.theme.gradientStops
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -150,7 +151,7 @@ private fun KButton(
         .graphicsLayer { scaleX = scale; scaleY = scale }
     m = when (kind) {
         ButtonKind.Primary -> m.elevation(Elevation.Control, Radii.Control).clip(Radii.Control)
-            .background(Brush.verticalGradient(listOf(brand.s600, brand.s700)))
+            .background(Brush.verticalGradient(gradientStops(listOf(brand.s600, brand.s700))))
         ButtonKind.Secondary -> m.elevation(Elevation.Control, Radii.Control).clip(Radii.Control)
             .background(colors.surface).border(1.dp, colors.border, Radii.Control)
         ButtonKind.Ghost -> m.clip(Radii.Control)
