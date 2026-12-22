@@ -13,11 +13,11 @@
 
 ## Before 1.0.0
 
-These need the owner:
+These need the owner. Done on 2026-12-22: the release keystore and its four secrets, `GOOGLE_SERVICES_JSON_BASE64`, the key's fingerprints on `online.kourassa.app` in Firebase, and the repository variable `GOOGLE_SERVER_CLIENT_ID`.
 
-- The release keystore and the secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`, then `ANDROID_CERT_SHA256` on the server.
-- Firebase: `GOOGLE_SERVICES_JSON_BASE64` (push, Remote Config) and `FCM_CREDENTIALS_JSON` on the server.
-- Google sign-in: the Android OAuth client, `GOOGLE_ANDROID_CLIENT_IDS` on the server and the repository variable `GOOGLE_SERVER_CLIENT_ID`.
+Still open:
+
+- Server (`/opt/kourassa/api.env`), once this stack is deployed: `ANDROID_CERT_SHA256=AF:49:C4:1D:ED:71:69:B5:E8:72:48:22:BA:75:B6:2E:61:01:F4:EF:FE:D3:0E:1E:04:95:3F:46:41:D9:1C:92`, `GOOGLE_ANDROID_CLIENT_IDS` (the Android OAuth client; the Capacitor wrapper's `GOOGLE_ANDROID_CLIENT_ID` is not read) and `FCM_CREDENTIALS_JSON`.
 - A pass on real phones (small phone, mid-range, tablet, Samsung, Xiaomi) with TalkBack and in Arabic, and the start-up and scrolling times measured on them.
 
 ## Known limits
