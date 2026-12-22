@@ -204,6 +204,13 @@ server {
     # MCP connector (docs/specs/mcp.md): the OAuth discovery documents, the
     # authorization server's endpoints and the MCP endpoint go to the API.
     # /oauth/consent is an SPA page and stays with the location / below.
+    # Android App Links (docs/specs/mobile.md): the app's signing certificates.
+    location = /.well-known/assetlinks.json {
+        include /etc/nginx/snippets/security.conf;
+        include /etc/nginx/snippets/proxy.conf;
+        limit_req zone=public_read burst=300 nodelay;
+        proxy_pass $api;
+    }
     location /.well-known/oauth- {
         include /etc/nginx/snippets/security.conf;
         include /etc/nginx/snippets/proxy.conf;

@@ -46,6 +46,7 @@ func newResetFixture(t *testing.T) *resetFixture {
 	reg.Handle("POST /app/me/password", authz.Self, svc.HandleChangePassword)
 	reg.Handle("PUT /app/me/preferences", authz.Self, svc.HandlePreferences)
 	reg.Handle("PUT /app/me/pinned-sections", authz.Professor, svc.HandlePinnedSections)
+	reg.Handle("PUT /app/me/app-installed", authz.Self, svc.HandleAppInstalled)
 	reg.Handle("PUT /app/me/name", authz.Professor, svc.HandleProfessorNames)
 	reg.Handle("POST /public/password/forgot", authz.Public, svc.HandleForgot)
 	reg.Handle("POST /public/password/reset", authz.Public, svc.HandleReset)

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
@@ -246,6 +247,63 @@ func TestPinnedSections(t *testing.T) {
 	}
 	if rec := f.req(f.world.ImpersonatingA, "PUT", "/app/me/pinned-sections", ok); rec.Code != http.StatusForbidden {
 		t.Errorf("impersonation: %d", rec.Code)
+	}
+}
+
+// TestAppInstalled (docs/specs/mobile.md "Install prompt"): any account says
+// it has the Android app, the first date stays, it can be cleared, and an
+// impersonation cannot change it.
+func TestAppInstalled(t *testing.T) {
+	f := newResetFixture(t)
+	type acct struct {
+		Account struct {
+			AppInstalled bool `json:"app_installed"`
+		} `json:"account"`
+	}
+	read := func(c *http.Cookie) bool {
+		var a acct
+		_ = json.Unmarshal(f.req(c, "GET", "/app/me", "").Body.Bytes(), &a)
+		return a.Account.AppInstalled
+	}
+	if read(f.world.ProfA) {
+		t.Fatal("not said yet")
+	}
+	rec := f.req(f.world.ProfA, "PUT", "/app/me/app-installed", `{"installed":true}`)
+	var a acct
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &a) != nil || !a.Account.AppInstalled || !read(f.world.ProfA) {
+		t.Fatalf("set: %d %s", rec.Code, rec.Body)
+	}
+	var first time.Time
+	at := func() time.Time {
+		t.Helper()
+		var v time.Time
+		if err := f.owner.QueryRow(context.Background(), `SELECT app_installed_at FROM accounts WHERE id = $1`, f.world.A.Professor.ID).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	first = at()
+	f.req(f.world.ProfA, "PUT", "/app/me/app-installed", `{"installed":true}`)
+	if !at().Equal(first) {
+		t.Error("the first date stays")
+	}
+	if read(f.world.ProfB) {
+		t.Error("another account's is its own")
+	}
+	if rec := f.req(f.world.ProfA, "PUT", "/app/me/app-installed", `{}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("empty: %d", rec.Code)
+	}
+	if rec := f.req(f.world.ImpersonatingA, "PUT", "/app/me/app-installed", `{"installed":false}`); rec.Code != http.StatusForbidden {
+		t.Errorf("impersonation: %d", rec.Code)
+	}
+	st := f.world.StudentA
+	f.setPassword(t, st.ID, "app-password-1")
+	student := f.signIn(t, st.Email, "app-password-1", 1)[0]
+	if rec := f.req(student, "PUT", "/app/me/app-installed", `{"installed":true}`); rec.Code != http.StatusOK || !read(student) {
+		t.Errorf("student: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.req(f.world.ProfA, "PUT", "/app/me/app-installed", `{"installed":false}`); rec.Code != http.StatusOK || read(f.world.ProfA) {
+		t.Errorf("clear: %d %s", rec.Code, rec.Body)
 	}
 }
 

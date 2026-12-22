@@ -121,6 +121,7 @@ jobs:
     outputs:
       backend: ${{ steps.filter.outputs.backend }}
       web: ${{ steps.filter.outputs.web }}
+      android: ${{ steps.filter.outputs.android }}
       ops: ${{ steps.filter.outputs.ops }}
     steps:
       - uses: actions/checkout@v4
@@ -138,6 +139,13 @@ jobs:
               - 'web/**'
               - '.nvmrc'
               - '.github/workflows/web.yml'
+              - '.github/workflows/ci.yml'
+            # The Android app, and the web dictionaries it is generated from.
+            android:
+              - 'android/**'
+              - 'web/src/i18n/fr.json'
+              - 'web/src/i18n/ar.json'
+              - '.github/workflows/android.yml'
               - '.github/workflows/ci.yml'
             # What only `ops` checks: the images, their startup, and the
             # linted workflows and scripts.
@@ -168,6 +176,12 @@ jobs:
     needs: changes
     if: needs.changes.outputs.web == 'true' || github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/web.yml
+
+  android:
+    needs: changes
+    if: needs.changes.outputs.android == 'true' || github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/android.yml
+    secrets: inherit
 
   # Runs on every push to main (unless `tested` found this commit's images
   # already in GHCR), on manual runs, and on a PR only when `changes` saw a
@@ -288,7 +302,7 @@ jobs:
   # was skipped because its paths did not change.
   ci-ok:
     if: always()
-    needs: [tested, changes, backend, web, ops]
+    needs: [tested, changes, backend, web, android, ops]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -360,3 +374,98 @@ jobs:
             echo "tagging v$v at $c"
             git push origin "$c:refs/tags/v$v"
           done
+
+  # Push to main only, after a green ci-ok: when android/version.properties
+  # carries a version with no GitHub Release yet, build the signed APK and
+  # publish the release android-v<version> with kourassa.apk, marked latest.
+  # The site's download link is releases/latest/download/kourassa.apk.
+  # Needs the secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
+  # ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD (skipped with a notice without
+  # them); GOOGLE_SERVICES_JSON_BASE64 turns push notifications on.
+  android-release:
+    needs: ci-ok
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.ci-ok.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: is this version released?
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          v=$(sed -n 's/^versionName=//p' android/version.properties)
+          echo "name=$v" >> "$GITHUB_OUTPUT"
+          if gh release view "android-v$v" >/dev/null 2>&1; then
+            echo "android-v$v is already released."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          elif [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::notice::android-v$v is not released: add the ANDROID_KEYSTORE_* secrets to publish it."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: write the private build files
+        if: steps.v.outputs.build == 'true'
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > android/app/google-services.json
+          fi
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+
+      - uses: actions/setup-java@v4
+        if: steps.v.outputs.build == 'true'
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: android-actions/setup-android@v3
+        if: steps.v.outputs.build == 'true'
+        with:
+          packages: "platforms;android-37.0 build-tools;37.0.0"
+
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.v.outputs.build == 'true'
+        with:
+          cache-read-only: true
+
+      - name: assemble the signed release
+        if: steps.v.outputs.build == 'true'
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KOURASSA_GOOGLE_SERVER_CLIENT_ID: ${{ vars.GOOGLE_SERVER_CLIENT_ID }}
+        run: |
+          ./gradlew --no-configuration-cache assembleRelease
+          apk=app/build/outputs/apk/release/app-release.apk
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose "$apk"
+          cp "$apk" "$GITHUB_WORKSPACE/kourassa.apk"
+          cp app/build/outputs/mapping/release/mapping.txt "$GITHUB_WORKSPACE/mapping.txt"
+          rm -f "$RUNNER_TEMP/release.jks"
+
+      - name: publish the GitHub Release
+        if: steps.v.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.v.outputs.name }}
+        run: |
+          tag="android-v$VERSION"
+          gh release create "$tag" kourassa.apk mapping.txt \
+            --target "$GITHUB_SHA" \
+            --title "Kourassa Android $VERSION" \
+            --notes "Kourassa for Android $VERSION. Install kourassa.apk on your phone (allow installs from your browser when Android asks)." \
+            --latest
+          echo "Published [$tag](https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag)." >> "$GITHUB_STEP_SUMMARY"

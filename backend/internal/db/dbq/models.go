@@ -71,6 +71,7 @@ type Account struct {
 	FirstNameAr         *string
 	LastNameAr          *string
 	PreparedAt          *time.Time
+	AppInstalledAt      *time.Time
 }
 
 type AccountEmail struct {

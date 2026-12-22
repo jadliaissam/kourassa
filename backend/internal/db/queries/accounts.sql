@@ -64,6 +64,14 @@ UPDATE accounts SET pinned_class_sections = @sections::text[]
 WHERE id = @id
 RETURNING pinned_class_sections;
 
+-- The account has the Android app (docs/specs/mobile.md "Install prompt"):
+-- set once (the first date stays), or cleared.
+-- name: SetAccountAppInstalled :one
+-- scope-exempt: by primary key; RLS (account_update) limits it to the account itself or the platform admin
+UPDATE accounts SET app_installed_at = CASE WHEN @installed::bool THEN coalesce(app_installed_at, now()) END
+WHERE id = @id
+RETURNING app_installed_at;
+
 -- A professor's own names (UX12-T07s; docs/plans/NAMES.md decision 3): the
 -- Latin-script name and the optional Arabic-script one, with their parts
 -- (NM-T01s; NULL when unset). Global accounts only.
