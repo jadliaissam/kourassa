@@ -17,8 +17,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ScrollableTabRow
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -140,9 +138,7 @@ fun PhdScreen(graph: AppGraph, phdId: String, onBack: () -> Unit) {
             online.kourassa.app.ui.kit.BackButton(onBack, stringResource(R.string.phd_studentBackToList))
             Text(stringResource(R.string.phd_studentTitle), style = MaterialTheme.typography.titleLarge, color = c.fg, modifier = Modifier.weight(1f).semantics { heading() })
         }
-        ScrollableTabRow(selectedTabIndex = tab.ordinal, containerColor = c.canvas, contentColor = c.primaryFg, edgePadding = 12.dp) {
-            PhdTab.entries.forEach { t -> Tab(selected = t == tab, onClick = { tab = t }, text = { Text(stringResource(t.label)) }, selectedContentColor = c.primaryFg, unselectedContentColor = c.fgMuted) }
-        }
+        online.kourassa.app.ui.kit.UnderlineTabs(PhdTab.entries.map { it to stringResource(it.label) }, tab, { tab = it })
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             LoadedContent(record) { p ->
                 Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

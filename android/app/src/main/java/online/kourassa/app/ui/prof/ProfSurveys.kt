@@ -26,10 +26,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ScrollableTabRow
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRowDefaults
-import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -268,16 +264,7 @@ private fun SurveyScreen(graph: AppGraph, classId: String?, id: String, readOnly
                 if (global || s.publicAllowed || s.access != "signin") add(SurveyTab.Access to stringResource(if (global) R.string.gsurveys_tabs_access else R.string.surveys_tabs_access))
                 add(SurveyTab.Results to stringResource(R.string.surveys_tabs_results))
             }
-            ScrollableTabRow(
-                selectedTabIndex = tabs.indexOfFirst { it.first == tab }.coerceAtLeast(0),
-                containerColor = c.canvas, contentColor = c.primaryFg, edgePadding = 12.dp,
-                indicator = { positions ->
-                    val i = tabs.indexOfFirst { it.first == tab }
-                    if (i in positions.indices) TabRowDefaults.SecondaryIndicator(Modifier.tabIndicatorOffset(positions[i]), color = c.primary)
-                },
-            ) {
-                for ((t, label) in tabs) Tab(selected = t == tab, onClick = { tab = t }, text = { Text(label) }, selectedContentColor = c.primaryFg, unselectedContentColor = c.fgMuted)
-            }
+            online.kourassa.app.ui.kit.UnderlineTabs(tabs, tab, { tab = it })
         }
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             LoadedContent(loaded) { x ->

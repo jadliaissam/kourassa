@@ -180,3 +180,18 @@ private fun SheetTile(label: String, @DrawableRes icon: Int, count: Int, on: Boo
         }
     }
 }
+
+/** The redesign's plain underlined tabs, for a screen whose sections all fit (no "Plus" sheet). */
+@Composable
+fun <T> UnderlineTabs(tabs: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
+    val c = KTheme.colors
+    Column(modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 4.dp).selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            for ((t, label) in tabs) TabLabel(label, 0, t == selected) { onSelect(t) }
+        }
+        HorizontalDivider(color = c.border, thickness = 1.dp)
+    }
+}

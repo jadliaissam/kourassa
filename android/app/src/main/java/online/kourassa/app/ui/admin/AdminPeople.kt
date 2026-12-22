@@ -1,5 +1,6 @@
 package online.kourassa.app.ui.admin
 
+import androidx.compose.foundation.clickable
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -282,16 +283,23 @@ fun AdminProfessors(graph: AppGraph, onImpersonated: () -> Unit) {
         LoadedContent(list) { page ->
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (page.items.isEmpty()) item(key = "empty") { EmptyState(stringResource(R.string.professors_empty), icon = R.drawable.ic_groups) }
-                items(page.items, key = { it.id }) { p ->
-                    KCard(ADMIN_COLUMN, onClick = { open = p.id }, onClickLabel = p.displayName) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(p.displayName.ifBlank { p.email }, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = c.fg)
+                if (page.items.isNotEmpty()) item(key = "list") {
+                    online.kourassa.app.ui.kit.GroupCard(page.items, ADMIN_COLUMN) { p ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable(onClickLabel = p.displayName) { open = p.id }.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            online.kourassa.app.ui.kit.Avatar(p.displayName.ifBlank { p.email }, size = 36.dp)
+                            Column(Modifier.weight(1f)) {
+                                Text(p.displayName.ifBlank { p.email }, style = MaterialTheme.typography.titleSmall, color = c.fg, maxLines = 1)
+                                Text(
+                                    "${p.email} · ${stringResource(R.string.professors_col_lastSeen)} ${Dates.parse(p.lastSeenAt)?.let { Dates.day(it, null) } ?: stringResource(R.string.professors_never)}",
+                                    style = MaterialTheme.typography.bodySmall, color = c.fgMuted, maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
+                            }
                             StatusChip(stringResource(professorStatusLabel(p.status)), if (p.status == "active") Tone.Success else Tone.Neutral)
                         }
-                        Text(
-                            "${p.email} · ${stringResource(R.string.professors_col_lastSeen)} ${Dates.parse(p.lastSeenAt)?.let { Dates.day(it, null) } ?: stringResource(R.string.professors_never)}",
-                            style = MaterialTheme.typography.bodySmall, color = c.fgMuted,
-                        )
                     }
                 }
             }

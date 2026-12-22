@@ -22,10 +22,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ScrollableTabRow
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRowDefaults
-import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -185,16 +181,7 @@ internal fun CourseScreen(graph: AppGraph, id: String, onBack: () -> Unit) {
             add(CourseTab.Questions to stringResource(R.string.course_tab_questions))
             if (co?.access == "owner") add(CourseTab.Sharing to stringResource(R.string.share_title))
         }
-        ScrollableTabRow(
-            selectedTabIndex = tabs.indexOfFirst { it.first == tab }.coerceAtLeast(0),
-            containerColor = c.canvas, contentColor = c.primaryFg, edgePadding = 12.dp,
-            indicator = { positions ->
-                val i = tabs.indexOfFirst { it.first == tab }
-                if (i in positions.indices) TabRowDefaults.SecondaryIndicator(Modifier.tabIndicatorOffset(positions[i]), color = c.primary)
-            },
-        ) {
-            for ((t, label) in tabs) Tab(selected = t == tab, onClick = { tab = t }, text = { Text(label) }, selectedContentColor = c.primaryFg, unselectedContentColor = c.fgMuted)
-        }
+        online.kourassa.app.ui.kit.UnderlineTabs(tabs, tab, { tab = it })
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             LoadedContent(course) { x ->
                 when (tab) {

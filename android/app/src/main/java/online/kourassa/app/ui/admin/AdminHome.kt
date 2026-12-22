@@ -1,5 +1,6 @@
 package online.kourassa.app.ui.admin
 
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -31,7 +32,6 @@ import online.kourassa.app.ui.kit.KCard
 import online.kourassa.app.ui.kit.ListRow
 import online.kourassa.app.ui.kit.SectionTitle
 import online.kourassa.app.ui.kit.StatusChip
-import online.kourassa.app.ui.prof.KpiTile
 import online.kourassa.app.ui.theme.KTheme
 import online.kourassa.app.ui.theme.Tone
 
@@ -78,7 +78,7 @@ fun AdminHomeScreen(graph: AppGraph, onAudit: () -> Unit) {
                         R.string.admin_home_activity_noClass to a.professorsWithoutClass,
                     )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = 2) {
-                        for ((label, n) in tiles) KpiTile(stringResource(label), n.toString(), null, Modifier.weight(1f))
+                        for ((label, n) in tiles) online.kourassa.app.ui.kit.StatTile(n.toString(), stringResource(label), Modifier.weight(1f))
                     }
                 }
             }
@@ -92,7 +92,12 @@ fun AdminHomeScreen(graph: AppGraph, onAudit: () -> Unit) {
                         stringResource(R.string.admin_home_health_db) to AdminApi.size(s.storage.dbBytes),
                         stringResource(R.string.admin_home_health_files) to tr(R.string.admin_home_health_filesValue, "count" to s.storage.files, "size" to AdminApi.size(s.storage.fileBytes)),
                         stringResource(R.string.admin_home_health_backup) to (s.backup?.let { b -> tr(R.string.admin_home_health_backupAt, "at" to (Dates.parse(b.at)?.let { Dates.dateTime(it, null) } ?: ""), "size" to AdminApi.size(b.bytes)) } ?: stringResource(R.string.admin_home_health_backupNone)),
-                    )) Text("$label : $v", style = MaterialTheme.typography.bodyMedium, color = c.fg)
+                    )) {
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = c.fgMuted)
+                            Text(v, style = MaterialTheme.typography.titleSmall, color = c.fg)
+                        }
+                    }
                 }
             }
             item(key = "onboarding") {

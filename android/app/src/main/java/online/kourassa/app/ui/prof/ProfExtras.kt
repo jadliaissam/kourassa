@@ -81,20 +81,23 @@ fun ProfAnnouncementsTab(graph: AppGraph, klass: SchoolClass, groups: List<Group
     var deleting by remember { mutableStateOf<ProfAnnouncement?>(null) }
     var failure by remember { mutableStateOf<ApiResult<*>?>(null) }
     LoadedContent(page) { p ->
-        LazyColumn(Modifier.fillMaxSize().testTag("prof-announcements"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (!readOnly) item(key = "new") { PrimaryButton(stringResource(R.string.announcements_new), onClick = { creating = true }, modifier = COLUMN) }
+      online.kourassa.app.ui.kit.FabBox(if (readOnly) null else stringResource(R.string.announcements_new), onFab = { creating = true }) {
+        LazyColumn(Modifier.fillMaxSize().testTag("prof-announcements"), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             item(key = "err") { ErrorText.text(failure, ProfApi.ANNOUNCEMENT_ERRORS)?.let { Banner(it, Tone.Danger, COLUMN) } }
             if (p.announcements.isEmpty()) item(key = "empty") { EmptyState(stringResource(R.string.announcements_empty), body = stringResource(R.string.announcements_emptyHint), icon = R.drawable.ic_chat) }
             items(p.announcements, key = { it.id }) { a ->
                 KCard(COLUMN) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(a.title, style = MaterialTheme.typography.titleMedium, color = c.fg, modifier = Modifier.weight(1f))
-                        if (a.state == "scheduled") StatusChip(stringResource(R.string.announcements_state_scheduled), Tone.Brand)
-                    }
                     val at = Dates.parse(a.publishedAt ?: a.publishAt)?.let { Dates.dateTime(it, zone) }.orEmpty()
                     val whenText = if (a.state == "scheduled") tr(R.string.announcements_scheduledFor, "date" to at) else at
                     val meta = listOfNotNull(whenText, a.group?.name ?: stringResource(R.string.attendance_wholeClass), if (a.editedAt != null) stringResource(R.string.announcements_edited) else null).joinToString(" · ")
-                    Text(meta, style = MaterialTheme.typography.labelSmall, color = c.fgMuted, modifier = Modifier.padding(bottom = 8.dp))
+                    Row(Modifier.padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        online.kourassa.app.ui.kit.IconTile(R.drawable.ic_chat, if (a.state == "scheduled") Tone.Neutral else Tone.Brand)
+                        Column(Modifier.weight(1f)) {
+                            Text(a.title, style = MaterialTheme.typography.titleMedium, color = c.fg)
+                            Text(meta, style = MaterialTheme.typography.labelSmall, color = c.fgMuted)
+                        }
+                        if (a.state == "scheduled") StatusChip(stringResource(R.string.announcements_state_scheduled), Tone.Brand)
+                    }
                     Markdown(a.bodyMd)
                     if (!readOnly) {
                         Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -105,6 +108,7 @@ fun ProfAnnouncementsTab(graph: AppGraph, klass: SchoolClass, groups: List<Group
                 }
             }
         }
+      }
     }
     if (creating || editing != null) {
         val current = editing
