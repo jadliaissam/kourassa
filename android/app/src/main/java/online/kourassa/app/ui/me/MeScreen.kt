@@ -59,6 +59,11 @@ fun MeScreen(graph: AppGraph, account: Account, settings: @Composable () -> Unit
     var orgs by remember { mutableStateOf<List<MyOrg>>(emptyList()) }
     var failure by remember { mutableStateOf<ApiResult<*>?>(null) }
     var leaving by remember { mutableStateOf(false) }
+    var section by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<AccountSection?>(null) }
+    section?.let { open ->
+        AccountSectionScreen(graph, account, open, onBack = { section = null })
+        return
+    }
     LaunchedEffect(account.id) {
         if (account.isProfessor) graph.authApi.myOrgs().valueOrNull()?.let { orgs = it }
     }
@@ -79,6 +84,7 @@ fun MeScreen(graph: AppGraph, account: Account, settings: @Composable () -> Unit
                     }
                 }
             }
+            AccountLinks(account, onOpen = { section = it })
             tools?.invoke()
             if (orgs.size > 1) {
                 KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 12.dp)) {
