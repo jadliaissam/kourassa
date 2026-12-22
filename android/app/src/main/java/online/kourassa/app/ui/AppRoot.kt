@@ -22,6 +22,10 @@ import online.kourassa.app.api.AndroidSettings
 import online.kourassa.app.auth.Session
 import online.kourassa.app.i18n.tr
 import online.kourassa.app.ui.auth.AuthFlow
+import online.kourassa.app.ui.auth.AuthScaffold
+import online.kourassa.app.ui.kit.GhostButton
+import online.kourassa.app.ui.student.CheckInPanel
+import androidx.compose.ui.res.stringResource
 import online.kourassa.app.ui.auth.DeepLink
 import online.kourassa.app.ui.auth.VerifyEmailScreen
 import online.kourassa.app.ui.auth.authStepOf
@@ -38,7 +42,14 @@ import online.kourassa.app.ui.theme.KTheme
  * signed-in account. [link] is a web link the app was opened with.
  */
 @Composable
-fun AppRoot(graph: AppGraph, link: DeepLink?, onAccountLocale: (String) -> Unit, settings: @Composable () -> Unit) {
+fun AppRoot(
+    graph: AppGraph,
+    link: DeepLink?,
+    onAccountLocale: (String) -> Unit,
+    settings: @Composable () -> Unit,
+    openBell: Boolean = false,
+    onBellOpened: () -> Unit = {},
+) {
     val state by graph.session.state.collectAsStateWithLifecycle()
     var android by remember { mutableStateOf<AndroidSettings?>(null) }
     var verifyNotice by remember { mutableStateOf<String?>(null) }
@@ -62,15 +73,23 @@ fun AppRoot(graph: AppGraph, link: DeepLink?, onAccountLocale: (String) -> Unit,
         is Session.SignedIn -> {
             LaunchedEffect(s.account.id) {
                 onAccountLocale(s.account.locale)
+                if (!s.offline) graph.onSignedIn()
                 // Signed in from the app: the web stops showing its download card to this account.
                 if (!s.offline && !s.account.appInstalled && !s.account.impersonating) {
                     graph.authApi.setAppInstalled().valueOrNull()?.let { graph.session.signedIn(it) }
                 }
             }
+            var checkIn by remember(link) { mutableStateOf(link as? DeepLink.CheckIn) }
+            val pendingCheckIn = checkIn
             if (s.account.isStudent && !s.account.emailVerified) {
                 VerifyEmailScreen(graph, s.account)
+            } else if (pendingCheckIn != null && s.account.isStudent && !s.account.impersonating) {
+                AuthScaffold(stringResource(R.string.checkIn_title), graph.version, onBack = { checkIn = null }) {
+                    CheckInPanel(graph, sessionId = null, link = pendingCheckIn)
+                    GhostButton(stringResource(R.string.checkIn_myClasses), onClick = { checkIn = null })
+                }
             } else {
-                RoleShell(graph, s.account, s.offline, settings)
+                RoleShell(graph, s.account, s.offline, settings, openBell = openBell, onBellOpened = onBellOpened)
             }
         }
     }

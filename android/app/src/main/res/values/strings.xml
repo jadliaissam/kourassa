@@ -48,6 +48,12 @@
     <string name="mobile_more">Plus</string>
     <string name="mobile_today">Aujourd’hui</string>
     <string name="mobile_switch_org">Changer d’établissement</string>
+    <string name="mobile_tools">Outils</string>
     <string name="mobile_join_next">Continuer</string>
     <string name="mobile_invite_web">Les invitations s’ouvrent sur le site.</string>
+    <string name="mobile_upcoming">À venir</string>
+    <string name="mobile_crash_title">Kourassa s’est arrêtée la dernière fois. Envoyez ce rapport pour qu’on corrige.</string>
+    <string name="mobile_crash_copy">Copier</string>
+    <string name="mobile_crash_share">Partager</string>
+    <string name="mobile_crash_continue">Continuer</string>
 </resources>

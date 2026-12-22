@@ -39,6 +39,7 @@ class SessionRepository(
     private val context: Context,
     private val api: AuthApi,
     private val cookies: SessionCookies,
+    private val beforeLogout: suspend () -> Unit = {},
 ) {
     private val _state = MutableStateFlow<Session>(Session.Loading)
     val state: StateFlow<Session> = _state.asStateFlow()
@@ -95,6 +96,7 @@ class SessionRepository(
 
     /** Ends the session on the server (best effort) and here. */
     suspend fun logout() {
+        runCatching { beforeLogout() }
         api.logout()
         signOutLocally()
     }

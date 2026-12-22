@@ -171,6 +171,7 @@ dependencies {
     implementation(libs.commonmark.tables)
     implementation(libs.commonmark.strikethrough)
     implementation(libs.commonmark.tasklist)
+    implementation(libs.zxing.core)
     implementation(libs.profileinstaller)
     baselineProfile(project(":baselineprofile"))
 
