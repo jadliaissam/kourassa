@@ -1,5 +1,6 @@
 package online.kourassa.app.ui.prof
 
+import androidx.compose.foundation.clickable
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -212,7 +213,9 @@ private fun QuizScreen(graph: AppGraph, klass: SchoolClass, id: String, live: In
         }
     }
     Column(Modifier.fillMaxSize().testTag("prof-quiz")) {
-        BackHeader(quiz.value?.title ?: "", quiz.value?.let { trp(R.plurals.quizzes_summary, it.questions, "points" to Grader.num(it.maxPoints)) }, onBack)
+        BackHeader(quiz.value?.title ?: "", quiz.value?.let { trp(R.plurals.quizzes_summary, it.questions, "points" to Grader.num(it.maxPoints)) }, onBack) {
+            if (!readOnly && quiz.value != null) online.kourassa.app.ui.kit.CircleIconButton(R.drawable.ic_settings, stringResource(R.string.quizzes_settings), { settings = true })
+        }
         LoadedContent(quiz) { q ->
             Column(COLUMN.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -223,11 +226,11 @@ private fun QuizScreen(graph: AppGraph, klass: SchoolClass, id: String, live: In
                 ErrorText.text(failure, ProfQuizApi.QUIZ_ERRORS + AssessApi.ASSIGNMENT_ERRORS)?.let { Banner(it, Tone.Danger) }
                 notice?.let { Banner(it, Tone.Success, onDismiss = { notice = null }) }
                 if (!readOnly) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = 2) {
                         when (q.state) {
-                            "draft" -> PrimaryButton(stringResource(R.string.quizzes_publish), onClick = { act({ graph.profQuizApi.transition(klass.id, id, "publish") }) })
-                            "scheduled" -> SecondaryButton(stringResource(R.string.quizzes_unpublish), onClick = { act({ graph.profQuizApi.transition(klass.id, id, "unpublish") }) })
-                            "open" -> SecondaryButton(stringResource(R.string.quizzes_close), onClick = { confirm = "close" })
+                            "draft" -> PrimaryButton(stringResource(R.string.quizzes_publish), onClick = { act({ graph.profQuizApi.transition(klass.id, id, "publish") }) }, modifier = Modifier.weight(1f))
+                            "scheduled" -> SecondaryButton(stringResource(R.string.quizzes_unpublish), onClick = { act({ graph.profQuizApi.transition(klass.id, id, "unpublish") }) }, modifier = Modifier.weight(1f))
+                            "open" -> SecondaryButton(stringResource(R.string.quizzes_close), onClick = { confirm = "close" }, modifier = Modifier.weight(1f))
                         }
                         if (q.state == "open" || q.state == "closed") SecondaryButton(stringResource(R.string.qres_publish), onClick = {
                             scope.launch {
@@ -238,9 +241,8 @@ private fun QuizScreen(graph: AppGraph, klass: SchoolClass, id: String, live: In
                                 }
                             }
                         })
-                        if (q.state == "open") SecondaryButton(stringResource(R.string.progress_title), onClick = { watching = true })
-                        GhostButton(stringResource(R.string.quizzes_settings), onClick = { settings = true })
-                        if (q.state == "draft") GhostButton(stringResource(R.string.quizzes_delete), onClick = { confirm = "delete" })
+                        if (q.state == "open") SecondaryButton(stringResource(R.string.progress_title), onClick = { watching = true }, modifier = Modifier.weight(1f))
+                        if (q.state == "draft") online.kourassa.app.ui.kit.DangerButton(stringResource(R.string.quizzes_delete), onClick = { confirm = "delete" }, modifier = Modifier.weight(1f))
                     }
                 }
                 Segmented(
@@ -253,14 +255,14 @@ private fun QuizScreen(graph: AppGraph, klass: SchoolClass, id: String, live: In
                         if (q.items.isEmpty() && q.pools.isEmpty()) Text(stringResource(R.string.quizzes_questionsEmpty), color = c.fgMuted)
                         if (!readOnly && (q.state == "draft" || q.state == "scheduled")) PrimaryButton(stringResource(R.string.quizzes_fromBank), onClick = { layout = true })
                         q.items.sortedBy { it.position }.forEachIndexed { i, it ->
+                            // The redesign's question card: number and kind, the question, its points; remove at the end.
                             KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text("${i + 1}.", style = MaterialTheme.typography.labelLarge, color = c.fgMuted)
-                                    Text(it.excerpt, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = c.fg, maxLines = 3)
-                                    Text("${Grader.num(it.points)} pts", style = MaterialTheme.typography.labelMedium, color = c.fg)
+                                    Text(tr(R.string.take_question, "n" to (i + 1), "count" to q.items.size) + " · " + stringResource(kindName(it.kind)), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
+                                    if (!readOnly && q.state == "draft") online.kourassa.app.ui.kit.CircleIconButton(R.drawable.ic_close, tr(R.string.quizzes_remove, "n" to (i + 1)), { act({ graph.profQuizApi.removeItem(klass.id, id, it.questionId) }) })
                                 }
-                                Text(stringResource(kindName(it.kind)), style = MaterialTheme.typography.labelSmall, color = c.fgMuted)
-                                if (!readOnly && q.state == "draft") GhostButton(tr(R.string.quizzes_remove, "n" to (i + 1)), onClick = { act({ graph.profQuizApi.removeItem(klass.id, id, it.questionId) }) })
+                                Text(it.excerpt, style = MaterialTheme.typography.titleSmall, color = c.fg, maxLines = 3)
+                                Text("${Grader.num(it.points)} pts", style = MaterialTheme.typography.bodySmall, color = c.fgMuted, modifier = Modifier.padding(top = 2.dp))
                             }
                         }
                         for (p in q.pools) {
@@ -330,23 +332,31 @@ private fun ResultsPart(
     val c = KTheme.colors
     if (r == null) return
     val k = r.kpis
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp), maxItemsInEachRow = 2) {
-        KpiTile(stringResource(R.string.qres_filter_submitted), "${k.submitted} / ${k.total}", if (k.absent > 0) trp(R.plurals.qres_kpi_absentPhone, k.absent) else stringResource(R.string.qres_kpi_noAbsent), Modifier.weight(1f))
-        KpiTile(stringResource(R.string.qlist_average), k.average?.let { Grader.num(Grader.round2(it)) } ?: "—", k.median?.let { tr(R.string.qres_kpi_medianPhone, "median" to Grader.num(Grader.round2(it))) }, Modifier.weight(1f))
-        KpiTile(stringResource(R.string.qres_kpi_under10), k.under10.toString(), null, Modifier.weight(1f))
-        KpiTile(stringResource(R.string.qres_kpi_label), if (q.stats?.published == true) stringResource(R.string.qres_phone_published) else stringResource(R.string.qres_phone_unpublished), null, Modifier.weight(1f))
+    // The redesign: three figures (submitted, average, under 10), then the copies to grade as rows.
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        online.kourassa.app.ui.kit.StatTile("${k.submitted}/${k.total}", stringResource(R.string.qres_filter_submitted), Modifier.weight(1f), Tone.Brand)
+        online.kourassa.app.ui.kit.StatTile(k.average?.let { Grader.num(Grader.round2(it)) } ?: "—", stringResource(R.string.qlist_average), Modifier.weight(1f))
+        online.kourassa.app.ui.kit.StatTile(k.under10.toString(), stringResource(R.string.qres_kpi_under10), Modifier.weight(1f), Tone.Danger)
     }
+    Text(
+        listOfNotNull(
+            if (k.absent > 0) trp(R.plurals.qres_kpi_absentPhone, k.absent) else stringResource(R.string.qres_kpi_noAbsent),
+            k.median?.let { tr(R.string.qres_kpi_medianPhone, "median" to Grader.num(Grader.round2(it))) },
+            if (q.stats?.published == true) stringResource(R.string.qres_phone_published) else stringResource(R.string.qres_phone_unpublished),
+        ).joinToString(" · "),
+        style = MaterialTheme.typography.bodySmall, color = c.fgMuted,
+    )
     val manual = r.questions.filter { it.kind == "essay" || it.kind == "code" }
     if (manual.isNotEmpty() && !readOnly) {
-        SectionTitle(stringResource(R.string.qgrader_open))
-        for (m in manual) {
-            SecondaryButton("${tr(R.string.qres_success_question, "number" to m.position)} · ${stringResource(kindName(m.kind))}", onClick = { onQuestion(m.questionId) })
+        online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.qgrader_open), Modifier.padding(top = 4.dp))
+        online.kourassa.app.ui.kit.GroupCard(manual) { m ->
+            online.kourassa.app.ui.kit.KRow(tr(R.string.qres_success_question, "number" to m.position) + " · " + stringResource(kindName(m.kind)), icon = R.drawable.ic_grades, tone = Tone.Warning, onClick = { onQuestion(m.questionId) })
         }
     }
     val auto = r.questions.filter { it.correctRate != null }
     if (auto.isNotEmpty()) {
-        KCard(Modifier.fillMaxWidth()) {
-            SectionTitle(stringResource(R.string.qres_success_title))
+        online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.qres_success_title), Modifier.padding(top = 4.dp))
+        KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
             for (x in auto.sortedBy { it.position }) {
                 val rate = x.correctRate ?: 0.0
                 Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -357,18 +367,22 @@ private fun ResultsPart(
             }
         }
     }
-    SectionTitle(stringResource(R.string.qres_students_title))
+    online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.qres_students_title), Modifier.padding(top = 4.dp))
     if (r.students.isEmpty()) Text(stringResource(R.string.qres_noMatch), color = c.fgMuted)
-    for (s in r.students) {
-        KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp), onClick = s.attemptId?.let { a -> { onAttempt(a) } }, onClickLabel = stringResource(R.string.qgrader_attempt)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    else online.kourassa.app.ui.kit.GroupCard(r.students) { s ->
+        Column(
+            Modifier.fillMaxWidth()
+                .then(if (s.attemptId != null) Modifier.clickable(onClickLabel = stringResource(R.string.qgrader_attempt)) { onAttempt(s.attemptId) } else Modifier)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                online.kourassa.app.ui.kit.Avatar(s.name, size = 36.dp)
                 Column(Modifier.weight(1f)) {
-                    Text(s.name, style = MaterialTheme.typography.bodyLarge, color = c.fg)
-                    Dates.parse(s.submittedAt)?.let { Text(Dates.dateTime(it, null), style = MaterialTheme.typography.bodySmall, color = c.fgMuted) }
+                    Text(s.name, style = MaterialTheme.typography.titleSmall, color = c.fg)
+                    Text(listOfNotNull(stringResource(resultStatus(s)), Dates.parse(s.submittedAt)?.let { Dates.dateTime(it, null) }).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
                 }
                 val grade = s.override ?: s.score
                 Text(grade?.let { Grader.num(Grader.round2(it)) } ?: "—", style = MaterialTheme.typography.titleMedium, color = if ((grade ?: 20.0) < 10) c.dangerFg else c.fg)
-                StatusChip(stringResource(resultStatus(s)), if (s.grading) Tone.Brand else if (s.status == "absent") Tone.Neutral else Tone.Success)
             }
             if (!readOnly) {
                 if (s.excused) GhostButton(stringResource(R.string.common_cancel) + " · " + stringResource(R.string.qres_status_excused), onClick = { onUnexcuse(s) })
