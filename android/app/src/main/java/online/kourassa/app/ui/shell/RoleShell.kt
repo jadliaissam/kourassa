@@ -76,6 +76,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import online.kourassa.app.AppGraph
 import online.kourassa.app.R
 import online.kourassa.app.api.Account
@@ -137,6 +138,10 @@ fun RoleShell(
     if (tab !in tabs) tab = tabs.first()
     // A student's open class (id to title), shown in place of Today or Classes.
     var openClass by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
+    // A professor's tool opened from More (search, surveys, projects…).
+    var profTool by rememberSaveable { mutableStateOf<online.kourassa.app.ui.prof.ProfTool?>(null) }
+    var adminTool by rememberSaveable { mutableStateOf<online.kourassa.app.ui.admin.AdminTool?>(null) }
+    val shellScope = androidx.compose.runtime.rememberCoroutineScope()
     // The platform admin has no bell (docs/specs/notifications.md).
     val hasBell = !account.isAdmin
     var bell by rememberSaveable { mutableStateOf(false) }
@@ -161,11 +166,44 @@ fun RoleShell(
     ShellLayout(tabs, tab, { tab = it }, badges = mapOf(Dest.StudentChat to chatUnread), topBar = {
         TopBar(title = stringResource(tab.label), bell = if (hasBell) unread else null, onBell = { bell = true })
     }, banner = {
-        if (account.impersonating) Banner("${tr(R.string.impersonation_banner_title)} ${tr(R.string.impersonation_banner_who)} ${account.name(false)}", Tone.Warning)
+        if (account.impersonating) {
+            Banner("${tr(R.string.impersonation_banner_title)} ${tr(R.string.impersonation_banner_who)} ${account.name(false)}", Tone.Warning)
+            online.kourassa.app.ui.kit.GhostButton(stringResource(R.string.impersonation_stop), onClick = {
+                shellScope.launch {
+                    graph.adminApi.stopImpersonation()
+                    graph.session.refresh()
+                }
+            })
+        }
         if (offline) Banner(stringResource(R.string.mobile_app_offline), Tone.Neutral)
     }) { d ->
         when (d) {
-            Dest.Me, Dest.More -> MeScreen(graph, account, settings)
+            Dest.Me, Dest.More -> {
+                val t = profTool
+                val at = adminTool
+                if (account.isAdmin && at != null) {
+                    online.kourassa.app.ui.admin.AdminToolScreen(graph, at, onBack = { adminTool = null })
+                } else if (account.isProfessor && t != null) {
+                    online.kourassa.app.ui.prof.ProfToolScreen(graph, t, onBack = { profTool = null }, onClass = { id, title ->
+                        profTool = null
+                        openClass = id to title
+                        tab = Dest.ProfClasses
+                    })
+                } else {
+                    MeScreen(
+                        graph, account, settings,
+                        tools = when {
+                            account.isProfessor -> ({ online.kourassa.app.ui.prof.ProfToolLinks { profTool = it } })
+                            account.isAdmin -> ({ online.kourassa.app.ui.admin.AdminToolLinks { adminTool = it } })
+                            else -> null
+                        },
+                    )
+                }
+            }
+            Dest.AdminHome -> if (content != null) content(d) else online.kourassa.app.ui.admin.AdminHomeScreen(graph, onAudit = { tab = Dest.AdminAudit })
+            Dest.AdminOrgs -> if (content != null) content(d) else online.kourassa.app.ui.admin.AdminOrgs(graph, onImpersonated = { tab = tabs.first() })
+            Dest.AdminProfessors -> if (content != null) content(d) else online.kourassa.app.ui.admin.AdminProfessors(graph, onImpersonated = { tab = tabs.first() })
+            Dest.AdminAudit -> if (content != null) content(d) else online.kourassa.app.ui.admin.AdminAuditScreen(graph)
             else -> if (content != null) content(d) else SpaceScreen(graph, d, openClass, onOpenClass = { openClass = it })
         }
     }
@@ -238,7 +276,13 @@ private fun BottomBar(tabs: List<Dest>, tab: Dest, onTab: (Dest) -> Unit, badges
     val selected = colors.primaryFg
     Column {
         HorizontalDivider(color = colors.border, thickness = 1.dp)
-        NavigationBar(Modifier.testTag(TAG_BOTTOM_BAR), containerColor = colors.surface, tonalElevation = 0.dp) {
+        NavigationBar(
+            Modifier.testTag(TAG_BOTTOM_BAR),
+            containerColor = colors.surface,
+            tonalElevation = 0.dp,
+            // Gesture bar, 3-button bar and side cutouts (landscape notch).
+            windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
+        ) {
             for (t in tabs) {
                 NavigationBarItem(
                     selected = t == tab,
@@ -268,6 +312,8 @@ private fun Rail(tabs: List<Dest>, tab: Dest, onTab: (Dest) -> Unit, badges: Map
         NavigationRail(
             modifier = Modifier.testTag(TAG_RAIL),
             containerColor = colors.surface,
+            // Status and navigation bars plus a cutout on the start edge.
+            windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start),
             header = { LogoTile(Modifier.padding(vertical = 12.dp)) },
         ) {
             for (t in tabs) {
@@ -345,6 +391,17 @@ private fun SpaceScreen(graph: AppGraph, d: Dest, openClass: Pair<String, String
                 StudentClasses(graph, onClass = { onOpenClass(it.classId to it.title) })
             }
         }
+        Dest.ProfHome, Dest.ProfClasses -> {
+            if (openClass != null) {
+                online.kourassa.app.ui.prof.ProfClassScreen(graph, openClass.first, openClass.second, onBack = { onOpenClass(null) })
+            } else if (d == Dest.ProfHome) {
+                online.kourassa.app.ui.prof.ProfHome(graph, onClass = { onOpenClass(it.id to it.title) })
+            } else {
+                online.kourassa.app.ui.prof.ProfClasses(graph, onClass = { onOpenClass(it.id to it.title) })
+            }
+        }
+        Dest.ProfCourses -> online.kourassa.app.ui.prof.ProfCourses(graph)
+        Dest.ProfCalendar -> StudentCalendar(graph, professor = true)
         Dest.StudentCalendar -> StudentCalendar(graph)
         Dest.StudentChat -> online.kourassa.app.ui.chat.ChatHome(graph)
         else -> SoonScreen(graph, d)

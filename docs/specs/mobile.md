@@ -317,3 +317,246 @@ a new `base_url` on another host opens links in the browser until a new build.
   actions: react (the class's emoji set), reply, copy, delete one's own,
   report (kind and details, class channel, not one's own). The pinned
   messages show as a banner with their list.
+
+### Professor classes (MA6a, app 0.12.0)
+
+- Home (`GET /app/classes/summary` with the classes for their titles):
+  active classes, students, copies to grade, sessions this week; each active
+  class as a card with its students, pending requests, copies to grade and
+  today's or next session. Classes: every class with the Active, Archived and
+  All filter.
+- A class (`/app/classes/{id}`) has the tabs Overview, Students, Attendance,
+  Announcements, Discussion, Students to follow, Settings and More (the web
+  page, for what later milestones bring).
+- Overview (`GET …/overview`): the next or live session with "Launch" or
+  "Resume" the call, the four numbers, the join code and its state, the
+  attendance rate of the last sessions and the teaching hours by type.
+- Students: join requests to accept (one or all) or refuse
+  (`POST …/members/approve|reject`), then the active students with search,
+  group filter, net participation and risk flags; a tap gives +1 / −1
+  (`POST …/participation`), a private message (`POST …/chat/dms`) and remove
+  (`POST …/members/{id}/remove`, confirmed).
+- Attendance: the open and planned sessions with Open, Live, Projector,
+  Close (confirmed: absentees are marked absent), Delete and Cancel (reason
+  required); "Start now" (group, minutes, late after); the past sessions.
+  Live (socket `attendance.roster`, patched by `attendance.roster_update`,
+  read again on reconnect): counts, filters, search, "Mark present"
+  (`POST …/mark`) and corrections with a reason (`PUT …/records/{member}`).
+  Projector (socket `attendance.projector`): the QR of `url` (ZXing, drawn
+  on the phone), the code, the seconds to the next code (read again when it
+  expires, on server time), counts and the latest arrivals from
+  `attendance.checked_in`; the screen stays on. Leaving sends
+  `attendance.roster_leave` / `attendance.projector_leave`.
+- Announcements: published and scheduled, new (now, or a date and time in
+  the institution's time zone sent as `YYYY-MM-DDTHH:MM`), edit, delete.
+- Discussion: the class channel and the list of private conversations
+  (`GET …/chat/dms`), each opening the conversation.
+- Students to follow (`GET …/risk`): each flagged student with the rule and
+  the reason filled from its numbers; snoozes are shown.
+- Settings: title, join (open, auto-accept), projector names, default
+  minutes, late after, QR step (`PUT /app/classes/{id}` with every setting),
+  a new join code, archive and unarchive (confirmed).
+
+### Professor assignments and grader (MA7a, app 0.13.0)
+
+- The class page gets an Assignments tab (`GET …/assignments`): state,
+  due date, points, copies and copies to grade; "New assignment" (title,
+  points, visible from and due dates in the institution's wall clock
+  `YYYY-MM-DDTHH:MM`, instructions).
+- An assignment: its numbers (handed in, graded, missing, average), open a
+  draft, close (confirmed), publish its grades (`POST …/gradebook/publish`,
+  the `ungraded_work` refusal asks to confirm), edit, delete a draft, show
+  the rubric to students, the instructions, and each student with their
+  copy's date, extension and reminder; Remind and Extend (`PUT …/extensions/
+  {member}` with a wall-clock date, or remove it).
+- The grader (`GET …/grading`, `PUT …/grades/{member}`): one student at a
+  time (previous, next, "to grade only"), the copy's text and files (opened
+  in the phone's apps), lateness, the rubric's levels with optional points
+  and notes or plain points, the total, the comment; Save, and Save and next.
+  The rules (`grade/Grader.kt`) are the web's `grader.ts`: decimal comma and
+  Arabic digits, two decimals, every criterion scored before a rubric grade
+  is sent, the total capped at the assignment's points, nothing sent when
+  unchanged. A gradebook override or excuse is shown and blocks grading here.
+
+### Professor quizzes and gradebook (MA7b, app 0.14.0)
+
+- Quizzes tab (`GET …/quizzes`): state, window, questions and points,
+  copies handed in, answers to grade, average; "New quiz" (title).
+- A quiz: publish a draft, back to draft (scheduled), close now (confirmed),
+  publish its grades (as an assignment's), settings (title, window in the
+  institution's wall clock, time limit, attempts, kept grade, sequential
+  navigation, shuffles; rules locked once open, as the server says), delete a
+  draft. Questions: the quiz's items and pools (remove an item from a
+  draft); questions are written on the web for now. Results (`GET
+  …/results`): handed in, average and median, under 10, published or not,
+  success rate by question, each student with grade and state; excuse an
+  absent student (a gradebook override with a reason) or take it back.
+- A student's attempt (`GET …/attempts/{id}`): every question with the
+  answer as text (choices, pairs and orders by their labels) and the points;
+  essays and code get hand grading (`PUT …/attempts/{id}/grades/{question}`).
+  "Grade the answers" opens one essay or code question's answers one after
+  another (`GET …/questions/{id}/grading`), with the rubric when it has one.
+- Gradebook tab (`GET …/gradebook`): average, validated, to grade, drafts;
+  export to Excel or CSV (downloaded with the session and opened in the
+  phone's apps); add a column (title, points). Three views: columns (kind,
+  points, mean, to grade, published or draft, counted or provisional;
+  publish or withdraw, count or remove from the final), students (final
+  grade and validated, search) and a grid that scrolls sideways. A tap on a
+  cell types a grade in a manual column (`PUT …/grades/{member}`) or sets an
+  override (a value on 20 or an excuse, with a reason) or removes it; the
+  answer is merged into the book as on the web.
+
+### Professor labs, written exams and presentations (MA7c, app 0.15.0)
+
+- Labs tab (`GET …/labs`): live or to hand in, state, exercises, progress;
+  "New lab" (title, kind; a live lab picks one of the planned or open
+  sessions). A lab: open, close (confirmed), release each exercise, help
+  requests ("I'm coming", "Done"), a message to the room (live labs), and the
+  grid of students × exercises (· nothing, ● handed in, ✓ OK, ↺ redo). The
+  screen watches the lab's channel (`lab.grid_watch`, `lab.grid_leave` on
+  leaving) and reads again on its pushes. A tap opens the latest revision
+  (text, files) and sets OK or redo with a comment on that revision, or
+  removes the mark.
+- Written exams tab: each exam with date, points, scanned copies and marks
+  state; "New exam" (title, points, optional date). An exam lists every
+  student with the pages of their copy; "Photo" takes one with the camera
+  (shrunk to 2,400 px, JPEG, as the web), "File" picks an image or PDF; both
+  upload with purpose `written_exam_copy`. Pages open in the phone's apps and
+  can be removed. Marks are typed in the gradebook.
+- Presentations tab: each presentation with status, time, room, assignees;
+  its status (with a motif for cancelled or excused), and marks by criterion
+  for each assignee with the total; save the marks, publish or hide them.
+
+### Professor courses (MA8a, app 0.16.0)
+
+- Courses (`GET /app/courses`, `?shared=1`): mine and shared with me (with
+  the owner and the access); "New course" (title, description, teaching
+  language). A course has the tabs Content, Syllabus, Question bank and
+  (owner) Sharing; the owner edits its information.
+- Content: sections and their chapters (add, rename, move up or down,
+  delete); a section opens its items: add a page, a link, a video or a file
+  (picked on the phone, uploaded as a course file: `POST …/files`, the bytes
+  to the bucket, `…/confirm`), move up, delete. A page is written in
+  Markdown with Write and Preview; a link or video changes its address; a
+  file opens. Read-only for read and copy access.
+- Syllabus: the same Markdown editor (`PUT …/syllabus`).
+- Question bank: the questions (kind, points, tags); "Generate questions"
+  (topic, how many of each kind, level, provider; `POST …/ai/generate`),
+  the recent generations (read again every 4 s while one runs) and the
+  drafts to add to the bank or discard.
+- Sharing: find a colleague by email (`…/collaborators/lookup`), give read,
+  copy or edit access, remove an access.
+- The class page gets a Materials tab: each section hidden, visible or
+  scheduled (a wall-clock date) for this class.
+- The professor's calendar uses `GET /app/calendar` with the student
+  calendar's screen.
+- More holds the professor's tools. Search (`GET /app/orgs/{org}/search`,
+  3 to 100 characters, asked 300 ms after typing) groups students, work,
+  materials and classes; a hit opens its class, a material its course. The
+  other tools open their web page until they are built.
+
+### Professor surveys (MA8b, app 0.17.0)
+
+- A class gets a Polls tab (`/app/classes/{id}/surveys`); More gets Surveys,
+  the professor's public research surveys (`/app/global-surveys`). Same
+  screens for both; a global survey is always anonymous and public.
+- New: title, then blank or a built-in template (`/app/surveys/templates`).
+- A survey shows its state with Open (Reopen when closed), Close, Duplicate
+  and Delete, and the tabs Form, Settings, Access (when public links are
+  allowed or in use) and Results.
+- Form: pages (title, text, move, remove) and questions of the 17 types:
+  label, help, required, placeholder, student ID, options, grid rows,
+  rating scale, number and slider bounds; move, duplicate, remove. Logic
+  rules written on the web are kept as they are and marked. A survey with
+  responses changes its texts only. Saved as a whole (`PUT …/form`); a
+  draft must be saved before it opens.
+- Settings: title, description, thanks, opening and closing (org wall
+  clock, the system pickers), anonymous, edit after sending, drafts,
+  responses per student, reminder, target groups.
+- Access: sign-in, public link or both; the link's cap and proof of work;
+  the link with its QR code, share, pause and regenerate.
+- Results (`…/results`, by source when there is a public link): counts and
+  rate, each question's counts, numbers, ranking and latest texts; the
+  respondents of a class poll; export as Excel, CSV or JSON with the
+  server's default columns (`…/export/preview` then `POST …/export`).
+
+### Professor supervision and account tools (MA8c, app 0.18.0)
+
+- Projects (`/app/projects`): by state (active, completed, archived, all),
+  search by title or student; new project (title, kind, description,
+  company, external supervisor, dates, up to 6 students found by
+  `/app/projects/students`). A project: details with edit, complete,
+  archive or reactivate, delete, link and unlink students; Plan
+  (milestones with a wall-clock due date, status, edit, delete); Meetings
+  (schedule with date, place and agenda; close with minutes; delete);
+  Reports (versions, files, feedback: approved, revision or comment).
+  Discussion: the project's chat with the supervisor's routes
+  (`/app/projects/{id}/chat`).
+- PhD (`/app/phd`): new record (student from `/app/phd/students`, title,
+  abstract, laboratory, specialty, enrolment year); a record: details with
+  edit, defended, suspended or active again, delete, co-supervisors found by
+  `/app/phd/professors`; stages (due day, status), annual reports with the
+  director's note, publications (add, delete) and comments. A co-supervisor
+  reads only.
+- Feedback (`POST /app/feedback`): a message with the app version as page
+  and revision.
+- AI connector: the connector address (the site and `/mcp`) to copy, the
+  connected assistants (`/app/mcp/grants`) with their access, and
+  disconnect.
+- Rubrics open their web page.
+
+### Admin console (MA9, app 0.19.0)
+
+- Home (`/app/admin/home`, refreshed by `admin.*` events): activity
+  figures, system health (revision, realtime connections, database, files,
+  last backup), pending invites, storage by institution and professor, the
+  last audit rows.
+- Institutions (`/app/admin/orgs`, by status; new with a slug made from the
+  name): settings (name, slug, time zone, language, upload size and types,
+  grade e-mails), public surveys on or off, archive and restore; professor
+  invites (send, resend, revoke); years and semesters (create, edit,
+  delete); students' sign-in addresses (search, change the primary address,
+  add or remove an address, send a password link, read-only view); student
+  merge (keep and absorb, preview with what moves and the conflicts, then
+  the admin's password); AI usage of the month and the institution key's
+  monthly budget.
+- Professors (`/app/admin/professors`, search and status): profile,
+  institutions and pending invites, read-only view, sign-in addresses,
+  password link, deactivate or reactivate, connected AI assistants with
+  revoke.
+- Read-only view: the admin's password (`/app/auth/reauth`, skipped for an
+  account without one), the institution and a reason, then
+  `/app/admin/impersonations`; the session becomes the viewed account's.
+  The banner's "Back to my account" calls `/app/auth/impersonation/stop`
+  and reloads the account.
+- Audit (`/app/admin/audit`): newest first, by action prefix, a page at a
+  time.
+- More holds the AI connector console (usage over the last 7 Casablanca
+  days, alerts with mark as read, global settings with the confirmation to
+  turn it off, providers with their hosts) and the feedback inbox (open or
+  all, screenshot, handled or reopen).
+
+### Hardening (MA10, app 0.20.0)
+
+- A professor creates a class in the app: name, one of their courses and a
+  semester of the institution (`GET /app/years`); the other settings start
+  as the server's defaults and change in the class's Settings tab.
+- Right-to-left: the back arrow, the chevron and the send icon mirror in
+  Arabic (`autoMirrored`).
+- 1.0.0 waits for what only the owner can do: the release keystore and the
+  signing secrets, the checks on real phones (small phone, mid-range,
+  tablet, Samsung, Xiaomi) with TalkBack, and the measured start-up and
+  scrolling targets. Release note: `docs/releases/android-1.0.md`.
+- 0.20.1: the Firebase project registers `online.kourassa.app`, so the
+  application id stays as it is.
+- 0.20.2: the Google web client id is committed in `android/gradle.properties`
+  (`kourassa.googleServerClientId`), so Google sign-in does not depend on a
+  repository variable.
+- 0.20.3: screens keep clear of notches, punch-hole cameras and side
+  cutouts in every orientation (safe drawing insets on the sign-in screens,
+  the bottom bar and the rail), on top of the status and navigation bars.
+- 0.20.4: a crash's report is kept on the phone and shown at the next start
+  (copy, share, continue); release builds keep readable names for it
+  (`-dontobfuscate`, shrinking stays on).
+- 0.20.5: gradient stops share one colour space (`gradientStops`): mixing
+  Display P3 tokens with sRGB colours crashed at launch on wide-gamut screens.

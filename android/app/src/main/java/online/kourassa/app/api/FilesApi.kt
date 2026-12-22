@@ -33,6 +33,12 @@ private data class SignBody(val purpose: String, val name: String, val size: Lon
 @Serializable
 private data class SignResponse(val file: FileView, val upload: Presigned)
 
+@Serializable
+private data class CourseSignBody(val name: String, val size: Long, val image: Boolean)
+
+@Serializable
+private data class FileAnswer(val file: FileView)
+
 /** A file picked on the phone: its name, size and type, read from the content resolver. */
 data class Picked(val uri: Uri, val name: String, val size: Long, val mime: String)
 
@@ -66,7 +72,25 @@ class FilesApi(private val http: Http, private val resolver: ContentResolver) {
             is ApiResult.NetworkError -> signed
             else -> ApiResult.HttpError(0, ApiResult.CODE_INVALID_RESPONSE, "")
         }
-        val up = signed.value.upload
+        return send(signed.value.upload, picked, signed.value.file)
+    }
+
+    /** A course file (`POST /app/courses/{id}/files`, the bytes to the bucket, then `…/confirm`), as the web's uploadCourseFile. */
+    suspend fun uploadCourseFile(courseId: String, picked: Picked, image: Boolean = false): ApiResult<FileView> {
+        val enc = java.net.URLEncoder.encode(courseId, "UTF-8").replace("+", "%20")
+        val signed = http.send("POST", "app/courses/$enc/files", CourseSignBody(picked.name, picked.size, image), CourseSignBody.serializer(), SignResponse.serializer())
+        if (signed !is ApiResult.Ok) return when (signed) {
+            is ApiResult.HttpError -> signed
+            is ApiResult.NetworkError -> signed
+            else -> ApiResult.HttpError(0, ApiResult.CODE_INVALID_RESPONSE, "")
+        }
+        val sent = send(signed.value.upload, picked, signed.value.file)
+        if (sent !is ApiResult.Ok) return sent
+        val fid = java.net.URLEncoder.encode(signed.value.file.id, "UTF-8").replace("+", "%20")
+        return http.sendEmpty("POST", "app/courses/$enc/files/$fid/confirm", FileAnswer.serializer()).map { it.file }
+    }
+
+    private suspend fun send(up: Presigned, picked: Picked, file: FileView): ApiResult<FileView> {
         val type = (up.headers.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value ?: picked.mime).toMediaTypeOrNull()
         val body = object : RequestBody() {
             override fun contentType(): MediaType? = type
@@ -80,7 +104,7 @@ class FilesApi(private val http: Http, private val resolver: ContentResolver) {
         }.build()
         return try {
             val code = withContext(Dispatchers.IO) { bucket.newCall(req).awaitCode() }
-            if (code in 200..299) ApiResult.Ok(signed.value.file) else ApiResult.HttpError(code, UPLOAD_REFUSED, "the storage refused the upload")
+            if (code in 200..299) ApiResult.Ok(file) else ApiResult.HttpError(code, UPLOAD_REFUSED, "the storage refused the upload")
         } catch (e: IOException) {
             ApiResult.NetworkError(e)
         }
