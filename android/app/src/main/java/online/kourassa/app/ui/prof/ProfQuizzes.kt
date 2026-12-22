@@ -1,5 +1,6 @@
 package online.kourassa.app.ui.prof
 
+import androidx.compose.foundation.clickable
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -317,23 +318,31 @@ private fun ResultsPart(
     val c = KTheme.colors
     if (r == null) return
     val k = r.kpis
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp), maxItemsInEachRow = 2) {
-        KpiTile(stringResource(R.string.qres_filter_submitted), "${k.submitted} / ${k.total}", if (k.absent > 0) trp(R.plurals.qres_kpi_absentPhone, k.absent) else stringResource(R.string.qres_kpi_noAbsent), Modifier.weight(1f))
-        KpiTile(stringResource(R.string.qlist_average), k.average?.let { Grader.num(Grader.round2(it)) } ?: "—", k.median?.let { tr(R.string.qres_kpi_medianPhone, "median" to Grader.num(Grader.round2(it))) }, Modifier.weight(1f))
-        KpiTile(stringResource(R.string.qres_kpi_under10), k.under10.toString(), null, Modifier.weight(1f))
-        KpiTile(stringResource(R.string.qres_kpi_label), if (q.stats?.published == true) stringResource(R.string.qres_phone_published) else stringResource(R.string.qres_phone_unpublished), null, Modifier.weight(1f))
+    // The redesign: three figures (submitted, average, under 10), then the copies to grade as rows.
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        online.kourassa.app.ui.kit.StatTile("${k.submitted}/${k.total}", stringResource(R.string.qres_filter_submitted), Modifier.weight(1f), Tone.Brand)
+        online.kourassa.app.ui.kit.StatTile(k.average?.let { Grader.num(Grader.round2(it)) } ?: "—", stringResource(R.string.qlist_average), Modifier.weight(1f))
+        online.kourassa.app.ui.kit.StatTile(k.under10.toString(), stringResource(R.string.qres_kpi_under10), Modifier.weight(1f), Tone.Danger)
     }
+    Text(
+        listOfNotNull(
+            if (k.absent > 0) trp(R.plurals.qres_kpi_absentPhone, k.absent) else stringResource(R.string.qres_kpi_noAbsent),
+            k.median?.let { tr(R.string.qres_kpi_medianPhone, "median" to Grader.num(Grader.round2(it))) },
+            if (q.stats?.published == true) stringResource(R.string.qres_phone_published) else stringResource(R.string.qres_phone_unpublished),
+        ).joinToString(" · "),
+        style = MaterialTheme.typography.bodySmall, color = c.fgMuted,
+    )
     val manual = r.questions.filter { it.kind == "essay" || it.kind == "code" }
     if (manual.isNotEmpty() && !readOnly) {
-        SectionTitle(stringResource(R.string.qgrader_open))
-        for (m in manual) {
-            SecondaryButton("${tr(R.string.qres_success_question, "number" to m.position)} · ${stringResource(kindName(m.kind))}", onClick = { onQuestion(m.questionId) })
+        online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.qgrader_open), Modifier.padding(top = 4.dp))
+        online.kourassa.app.ui.kit.GroupCard(manual) { m ->
+            online.kourassa.app.ui.kit.KRow(tr(R.string.qres_success_question, "number" to m.position) + " · " + stringResource(kindName(m.kind)), icon = R.drawable.ic_grades, tone = Tone.Warning, onClick = { onQuestion(m.questionId) })
         }
     }
     val auto = r.questions.filter { it.correctRate != null }
     if (auto.isNotEmpty()) {
-        KCard(Modifier.fillMaxWidth()) {
-            SectionTitle(stringResource(R.string.qres_success_title))
+        online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.qres_success_title), Modifier.padding(top = 4.dp))
+        KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
             for (x in auto.sortedBy { it.position }) {
                 val rate = x.correctRate ?: 0.0
                 Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -344,18 +353,22 @@ private fun ResultsPart(
             }
         }
     }
-    SectionTitle(stringResource(R.string.qres_students_title))
+    online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.qres_students_title), Modifier.padding(top = 4.dp))
     if (r.students.isEmpty()) Text(stringResource(R.string.qres_noMatch), color = c.fgMuted)
-    for (s in r.students) {
-        KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp), onClick = s.attemptId?.let { a -> { onAttempt(a) } }, onClickLabel = stringResource(R.string.qgrader_attempt)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    else online.kourassa.app.ui.kit.GroupCard(r.students) { s ->
+        Column(
+            Modifier.fillMaxWidth()
+                .then(if (s.attemptId != null) Modifier.clickable(onClickLabel = stringResource(R.string.qgrader_attempt)) { onAttempt(s.attemptId) } else Modifier)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                online.kourassa.app.ui.kit.Avatar(s.name, size = 36.dp)
                 Column(Modifier.weight(1f)) {
-                    Text(s.name, style = MaterialTheme.typography.bodyLarge, color = c.fg)
-                    Dates.parse(s.submittedAt)?.let { Text(Dates.dateTime(it, null), style = MaterialTheme.typography.bodySmall, color = c.fgMuted) }
+                    Text(s.name, style = MaterialTheme.typography.titleSmall, color = c.fg)
+                    Text(listOfNotNull(stringResource(resultStatus(s)), Dates.parse(s.submittedAt)?.let { Dates.dateTime(it, null) }).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
                 }
                 val grade = s.override ?: s.score
                 Text(grade?.let { Grader.num(Grader.round2(it)) } ?: "—", style = MaterialTheme.typography.titleMedium, color = if ((grade ?: 20.0) < 10) c.dangerFg else c.fg)
-                StatusChip(stringResource(resultStatus(s)), if (s.grading) Tone.Brand else if (s.status == "absent") Tone.Neutral else Tone.Success)
             }
             if (!readOnly) {
                 if (s.excused) GhostButton(stringResource(R.string.common_cancel) + " · " + stringResource(R.string.qres_status_excused), onClick = { onUnexcuse(s) })
