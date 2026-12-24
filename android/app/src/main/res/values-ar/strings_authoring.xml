@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="authoring_sectionAi_title">توليد محتوى القسم</string>
+    <string name="authoring_sectionAi_hint">يكتب الذكاء الاصطناعي مسودة أولى بصيغة Markdown انطلاقًا من المقرر وهذا القسم، بمفتاح الفصل المختار ولغته. لا يُحفظ شيء ولا يُنشر: انسخ النص لاستعماله.</string>
+    <string name="authoring_sectionAi_class">الفصل</string>
+    <string name="authoring_sectionAi_noClass">لا يستعمل أيٌّ من فصولك هذا المقرر: يتطلب التوليد فصلًا.</string>
+    <string name="authoring_sectionAi_generate">توليد المحتوى</string>
+    <string name="authoring_sectionAi_drafts">مسودات الأيام السبعة الأخيرة</string>
+    <string name="authoring_sectionAi_empty">لا توجد مسودة حاليًا.</string>
+    <string name="authoring_sectionAi_copy">نسخ النص</string>
+    <string name="authoring_sectionAi_copied">تم نسخ النص.</string>
+    <string name="authoring_sectionAi_done">جاهزة</string>
+    <string name="authoring_sectionAi_canceled">أُوقفت</string>
+</resources>

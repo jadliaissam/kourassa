@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Office hours (backend internal/calendar/office_hours.go; no web screen yet). -->
+    <string name="tools_officeHours_title">Permanences de bureau</string>
+    <string name="tools_officeHours_hint">Vos permanences apparaissent dans votre calendrier et dans celui des étudiants des classes choisies.</string>
+    <string name="tools_officeHours_empty">Aucune permanence pour l’instant.</string>
+    <string name="tools_officeHours_new">Nouvelle permanence</string>
+    <string name="tools_officeHours_edit">Modifier la permanence</string>
+    <string name="tools_officeHours_kind">Permanence</string>
+    <string name="tools_officeHours_room">Salle</string>
+    <string name="tools_officeHours_date">Date</string>
+    <string name="tools_officeHours_firstDay">Premier jour</string>
+    <string name="tools_officeHours_start">Début</string>
+    <string name="tools_officeHours_end">Fin</string>
+    <string name="tools_officeHours_weekly">Chaque semaine</string>
+    <string name="tools_officeHours_hasUntil">Jusqu’à une date</string>
+    <string name="tools_officeHours_classes">Classes</string>
+    <string name="tools_officeHours_classesHint">Les étudiants des classes cochées la voient dans leur calendrier.</string>
+    <string name="tools_officeHours_noClassList">Aucune classe active dans cet établissement.</string>
+    <string name="tools_officeHours_noClasses">Aucune classe : visible dans votre calendrier seulement</string>
+    <string name="tools_officeHours_weeklyOn">Chaque {weekday}, {start} – {end}</string>
+    <string name="tools_officeHours_once">{date}, {start} – {end}</string>
+    <string name="tools_officeHours_untilDate">jusqu’au {date}</string>
+    <string name="tools_officeHours_deleteTitle">Supprimer cette permanence ?</string>
+    <string name="tools_officeHours_deleteBody">Elle disparaît de votre calendrier et de celui des étudiants.</string>
+    <string name="tools_officeHours_error_room">La salle : 1 à 120 caractères, sur une ligne.</string>
+    <string name="tools_officeHours_error_date">Choisissez une date.</string>
+    <string name="tools_officeHours_error_times">La fin doit suivre le début, le même jour.</string>
+    <string name="tools_officeHours_error_until">La date de fin ne peut pas précéder le premier jour.</string>
+    <string name="tools_officeHours_error_invalid">Vérifiez la salle, la date et les heures.</string>
+    <string name="tools_officeHours_error_unknownClass">Une des classes n’est plus active : rechargez la liste.</string>
+    <string name="tools_officeHours_error_tooMany">100 permanences au plus par établissement.</string>
+    <string name="tools_officeHours_error_notFound">Cette permanence n’existe plus.</string>
+</resources>

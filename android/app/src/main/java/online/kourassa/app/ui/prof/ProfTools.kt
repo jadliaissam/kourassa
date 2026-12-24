@@ -32,6 +32,7 @@ enum class ProfTool(@StringRes val label: Int, @DrawableRes val icon: Int, val w
     Projects(R.string.nav_projects, R.drawable.ic_groups, "/workspace/projects"),
     Phd(R.string.nav_phd, R.drawable.ic_school, "/workspace/phd"),
     Rubrics(R.string.nav_rubrics, R.drawable.ic_grades, "/workspace/rubrics"),
+    OfficeHours(R.string.tools_officeHours_title, R.drawable.ic_calendar, "/workspace"),
     Feedback(R.string.nav_feedback, R.drawable.ic_chat, "/workspace/feedback"),
     Mcp(R.string.nav_mcp, R.drawable.ic_link, "/workspace/mcp"),
 }
@@ -46,6 +47,7 @@ fun ProfToolLinks(onOpen: (ProfTool) -> Unit) {
                 ProfTool.Search, ProfTool.Mcp -> online.kourassa.app.ui.theme.Tone.Neutral
                 ProfTool.Surveys, ProfTool.Rubrics, ProfTool.Feedback -> online.kourassa.app.ui.theme.Tone.Accent
                 ProfTool.Projects, ProfTool.Phd -> online.kourassa.app.ui.theme.Tone.Warning
+                ProfTool.OfficeHours -> online.kourassa.app.ui.theme.Tone.Brand
             }
             online.kourassa.app.ui.kit.ToolItem(stringResource(t.label), t.icon, tone) { onOpen(t) }
         },
@@ -68,13 +70,11 @@ fun ProfToolScreen(graph: AppGraph, tool: ProfTool, onBack: () -> Unit, onClass:
         ProfTool.Feedback -> ProfFeedback(graph, onBack)
         ProfTool.Mcp -> ProfMcp(graph, onBack)
         ProfTool.Phd -> ProfPhds(graph, onBack)
+        ProfTool.Rubrics -> ProfRubricsScreen(graph, onBack)
+        ProfTool.OfficeHours -> ProfOfficeHoursScreen(graph, onBack)
         ProfTool.Surveys -> Column(Modifier.fillMaxSize()) {
             BackHeader(stringResource(R.string.gsurveys_title), null, onBack)
             ProfSurveysTab(graph, null, graph.session.account?.impersonating == true)
-        }
-        else -> Column(Modifier.fillMaxSize()) {
-            BackHeader(stringResource(tool.label), null, onBack)
-            WebTab(graph, tool.webPath)
         }
     }
 }

@@ -97,10 +97,13 @@ fun EmptyState(
     Column(
         modifier.fillMaxWidth().padding(vertical = 32.dp, horizontal = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        IconTile(icon, Tone.Brand, size = 48)
-        Text(title, style = MaterialTheme.typography.titleMedium, color = KTheme.colors.fg, textAlign = TextAlign.Center)
+        // The redesign's empty and "soon" state: a large soft bubble, the heading face, then the line.
+        Box(Modifier.size(72.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(24.dp)).background(KTheme.colors.primarySubtle), contentAlignment = Alignment.Center) {
+            Icon(painterResource(icon), contentDescription = null, tint = KTheme.colors.primaryFg, modifier = Modifier.size(30.dp))
+        }
+        Text(title, style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp), color = KTheme.colors.fg, textAlign = TextAlign.Center)
         if (body != null) {
             Text(body, style = MaterialTheme.typography.bodyMedium, color = KTheme.colors.fgMuted, textAlign = TextAlign.Center)
         }

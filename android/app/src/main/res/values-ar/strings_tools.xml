@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tools_officeHours_title">ساعات المكتب</string>
+    <string name="tools_officeHours_hint">تظهر ساعات مكتبك في تقويمك وفي تقويم طلبة الأقسام المختارة.</string>
+    <string name="tools_officeHours_empty">لا توجد ساعات مكتب حاليًا.</string>
+    <string name="tools_officeHours_new">ساعة مكتب جديدة</string>
+    <string name="tools_officeHours_edit">تعديل ساعة المكتب</string>
+    <string name="tools_officeHours_kind">ساعة مكتب</string>
+    <string name="tools_officeHours_room">القاعة</string>
+    <string name="tools_officeHours_date">التاريخ</string>
+    <string name="tools_officeHours_firstDay">اليوم الأول</string>
+    <string name="tools_officeHours_start">البداية</string>
+    <string name="tools_officeHours_end">النهاية</string>
+    <string name="tools_officeHours_weekly">كل أسبوع</string>
+    <string name="tools_officeHours_hasUntil">حتى تاريخ معيّن</string>
+    <string name="tools_officeHours_classes">الأقسام</string>
+    <string name="tools_officeHours_classesHint">يراها طلبة الأقسام المحدّدة في تقويمهم.</string>
+    <string name="tools_officeHours_noClassList">لا يوجد قسم نشط في هذه المؤسسة.</string>
+    <string name="tools_officeHours_noClasses">بدون قسم: تظهر في تقويمك فقط</string>
+    <string name="tools_officeHours_weeklyOn">كل {weekday}، {start} – {end}</string>
+    <string name="tools_officeHours_once">{date}، {start} – {end}</string>
+    <string name="tools_officeHours_untilDate">حتى {date}</string>
+    <string name="tools_officeHours_deleteTitle">حذف ساعة المكتب هذه؟</string>
+    <string name="tools_officeHours_deleteBody">ستختفي من تقويمك ومن تقويم الطلبة.</string>
+    <string name="tools_officeHours_error_room">القاعة: من 1 إلى 120 حرفًا في سطر واحد.</string>
+    <string name="tools_officeHours_error_date">اختر تاريخًا.</string>
+    <string name="tools_officeHours_error_times">يجب أن تأتي النهاية بعد البداية في اليوم نفسه.</string>
+    <string name="tools_officeHours_error_until">لا يمكن أن يسبق تاريخ النهاية اليوم الأول.</string>
+    <string name="tools_officeHours_error_invalid">تحقّق من القاعة والتاريخ والساعات.</string>
+    <string name="tools_officeHours_error_unknownClass">أحد الأقسام لم يعد نشطًا: أعد تحميل القائمة.</string>
+    <string name="tools_officeHours_error_tooMany">100 ساعة مكتب على الأكثر لكل مؤسسة.</string>
+    <string name="tools_officeHours_error_notFound">ساعة المكتب هذه لم تعد موجودة.</string>
+</resources>

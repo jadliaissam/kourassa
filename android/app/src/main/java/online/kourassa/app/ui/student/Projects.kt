@@ -188,9 +188,14 @@ private fun Plan(graph: AppGraph, p: Project) {
         if (list.isEmpty()) Text(stringResource(R.string.projects_milestones_empty), color = c.fgMuted)
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             for (m in list.sortedBy { it.position }) {
-                KCard(Modifier.fillMaxWidth()) {
-                    Text(m.title, style = MaterialTheme.typography.titleSmall, color = c.fg)
-                    Dates.parse(m.dueAt)?.let { Text(tr(R.string.projects_milestones_dueAt, "date" to Dates.dateTime(it, null)), style = MaterialTheme.typography.bodySmall, color = c.fgMuted) }
+                KCard(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        online.kourassa.app.ui.kit.IconTile(R.drawable.ic_check, if (m.status == "done") Tone.Success else Tone.Neutral)
+                        Column(Modifier.weight(1f)) {
+                            Text(m.title, style = MaterialTheme.typography.titleSmall, color = c.fg)
+                            Dates.parse(m.dueAt)?.let { Text(tr(R.string.projects_milestones_dueAt, "date" to Dates.dateTime(it, null)), style = MaterialTheme.typography.bodySmall, color = c.fgMuted) }
+                        }
+                    }
                     if (m.descriptionMd.isNotBlank()) Markdown(m.descriptionMd, Modifier.padding(top = 6.dp))
                     if (p.readOnly) {
                         StatusChip(stringResource(MILESTONE_LABEL[m.status] ?: R.string.projects_milestones_status_todo), if (m.status == "done") Tone.Success else Tone.Neutral, Modifier.padding(top = 6.dp))
@@ -225,9 +230,9 @@ private fun Meetings(graph: AppGraph, p: Project) {
         val now = System.currentTimeMillis()
         val (upcoming, past) = list.sortedBy { Dates.parse(it.scheduledAt)?.time ?: 0 }.partition { it.state == "scheduled" && (Dates.parse(it.scheduledAt)?.time ?: 0) >= now }
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (upcoming.isNotEmpty()) SectionTitle(stringResource(R.string.projects_meetings_upcoming))
+            if (upcoming.isNotEmpty()) online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.projects_meetings_upcoming))
             upcoming.forEach { MeetingCard(it) }
-            if (past.isNotEmpty()) SectionTitle(stringResource(R.string.projects_meetings_past))
+            if (past.isNotEmpty()) online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.projects_meetings_past))
             past.reversed().forEach { MeetingCard(it) }
         }
     }
@@ -236,13 +241,16 @@ private fun Meetings(graph: AppGraph, p: Project) {
 @Composable
 private fun MeetingCard(m: online.kourassa.app.api.Meeting) {
     val c = KTheme.colors
-    KCard(Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(m.title, style = MaterialTheme.typography.titleSmall, color = c.fg, modifier = Modifier.weight(1f))
+    KCard(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            online.kourassa.app.ui.kit.IconTile(R.drawable.ic_calendar, if (m.state == "cancelled") Tone.Danger else if (m.state == "held") Tone.Success else Tone.Brand)
+            Column(Modifier.weight(1f)) {
+                Text(m.title, style = MaterialTheme.typography.titleSmall, color = c.fg)
+                val meta = listOfNotNull(Dates.parse(m.scheduledAt)?.let { Dates.dateTime(it, null) }, m.location.ifBlank { null }).joinToString(" · ")
+                if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
+            }
             StatusChip(stringResource(MEETING_LABEL[m.state] ?: R.string.projects_meetings_state_scheduled), if (m.state == "cancelled") Tone.Danger else if (m.state == "held") Tone.Success else Tone.Brand)
         }
-        Dates.parse(m.scheduledAt)?.let { Text(tr(R.string.projects_meetings_scheduledAt, "date" to Dates.dateTime(it, null)), style = MaterialTheme.typography.bodySmall, color = c.fgMuted) }
-        if (m.location.isNotBlank()) Text(tr(R.string.projects_meetings_location, "location" to m.location), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
         if (m.agendaMd.isNotBlank()) {
             Text(stringResource(R.string.projects_meetings_agendaLabel), style = MaterialTheme.typography.labelMedium, color = c.fgMuted, modifier = Modifier.padding(top = 6.dp))
             Markdown(m.agendaMd)

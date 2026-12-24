@@ -1,5 +1,11 @@
 package online.kourassa.app.ui.prof
 
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -212,11 +218,11 @@ internal fun MarkdownEditor(initial: String, editable: Boolean, hint: String?, s
             else -> ErrorText.text(r, ContentApi.ITEM_ERRORS)?.let { Banner(it, Tone.Danger) }
         }
         if (preview) {
-            KCard(Modifier.fillMaxWidth()) { Markdown(text) }
+            KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) { Markdown(text) }
         } else {
             KTextField(text, { text = it.take(100_000); result = null }, stringResource(R.string.items_body), hint = hint, singleLine = false, minLines = 12)
         }
-        if (editable) PrimaryButton(stringResource(R.string.common_save), loading = busy, enabled = text != initial || result != null, onClick = {
+        if (editable) PrimaryButton(stringResource(R.string.common_save), loading = busy, enabled = text != initial || result != null, modifier = Modifier.fillMaxWidth(), onClick = {
             busy = true
             scope.launch { result = save(text); busy = false }
         })
@@ -233,6 +239,10 @@ private fun OutlineTab(graph: AppGraph, course: Course) {
     var naming by remember { mutableStateOf<Triple<String?, String?, String>?>(null) }
     var deleting by remember { mutableStateOf<Section?>(null) }
     var failure by remember { mutableStateOf<ApiResult<*>?>(null) }
+    var importing by remember { mutableStateOf(false) }
+    var copying by remember { mutableStateOf(false) }
+    if (importing) ImportSectionsDialog(graph, course.id, null) { importing = false; sections.reload() }
+    if (copying) CopySectionsDialog(graph, course.id) { copying = false; sections.reload() }
     open?.let { (sid, title) ->
         BackHandler { open = null; sections.reload() }
         SectionItems(graph, course, sid, title, onBack = { open = null; sections.reload() })
@@ -250,16 +260,32 @@ private fun OutlineTab(graph: AppGraph, course: Course) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             item(key = "err") { ErrorText.text(failure, ContentApi.ITEM_ERRORS)?.let { Banner(it, Tone.Danger, COLUMN) } }
             if (course.canEdit) item(key = "add") { SecondaryButton(stringResource(R.string.outline_addSectionGhost), onClick = { naming = Triple(null, null, "") }, modifier = COLUMN) }
+            if (course.canEdit) item(key = "import") {
+                Row(COLUMN, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GhostButton(stringResource(R.string.import_open), onClick = { importing = true })
+                    GhostButton(stringResource(R.string.copy_open), onClick = { copying = true })
+                }
+            }
             if (list.isEmpty()) item(key = "empty") { EmptyState(stringResource(R.string.materials_empty), icon = R.drawable.ic_book) }
             items(list, key = { it.id }) { s ->
-                KCard(COLUMN, contentPadding = PaddingValues(14.dp)) {
-                    OutlineRow(s, course.canEdit, onOpen = { open = s.id to s.title }, onRename = { naming = Triple(s.id, null, s.title) }, onDelete = { deleting = s }, onUp = { move(list, null, s, -1) }, onDown = { move(list, null, s, 1) })
+                // The redesign's outline: a card per part, its chapters on a tinted band under it.
+                KCard(COLUMN, contentPadding = PaddingValues(vertical = 2.dp)) {
+                    OutlineRow(s, course.canEdit, part = true, onOpen = { open = s.id to s.title }, onRename = { naming = Triple(s.id, null, s.title) }, onDelete = { deleting = s }, onUp = { move(list, null, s, -1) }, onDown = { move(list, null, s, 1) })
                     for (ch in s.chapters) {
-                        Box(Modifier.padding(start = 16.dp)) {
-                            OutlineRow(ch, course.canEdit, onOpen = { open = ch.id to ch.title }, onRename = { naming = Triple(ch.id, s.id, ch.title) }, onDelete = { deleting = ch }, onUp = { move(s.chapters, s.id, ch, -1) }, onDown = { move(s.chapters, s.id, ch, 1) })
+                        online.kourassa.app.ui.kit.RowDivider(start = 14.dp)
+                        Box(Modifier.background(c.surfaceSunken.copy(alpha = 0.5f))) {
+                            OutlineRow(ch, course.canEdit, part = false, onOpen = { open = ch.id to ch.title }, onRename = { naming = Triple(ch.id, s.id, ch.title) }, onDelete = { deleting = ch }, onUp = { move(s.chapters, s.id, ch, -1) }, onDown = { move(s.chapters, s.id, ch, 1) })
                         }
                     }
-                    if (course.canEdit) GhostButton(stringResource(R.string.section_addChapter), onClick = { naming = Triple(null, s.id, "") })
+                    if (course.canEdit) {
+                        online.kourassa.app.ui.kit.RowDivider(start = 14.dp)
+                        Text(
+                            stringResource(R.string.section_addChapter),
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+                            color = c.primary,
+                            modifier = Modifier.fillMaxWidth().clickable(role = androidx.compose.ui.semantics.Role.Button) { naming = Triple(null, s.id, "") }.padding(horizontal = 14.dp, vertical = 14.dp),
+                        )
+                    }
                 }
             }
         }
@@ -297,17 +323,28 @@ private fun OutlineTab(graph: AppGraph, course: Course) {
 }
 
 @Composable
-private fun OutlineRow(s: Section, canEdit: Boolean, onOpen: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit, onUp: () -> Unit, onDown: () -> Unit) {
+private fun OutlineRow(s: Section, canEdit: Boolean, part: Boolean, onOpen: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit, onUp: () -> Unit, onDown: () -> Unit) {
     val c = KTheme.colors
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
-            ListRow(s.title, subtitle = online.kourassa.app.i18n.trp(R.plurals.materials_meta_items, s.items), onClick = onOpen)
+    var menu by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 54.dp).clickable(onClickLabel = s.title, onClick = onOpen)
+            .padding(start = if (part) 14.dp else 26.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (!part) Box(Modifier.size(width = 2.dp, height = 28.dp).background(c.successSubtle))
+        Column(Modifier.weight(1f)) {
+            Text(s.title, style = if (part) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = c.fg)
+            Text(online.kourassa.app.i18n.trp(R.plurals.materials_meta_items, s.items), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
         }
-        if (canEdit) {
-            IconButton(onClick = onUp) { Icon(painterResource(R.drawable.ic_arrow_up), stringResource(R.string.surveys_builder_moveUp), tint = c.fgMuted) }
-            IconButton(onClick = onDown) { Icon(painterResource(R.drawable.ic_arrow_down), stringResource(R.string.surveys_builder_moveDown), tint = c.fgMuted) }
-            IconButton(onClick = onRename) { Icon(painterResource(R.drawable.ic_settings), stringResource(R.string.common_edit), tint = c.fgMuted) }
-            IconButton(onClick = onDelete) { Icon(painterResource(R.drawable.ic_close), stringResource(R.string.common_delete), tint = c.fgMuted) }
+        if (canEdit) Box {
+            IconButton(onClick = { menu = true }) { Icon(painterResource(R.drawable.ic_menu), stringResource(R.string.common_edit), tint = c.fgMuted) }
+            androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = c.surface) {
+                androidx.compose.material3.DropdownMenuItem(text = { Text(stringResource(R.string.surveys_builder_moveUp)) }, onClick = { menu = false; onUp() })
+                androidx.compose.material3.DropdownMenuItem(text = { Text(stringResource(R.string.surveys_builder_moveDown)) }, onClick = { menu = false; onDown() })
+                androidx.compose.material3.DropdownMenuItem(text = { Text(stringResource(R.string.common_edit)) }, onClick = { menu = false; onRename() })
+                androidx.compose.material3.DropdownMenuItem(text = { Text(stringResource(R.string.common_delete), color = c.dangerFg) }, onClick = { menu = false; onDelete() })
+            }
         }
     }
 }
@@ -332,6 +369,8 @@ private fun SectionItems(graph: AppGraph, course: Course, sectionId: String, tit
     var deleting by remember { mutableStateOf<CourseItem?>(null) }
     var failure by remember { mutableStateOf<ApiResult<*>?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var importing by remember { mutableStateOf(false) }
+    if (importing) ImportSectionsDialog(graph, course.id, parentId = sectionId) { importing = false; items.reload() }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         val p = graph.filesApi.describe(uri) ?: return@rememberLauncherForActivityResult
@@ -365,6 +404,7 @@ private fun SectionItems(graph: AppGraph, course: Course, sectionId: String, tit
                         SecondaryButton(stringResource(R.string.items_addLink), onClick = { adding = "link" })
                         SecondaryButton(stringResource(R.string.items_addVideo), onClick = { adding = "video" })
                         SecondaryButton(stringResource(R.string.items_addFile), onClick = { picker.launch(arrayOf("*/*")) }, enabled = !busy)
+                        GhostButton(stringResource(R.string.import_openChapters), onClick = { importing = true })
                     }
                 }
                 if (list.isEmpty()) item(key = "empty") { EmptyState(stringResource(R.string.items_empty), icon = R.drawable.ic_book) }
@@ -391,6 +431,7 @@ private fun SectionItems(graph: AppGraph, course: Course, sectionId: String, tit
                         }
                     }
                 }
+                item(key = "ai") { Box(COLUMN) { SectionAiPanel(graph, course.id, sectionId, readOnly = course.access != "owner") } }
             }
         }
     }
@@ -448,8 +489,14 @@ private fun ItemEditor(graph: AppGraph, course: Course, itemId: String, onBack: 
             var result by remember { mutableStateOf<ApiResult<*>?>(null) }
             when (it.kind) {
                 "page" -> Column {
+                    var aiOpen by remember(it.id) { mutableStateOf(false) }
+                    var aiText by remember(it.id) { mutableStateOf<String?>(null) }
                     KTextField(title, { v -> title = v.take(200) }, stringResource(R.string.items_title), COLUMN.padding(horizontal = 16.dp), enabled = course.canEdit)
-                    MarkdownEditor(it.bodyMd.orEmpty(), course.canEdit, stringResource(R.string.items_pageHint), stringResource(R.string.items_saved)) { md -> graph.contentApi.updateItem(course.id, it.id, ItemUpdate(title.trim(), bodyMd = md)) }
+                    if (course.canEdit) GhostButton(stringResource(R.string.section_aiGenerate), onClick = { aiOpen = true }, modifier = Modifier.padding(horizontal = 16.dp))
+                    if (aiOpen) ItemAiGenerate(graph, course.id, it.id, title, onDismiss = { aiOpen = false }, onDone = { md -> aiOpen = false; aiText = md })
+                    androidx.compose.runtime.key(aiText) {
+                        MarkdownEditor(aiText ?: it.bodyMd.orEmpty(), course.canEdit, stringResource(R.string.items_pageHint), stringResource(R.string.items_saved)) { md -> graph.contentApi.updateItem(course.id, it.id, ItemUpdate(title.trim(), bodyMd = md)) }
+                    }
                 }
                 else -> Column(COLUMN.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     when (val r = result) {
@@ -480,41 +527,56 @@ private fun QuestionsTab(graph: AppGraph, course: Course) {
     val gens = rememberLoaded(course.id, refresh = tick) { graph.contentApi.generations(course.id) }
     var generating by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<ApiResult<*>?>(null) }
+    var editing by rememberSaveable(course.id) { mutableStateOf<String?>(null) }
+    var copying by remember { mutableStateOf(false) }
+    editing?.let { qid ->
+        BackHandler { editing = null; bank.reload() }
+        QuestionEditorScreen(graph, course.id, qid.ifEmpty { null }, onBack = { editing = null; bank.reload() }, onSaved = { editing = null; bank.reload() })
+        return
+    }
+    if (copying) CopyQuestionsDialog(graph, course.id, onDone = { copying = false; bank.reload() })
     // A running generation: read it again every few seconds until it ends.
     val running = gens.value.orEmpty().any { it.status == "queued" || it.status == "running" }
     LaunchedEffect(running) { while (running) { delay(4_000); tick++ } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         item(key = "err") { ErrorText.text(failure, ContentApi.GENERATE_ERRORS)?.let { Banner(it, Tone.Danger, COLUMN) } }
-        if (course.canEdit) item(key = "gen") { PrimaryButton(stringResource(R.string.aiGen_generate), onClick = { generating = true }, modifier = COLUMN) }
+        if (course.canEdit) item(key = "new") { PrimaryButton(stringResource(R.string.questions_new), onClick = { editing = "" }, modifier = COLUMN, icon = R.drawable.ic_add) }
+        if (course.canEdit) item(key = "gen") { SecondaryButton(stringResource(R.string.aiGen_generate), onClick = { generating = true }, modifier = COLUMN) }
+        if (course.access == "owner") item(key = "copy") { GhostButton(stringResource(R.string.qcopy_open), onClick = { copying = true }, modifier = COLUMN) }
         val g = gens.value.orEmpty().take(3)
         if (g.isNotEmpty()) item(key = "gens") {
-            KCard(COLUMN) {
+            KCard(COLUMN, contentPadding = PaddingValues(14.dp)) {
                 SectionTitle(stringResource(R.string.aiGen_recent))
                 for (x in g) Text(listOf(x.topic.ifBlank { "—" }, x.status, if (x.drafts > 0) tr(R.string.aiGen_done, "drafts" to x.drafts) else "").filter(String::isNotEmpty).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
             }
         }
         val d = drafts.value.orEmpty()
         if (d.isNotEmpty()) {
-            item(key = "dt") { SectionTitle(stringResource(R.string.aiGen_drafts), COLUMN) }
+            item(key = "dt") { online.kourassa.app.ui.kit.SectionHeader("${stringResource(R.string.aiGen_drafts)} · ${d.size}", COLUMN.padding(top = 6.dp)) }
             items(d, key = { "d" + it.id }) { x ->
-                KCard(COLUMN) {
-                    Text(stringResource(kindName(x.kind)) + " · ${Grader.num(x.points)} pts", style = MaterialTheme.typography.labelSmall, color = c.fgMuted)
+                KCard(COLUMN, contentPadding = PaddingValues(14.dp)) {
+                    Text(stringResource(kindName(x.kind)) + " · ${Grader.num(x.points)} pts", style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
                     Markdown(x.promptMd)
                     for (ch in x.choices) Text((if (ch.correct) "✓ " else "• ") + ch.text, style = MaterialTheme.typography.bodySmall, color = if (ch.correct) c.successFg else c.fg)
-                    if (course.canEdit) Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PrimaryButton(stringResource(R.string.aiGen_acceptToBank), onClick = { scope.launch { val r = graph.contentApi.acceptDraft(course.id, x.id); failure = if (r is ApiResult.Ok) null else r; tick++; bank.reload() } })
-                        GhostButton(stringResource(R.string.aiGen_discard), onClick = { scope.launch { graph.contentApi.discardDraft(course.id, x.id); tick++ } })
+                    if (course.canEdit) Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SecondaryButton(stringResource(R.string.aiGen_discard), onClick = { scope.launch { graph.contentApi.discardDraft(course.id, x.id); tick++ } }, modifier = Modifier.weight(1f))
+                        PrimaryButton(stringResource(R.string.aiGen_acceptToBank), onClick = { scope.launch { val r = graph.contentApi.acceptDraft(course.id, x.id); failure = if (r is ApiResult.Ok) null else r; tick++; bank.reload() } }, modifier = Modifier.weight(2f))
                     }
                 }
             }
         }
-        item(key = "bt") { SectionTitle(stringResource(R.string.course_tab_questions), COLUMN) }
+        item(key = "bt") { online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.course_tab_questions), COLUMN.padding(top = 6.dp)) }
         val qs = bank.value?.questions.orEmpty()
         if (qs.isEmpty()) item(key = "be") { Text(stringResource(R.string.quizzes_bankEmpty), color = c.fgMuted) }
-        items(qs, key = { it.id }) { q ->
-            KCard(COLUMN, contentPadding = PaddingValues(14.dp)) {
-                Text(q.excerpt, style = MaterialTheme.typography.bodyMedium, color = c.fg, maxLines = 3)
-                Text(listOf(stringResource(kindName(q.kind)), "${Grader.num(q.points)} pts", q.tags.joinToString(", ")).filter(String::isNotEmpty).joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = c.fgMuted)
+        if (qs.isNotEmpty()) item(key = "bank") {
+            online.kourassa.app.ui.kit.GroupCard(qs.withIndex().toList(), COLUMN) { (i, q) ->
+                online.kourassa.app.ui.kit.KRow(
+                    q.excerpt,
+                    subtitle = listOf(stringResource(kindName(q.kind)), "${Grader.num(q.points)} pts", q.tags.joinToString(", ")).filter(String::isNotEmpty).joinToString(" · "),
+                    icon = R.drawable.ic_list,
+                    tone = listOf(Tone.Brand, Tone.Accent, Tone.Warning, Tone.Success)[i % 4],
+                    onClick = if (course.canEdit) ({ editing = q.id }) else null,
+                )
             }
         }
     }
@@ -586,47 +648,49 @@ private fun SharingTab(graph: AppGraph, course: Course) {
     var role by remember { mutableStateOf("read") }
     var failure by remember { mutableStateOf<ApiResult<*>?>(null) }
     Column(COLUMN.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(stringResource(R.string.share_hint), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
         ErrorText.text(failure)?.let { Banner(it, Tone.Danger) }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            KTextField(email, { email = it.take(200); found = null; notFound = false }, stringResource(R.string.share_email), Modifier.weight(1f))
-            SecondaryButton(stringResource(R.string.share_find), enabled = email.contains('@'), onClick = {
-                scope.launch {
-                    when (val r = graph.contentApi.lookup(course.id, email.trim())) {
-                        is ApiResult.Ok -> { found = r.value; notFound = r.value == null; failure = null }
-                        else -> failure = r
-                    }
-                }
-            })
-        }
-        if (notFound) Text(stringResource(R.string.share_notFound), color = c.fgMuted)
-        found?.let { p ->
-            KCard(Modifier.fillMaxWidth()) {
-                Text(p.displayName, style = MaterialTheme.typography.titleSmall, color = c.fg)
-                Segmented(listOf("read" to stringResource(R.string.course_access_read), "copy" to stringResource(R.string.course_access_copy), "edit" to stringResource(R.string.course_access_edit)), role, { role = it })
-                PrimaryButton(tr(R.string.share_add, "name" to p.displayName), modifier = Modifier.padding(top = 8.dp), onClick = {
+        // The redesign: one card for finding a colleague and choosing the access, then the list of people as rows.
+        KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(stringResource(R.string.share_hint), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
+                KTextField(email, { email = it.take(200); found = null; notFound = false }, stringResource(R.string.share_email))
+                SecondaryButton(stringResource(R.string.share_find), enabled = email.contains('@'), modifier = Modifier.fillMaxWidth(), onClick = {
                     scope.launch {
-                        val r = graph.contentApi.share(course.id, p.id, role)
-                        failure = if (r is ApiResult.Ok) null else r
-                        if (r is ApiResult.Ok) { found = null; email = "" }
-                        list.reload()
+                        when (val r = graph.contentApi.lookup(course.id, email.trim())) {
+                            is ApiResult.Ok -> { found = r.value; notFound = r.value == null; failure = null }
+                            else -> failure = r
+                        }
                     }
                 })
+                if (notFound) Text(stringResource(R.string.share_notFound), color = c.fgMuted)
+                found?.let { p ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        online.kourassa.app.ui.kit.Avatar(p.displayName, size = 36.dp)
+                        Text(p.displayName, style = MaterialTheme.typography.titleSmall, color = c.fg)
+                    }
+                    Segmented(listOf("read" to stringResource(R.string.course_access_read), "copy" to stringResource(R.string.course_access_copy), "edit" to stringResource(R.string.course_access_edit)), role, { role = it })
+                    PrimaryButton(tr(R.string.share_add, "name" to p.displayName), modifier = Modifier.fillMaxWidth(), onClick = {
+                        scope.launch {
+                            val r = graph.contentApi.share(course.id, p.id, role)
+                            failure = if (r is ApiResult.Ok) null else r
+                            if (r is ApiResult.Ok) { found = null; email = "" }
+                            list.reload()
+                        }
+                    })
+                }
             }
         }
-        SectionTitle(stringResource(R.string.share_listTitle))
+        online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.share_listTitle), Modifier.padding(top = 4.dp))
         val people = list.value.orEmpty()
         if (people.isEmpty()) Text(stringResource(R.string.share_listEmpty), color = c.fgMuted)
-        for (x in people) {
-            KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        Text(x.professor.displayName, style = MaterialTheme.typography.bodyLarge, color = c.fg)
-                        Text(x.professor.email, style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
-                    }
-                    StatusChip(stringResource(accessLabel(x.role)), if (x.active) Tone.Brand else Tone.Neutral)
+        else online.kourassa.app.ui.kit.GroupCard(people) { x ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                online.kourassa.app.ui.kit.Avatar(x.professor.displayName, size = 36.dp)
+                Column(Modifier.weight(1f)) {
+                    Text(x.professor.displayName, style = MaterialTheme.typography.titleSmall, color = c.fg)
+                    Text(stringResource(accessLabel(x.role)), style = MaterialTheme.typography.bodySmall, color = if (x.active) c.fgMuted else c.fgSubtle)
                 }
-                GhostButton(tr(R.string.share_remove, "name" to x.professor.displayName), onClick = { scope.launch { graph.contentApi.unshare(course.id, x.professor.id); list.reload() } })
+                online.kourassa.app.ui.kit.CircleIconButton(R.drawable.ic_close, tr(R.string.share_remove, "name" to x.professor.displayName), { scope.launch { graph.contentApi.unshare(course.id, x.professor.id); list.reload() } })
             }
         }
     }

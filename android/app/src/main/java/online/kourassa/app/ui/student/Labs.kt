@@ -1,5 +1,8 @@
 package online.kourassa.app.ui.student
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import online.kourassa.app.ui.kit.KRow
 import online.kourassa.app.ui.kit.GroupCard
 import android.content.Intent
@@ -132,10 +135,12 @@ private fun LabScreen(graph: AppGraph, classId: String, labId: String, zone: Str
     val c = KTheme.colors
     val loaded = rememberLoaded(classId, labId, refresh = live) { graph.labsApi.get(classId, labId) }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
-            online.kourassa.app.ui.kit.BackButton(onBack, stringResource(R.string.account_phone_back))
-            Text(loaded.value?.title.orEmpty(), style = MaterialTheme.typography.titleLarge, color = c.fg, modifier = Modifier.weight(1f).semantics { heading() })
-        }
+        val lab = loaded.value
+        online.kourassa.app.ui.kit.ScreenHeader(
+            lab?.title.orEmpty(),
+            subtitle = lab?.let { l -> Dates.parse(l.extensionUntil ?: l.closesAt)?.let { tr(R.string.labs_dueOn, "date" to Dates.dateTime(it, zone)) } },
+            onBack = onBack,
+        )
         LoadedContent(loaded) { lab -> LabBody(graph, classId, lab, zone, readOnly, onChanged = { loaded.reload() }) }
     }
 }
@@ -148,16 +153,15 @@ private fun LabBody(graph: AppGraph, classId: String, lab: MyLab, zone: String?,
     val closed = lab.state == "closed" && !extended
     val canAnswer = !readOnly && !closed && lab.present != false
     Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Dates.parse(lab.extensionUntil ?: lab.closesAt)?.let { Text(tr(R.string.labs_dueOn, "date" to Dates.dateTime(it, zone)), style = MaterialTheme.typography.bodyMedium, color = c.fgMuted) }
         if (extended) Dates.parse(lab.extensionUntil)?.let { Banner(tr(R.string.labs_extension_notice, "date" to Dates.dateTime(it, zone)), Tone.Brand) }
         if (closed) Banner(stringResource(R.string.labs_studentClosed), Tone.Neutral)
         if (lab.present == false) Banner(stringResource(R.string.labs_notPresent), Tone.Warning)
-        lab.roomMessage?.takeIf { it.text.isNotBlank() }?.let { Banner(stringResource(R.string.student_lab_roomMessage) + " : " + it.text, Tone.Accent) }
+        lab.roomMessage?.takeIf { it.text.isNotBlank() }?.let { Banner(stringResource(R.string.student_lab_roomMessage) + " : " + it.text, Tone.Brand) }
         if (lab.kind == "live" && !closed && !readOnly) HelpCard(graph, classId, lab, onChanged)
-        if (lab.bodyMd.isNotBlank()) KCard(Modifier.fillMaxWidth()) { Markdown(lab.bodyMd) }
+        if (lab.bodyMd.isNotBlank()) KCard(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp)) { Markdown(lab.bodyMd) }
         if (lab.files.isNotEmpty()) {
-            SectionTitle(stringResource(R.string.labs_files))
-            lab.files.forEach { f -> FileRow(graph, f, onOpen = { openFile(f.url, f.name, f.mime) }) }
+            online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.labs_files))
+            online.kourassa.app.ui.kit.GroupCard(lab.files) { f -> online.kourassa.app.ui.kit.KRow(f.name, icon = R.drawable.ic_download, onClick = if (f.url.isNotEmpty()) ({ openFile(f.url, f.name, f.mime) }) else null) }
         }
         if (lab.exercises.isEmpty() && lab.kind == "live") Text(stringResource(R.string.labs_liveWaiting), color = c.fgMuted)
         for (e in lab.exercises.sortedBy { it.position }) {
@@ -170,10 +174,16 @@ private fun LabBody(graph: AppGraph, classId: String, lab: MyLab, zone: String?,
 @Composable
 private fun FileRow(graph: AppGraph, f: StudentFile, onOpen: () -> Unit, onRemove: (() -> Unit)? = null) {
     val c = KTheme.colors
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon(painterResource(R.drawable.ic_download), contentDescription = null, tint = c.fgMuted)
-        Text(f.name, style = MaterialTheme.typography.bodyMedium, color = c.primaryFg, modifier = Modifier.weight(1f))
-        if (f.url.isNotEmpty()) GhostButton(stringResource(R.string.mobile_open_web), onClick = onOpen)
+    // The redesign's file row: a bordered inner card with the file bubble, its name and an action.
+    Row(
+        Modifier.fillMaxWidth().border(1.dp, c.border, online.kourassa.app.ui.theme.Radii.Control)
+            .then(if (f.url.isNotEmpty()) Modifier.clickable(onClickLabel = f.name, onClick = onOpen) else Modifier)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        online.kourassa.app.ui.kit.IconTile(R.drawable.ic_download, Tone.Brand, size = 32)
+        Text(f.name, style = MaterialTheme.typography.titleSmall, color = c.fg, modifier = Modifier.weight(1f))
         onRemove?.let { GhostButton(stringResource(R.string.labs_answerFileRemove), onClick = it) }
     }
 }
@@ -206,24 +216,22 @@ private fun ExerciseCard(graph: AppGraph, classId: String, labId: String, e: Lab
             busy = false
         }
     }
-    KCard(Modifier.fillMaxWidth()) {
-        Text(
-            tr(R.string.labs_exerciseNumber, "n" to e.position) + if (e.title.isNotBlank()) " · " + e.title else "",
-            style = MaterialTheme.typography.titleMedium,
-            color = c.fg,
-            modifier = Modifier.semantics { heading() },
-        )
+    val fb = e.answer?.feedback?.takeIf { !it.cleared && it.status.isNotEmpty() }
+    KCard(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                tr(R.string.labs_exerciseNumber, "n" to e.position) + if (e.title.isNotBlank()) " · " + e.title else "",
+                style = MaterialTheme.typography.titleSmall,
+                color = c.fg,
+                modifier = Modifier.weight(1f).semantics { heading() },
+            )
+            if (fb != null) StatusChip(stringResource(if (fb.status == "redo") R.string.labs_feedback_redo else R.string.labs_feedback_ok), if (fb.status == "redo") Tone.Warning else Tone.Success)
+        }
         if (e.bodyMd.isNotBlank()) Markdown(e.bodyMd, Modifier.padding(top = 6.dp))
-        e.file?.let { f -> FileRow(graph, f, onOpen = { openFile(f.url, f.name, f.mime) }) }
-        e.answer?.feedback?.takeIf { !it.cleared && it.status.isNotEmpty() }?.let { fb ->
-            Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.labs_feedback_title), style = MaterialTheme.typography.labelMedium, color = c.fgMuted)
-                    StatusChip(stringResource(if (fb.status == "redo") R.string.labs_feedback_redo else R.string.labs_feedback_ok), if (fb.status == "redo") Tone.Warning else Tone.Success)
-                }
-                if (fb.comment.isNotBlank()) Text(fb.comment, style = MaterialTheme.typography.bodyMedium, color = c.fg)
-                if (fb.status == "redo") Text(stringResource(R.string.labs_feedback_redoHint), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
-            }
+        e.file?.let { f -> Box(Modifier.padding(top = 8.dp)) { FileRow(graph, f, onOpen = { openFile(f.url, f.name, f.mime) }) } }
+        if (fb != null) {
+            val words = listOf(stringResource(R.string.labs_feedback_title) + " : " + fb.comment.ifBlank { stringResource(if (fb.status == "redo") R.string.labs_feedback_redo else R.string.labs_feedback_ok) }, if (fb.status == "redo") stringResource(R.string.labs_feedback_redoHint) else "").filter { it.isNotBlank() }.joinToString(" ")
+            Banner(words, if (fb.status == "redo") Tone.Warning else Tone.Success, Modifier.padding(top = 8.dp))
         }
         Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             ErrorText.text(failure, LAB_ERRORS)?.let { Banner(it, if ((failure as? ApiResult.HttpError)?.code == "submission_changed") Tone.Warning else Tone.Danger) }
@@ -242,9 +250,9 @@ private fun ExerciseCard(graph: AppGraph, classId: String, labId: String, e: Lab
                 if (text.isBlank() && files.isEmpty()) Text(stringResource(R.string.labs_answerNone), color = c.fgMuted) else if (text.isNotBlank()) Markdown(text)
             }
             for (f in files.toList()) FileRow(graph, f, onOpen = { openFile(f.url, f.name, f.mime) }, onRemove = if (canAnswer) ({ files.remove(f); saved = false }) else null)
-            if (canAnswer) {
-                if (files.size < LAB_FILES) SecondaryButton(stringResource(R.string.labs_answerFileAdd), onClick = { picker.launch(arrayOf("*/*")) }, enabled = !busy, icon = R.drawable.ic_link)
-                PrimaryButton(stringResource(R.string.labs_answerSave), loading = busy, enabled = !busy && (text.isNotBlank() || files.isNotEmpty()), modifier = Modifier.fillMaxWidth(), onClick = {
+            if (canAnswer) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (files.size < LAB_FILES) SecondaryButton(stringResource(R.string.labs_answerFileAdd), onClick = { picker.launch(arrayOf("*/*")) }, enabled = !busy, icon = R.drawable.ic_link, modifier = Modifier.weight(1f))
+                PrimaryButton(stringResource(R.string.labs_answerSave), loading = busy, enabled = !busy && (text.isNotBlank() || files.isNotEmpty()), modifier = Modifier.weight(2f), onClick = {
                     busy = true
                     failure = null
                     scope.launch {

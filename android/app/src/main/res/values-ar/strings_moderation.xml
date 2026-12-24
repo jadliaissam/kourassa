@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mod_tab">الإشراف</string>
+    <string name="mod_members_title">الكتابة في النقاش</string>
+    <string name="mod_members_hint">الطالب الممنوع من الكتابة يقرأ نقاش القسم دون أن يتمكن من الكتابة فيه.</string>
+    <string name="mod_members_empty">لا يوجد طلبة نشطون في القسم.</string>
+    <string name="mod_mute_body">سيظل بإمكان {name} قراءة نقاش القسم، لكن دون الكتابة فيه، إلى أن تعيد له إمكانية الكتابة.</string>
+    <string name="mod_justify_pending">قيد المعالجة</string>
+    <string name="mod_justify_approved">مقبولة</string>
+    <string name="mod_justify_rejected">مرفوضة</string>
+    <string name="mod_justify_empty">لا توجد مبررات.</string>
+</resources>

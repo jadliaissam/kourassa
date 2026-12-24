@@ -189,6 +189,12 @@ private fun LabScreen(graph: AppGraph, klass: SchoolClass, id: String, live: Int
         graph.realtime.connected.collect { up -> if (up) graph.realtime.request("lab.grid_watch", kotlinx.serialization.json.buildJsonObject { put("lab_id", kotlinx.serialization.json.JsonPrimitive(id)) }) }
     }
     androidx.compose.runtime.DisposableEffect(id) { onDispose { graph.scope.launch { graph.realtime.request("lab.grid_leave", kotlinx.serialization.json.buildJsonObject { }, 5_000) } } }
+    var projecting by rememberSaveable(id) { mutableStateOf(false) }
+    if (projecting) {
+        BackHandler { projecting = false }
+        ProfLabProjector(graph, klass.id, id, onBack = { projecting = false })
+        return
+    }
     var cell by remember { mutableStateOf<LabCell?>(null) }
     var confirmClose by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
@@ -212,6 +218,7 @@ private fun LabScreen(graph: AppGraph, klass: SchoolClass, id: String, live: Int
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (l.state == "draft") PrimaryButton(stringResource(R.string.labs_open), onClick = { act { graph.profWorkApi.setLabState(klass.id, id, "open") } })
                         if (l.state == "open") SecondaryButton(stringResource(R.string.labs_close), onClick = { confirmClose = true })
+                        if (l.kind == "live" && l.state == "open") SecondaryButton(stringResource(R.string.lpage_live_project), onClick = { projecting = true })
                     }
                 }
                 val help = room.value?.help.orEmpty()
@@ -491,20 +498,30 @@ private fun ExamScreen(graph: AppGraph, klass: SchoolClass, id: String, readOnly
                 if (list.isEmpty()) item(key = "none") { Text(stringResource(R.string.writtenExams_students_empty), color = c.fgMuted) }
                 items(list, key = { it.id }) { m ->
                     val pages = byMember[m.id].orEmpty()
+                    // The redesign's copy card: the student, the page count and state, the pages, then photo / file.
                     KCard(COLUMN, contentPadding = PaddingValues(14.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(m.displayName, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = c.fg)
-                            if (!readOnly) {
-                                SecondaryButton(stringResource(R.string.writtenExams_copies_photo), onClick = { takePhoto(m.id) }, enabled = !busy)
-                                GhostButton(stringResource(R.string.writtenExams_copies_file), onClick = { target = m.id; picker.launch(arrayOf("image/*", "application/pdf")) }, enabled = !busy)
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                online.kourassa.app.ui.kit.Avatar(m.displayName, size = 36.dp)
+                                Column(Modifier.weight(1f)) {
+                                    Text(m.displayName, style = MaterialTheme.typography.titleSmall, color = c.fg)
+                                    Text(if (pages.isEmpty()) stringResource(R.string.mobile_exam_noPages) else androidx.compose.ui.res.pluralStringResource(R.plurals.mobile_exam_pages, pages.size, pages.size), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
+                                }
                             }
-                        }
-                        pages.forEachIndexed { i, p ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                ListRow(tr(R.string.writtenExams_copies_page, "n" to (i + 1)), Modifier.weight(1f), icon = R.drawable.ic_download, onClick = { open(p.url, p.name.ifEmpty { "copie-${i + 1}" }, p.mime) })
-                                if (!readOnly) GhostButton(stringResource(R.string.common_delete), onClick = {
-                                    scope.launch { val r = graph.profWorkApi.removeCopy(klass.id, id, p.id); failure = if (r is ApiResult.Ok) null else r; exam.reload() }
-                                })
+                            if (pages.isNotEmpty()) Column(Modifier.fillMaxWidth().border(1.dp, c.border, online.kourassa.app.ui.theme.Radii.Control)) {
+                                pages.forEachIndexed { i, p ->
+                                    if (i > 0) online.kourassa.app.ui.kit.RowDivider(start = 62.dp)
+                                    online.kourassa.app.ui.kit.KRow(tr(R.string.writtenExams_copies_page, "n" to (i + 1)), icon = R.drawable.ic_download, onClick = { open(p.url, p.name.ifEmpty { "copie-${i + 1}" }, p.mime) }) {
+                                        if (!readOnly) GhostButton(stringResource(R.string.common_delete), onClick = {
+                                            scope.launch { val r = graph.profWorkApi.removeCopy(klass.id, id, p.id); failure = if (r is ApiResult.Ok) null else r; exam.reload() }
+                                        })
+                                    }
+                                }
+                            }
+                            if (!readOnly) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (pages.isEmpty()) online.kourassa.app.ui.kit.PrimaryButton(stringResource(R.string.writtenExams_copies_photo), onClick = { takePhoto(m.id) }, enabled = !busy, modifier = Modifier.weight(1f))
+                                else SecondaryButton(stringResource(R.string.writtenExams_copies_photo), onClick = { takePhoto(m.id) }, enabled = !busy, modifier = Modifier.weight(1f))
+                                SecondaryButton(stringResource(R.string.writtenExams_copies_file), onClick = { target = m.id; picker.launch(arrayOf("image/*", "application/pdf")) }, enabled = !busy, modifier = Modifier.weight(1f))
                             }
                         }
                     }
@@ -529,14 +546,12 @@ fun ProfPresentationsTab(graph: AppGraph, klass: SchoolClass, live: Int, readOnl
         }
         LazyColumn(Modifier.fillMaxSize().testTag("prof-presentations"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (all.isEmpty()) item(key = "empty") { EmptyState(stringResource(R.string.presentations_empty), body = stringResource(R.string.presentations_emptyHint), icon = R.drawable.ic_groups) }
-            items(all, key = { it.id }) { x ->
-                KCard(COLUMN, onClick = { open = x.id }, onClickLabel = x.title) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(x.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = c.fg)
+            if (all.isNotEmpty()) item(key = "list") {
+                online.kourassa.app.ui.kit.GroupCard(all, COLUMN) { x ->
+                    val meta = listOfNotNull(Dates.parse(x.scheduledAt)?.let { Dates.dateTime(it, null) }, x.room, x.assignees.joinToString(", ") { it.name }.ifEmpty { null }).joinToString(" · ")
+                    online.kourassa.app.ui.kit.KRow(x.title, subtitle = meta.ifEmpty { null }, icon = R.drawable.ic_groups, tone = Tone.Accent, onClick = { open = x.id }) {
                         StatusChip(stringResource(presStatus(x.status)), if (x.status == "done") Tone.Success else if (x.status == "cancelled") Tone.Danger else Tone.Neutral)
                     }
-                    val meta = listOfNotNull(Dates.parse(x.scheduledAt)?.let { Dates.dateTime(it, null) }, x.room, x.assignees.joinToString(", ") { it.name }.ifEmpty { null }).joinToString(" · ")
-                    Text(meta, style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
                 }
             }
         }
@@ -566,14 +581,14 @@ private fun PresentationScreen(graph: AppGraph, klass: SchoolClass, p: ProfPrese
         Column(COLUMN.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             ErrorText.text(failure)?.let { Banner(it, Tone.Danger) }
             if (saved) Banner(stringResource(R.string.presentations_marks_saved), Tone.Success)
-            if (p.description.isNotBlank()) Markdown(p.description)
-            KCard(Modifier.fillMaxWidth()) {
-                SectionTitle(stringResource(R.string.presentations_status_title))
+            if (p.description.isNotBlank()) KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) { Markdown(p.description) }
+            online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.presentations_status_title))
+            KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
                 val statuses = listOf("in_progress", "ready_to_present", "done", "cancelled", "excused")
                 Picker(stringResource(R.string.presentations_status_label), statuses.map { Choice(it, stringResource(presStatus(it))) }, status, "—", !readOnly) { status = it }
                 if (status == "cancelled" || status == "excused") KTextField(motif, { motif = it.take(500) }, stringResource(R.string.presentations_motif_label), enabled = !readOnly)
                 if (!readOnly && (status != p.status || motif != p.motif.orEmpty())) {
-                    PrimaryButton(stringResource(R.string.presentations_status_apply), onClick = {
+                    PrimaryButton(stringResource(R.string.presentations_status_apply), modifier = Modifier.padding(top = 10.dp).fillMaxWidth(), onClick = {
                         scope.launch {
                             val r = graph.profWorkApi.setStatus(klass.id, p.id, status, motif.trim().ifEmpty { null })
                             failure = if (r is ApiResult.Ok) null else r
@@ -582,14 +597,20 @@ private fun PresentationScreen(graph: AppGraph, klass: SchoolClass, p: ProfPrese
                     })
                 }
             }
-            SectionTitle(stringResource(R.string.presentations_marks_title))
+            online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.presentations_marks_title), Modifier.padding(top = 4.dp))
             when {
                 p.assignees.isEmpty() -> Text(stringResource(R.string.presentations_marks_noStudents), color = c.fgMuted)
                 p.categories.isEmpty() -> Text(stringResource(R.string.presentations_marks_noCategories), color = c.fgMuted)
                 else -> {
                     for (a in p.assignees) {
-                        KCard(Modifier.fillMaxWidth()) {
-                            Text(a.name, style = MaterialTheme.typography.titleSmall, color = c.fg)
+                        KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
+                            Row(Modifier.padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                online.kourassa.app.ui.kit.Avatar(a.name, size = 36.dp)
+                                Text(a.name, style = MaterialTheme.typography.titleSmall, color = c.fg, modifier = Modifier.weight(1f))
+                                p.totals.firstOrNull { it.memberId == a.memberId }?.total?.let {
+                                    Text("${Grader.num(Grader.round2(it))} / ${Grader.num(p.maxTotal)}", style = MaterialTheme.typography.titleMedium, color = c.primary)
+                                }
+                            }
                             for (cat in p.categories) {
                                 val key = "${a.memberId}|${cat.id}"
                                 val bad = Grader.entryOf(marks[key].orEmpty(), cat.maxPoints)?.isNaN() == true
@@ -601,15 +622,12 @@ private fun PresentationScreen(graph: AppGraph, klass: SchoolClass, p: ProfPrese
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 )
                             }
-                            p.totals.firstOrNull { it.memberId == a.memberId }?.total?.let {
-                                Text(tr(R.string.presentations_marks_total, "total" to Grader.num(Grader.round2(it)), "max" to Grader.num(p.maxTotal)), style = MaterialTheme.typography.labelLarge, color = c.fg, modifier = Modifier.padding(top = 6.dp))
-                            }
                         }
                     }
                     if (!readOnly) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             val inputs = p.assignees.flatMap { a -> p.categories.map { cat -> val k = "${a.memberId}|${cat.id}"; PresMarkInput(a.memberId, cat.id, Grader.entryOf(marks[k].orEmpty(), cat.maxPoints)) } }
-                            PrimaryButton(stringResource(R.string.presentations_marks_save), enabled = inputs.none { it.value?.isNaN() == true }, onClick = {
+                            PrimaryButton(stringResource(R.string.presentations_marks_save), modifier = Modifier.weight(1f), enabled = inputs.none { it.value?.isNaN() == true }, onClick = {
                                 scope.launch {
                                     val r = graph.profWorkApi.setMarks(klass.id, p.id, inputs)
                                     failure = if (r is ApiResult.Ok) null else r
@@ -618,7 +636,7 @@ private fun PresentationScreen(graph: AppGraph, klass: SchoolClass, p: ProfPrese
                                 }
                             })
                             val published = p.marksPublishedAt != null
-                            SecondaryButton(stringResource(if (published) R.string.presentations_marks_unpublish else R.string.presentations_marks_publish), onClick = {
+                            SecondaryButton(stringResource(if (published) R.string.presentations_marks_unpublish else R.string.presentations_marks_publish), modifier = Modifier.weight(1f), onClick = {
                                 scope.launch {
                                     val r = graph.profWorkApi.publishMarks(klass.id, p.id, !published)
                                     failure = if (r is ApiResult.Ok) null else r

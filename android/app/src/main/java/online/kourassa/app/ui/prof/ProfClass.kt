@@ -83,7 +83,7 @@ import online.kourassa.app.ui.theme.KTheme
 import online.kourassa.app.ui.theme.Tone
 
 /** The professor's class tabs on the phone; assessment and content come in the next milestones. */
-enum class ProfTab { Overview, Students, Attendance, Materials, Assignments, Quizzes, Labs, Exams, Presentations, Gradebook, Surveys, Announcements, Discussion, Risk, Settings, More }
+enum class ProfTab { Overview, Students, Attendance, Materials, Assignments, Quizzes, Labs, Exams, Presentations, Gradebook, Surveys, Announcements, Discussion, Moderation, Justifications, Timetable, Risk, Settings }
 
 private val COLUMN = Modifier.widthIn(max = 720.dp).fillMaxWidth()
 
@@ -117,9 +117,11 @@ fun ProfClassScreen(graph: AppGraph, classId: String, title: String, onBack: () 
             SectionTab(ProfTab.Surveys, stringResource(R.string.surveys_title), R.drawable.ic_list),
             SectionTab(ProfTab.Announcements, stringResource(R.string.class_tab_announcements), R.drawable.ic_notifications),
             SectionTab(ProfTab.Discussion, stringResource(R.string.class_tab_discussion), R.drawable.ic_chat),
+            SectionTab(ProfTab.Moderation, stringResource(R.string.mod_tab), R.drawable.ic_visibility),
+            SectionTab(ProfTab.Justifications, stringResource(R.string.justify_panel), R.drawable.ic_inbox),
+            SectionTab(ProfTab.Timetable, stringResource(R.string.timetable_title), R.drawable.ic_calendar),
             SectionTab(ProfTab.Risk, stringResource(R.string.risk_title), R.drawable.ic_alert),
             SectionTab(ProfTab.Settings, stringResource(R.string.class_tab_settings), R.drawable.ic_settings),
-            SectionTab(ProfTab.More, stringResource(R.string.mobile_more), R.drawable.ic_menu),
         )
         SectionTabs(tabs, tab, { tab = it }, sheetTitle = k?.title ?: title, moreLabel = stringResource(R.string.mobile_more))
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
@@ -130,7 +132,7 @@ fun ProfClassScreen(graph: AppGraph, classId: String, title: String, onBack: () 
                     ProfTab.Overview -> LoadedContent(overview) { o -> OverviewTab(o, onTab = { tab = it }) }
                     ProfTab.Students -> StudentsTab(graph, k, groups.value.orEmpty(), live, readOnly)
                     ProfTab.Attendance -> ProfAttendanceTab(graph, k, groups.value.orEmpty(), live, readOnly)
-                    ProfTab.Materials -> ProfMaterialsTab(graph, k, live, readOnly)
+                    ProfTab.Materials -> ProfSupportsRelease(graph, k, readOnly, onBack = { tab = ProfTab.Overview })
                     ProfTab.Assignments -> ProfAssignmentsTab(graph, k, live, readOnly)
                     ProfTab.Quizzes -> ProfQuizzesTab(graph, k, live, readOnly)
                     ProfTab.Labs -> ProfLabsTab(graph, k, live, readOnly)
@@ -139,10 +141,12 @@ fun ProfClassScreen(graph: AppGraph, classId: String, title: String, onBack: () 
                     ProfTab.Gradebook -> ProfGradebookTab(graph, k, live, readOnly)
                     ProfTab.Surveys -> ProfSurveysTab(graph, k.id, readOnly)
                     ProfTab.Announcements -> ProfAnnouncementsTab(graph, k, groups.value.orEmpty(), live, readOnly)
-                    ProfTab.Discussion -> ProfDiscussionTab(graph, k, live)
+                    ProfTab.Discussion -> ProfClassDiscussion(graph, k, live, readOnly)
+                    ProfTab.Moderation -> ProfModerationTab(graph, k, readOnly)
+                    ProfTab.Justifications -> ProfJustificationsTab(graph, k, readOnly)
+                    ProfTab.Timetable -> ProfTimetableTab(graph, k, groups.value.orEmpty(), readOnly)
                     ProfTab.Risk -> ProfRiskTab(graph, k, live)
-                    ProfTab.Settings -> SettingsTab(graph, k, readOnly, onSaved = { klass.reload(); overview.reload() })
-                    ProfTab.More -> WebTab(graph, "/workspace/classes/$classId")
+                    ProfTab.Settings -> SettingsTab(graph, k, readOnly, onSaved = { klass.reload(); overview.reload() }, onReused = { onBack() })
                 }
             }
         }
@@ -269,8 +273,14 @@ private fun StudentsTab(graph: AppGraph, klass: SchoolClass, groups: List<GroupI
     var acting by remember { mutableStateOf<Member?>(null) }
     var removing by remember { mutableStateOf<Member?>(null) }
     var dm by rememberSaveable(klass.id) { mutableStateOf<Pair<String, String>?>(null) }
+    var profile by rememberSaveable(klass.id) { mutableStateOf<String?>(null) }
     var failure by remember { mutableStateOf<ApiResult<*>?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
+    profile?.let { id ->
+        BackHandler { profile = null }
+        ProfStudentScreen(graph, klass, id, onBack = { profile = null; members.reload(); pending.reload(); totals.reload() }, order = members.value.orEmpty().map { it.id })
+        return
+    }
     dm?.let { (channel, name) ->
         BackHandler { dm = null }
         DmScreen(graph, channel, name, onBack = { dm = null })
@@ -378,6 +388,7 @@ private fun StudentsTab(graph: AppGraph, klass: SchoolClass, groups: List<GroupI
                 }
             },
             onRemove = { acting = null; removing = m },
+            onProfile = { acting = null; profile = m.id },
         )
     }
     removing?.let { m ->
@@ -427,13 +438,14 @@ private fun MemberRow(m: Member, total: ParticipationTotal?, risk: MemberRisk?, 
 }
 
 @Composable
-private fun MemberActions(m: Member, readOnly: Boolean, onDismiss: () -> Unit, onPoint: (Int) -> Unit, onMessage: () -> Unit, onRemove: () -> Unit) {
+private fun MemberActions(m: Member, readOnly: Boolean, onDismiss: () -> Unit, onPoint: (Int) -> Unit, onMessage: () -> Unit, onRemove: () -> Unit, onProfile: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(m.displayName) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(m.email, color = KTheme.colors.fgMuted)
+                SecondaryButton(stringResource(R.string.profile_title), onClick = onProfile, icon = R.drawable.ic_person)
                 if (!readOnly) {
                     Text(stringResource(R.string.students_pointsDialog_title), style = MaterialTheme.typography.labelLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -452,7 +464,7 @@ private fun MemberActions(m: Member, readOnly: Boolean, onDismiss: () -> Unit, o
 
 /** The class settings (web: the Settings tab): join, attendance defaults, archive. */
 @Composable
-private fun SettingsTab(graph: AppGraph, k: SchoolClass, readOnly: Boolean, onSaved: () -> Unit) {
+private fun SettingsTab(graph: AppGraph, k: SchoolClass, readOnly: Boolean, onSaved: () -> Unit, onReused: () -> Unit) {
     val c = KTheme.colors
     val scope = rememberCoroutineScope()
     var title by remember(k) { mutableStateOf(k.title) }
@@ -503,10 +515,12 @@ private fun SettingsTab(graph: AppGraph, k: SchoolClass, readOnly: Boolean, onSa
                 })
             }
         }
+        ClassMoreSettings(graph, k, readOnly, onSaved)
         if (graph.session.account?.impersonating != true) {
             KCard(Modifier.fillMaxWidth()) {
                 if (k.archived) {
                     SecondaryButton(stringResource(R.string.class_unarchive), onClick = { confirm = "unarchive" })
+                    ReuseClassButton(graph, k, onCreated = { _, _ -> onReused() })
                 } else {
                     Text(stringResource(R.string.class_archiveHint), color = c.fgMuted, style = MaterialTheme.typography.bodySmall)
                     DangerButton(stringResource(R.string.class_archive), onClick = { confirm = "archive" }, modifier = Modifier.padding(top = 8.dp))
@@ -557,7 +571,7 @@ internal fun WebTab(graph: AppGraph, path: String) {
             icon = R.drawable.ic_school,
             modifier = Modifier.widthIn(max = 420.dp),
             action = {
-                SecondaryButton(stringResource(R.string.mobile_open_web), onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, "${graph.serverUrl}$path".toUri())) } }, icon = R.drawable.ic_link)
+                online.kourassa.app.ui.kit.PrimaryButton(stringResource(R.string.mobile_open_web), onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, "${graph.serverUrl}$path".toUri())) } }, modifier = Modifier.fillMaxWidth(), icon = R.drawable.ic_link)
             },
         )
     }

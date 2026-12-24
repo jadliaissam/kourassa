@@ -185,35 +185,41 @@ internal fun AccountLoginsScreen(graph: AppGraph, accountId: String, name: Strin
                     ErrorText.text(failure, AdminApi.LOGIN_ERRORS)?.let { Banner(it, Tone.Danger) }
                     notice?.let { Banner(it, Tone.Success, onDismiss = { notice = null }) }
                     if (l.account.googleLinked) Banner(stringResource(R.string.logins_googleNote), Tone.Neutral)
-                    KCard(Modifier.fillMaxWidth()) {
-                        SectionTitle(stringResource(R.string.logins_primary))
-                        Text(l.account.email, style = MaterialTheme.typography.bodyLarge, color = c.fg)
-                        Text(stringResource(R.string.logins_hint), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
-                        FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            SecondaryButton(stringResource(R.string.logins_change), onClick = { changing = true })
-                            GhostButton(stringResource(R.string.logins_sendReset), onClick = { run(sentText) { graph.adminApi.sendReset(accountId, null) } })
+                    // The redesign: the main address with its actions, each extra address in its own card, then the add form.
+                    online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.logins_primary))
+                    KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(l.account.email, style = MaterialTheme.typography.titleSmall, color = c.fg)
+                            Text(stringResource(R.string.logins_hint), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
+                            SecondaryButton(stringResource(R.string.logins_change), onClick = { changing = true }, modifier = Modifier.fillMaxWidth())
+                            SecondaryButton(stringResource(R.string.logins_sendReset), onClick = { run(sentText) { graph.adminApi.sendReset(accountId, null) } }, modifier = Modifier.fillMaxWidth())
                         }
                     }
-                    KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 12.dp)) {
-                        SectionTitle(stringResource(R.string.logins_emails), Modifier.padding(horizontal = 20.dp))
-                        if (l.emails.isEmpty()) Text(stringResource(R.string.logins_none), Modifier.padding(horizontal = 20.dp), color = c.fgMuted)
-                        for (e in l.emails) {
-                            ListRow(e.email, subtitle = stringResource(loginStatus(e)))
-                            FlowRow(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                GhostButton(stringResource(R.string.logins_resendLink), onClick = { run(sentText) { graph.adminApi.sendReset(accountId, e.id) } })
-                                GhostButton(stringResource(R.string.logins_remove), onClick = { removing = e })
+                    online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.logins_emails), Modifier.padding(top = 4.dp))
+                    if (l.emails.isEmpty()) Text(stringResource(R.string.logins_none), color = c.fgMuted)
+                    for (e in l.emails) {
+                        KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(e.email, style = MaterialTheme.typography.titleSmall, color = c.fg, modifier = Modifier.weight(1f))
+                                    StatusChip(stringResource(loginStatus(e)), if (loginStatus(e) == R.string.logins_status_ready) Tone.Success else Tone.Warning)
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    SecondaryButton(stringResource(R.string.logins_resendLink), onClick = { run(sentText) { graph.adminApi.sendReset(accountId, e.id) } }, modifier = Modifier.weight(1f))
+                                    online.kourassa.app.ui.kit.DangerButton(stringResource(R.string.logins_remove), onClick = { removing = e }, modifier = Modifier.weight(1f))
+                                }
                             }
                         }
-                        if (l.emails.size < 5) Column(Modifier.padding(horizontal = 20.dp)) {
-                            KTextField(add, { add = it.take(254) }, stringResource(R.string.logins_add_label), hint = stringResource(R.string.logins_add_hint), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
-                            PrimaryButton(stringResource(R.string.logins_add_submit), enabled = add.contains('@'), modifier = Modifier.padding(top = 6.dp), onClick = {
-                                val e = add.trim()
-                                run(addedText) { graph.adminApi.addLoginEmail(accountId, e).also { if (it is ApiResult.Ok) add = "" } }
-                            })
-                        } else Text(tr(R.string.logins_full, "n" to 5), Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
                     }
+                    if (l.emails.size < 5) KCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(14.dp)) {
+                        KTextField(add, { add = it.take(254) }, stringResource(R.string.logins_add_label), hint = stringResource(R.string.logins_add_hint), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
+                        PrimaryButton(stringResource(R.string.logins_add_submit), enabled = add.contains('@'), modifier = Modifier.padding(top = 10.dp).fillMaxWidth(), onClick = {
+                            val e = add.trim()
+                            run(addedText) { graph.adminApi.addLoginEmail(accountId, e).also { if (it is ApiResult.Ok) add = "" } }
+                        })
+                    } else Text(tr(R.string.logins_full, "n" to 5), style = MaterialTheme.typography.bodySmall, color = c.fgMuted)
                     if (orgId != null && l.account.status == "active" && graph.session.account?.impersonating != true) {
-                        SecondaryButton(stringResource(R.string.impersonation_start), onClick = { viewing = true })
+                        PrimaryButton(stringResource(R.string.impersonation_start), onClick = { viewing = true }, modifier = Modifier.fillMaxWidth())
                     }
                 }
             }
@@ -320,7 +326,13 @@ private fun ProfessorScreen(graph: AppGraph, id: String, onBack: () -> Unit, onI
     var deactivating by remember { mutableStateOf(false) }
     var viewing by remember { mutableStateOf(false) }
     var logins by rememberSaveable { mutableStateOf(false) }
+    var mcp by rememberSaveable { mutableStateOf(false) }
     val d = detail.value
+    if (mcp) {
+        BackHandler { mcp = false }
+        AdminProfessorMcpLimits(graph, id, onBack = { mcp = false; refresh++ })
+        return
+    }
     if (logins && d != null) {
         BackHandler { logins = false }
         AccountLoginsScreen(graph, id, d.professor.displayName, null, onBack = { logins = false }, onImpersonated = onImpersonated)
@@ -355,6 +367,7 @@ private fun ProfessorScreen(graph: AppGraph, id: String, onBack: () -> Unit, onI
                         SecondaryButton(stringResource(R.string.logins_title), onClick = { logins = true }, modifier = Modifier.fillMaxWidth())
                         SecondaryButton(stringResource(R.string.professor_sendReset), onClick = { run(resetText) { graph.adminApi.professorReset(id) } }, modifier = Modifier.fillMaxWidth())
                     }
+                    AdminProfessorMcpCard(graph, id, onOpen = { mcp = true })
                     online.kourassa.app.ui.kit.SectionHeader(stringResource(R.string.professor_orgs), Modifier.padding(top = 6.dp))
                     if (x.orgs.isEmpty()) Text(stringResource(R.string.professor_noOrgs), color = c.fgMuted)
                     else online.kourassa.app.ui.kit.GroupCard(x.orgs) { m ->

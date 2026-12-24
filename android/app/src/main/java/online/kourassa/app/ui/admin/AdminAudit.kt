@@ -1,5 +1,6 @@
 package online.kourassa.app.ui.admin
 
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -56,8 +57,8 @@ fun AdminAuditScreen(graph: AppGraph) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             failure?.let { f -> item(key = "err") { Banner(ErrorText.text(f) ?: "", Tone.Danger, ADMIN_COLUMN) } }
             if (!loading && rows.isEmpty()) item(key = "empty") { EmptyState(stringResource(R.string.audit_empty), icon = R.drawable.ic_list) }
-            items(rows, key = { it.id }) { e -> KCard(ADMIN_COLUMN, contentPadding = PaddingValues(vertical = 2.dp)) { AuditLine(e) } }
-            if (next.isNotEmpty()) item(key = "more") { SecondaryButton(stringResource(R.string.orgs_loadMore), onClick = { scope.launch { load(false) } }, modifier = ADMIN_COLUMN) }
+            if (rows.isNotEmpty()) item(key = "rows") { online.kourassa.app.ui.kit.GroupCard(rows, ADMIN_COLUMN) { e -> AuditLine(e) } }
+            if (next.isNotEmpty()) item(key = "more") { SecondaryButton(stringResource(R.string.orgs_loadMore), onClick = { scope.launch { load(false) } }, modifier = ADMIN_COLUMN.fillMaxWidth()) }
         }
     }
 }
